@@ -85,7 +85,11 @@ impl StationActor {
         if let Some(handle) = self.link.connecting.take() {
             handle.abort();
         }
+        // Taken before `link_down`, which then no longer sees it: count the drop here.
         let connection = self.link.conn.take();
+        if connection.is_some() {
+            self.load.disconnected();
+        }
         let mut events = self.link.events.take();
         self.drain_buffered_events(events.as_mut());
         self.finish_closing_calls(connection.as_ref());
@@ -98,7 +102,11 @@ impl StationActor {
     /// Hard `Reset`: closes the connection and opens a new one right away (even with
     /// automatic reconnect disabled); the boot follows through the normal lifecycle.
     pub(super) fn reconnect_for_hard_reset(&mut self) {
+        // Taken before `link_down`, which then no longer sees it: count the drop here.
         let connection = self.link.conn.take();
+        if connection.is_some() {
+            self.load.disconnected();
+        }
         let mut events = self.link.events.take();
         self.drain_buffered_events(events.as_mut());
         self.finish_closing_calls(connection.as_ref());
@@ -147,8 +155,9 @@ impl StationActor {
             }
         }
         let options = self.connect_options();
+        let load = self.load.clone();
         self.link.connecting = Some(task::spawn(async move {
-            let result = open_connection(&config, options).await;
+            let result = open_connection(&config, options, load).await;
             let _ = internal.send(Internal::Connected { generation, result });
         }));
     }
@@ -165,6 +174,7 @@ impl StationActor {
         self.link.connecting = None;
         match result {
             Ok((connection, events)) => {
+                self.load.connected();
                 self.link.conn = Some(connection);
                 self.link.events = Some(events);
                 self.recording_new_session();
@@ -249,7 +259,9 @@ impl StationActor {
     /// Everything that must stop when the connection is gone, whatever the reason.
     fn link_down(&mut self, error: &CallError) {
         self.link.generation += 1;
-        self.link.conn = None;
+        if self.link.conn.take().is_some() {
+            self.load.disconnected();
+        }
         self.link.boot_in_flight = false;
         self.timers.cancel(&TimerKey::Heartbeat);
         self.timers.cancel(&TimerKey::BootRetry);
@@ -400,6 +412,7 @@ impl StationActor {
     }
 
     fn on_boot_accepted(&mut self, response: &BootNotificationResponse) {
+        self.load.accepted();
         let offset = response.current_time - self.clock.now_utc();
         self.clock_offset = Some(offset);
         self.link.attempts = 0;

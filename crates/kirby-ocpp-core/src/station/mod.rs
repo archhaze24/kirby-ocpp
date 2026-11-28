@@ -130,7 +130,13 @@ impl Station {
             event_tx.clone(),
             recording,
         );
-        let handle = StationHandle::new(Arc::new(config), command_tx, snapshot_rx, event_tx);
+        let handle = StationHandle::new(
+            actor.load.clone(),
+            Arc::new(config),
+            command_tx,
+            snapshot_rx,
+            event_tx,
+        );
         (handle, task::spawn(actor.run()))
     }
 }

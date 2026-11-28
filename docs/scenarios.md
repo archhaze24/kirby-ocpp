@@ -639,10 +639,25 @@ kirby-ocpp --url ws://localhost:9000/ocpp --id 'CP-{n}' --count 20 --stagger-ms 
 
 * One report per station, each line tagged `[CP-1] ...` (JSON reports carry a `"station"` field), then one aggregate line: `fleet: 3/3 stations PASSED`, or `fleet: 2/3 stations passed, FAILED: CP-2`.
 * With `--json` the aggregate is `{"type":"fleet_report","schema":1,"ocpp_version":"1.6","tool_version":"0.5.0","scenario":"charge-session","source":null,"started_at":"...","duration_ms":4200,"status":"passed","counts":{"passed":3,"failed":0,"error":0,"skipped":0},"passed":true,"total":3,"passed_count":3,"failed":[],"failed_names":[],"error_names":[],"stations":[{"station":"CP-1","schema":1,"ocpp_version":"1.6","tool_version":"0.5.0","scenario":"charge-session","source":null,"started_at":"...","duration_ms":4100,"status":"passed","passed":true}, ...]}`. A station that never booted has `"status": "error"`, `"passed": false` and an `"error"` text.
+* Load statistics follow the aggregate line: `load: 20/20 booted in 1.3 s, 180 CALLs, round trip p50 4.2 ms, p95 11.3 ms, max 38.0 ms, 0 CALLERRORs, 0 timeouts, 0 disconnects, 0 reconnects`. "booted in" is the time from the start of the run until the last station got its BootNotification `Accepted`; the round trip is from the moment a CALL the station sent was on the wire until its answer arrived. The figures cover the scenario run, not the shutdown after it. See [Load statistics](#load-statistics).
 * `--timeout` covers the whole fleet, stagger included.
 * `--report out.json` writes one file per station: `out.CP-1.json`. Characters of the id other than letters, digits, `-` and `_` become `_`, so ids that differ only in such characters would share a file.
 * `--junit fleet.xml` writes one file for the whole fleet, with a suite named `scenario [CP-1]` per station.
 * Exit code: 0 only if every station passes; see [configuration.md](configuration.md#kirby-ocpp-run). After an interruption no report files are written.
+
+### Load statistics
+
+The JSON `fleet_report` carries `load` for the whole fleet and each entry of `stations` carries `load` for its station. Every key is always present; a value that is not known is `null`.
+
+| Key | Fleet | Station | Meaning |
+| --- | --- | --- | --- |
+| `stations`, `connected`, `accepted` | yes | | Stations in the run; how many connected; how many got BootNotification `Accepted` |
+| `ramp_up_ms` | yes | | `connected_max` (start until the last station connected), `accepted_p50`, `accepted_p95`, `accepted_max` (start until each station was accepted) |
+| `connected_ms`, `accepted_ms` | | yes | Start until the station first connected, and until its first `Accepted` |
+| `calls` | yes | yes | CALLs the station sent: `sent`, `results` (CALLRESULT), `errors` (CALLERROR), `timeouts` (no answer within the call timeout), `closed` (the connection closed while waiting), `rtt_ms` (`p50`, `p95`, `max` of the round trip, in milliseconds) and `by_action` (the same per action, sorted by name; after 64 action names the rest is counted under `other`) |
+| `disconnects`, `reconnects` | yes | yes | Connections lost (also by a manual disconnect or a reset), and connections made after the first |
+
+Answers the station gives to commands of the CSMS are not counted. `max` is exact; `p50` and `p95` come from a histogram with four buckets per doubling of the time, so they are accurate to about 19% (never above `max`). Memory stays bounded however long the run takes.
 
 ## CSMS scripts
 
@@ -827,6 +842,7 @@ Report fields:
 | `started_at` | run, suite, suite scenario, fleet, station entry | RFC 3339 UTC start time. |
 | `status` | every level | `passed`, `failed`, `error` (the run produced no report) or `skipped`. The older booleans (`passed`, `cancelled`) stay. A step's `status` is `passed`, `failed` or `skipped`. |
 | `counts` | suite, fleet | `{ "passed": n, "failed": n, "error": n, "skipped": n }`. |
+| `load` | fleet, fleet station entry | Load statistics of the fleet or the station, see [Load statistics](#load-statistics). |
 | `label` | step | Stable name of the step: the explicit `name`, else the action plus its main parameters (`expect_call Heartbeat out`, `wait_for tx_active c1`, `start_tx c1 TAG`), with the iteration path appended in loops. |
 | `action` | step | The step's action. |
 | `params` | failed step | The step's resolved parameters. Secrets are redacted like frames: the value of a `ChangeConfiguration` for `AuthorizationKey` is `***`. The same applies to `expected`, `actual` and the failure reason, for `expect.payload`, `expect_payload` and `match` too, and to the JUnit failure text. |

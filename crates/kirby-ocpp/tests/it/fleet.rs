@@ -182,9 +182,26 @@ async fn run_scenario_on_every_station_human_output() {
         assert!(text.contains(&format!("[{id}] PASSED")), "{text}");
         assert!(report.with_file_name(format!("report.{id}.json")).exists());
     }
-    assert!(text.contains("fleet: 2/2 stations PASSED"), "{text}");
+    let mut lines = text.lines();
+    assert!(
+        lines.any(|line| line == "fleet: 2/2 stations PASSED"),
+        "{text}"
+    );
+    let load = lines.next().unwrap();
+    assert!(load.starts_with("load: 2/2 booted in "), "{text}");
+    assert!(load.contains(", round trip p50 "), "{text}");
+    assert_eq!(
+        text.lines()
+            .filter(|line| line.starts_with("load:"))
+            .count(),
+        1
+    );
+    println!("{load}");
     // Every non-aggregate line is tagged.
-    for line in text.lines().filter(|l| !l.starts_with("fleet:")) {
+    for line in text
+        .lines()
+        .filter(|l| !l.starts_with("fleet:") && !l.starts_with("load:"))
+    {
         assert!(line.starts_with("[CP-"), "{line}");
     }
     assert_eq!(
@@ -502,6 +519,8 @@ async fn fleet_json_reports_the_2_1_version_when_all_stations_fail_to_boot() {
     assert_eq!(aggregate["type"], "fleet_report");
     assert_eq!(aggregate["ocpp_version"], "2.1");
     assert_eq!(aggregate["counts"]["error"], 2);
+    assert_eq!(aggregate["load"]["stations"], 2);
+    assert_eq!(aggregate["load"]["accepted"], 0);
     for (entry, id) in aggregate["stations"]
         .as_array()
         .unwrap()
@@ -511,6 +530,8 @@ async fn fleet_json_reports_the_2_1_version_when_all_stations_fail_to_boot() {
         assert_eq!(entry["station"], id);
         assert_eq!(entry["ocpp_version"], "2.1");
         assert_eq!(entry["status"], "error");
+        assert_eq!(entry["load"].get("connected_ms"), Some(&Value::Null));
+        assert_eq!(entry["load"].get("accepted_ms"), Some(&Value::Null));
     }
     csms.shutdown().await;
 }
@@ -543,6 +564,7 @@ async fn fleet_report_has_the_contract_shape() {
             "error_names",
             "failed",
             "failed_names",
+            "load",
             "ocpp_version",
             "passed",
             "passed_count",
@@ -585,6 +607,7 @@ async fn fleet_report_has_the_contract_shape() {
         keys,
         [
             "duration_ms",
+            "load",
             "ocpp_version",
             "passed",
             "scenario",
@@ -597,5 +620,14 @@ async fn fleet_report_has_the_contract_shape() {
         ]
     );
     assert!(entry["duration_ms"].is_u64() && entry["passed"].is_boolean());
+    assert!(entry["load"]["connected_ms"].is_u64());
+    assert!(entry["load"]["accepted_ms"].is_u64());
+    let load = &report["load"];
+    assert_eq!(load["stations"], 2);
+    assert_eq!(load["connected"], 2);
+    assert_eq!(load["accepted"], 2);
+    assert_eq!(load["disconnects"], 0);
+    assert_eq!(load["calls"]["by_action"]["BootNotification"]["results"], 2);
+    println!("{}", serde_json::to_string_pretty(load).unwrap());
     csms.shutdown().await;
 }

@@ -129,13 +129,15 @@ pub(crate) async fn wait_for_close(mut events: mpsc::Receiver<ConnectionEvent>) 
 pub(crate) async fn open_connection(
     config: &StationConfig,
     options: ConnectOptions,
+    load: std::sync::Arc<crate::stats::LoadStats>,
 ) -> Result<(Connection, mpsc::Receiver<ConnectionEvent>), ConnectError> {
-    Connection::connect(
+    Connection::connect_with_load(
         &config.url,
         &config.charge_point_id,
         &config.tls,
         &config.ws_subprotocol,
         options,
+        Some(load),
     )
     .await
 }
@@ -148,6 +150,7 @@ pub(crate) async fn open_connection(
 pub(crate) async fn open_connection(
     _config: &StationConfig,
     _options: ConnectOptions,
+    _load: std::sync::Arc<crate::stats::LoadStats>,
 ) -> Result<(Connection, mpsc::Receiver<ConnectionEvent>), ConnectError> {
     Err(ConnectError::UnsupportedInBrowser)
 }

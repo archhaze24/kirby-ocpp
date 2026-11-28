@@ -25,6 +25,7 @@ pub mod recording;
 pub mod scenario;
 pub mod station;
 pub mod station2;
+pub mod stats;
 pub mod store;
 pub mod text;
 pub mod timefmt;

@@ -378,6 +378,18 @@ impl Connection {
         subprotocol: &str,
         options: ConnectOptions,
     ) -> Result<(Self, mpsc::Receiver<ConnectionEvent>), ConnectError> {
+        Self::connect_with_load(url, charge_point_id, tls, subprotocol, options, None).await
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) async fn connect_with_load(
+        url: &str,
+        charge_point_id: &str,
+        tls: &TlsConfig,
+        subprotocol: &str,
+        options: ConnectOptions,
+        load: Option<Arc<crate::stats::LoadStats>>,
+    ) -> Result<(Self, mpsc::Receiver<ConnectionEvent>), ConnectError> {
         let url = charge_point_url(url, charge_point_id)?;
         let attempt = options.call_timeout;
         let default_timeout = options.call_timeout;
@@ -396,7 +408,7 @@ impl Connection {
             })
             .await
             .map_err(|_| ConnectError::Timeout)??;
-            task::spawn(ws, &options)
+            task::spawn(ws, &options, load)
         } else {
             let ws = timeout(attempt, async {
                 let tcp = tcp_connect(&url).await?;
@@ -404,7 +416,7 @@ impl Connection {
             })
             .await
             .map_err(|_| ConnectError::Timeout)??;
-            task::spawn(ws, &options)
+            task::spawn(ws, &options, load)
         };
 
         Ok((

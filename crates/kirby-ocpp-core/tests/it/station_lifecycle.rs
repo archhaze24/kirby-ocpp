@@ -416,6 +416,29 @@ async fn disconnect_closes_the_socket_and_stops_reconnecting() {
 }
 
 #[tokio::test]
+async fn load_stats_keep_first_connect_and_boot_across_manual_reconnect() {
+    let mut rig = Rig::start().await;
+    rig.connect_booted().await;
+    let first = rig.station.load_stats();
+    assert!(first.connected_ms.is_some());
+    assert!(first.accepted_ms.is_some());
+
+    rig.station.disconnect().await.unwrap();
+    rig.csms.wait_for_disconnect(STEP).await.unwrap();
+    rig.station.connect().await.unwrap();
+    rig.wait_registration(RegistrationStatus::Accepted).await;
+
+    let reconnected = rig.station.load_stats();
+    assert_eq!(reconnected.connected_ms, first.connected_ms);
+    assert_eq!(reconnected.accepted_ms, first.accepted_ms);
+    assert_eq!(reconnected.disconnects, 1);
+    assert_eq!(reconnected.reconnects, 1);
+    let station = rig.station.clone();
+    rig.shutdown().await;
+    assert_eq!(station.load_stats().disconnects, 1);
+}
+
+#[tokio::test]
 async fn disconnect_cancels_a_pending_backoff() {
     let url = dead_url().await;
     let rig = Rig::with(CsmsOptions::default(), |mut config| {

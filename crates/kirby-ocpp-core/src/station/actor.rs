@@ -151,6 +151,7 @@ pub(super) struct RestoredParts {
     reason = "independent dirty/pending flags of one actor"
 )]
 pub(crate) struct StationActor {
+    pub(super) load: Arc<crate::stats::LoadStats>,
     pub(super) config: StationConfig,
     pub(super) clock: Arc<dyn Clock>,
     commands: mpsc::Receiver<Envelope>,
@@ -275,6 +276,7 @@ impl StationActor {
         events: broadcast::Sender<Event>,
         recording: Option<RecordSink>,
     ) -> (Self, watch::Receiver<Snapshot>) {
+        let load = Arc::new(crate::stats::LoadStats::new());
         let (internal_tx, internal_rx) = mpsc::unbounded_channel();
         let clock_seed = clock.now_utc().timestamp_millis().max(1);
         let mut startup_logs = Vec::new();
@@ -315,6 +317,7 @@ impl StationActor {
         let queue_high_water = parts.queue.keys().into_iter().max().unwrap_or(0);
         let (snapshot_tx, snapshot_rx) = watch::channel(state.clone());
         let actor = Self {
+            load,
             config,
             clock,
             commands,

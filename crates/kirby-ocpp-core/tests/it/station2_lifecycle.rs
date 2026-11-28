@@ -474,6 +474,9 @@ async fn disconnect_clears_the_registration_and_the_next_connect_boots() {
     let (station, task) = spawn_v201(&csms);
     station.connect().await.unwrap();
     wait_booted(&station).await;
+    let first = station.load_stats();
+    assert!(first.connected_ms.is_some());
+    assert!(first.accepted_ms.is_some());
     station.disconnect().await.unwrap();
     let snapshot = wait_snapshot(&station, "a closed link", |s| s.registration.is_none()).await;
     assert_eq!(
@@ -489,7 +492,13 @@ async fn disconnect_clears_the_registration_and_the_next_connect_boots() {
     let boots = calls_of(&csms, "BootNotification");
     assert_eq!(boots.len(), 2);
     assert_eq!(boots[1]["reason"], "PowerUp");
+    let reconnected = station.load_stats();
+    assert_eq!(reconnected.connected_ms, first.connected_ms);
+    assert_eq!(reconnected.accepted_ms, first.accepted_ms);
+    assert_eq!(reconnected.disconnects, 1);
+    assert_eq!(reconnected.reconnects, 1);
     stop(&station, task).await;
+    assert_eq!(station.load_stats().disconnects, 1);
 }
 
 #[tokio::test]

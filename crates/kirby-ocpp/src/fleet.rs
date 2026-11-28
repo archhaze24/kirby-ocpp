@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::future::{Either, join_all};
 use kirby_ocpp_core::error::StationError;
-use kirby_ocpp_core::fleet::{Fleet, FleetError, FleetEvents, FleetSpec, FleetSummary};
+use kirby_ocpp_core::fleet::{Fleet, FleetError, FleetEvents, FleetSpec};
 use kirby_ocpp_core::fleet2::Fleet2;
 use kirby_ocpp_core::ids::ConnectorId;
 use kirby_ocpp_core::link_view::StationLike;
@@ -21,6 +21,7 @@ use kirby_ocpp_core::scenario::{
     CancelToken, JunitRun, JunitSuite, SCHEMA_VERSION, Scenario, ScenarioReport, ScenarioTarget,
     TOOL_VERSION, Vars, now_rfc3339,
 };
+use kirby_ocpp_core::stats::FleetLoad;
 use kirby_ocpp_core::{Clock, Station2Handle, StationConfig, StationHandle, SystemClock};
 use kirby_ocpp_tui::TuiError;
 use kirby_ocpp_tui::text::sanitize;
@@ -75,13 +76,6 @@ impl AnyFleet {
         match self {
             Self::V16(fleet) => fleet.connect_all().await,
             Self::V2(fleet) => fleet.connect_all().await,
-        }
-    }
-
-    fn summary(&self) -> FleetSummary {
-        match self {
-            Self::V16(fleet) => fleet.summary(),
-            Self::V2(fleet) => fleet.summary(),
         }
     }
 
@@ -352,12 +346,16 @@ pub async fn run(
         }
     };
     timer.abort();
-    let ids: Vec<String> = fleet
-        .summary()
-        .stations
-        .into_iter()
-        .map(|station| station.id)
-        .collect();
+    let (ids, loads): (Vec<_>, Vec<_>) = match fleet.stations() {
+        Either::Left(stations) => stations
+            .iter()
+            .map(|(id, h)| (id.clone(), h.load_stats()))
+            .unzip(),
+        Either::Right(stations) => stations
+            .iter()
+            .map(|(id, h)| (id.clone(), h.load_stats()))
+            .unzip(),
+    };
     fleet.shutdown().await;
     sink.finish().await;
 
@@ -378,7 +376,7 @@ pub async fn run(
     let mut write_failed = false;
     let mut failed: Vec<&str> = Vec::new();
     let mut stations = Vec::with_capacity(ids.len());
-    for (id, outcome) in ids.iter().zip(&outcomes) {
+    for ((id, outcome), load) in ids.iter().zip(&outcomes).zip(&loads) {
         match outcome {
             Ok(report) => {
                 if let Some(path) = &args.report
@@ -401,6 +399,7 @@ pub async fn run(
                     "duration_ms": report.duration_ms,
                     "status": report.status.as_str(),
                     "passed": report.passed,
+                    "load": load,
                 }));
             }
             Err(error) => {
@@ -420,6 +419,7 @@ pub async fn run(
                     "status": "error",
                     "passed": false,
                     "error": error,
+                    "load": load,
                 }));
             }
         }
@@ -448,7 +448,8 @@ pub async fn run(
         started_at: &started_at,
         duration_ms: total_ms,
     };
-    print_aggregate(ids.len(), &failed, &stations, &head, json);
+    let load = FleetLoad::from_snapshots(&loads);
+    print_aggregate(&failed, &stations, &head, &load, json);
 
     if write_failed || !failed.is_empty() {
         ExitCode::FAILURE
@@ -539,12 +540,13 @@ fn names_with_status<'a>(stations: &'a [Value], status: &str) -> Vec<&'a str> {
 }
 
 fn print_aggregate(
-    total: usize,
     failed: &[&str],
     stations: &[Value],
     head: &FleetHead<'_>,
+    load: &FleetLoad,
     json: bool,
 ) {
+    let total = load.stations;
     let passed = total - failed.len();
     if json {
         let count = |status: &str| stations.iter().filter(|s| s["status"] == status).count();
@@ -571,6 +573,7 @@ fn print_aggregate(
             "failed_names": names_with_status(stations, "failed"),
             "error_names": names_with_status(stations, "error"),
             "stations": stations,
+            "load": load,
         });
         stdout_line(&value.to_string(), true);
     } else if failed.is_empty() {
@@ -584,6 +587,42 @@ fn print_aggregate(
             false,
         );
     }
+    if !json {
+        stdout_line(&load_line(load), false);
+    }
+}
+
+fn load_line(load: &FleetLoad) -> String {
+    use std::fmt::Write as _;
+
+    let plural = |count| if count == 1 { "" } else { "s" };
+    let mut line = format!("load: {}/{} booted", load.accepted, load.stations);
+    if let Some(ms) = load.ramp_up_ms.accepted_max {
+        let seconds = Duration::from_millis(ms).as_secs_f64();
+        let _ = write!(line, " in {seconds:.1} s");
+    }
+    let calls = &load.calls.overall.counts;
+    let _ = write!(line, ", {} CALL{}", calls.sent, plural(calls.sent));
+    let rtt = &load.calls.overall.rtt_ms;
+    if let (Some(p50), Some(p95), Some(max)) = (rtt.p50, rtt.p95, rtt.max) {
+        let _ = write!(
+            line,
+            ", round trip p50 {p50:.1} ms, p95 {p95:.1} ms, max {max:.1} ms"
+        );
+    }
+    let _ = write!(
+        line,
+        ", {} CALLERROR{}, {} timeout{}, {} disconnect{}, {} reconnect{}",
+        calls.errors,
+        plural(calls.errors),
+        calls.timeouts,
+        plural(calls.timeouts),
+        load.disconnects,
+        plural(load.disconnects),
+        load.reconnects,
+        plural(load.reconnects),
+    );
+    line
 }
 
 /// Refuses a run whose per-station report file (see [`station_report_path`]) is an input

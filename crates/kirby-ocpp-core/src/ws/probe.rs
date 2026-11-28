@@ -523,7 +523,7 @@ where
         write_timeout: DEFAULT_WRITE_TIMEOUT,
         schemas: SchemaSet::for_protocol(o.protocol).unwrap_or_default(),
     };
-    let (open, commands, mut events) = task::spawn(ws, &options);
+    let (open, commands, mut events) = task::spawn(ws, &options, None);
     let connection = Connection {
         commands,
         open,

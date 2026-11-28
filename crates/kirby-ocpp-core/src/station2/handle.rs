@@ -28,6 +28,7 @@ pub(crate) struct Envelope2 {
 /// When the last handle is dropped the actor shuts down.
 #[derive(Debug, Clone)]
 pub struct Station2Handle {
+    load: Arc<crate::stats::LoadStats>,
     config: Arc<StationConfig>,
     commands: mpsc::Sender<Envelope2>,
     snapshot: watch::Receiver<Snapshot2>,
@@ -35,13 +36,20 @@ pub struct Station2Handle {
 }
 
 impl Station2Handle {
+    /// Returns the load measurements accumulated since spawn.
+    pub fn load_stats(&self) -> crate::stats::LoadSnapshot {
+        self.load.snapshot()
+    }
+
     pub(crate) fn new(
+        load: Arc<crate::stats::LoadStats>,
         config: Arc<StationConfig>,
         commands: mpsc::Sender<Envelope2>,
         snapshot: watch::Receiver<Snapshot2>,
         events: broadcast::Sender<Event>,
     ) -> Self {
         Self {
+            load,
             config,
             commands,
             snapshot,

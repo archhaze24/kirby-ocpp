@@ -86,6 +86,7 @@ pub(super) struct OutboundCall {
 struct Pending {
     action: String,
     timeout: Duration,
+    sent_at: Instant,
     deadline: Instant,
     reply: oneshot::Sender<Result<Value, CallError>>,
 }
@@ -117,6 +118,7 @@ enum Step {
 pub(super) fn spawn<S>(
     ws: WebSocketStream<S>,
     options: &ConnectOptions,
+    load: Option<Arc<crate::stats::LoadStats>>,
 ) -> (
     Arc<AtomicBool>,
     mpsc::UnboundedSender<Command>,
@@ -130,6 +132,7 @@ where
     let (events_tx, events_rx) = mpsc::channel(EVENT_CAPACITY);
     let (replies_tx, replies_rx) = mpsc::unbounded_channel();
     let task = Task {
+        load,
         serialize: options.serialize_calls,
         show_secrets: options.show_secrets,
         write_timeout: options.write_timeout,
@@ -149,6 +152,7 @@ where
 }
 
 struct Task {
+    load: Option<Arc<crate::stats::LoadStats>>,
     serialize: bool,
     show_secrets: bool,
     write_timeout: Duration,
@@ -273,22 +277,31 @@ impl Task {
             } = call;
             let id = new_message_id();
             let frame = Frame::call(id.clone(), action.clone(), payload);
-            if let Err(stop) = self.write(frame, Some(action.clone()), sink).await {
+            if let Err(stop) = self
+                .send_message(sink, Message::Text(frame.to_json_string().into()))
+                .await
+            {
                 let _ = reply.send(Err(CallError::Closed {
                     code: Some(ABNORMAL_CLOSE),
                 }));
                 return Err(stop);
             }
             // The clock starts when the CALL is on the wire.
+            let sent_at = time::now();
+            if let Some(load) = &self.load {
+                load.sent(&action);
+            }
             self.pending.insert(
                 id,
                 Pending {
-                    action,
+                    action: action.clone(),
                     timeout,
-                    deadline: deadline_after(timeout),
+                    sent_at,
+                    deadline: sent_at.checked_add(timeout).unwrap_or(sent_at + FAR_FUTURE),
                     reply,
                 },
             );
+            self.record_written(&frame, Some(action)).await?;
         }
         Ok(())
     }
@@ -310,12 +323,16 @@ impl Task {
         }
         self.send_message(sink, Message::Text(frame.to_json_string().into()))
             .await?;
+        self.record_written(&frame, action).await
+    }
+
+    async fn record_written(&self, frame: &Frame, action: Option<String>) -> Flow {
         let record = FrameRecord {
             ts: Utc::now(),
             direction: Direction::Out,
             msg_id: Some(frame.id().to_owned()),
             action,
-            frame: self.recorded(&frame),
+            frame: self.recorded(frame),
         };
         self.emit(ConnectionEvent::Frame(record)).await
     }
@@ -389,6 +406,7 @@ impl Task {
     where
         W: Sink<Message, Error = WsError> + Unpin,
     {
+        let received_at = time::now();
         let protocol = self.schemas.registry().protocol();
         let frame = match Frame::parse_for(protocol, text) {
             Ok(frame) => frame,
@@ -416,6 +434,19 @@ impl Task {
                 .get(other.id())
                 .map(|pending| pending.action.clone()),
         };
+        let pending = match &frame {
+            Frame::CallResult { id, .. } | Frame::CallError { id, .. } => self.pending.remove(id),
+            _ => None,
+        };
+        if let (Some(load), Some(pending)) = (&self.load, &pending) {
+            let rtt = received_at.saturating_duration_since(pending.sent_at);
+            let outcome = if matches!(frame, Frame::CallResult { .. }) {
+                crate::stats::CallOutcome::Result(rtt)
+            } else {
+                crate::stats::CallOutcome::Error(rtt)
+            };
+            load.resolved(&pending.action, outcome);
+        }
         let record = FrameRecord {
             ts: Utc::now(),
             direction: Direction::In,
@@ -423,7 +454,14 @@ impl Task {
             action,
             frame: self.recorded(&frame),
         };
-        self.emit(ConnectionEvent::Frame(record)).await?;
+        if let Err(stop) = self.emit(ConnectionEvent::Frame(record)).await {
+            if let Some(pending) = pending {
+                let _ = pending.reply.send(Err(CallError::Closed {
+                    code: Some(NORMAL_CLOSE),
+                }));
+            }
+            return Err(stop);
+        }
 
         match frame {
             Frame::Call {
@@ -431,13 +469,18 @@ impl Task {
                 action,
                 payload,
             } => self.incoming_call(id, action, payload, sink).await,
-            Frame::CallResult { id, payload } => self.call_result(&id, payload, sink).await,
+            Frame::CallResult { id, payload } => {
+                self.call_result(&id, pending, payload, sink).await
+            }
             Frame::CallError {
                 id,
                 code,
                 description,
                 details,
-            } => self.call_error(&id, code, description, details, sink).await,
+            } => {
+                self.call_error(&id, pending, code, description, details, sink)
+                    .await
+            }
             Frame::Send {
                 id,
                 action,
@@ -549,11 +592,17 @@ impl Task {
         .await
     }
 
-    async fn call_result<W>(&mut self, id: &str, payload: Value, sink: &mut W) -> Flow
+    async fn call_result<W>(
+        &mut self,
+        id: &str,
+        pending: Option<Pending>,
+        payload: Value,
+        sink: &mut W,
+    ) -> Flow
     where
         W: Sink<Message, Error = WsError> + Unpin,
     {
-        let Some(pending) = self.pending.remove(id) else {
+        let Some(pending) = pending else {
             debug!(message_id = %id, "CALLRESULT for an unknown or expired CALL ignored");
             return Ok(());
         };
@@ -593,6 +642,7 @@ impl Task {
     async fn call_error<W>(
         &mut self,
         id: &str,
+        pending: Option<Pending>,
         code: ErrorCode,
         description: String,
         details: Value,
@@ -601,7 +651,7 @@ impl Task {
     where
         W: Sink<Message, Error = WsError> + Unpin,
     {
-        let Some(pending) = self.pending.remove(id) else {
+        let Some(pending) = pending else {
             debug!(message_id = %id, "CALLERROR for an unknown or expired CALL ignored");
             return Ok(());
         };
@@ -629,6 +679,9 @@ impl Task {
             .collect();
         for id in due {
             if let Some(pending) = self.pending.remove(&id) {
+                if let Some(load) = &self.load {
+                    load.resolved(&pending.action, crate::stats::CallOutcome::Timeout);
+                }
                 let _ = pending.reply.send(Err(CallError::Timeout {
                     action: pending.action,
                     after: pending.timeout,
@@ -727,6 +780,9 @@ impl Task {
 
     fn fail_all(&mut self, code: Option<u16>) {
         for (_, pending) in self.pending.drain() {
+            if let Some(load) = &self.load {
+                load.resolved(&pending.action, crate::stats::CallOutcome::Closed);
+            }
             let _ = pending.reply.send(Err(CallError::Closed { code }));
         }
         for call in self.queue.drain(..) {
@@ -738,12 +794,6 @@ impl Task {
 /// The longest delay used when a timeout does not fit into the clock (about 100 years of
 /// deadline arithmetic would overflow `Instant`).
 const FAR_FUTURE: Duration = Duration::from_secs(24 * 60 * 60);
-
-/// `now + timeout`, clamped instead of panicking for absurd timeouts.
-fn deadline_after(timeout: Duration) -> Instant {
-    let now = time::now();
-    now.checked_add(timeout).unwrap_or(now + FAR_FUTURE)
-}
 
 fn write_timed_out() -> Stop {
     Stop::Abort {
@@ -849,10 +899,14 @@ mod tests {
         peer: WebSocketStream<tokio::io::DuplexStream>,
         events: mpsc::Receiver<ConnectionEvent>,
         // Dropping the last command sender stops the task.
-        _commands: mpsc::UnboundedSender<Command>,
+        commands: mpsc::UnboundedSender<Command>,
     }
 
     async fn rig(schemas: SchemaSet) -> Rig {
+        rig_with_load(schemas, None).await
+    }
+
+    async fn rig_with_load(schemas: SchemaSet, load: Option<Arc<crate::stats::LoadStats>>) -> Rig {
         let (ours, theirs) = tokio::io::duplex(64 * 1024);
         let ws = WebSocketStream::from_raw_socket(ours, Role::Client, None).await;
         let peer = WebSocketStream::from_raw_socket(theirs, Role::Server, None).await;
@@ -861,15 +915,47 @@ mod tests {
             ..ConnectOptions::default()
         }
         .with_schemas(schemas);
-        let (_open, commands, events) = spawn(ws, &options);
+        let (_open, commands, events) = spawn(ws, &options, load);
         Rig {
             peer,
             events,
-            _commands: commands,
+            commands,
         }
     }
 
     impl Rig {
+        async fn outbound_call(
+            &mut self,
+            call_timeout: Duration,
+        ) -> (String, oneshot::Receiver<Result<Value, CallError>>) {
+            let (reply, result) = oneshot::channel();
+            assert!(
+                self.commands
+                    .send(Command::Call(OutboundCall {
+                        action: "Heartbeat".to_owned(),
+                        payload: serde_json::json!({}),
+                        timeout: call_timeout,
+                        reply,
+                    }))
+                    .is_ok()
+            );
+            let message = timeout(DEADLINE, self.peer.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let frame: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+            assert_eq!(frame[2], "Heartbeat");
+            (frame[1].as_str().unwrap().to_owned(), result)
+        }
+
+        async fn reply_with(&mut self, frame: Value) {
+            self.peer
+                .send(Message::Text(frame.to_string().into()))
+                .await
+                .unwrap();
+        }
+
         /// Sends `text` from the peer and returns the code of the CALLERROR it gets back.
         async fn error_code_for(&mut self, text: &str) -> String {
             self.peer.send(Message::Text(text.into())).await.unwrap();
@@ -891,6 +977,79 @@ mod tests {
             let frame: Value = serde_json::from_str(reply.as_str()).unwrap();
             assert_eq!(frame[0], 4, "a CALLERROR: {frame}");
             frame[2].as_str().unwrap().to_owned()
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn load_counts_call_outcomes_across_connection_tasks() {
+        let load = Arc::new(crate::stats::LoadStats::new());
+        let mut first = rig_with_load(SchemaSet::default(), Some(load.clone())).await;
+
+        let (id, result) = first.outbound_call(DEADLINE).await;
+        tokio::time::advance(Duration::from_millis(8)).await;
+        first
+            .reply_with(serde_json::json!([3, id, {"currentTime": "2026-01-01T00:00:00Z"}]))
+            .await;
+        assert!(timeout(DEADLINE, result).await.unwrap().unwrap().is_ok());
+
+        let (id, result) = first.outbound_call(DEADLINE).await;
+        tokio::time::advance(Duration::from_millis(16)).await;
+        first
+            .reply_with(serde_json::json!([4, id, "InternalError", "failed", {}]))
+            .await;
+        assert!(matches!(
+            timeout(DEADLINE, result).await.unwrap().unwrap(),
+            Err(CallError::Rpc { .. })
+        ));
+
+        let (late_id, result) = first.outbound_call(Duration::from_millis(10)).await;
+        assert!(matches!(
+            timeout(DEADLINE, result).await.unwrap().unwrap(),
+            Err(CallError::Timeout { .. })
+        ));
+        tokio::time::advance(Duration::from_millis(100)).await;
+        first.reply_with(serde_json::json!([3, late_id, {}])).await;
+        timeout(DEADLINE, async {
+            while let Some(event) = first.events.recv().await {
+                if matches!(event, ConnectionEvent::Frame(record) if record.msg_id.as_deref() == Some(&late_id) && record.direction == Direction::In) {
+                    return;
+                }
+            }
+            panic!("late reply was not read");
+        }).await.unwrap();
+
+        let (_, result) = first.outbound_call(DEADLINE).await;
+        first.peer.close(None).await.unwrap();
+        assert!(matches!(
+            timeout(DEADLINE, result).await.unwrap().unwrap(),
+            Err(CallError::Closed { .. })
+        ));
+        drop(first);
+
+        let mut second = rig_with_load(SchemaSet::default(), Some(load.clone())).await;
+        let (id, result) = second.outbound_call(DEADLINE).await;
+        tokio::time::advance(Duration::from_millis(4)).await;
+        second
+            .reply_with(serde_json::json!([3, id, {"currentTime": "2026-01-01T00:00:00Z"}]))
+            .await;
+        assert!(timeout(DEADLINE, result).await.unwrap().unwrap().is_ok());
+
+        let calls = load.snapshot().calls;
+        for metrics in [&calls.overall, &calls.by_action["Heartbeat"]] {
+            let counts = &metrics.counts;
+            assert_eq!(
+                (
+                    counts.sent,
+                    counts.results,
+                    counts.errors,
+                    counts.timeouts,
+                    counts.closed
+                ),
+                (5, 2, 1, 1, 1)
+            );
+            assert_eq!(metrics.rtt_ms.p50, Some(8.2));
+            assert_eq!(metrics.rtt_ms.p95, Some(16.0));
+            assert_eq!(metrics.rtt_ms.max, Some(16.0));
         }
     }
 
@@ -929,7 +1088,7 @@ mod tests {
             write_timeout: period * 3,
             ..ConnectOptions::default()
         };
-        let (_open, _commands, mut events) = spawn(ws, &options);
+        let (_open, _commands, mut events) = spawn(ws, &options, None);
 
         // Read only the first byte, leaving the Ping write blocked on the tiny buffer.
         assert_eq!(
@@ -1064,7 +1223,7 @@ mod tests {
             ..ConnectOptions::default()
         }
         .with_schemas(strict_ping_schemas(protocol));
-        let (_open, commands, events) = spawn(ws, &options);
+        let (_open, commands, events) = spawn(ws, &options, None);
         WarnRig {
             peer,
             events,

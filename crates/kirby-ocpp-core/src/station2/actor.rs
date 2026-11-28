@@ -111,6 +111,7 @@ enum Wake {
 }
 
 pub(crate) struct Station2Actor {
+    pub(super) load: Arc<crate::stats::LoadStats>,
     pub(super) config: StationConfig,
     pub(super) clock: Arc<dyn Clock>,
     commands: mpsc::Receiver<Envelope2>,
@@ -159,6 +160,7 @@ impl Station2Actor {
         events: broadcast::Sender<Event>,
         recording: Option<RecordSink>,
     ) -> (Self, watch::Receiver<Snapshot2>) {
+        let load = Arc::new(crate::stats::LoadStats::new());
         let (internal_tx, internal_rx) = mpsc::unbounded_channel();
         let mut startup_logs = Vec::new();
         let persistence = Persistence2::open(&config, &mut startup_logs);
@@ -166,6 +168,7 @@ impl Station2Actor {
         let (snapshot_tx, snapshot_rx) = watch::channel(state.clone());
         let link = Link2::new(wire_protocol(&config));
         let mut actor = Self {
+            load,
             dm: DeviceModel::new(&config),
             config,
             clock,
