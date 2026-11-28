@@ -31,10 +31,10 @@ use super::authorization::AuthCachePersist;
 use super::device_model::DeviceModelPersist;
 use super::reset::{ResetPhase, ResetPlan};
 use super::transactions::TxPersist;
-use super::tx_queue::QueuePersist;
+use super::tx_queue::{QueuePersist, QueuedEvent};
 use crate::config::StationConfig;
 use crate::ocpp::Protocol;
-use crate::ocpp::v2::messages::{BootReason, ResetKind};
+use crate::ocpp::v2::messages::{BootReason, ResetKind, TransactionEventKind};
 use crate::persist_driver::{FLUSH_DELAY, LoadedState, StateFiles, StateWriter};
 use crate::station::LogLevel;
 use crate::store::{
@@ -81,6 +81,19 @@ pub(crate) struct Persistence2 {
     writer: StateWriter<Files2>,
     boot_count: u64,
     batching_reset: bool,
+    reset_checkpoint: Option<ResetCheckpoint>,
+}
+
+struct ResetCheckpoint {
+    // The first suspension event holds the FIFO behind it.
+    transaction_id: String,
+    seq_no: i32,
+    // Only the first write started after collecting the checkpoint can release it.
+    write_started: bool,
+}
+
+fn is_reset_suspension(event: &QueuedEvent) -> bool {
+    event.kind == TransactionEventKind::Updated && event.payload["triggerReason"] == "ResetCommand"
 }
 
 impl Persistence2 {
@@ -106,7 +119,34 @@ impl Persistence2 {
             writer,
             boot_count,
             batching_reset: false,
+            reset_checkpoint: None,
         }
+    }
+
+    pub(super) fn track_reset_checkpoint_event(&mut self, event: &QueuedEvent) {
+        if self.batching_reset
+            && self.reset_checkpoint.is_none()
+            && self.writer.is_enabled()
+            && is_reset_suspension(event)
+        {
+            self.reset_checkpoint = Some(ResetCheckpoint {
+                transaction_id: event.transaction_id.clone(),
+                seq_no: event.seq_no,
+                write_started: false,
+            });
+        }
+    }
+
+    pub(super) fn reset_checkpoint_pending(&self) -> bool {
+        self.reset_checkpoint.is_some()
+    }
+
+    pub(super) fn reset_checkpoint_blocks(&self, event: &QueuedEvent) -> bool {
+        self.reset_checkpoint.as_ref().is_some_and(|checkpoint| {
+            checkpoint.seq_no == event.seq_no
+                && checkpoint.transaction_id == event.transaction_id
+                && is_reset_suspension(event)
+        })
     }
 }
 
@@ -245,6 +285,9 @@ impl Station2Actor {
         let data = self.build_persisted();
         let secrets = due.with_secrets.then(|| self.build_secrets());
         let internal = self.internal_tx.clone();
+        if let Some(checkpoint) = &mut self.persistence.reset_checkpoint {
+            checkpoint.write_started = true;
+        }
         self.persistence
             .writer
             .spawn_write(due.files, data, secrets, move |result| {
@@ -255,6 +298,11 @@ impl Station2Actor {
     /// A state file write finished.
     pub(super) fn on_store_saved(&mut self, result: Result<(), StoreError>) {
         let (error, rerun) = self.persistence.writer.finish_write(result);
+        let checkpoint_finished = self
+            .persistence
+            .reset_checkpoint
+            .take_if(|checkpoint| checkpoint.write_started)
+            .is_some();
         if let Some(error) = error {
             self.log(
                 LogLevel::Error,
@@ -263,6 +311,10 @@ impl Station2Actor {
         }
         if rerun {
             self.flush_persistence();
+        }
+        if checkpoint_finished {
+            self.queue_pump();
+            self.on_reset_timer();
         }
     }
 
@@ -340,6 +392,202 @@ impl Station2Actor {
 mod tests {
     use super::*;
     use crate::station2::{CacheEntry, LocalListPersist};
+
+    #[cfg(not(target_arch = "wasm32"))]
+    mod reset_checkpoint {
+        use std::sync::{Arc, mpsc as blocking};
+        use std::time::Duration;
+
+        use kirby_ocpp_testkit::{CsmsOptions, Frame, MockCsms, Reply, SubprotocolPolicy};
+        use serde_json::json;
+        use tokio::sync::{broadcast, mpsc};
+        use tokio::time::timeout;
+
+        use super::*;
+        use crate::clock::SystemClock;
+        use crate::ocpp::v2::messages::RegistrationStatus;
+        use crate::ocpp::v2::types::{ChargingState, IdTokenType};
+        use crate::station2::{Command2, Station2Handle};
+
+        const STEP: Duration = Duration::from_secs(5);
+
+        async fn mock_csms() -> MockCsms {
+            let csms = timeout(
+                STEP,
+                MockCsms::start(CsmsOptions {
+                    subprotocol: SubprotocolPolicy::Require(Protocol::V21.token().to_owned()),
+                    ..CsmsOptions::default()
+                }),
+            )
+            .await
+            .expect("mock CSMS start deadline")
+            .expect("start mock CSMS");
+            csms.respond("BootNotification", |_| {
+                Reply::Result(json!({
+                    "status": "Accepted", "currentTime": Utc::now(), "interval": 3600,
+                }))
+            });
+            csms.respond("Authorize", |_| {
+                Reply::Result(json!({"idTokenInfo": {"status": "Accepted"}}))
+            });
+            csms.respond("TransactionEvent", |_| Reply::Result(json!({})));
+            csms.respond("Heartbeat", |_| {
+                Reply::Result(json!({"currentTime": Utc::now()}))
+            });
+            csms
+        }
+
+        async fn start_transaction(csms: &MockCsms, station: &Station2Handle) {
+            timeout(STEP, station.connect()).await.unwrap().unwrap();
+            let mut snapshot = station.watch_snapshot();
+            timeout(
+                STEP,
+                snapshot.wait_for(|view| view.registration == Some(RegistrationStatus::Accepted)),
+            )
+            .await
+            .expect("boot deadline")
+            .unwrap();
+            let settings = csms
+                .send_call_timeout(
+                    "SetVariables",
+                    json!({"setVariableData": [{
+                        "component": {"name": "TxCtrlr"},
+                        "variable": {"name": "TxResumptionTimeout"},
+                        "attributeValue": "60",
+                    }]}),
+                    STEP,
+                )
+                .await
+                .expect("set the resumption timeout");
+            assert!(matches!(settings, Frame::CallResult { payload, .. }
+                if payload["setVariableResult"][0]["attributeStatus"] == "Accepted"));
+            for command in [
+                Command2::PlugIn { evse: 1 },
+                Command2::PresentToken {
+                    evse: Some(1),
+                    id_token: "TAG".to_owned(),
+                    token_type: IdTokenType::Local,
+                },
+            ] {
+                timeout(STEP, station.send(command)).await.unwrap().unwrap();
+            }
+            timeout(
+                STEP,
+                snapshot.wait_for(|view| {
+                    view.queued_events == 0
+                        && view
+                            .evse(1)
+                            .and_then(|evse| Some(evse.transaction.as_ref()?.charging_state))
+                            == Some(ChargingState::Charging)
+                }),
+            )
+            .await
+            .expect("transaction start deadline")
+            .unwrap();
+        }
+
+        async fn assert_checkpoint_held(csms: &MockCsms, station: &Station2Handle, mark: usize) {
+            // The heartbeat follows any CALL already handed to the connection.
+            timeout(STEP, station.send(Command2::Heartbeat))
+                .await
+                .expect("heartbeat deadline")
+                .expect("heartbeat answered");
+            assert!(
+                csms.calls_since(mark).iter().all(|call| {
+                    call.action != "TransactionEvent"
+                        || call.payload["triggerReason"] != "ResetCommand"
+                }),
+                "ResetCommand reached the CSMS before the checkpoint write finished"
+            );
+            assert_eq!(
+                csms.connections(),
+                1,
+                "rebooted before checkpoint write finished"
+            );
+        }
+
+        #[tokio::test]
+        async fn reset_resume_waits_for_its_checkpoint_write() {
+            let csms = mock_csms().await;
+            let dir = tempfile::tempdir().expect("state directory");
+            let mut config = StationConfig::new(csms.url()).with_state_dir(dir.path());
+            config.protocol = Protocol::V21;
+            config.ws_subprotocol = Protocol::V21.token().to_owned();
+            let (commands, command_rx) = mpsc::channel(4);
+            let (events, _) = broadcast::channel(64);
+            let (mut actor, snapshot) = Station2Actor::new(
+                config.clone(),
+                Arc::new(SystemClock),
+                command_rx,
+                events.clone(),
+                None,
+            );
+            let (started, mut writes) = mpsc::channel(1);
+            actor.persistence.writer.before_write = Some(Arc::new(move || {
+                let (release, wait) = blocking::channel();
+                if started.try_send(release).is_ok() {
+                    let _ = wait.recv_timeout(6 * STEP);
+                }
+            }));
+            let station = Station2Handle::new(
+                actor.load.clone(),
+                Arc::new(config),
+                commands,
+                snapshot,
+                events,
+            );
+            let task = tokio::spawn(actor.run());
+            start_transaction(&csms, &station).await;
+            let older_write = timeout(STEP, writes.recv()).await.unwrap().unwrap();
+            let mark = csms.mark();
+            let reset = csms
+                .send_call_timeout("Reset", json!({"type": "ImmediateAndResume"}), STEP)
+                .await
+                .expect("reset answered");
+            assert!(
+                matches!(reset, Frame::CallResult { payload, .. } if payload["status"] == "Accepted")
+            );
+            timeout(
+                STEP,
+                station.watch_snapshot().wait_for(|view| {
+                    view.evse(1)
+                        .and_then(|evse| Some(evse.transaction.as_ref()?.charging_state))
+                        == Some(ChargingState::SuspendedEvse)
+                }),
+            )
+            .await
+            .expect("transaction suspension deadline")
+            .unwrap();
+            assert_checkpoint_held(&csms, &station, mark).await;
+
+            older_write.send(()).expect("release the older write");
+            let checkpoint = timeout(STEP, writes.recv()).await.unwrap().unwrap();
+            assert_checkpoint_held(&csms, &station, mark).await;
+            drop(writes);
+            checkpoint.send(()).expect("release the checkpoint write");
+
+            csms.wait_for_call_after(
+                mark,
+                "TransactionEvent",
+                |event| event["triggerReason"] == "TxResumed",
+                STEP,
+            )
+            .await
+            .expect("transaction resumed after the reset");
+            let order: Vec<_> = csms
+                .calls_since(mark)
+                .into_iter()
+                .filter_map(|call| match call.action.as_str() {
+                    "TransactionEvent" => call.payload["triggerReason"].as_str().map(str::to_owned),
+                    "BootNotification" => call.payload["reason"].as_str().map(str::to_owned),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(order, ["ResetCommand", "RemoteReset", "TxResumed"]);
+            timeout(STEP, station.shutdown()).await.unwrap().unwrap();
+            timeout(STEP, task).await.unwrap().unwrap();
+        }
+    }
 
     #[test]
     fn expired_cache_entries_are_dropped() {

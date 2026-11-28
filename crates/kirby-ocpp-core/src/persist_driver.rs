@@ -73,6 +73,8 @@ pub(crate) struct StateWriter<F: StateFiles> {
     dirty: bool,
     in_flight: Option<JoinHandle<()>>,
     queued: bool,
+    #[cfg(test)]
+    pub(crate) before_write: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
 }
 
 /// A write that is due: the files to write and whether the secrets file goes with it.
@@ -94,6 +96,8 @@ impl<F: StateFiles> StateWriter<F> {
             dirty: false,
             in_flight: None,
             queued: false,
+            #[cfg(test)]
+            before_write: None,
         }
     }
 
@@ -195,11 +199,15 @@ impl<F: StateFiles> StateWriter<F> {
     /// Marks the state as changed. Returns `true` when the debounce timer has to be armed
     /// (persistence is on).
     pub(crate) fn mark_dirty(&mut self) -> bool {
-        if self.files.is_none() {
+        if !self.is_enabled() {
             return false;
         }
         self.dirty = true;
         true
+    }
+
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.files.is_some()
     }
 
     /// A write is due now when the state is dirty and none is in flight. A change that
@@ -230,7 +238,13 @@ impl<F: StateFiles> StateWriter<F> {
         secrets: Option<F::Secrets>,
         done: impl FnOnce(Result<(), StoreError>) + Send + 'static,
     ) {
+        #[cfg(test)]
+        let before_write = self.before_write.clone();
         self.in_flight = Some(tokio::task::spawn_blocking(move || {
+            #[cfg(test)]
+            if let Some(before_write) = before_write {
+                before_write();
+            }
             // Secrets first: a crash in between leaves a secret without its state, not the
             // reverse.
             let mut result = Ok(());

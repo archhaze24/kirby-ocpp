@@ -214,6 +214,7 @@ impl Station2Actor {
 
     /// Adds an event, keeps it on disk and sends it when delivery is open.
     pub(super) fn queue_push(&mut self, event: QueuedEvent) {
+        self.persistence.track_reset_checkpoint_event(&event);
         self.queue_enqueue(event);
         self.flush_now();
         self.queue_pump();
@@ -250,7 +251,7 @@ impl Station2Actor {
 
     /// Sends the head of the queue if delivery is open and nothing is in flight or waiting
     /// for a retry.
-    fn queue_pump(&mut self) {
+    pub(super) fn queue_pump(&mut self) {
         if !self.queue.open
             || self.queue.in_flight
             || self.link.conn.is_none()
@@ -262,6 +263,9 @@ impl Station2Actor {
         let Some(head) = self.queue.events.front() else {
             return;
         };
+        if self.persistence.reset_checkpoint_blocks(head) {
+            return;
+        }
         let payload = head.payload.clone();
         // Set before the call: a refused call runs the continuation before it returns.
         self.queue.in_flight = true;

@@ -791,6 +791,33 @@ async fn reset_resume_can_keep_energy_transfer_suspended() {
 }
 
 #[tokio::test]
+async fn reset_resume_completes_without_persistence() {
+    let csms = timeout(STEP, v21_csms()).await.expect("mock CSMS deadline");
+    let dir = tempfile::tempdir().expect("state directory");
+    let mut config = config(&csms, dir.path()).without_persistence();
+    config.protocol = Protocol::V21;
+    config.ws_subprotocol = Protocol::V21.token().to_owned();
+    let (station, task) = Station2::spawn(config, Arc::new(ManualClock::new(Utc::now())));
+    timeout(STEP, station.connect()).await.unwrap().unwrap();
+    wait_booted(&station).await;
+    settings(&csms, true, true).await;
+    timeout(STEP, start_tx(&csms, &station, true))
+        .await
+        .expect("transaction start deadline");
+    let mark = csms.mark();
+    reset(&csms).await;
+    let suspended = tx_event(&csms, mark, "ResetCommand").await;
+    let resumed = tx_event(&csms, mark, "TxResumed").await;
+    assert_updated(&suspended, "SuspendedEVSE");
+    assert_updated(&resumed, "Charging");
+    assert_eq!(csms.connections(), 2);
+    timeout(STEP, stop(&station, task))
+        .await
+        .expect("shutdown deadline");
+    assert!(!store(dir.path()).path().exists());
+}
+
+#[tokio::test]
 async fn reset_resume_keeps_energy_suspended_after_cost_limit_is_reached() {
     let csms = v21_csms().await;
     let dir = tempfile::tempdir().expect("state directory");

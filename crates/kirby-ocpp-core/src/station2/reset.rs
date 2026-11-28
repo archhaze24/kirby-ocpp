@@ -6,6 +6,7 @@
 //! 1. `Immediate` ends every transaction with trigger `ResetCommand` and reason
 //!    `ImmediateReset` (B12.FR.04). `OnIdle` waits for the last transaction to end
 //!    (B12.FR.03). `ImmediateAndResume` suspends energy transfer (B13.FR.04/20).
+//!    When persistence is enabled, the suspension write finishes before delivery and reboot.
 //! 2. The transaction events get until the call timeout to reach the CSMS; after that they stay
 //!    queued and are sent after the reboot (B12.FR.05). Without a registered link there is
 //!    nothing to wait for.
@@ -270,6 +271,10 @@ impl Station2Actor {
     /// Reboots once the queued events were delivered, the delivery deadline passed, or
     /// nothing can be delivered at all.
     fn wait_for_delivery(&mut self) {
+        if self.persistence.reset_checkpoint_pending() {
+            // The write completion resumes the reset and starts the delivery deadline.
+            return;
+        }
         let timeout = self.message_timeout();
         let deadline = *self
             .auth
