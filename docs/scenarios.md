@@ -367,7 +367,7 @@ Semantics:
 
 ### From a recording
 
-`kirby-ocpp scenarios from-recording FILE -o session.toml` writes the commands of a session recorded with `--record` as a scenario. The file uses the version-neutral step names `start_session` and `stop_session` (the aliases of `start_tx` and `stop_tx`; reports label them `start_tx` and `stop_tx`), loads like any other scenario and passes `scenarios validate`. What converts, what is skipped and why: [Emulator](emulator.md#converting-a-recording-into-a-scenario).
+`kirby-ocpp scenarios from-recording FILE -o session.toml` writes the commands of a session recorded with `--record` as a scenario. The file uses the version-neutral step names `start_session` and `stop_session` (the aliases of `start_tx` and `stop_tx`; reports label them `start_tx` and `stop_tx`), loads like any other scenario and passes `scenarios validate`. A recording of an OCPP 2.0.1 or 2.1 station gives a file with that `ocpp_version` and the 2.x steps. What converts, what is skipped and why: [Emulator](emulator.md#converting-a-recording-into-a-scenario).
 
 ### Built-in scenarios
 

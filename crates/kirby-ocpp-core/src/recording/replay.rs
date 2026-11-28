@@ -2,7 +2,8 @@
 //!
 //! Only `out` CALLs are replayed, in recorded order, with fresh message ids (the station
 //! assigns them). A transaction id the CSMS gave in the recording is replaced by the id of
-//! the matching new StartTransaction answer. The BootNotification is not replayed: the
+//! the matching new StartTransaction answer. In OCPP 2.x, the station assigns its own
+//! transaction ids, so each recorded id gets a fresh UUID. The BootNotification is not replayed: the
 //! replaying station boots itself with its own configuration. A payload that holds a
 //! redacted value (an `AuthorizationKey`, a URL password) is never sent.
 
@@ -10,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use super::read::{Entry, Recording};
 use super::redact::holds_redacted;
@@ -72,12 +74,17 @@ pub fn plan_replay(
             "only a recording made by the emulator can be replayed against a CSMS",
         ));
     }
-    if recording.header.ocpp_version != Protocol::V16.ocpp_version() {
+    let version = &recording.header.ocpp_version;
+    if !Protocol::ALL
+        .into_iter()
+        .any(|p| p.ocpp_version() == version)
+    {
         return Err(RecordError::invalid(format!(
-            "this build replays OCPP 1.6 recordings only (the recording says `{}`)",
-            clean(&recording.header.ocpp_version, 20)
+            "this build replays OCPP 1.6, 2.0.1 and 2.1 recordings only (the recording says `{}`)",
+            clean(version, 20)
         )));
     }
+    let is_v16 = version == Protocol::V16.ocpp_version();
     let mut warnings = Vec::new();
     let warn = |text: String, warnings: &mut Vec<String>| {
         if warnings.len() < MAX_WARNINGS {
@@ -112,13 +119,15 @@ pub fn plan_replay(
     let mut tx_vars: HashMap<i64, String> = HashMap::new();
     let mut start_vars: HashMap<&str, String> = HashMap::new();
     let mut unknown_tx: HashSet<i64> = HashSet::new();
+    let mut tx_ids = HashMap::new();
     let mut previous_ms: Option<u64> = None;
     let mut next_tx = 1usize;
 
     for entry in &recording.entries {
         let Entry::Frame(line) = entry else { continue };
         // Learn the new transaction id mapping in order: an answer to a start we replayed.
-        if line.direction == Direction::In
+        if is_v16
+            && line.direction == Direction::In
             && let Some(frame) = &line.frame
             && let Some((3, id, _)) = frame_parts(frame)
             && let Some(var) = start_vars.get(id)
@@ -178,7 +187,19 @@ pub fn plan_replay(
             continue;
         }
         escape_placeholders(&mut payload);
-        if let Some(old) = payload.get("transactionId").and_then(Value::as_i64) {
+        if !is_v16 {
+            let pointer = if action == "TransactionEvent" {
+                "/transactionInfo/transactionId"
+            } else {
+                "/transactionId"
+            };
+            if let Some(Value::String(id)) = payload.pointer_mut(pointer) {
+                let fresh = tx_ids
+                    .entry(id.clone())
+                    .or_insert_with(|| Uuid::new_v4().to_string());
+                id.clone_from(fresh);
+            }
+        } else if let Some(old) = payload.get("transactionId").and_then(Value::as_i64) {
             if let Some(var) = tx_vars.get(&old) {
                 payload["transactionId"] = Value::String(format!("${{{var}}}"));
             } else if unknown_tx.insert(old) {
@@ -227,7 +248,7 @@ pub fn plan_replay(
             fields["expect"] = json!({ "error": true });
         }
         // A refused start has no transaction id to capture.
-        if action == "StartTransaction" && !is_error {
+        if is_v16 && action == "StartTransaction" && !is_error {
             let var = format!("tx{next_tx}");
             next_tx += 1;
             let mut capture = serde_json::Map::new();
@@ -267,7 +288,7 @@ pub fn plan_replay(
             clean(station, 60)
         ))
     );
-    text.push_str("ocpp_version = \"1.6\"\nschema = 1\n\n");
+    let _ = writeln!(text, "ocpp_version = {}\nschema = 1\n", string(version));
     text.push_str(&body);
     let scenario = Scenario::from_toml_capped(&text, MAX_PLAN_STEPS).map_err(|error| {
         RecordError::invalid(format!("the replay does not fit a scenario: {error}"))

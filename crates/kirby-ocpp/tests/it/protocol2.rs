@@ -490,14 +490,23 @@ fn version_lists_the_protocols() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn replay_exits_2_with_2_0_1_even_in_fleet_mode() {
+async fn replay_exits_2_for_a_mismatch_or_a_fleet() {
     let dir = tempfile::tempdir().unwrap();
     let recording = write(
         dir.path(),
         "r.jsonl",
         &json!({"type": "header", "schema": 1, "ocpp_version": "1.6", "tool_version": "1", "role": "emulator", "station": "X", "started_at": "2026-01-01T00:00:00Z"}).to_string(),
     );
-    for extra in [&[][..], &["--id", "CP-{n}", "--count", "2"][..]] {
+    for (extra, reason) in [
+        (
+            &[][..],
+            "the recording is OCPP 1.6; this station speaks ocpp2.0.1 (start it with --protocol ocpp1.6)",
+        ),
+        (
+            &["--id", "CP-{n}", "--count", "2"][..],
+            "`replay` uses one station; fleet mode (--count > 1) is not supported",
+        ),
+    ] {
         let mut args: Vec<String> = ["--url", URL, "--protocol", "ocpp2.0.1"]
             .map(String::from)
             .into();
@@ -511,7 +520,7 @@ async fn replay_exits_2_with_2_0_1_even_in_fleet_mode() {
             stderr(&output)
         );
         assert!(
-            stderr(&output).contains("`replay` is not available for ocpp2.0.1 yet"),
+            stderr(&output).contains(reason),
             "{args:?}: {}",
             stderr(&output)
         );
@@ -552,7 +561,7 @@ async fn a_fleet_print_config_still_works_with_2_0_1() {
 }
 
 #[test]
-fn converting_a_2_0_1_recording_exits_2() {
+fn converting_a_2_0_1_recording_without_commands_exits_2() {
     let dir = tempfile::tempdir().unwrap();
     let recording = write(
         dir.path(),
@@ -570,8 +579,7 @@ fn converting_a_2_0_1_recording_exits_2() {
         ],
         &[],
     );
-    assert!(text.contains("1.6 recordings only"), "{text}");
-    assert!(text.contains("`2.0.1`"), "{text}");
+    assert!(text.contains("nothing to convert"), "{text}");
     assert!(!out.exists(), "nothing is written");
 }
 

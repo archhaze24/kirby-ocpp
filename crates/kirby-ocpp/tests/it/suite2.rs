@@ -382,19 +382,3 @@ async fn scenarios_validate_accepts_both_versions_and_names_only_2_0_1() {
         "{text}"
     );
 }
-
-// still refused
-
-#[tokio::test(flavor = "multi_thread")]
-async fn from_recording_stays_refused_for_2_0_1() {
-    let output = run_emulator(strings(&[
-        "--protocol",
-        "ocpp2.0.1",
-        "scenarios",
-        "from-recording",
-        "nope.jsonl",
-    ]))
-    .await;
-    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
-    assert!(stderr(&output).contains("not available for ocpp2.0.1"));
-}

@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::write::detached;
 use super::*;
+use crate::ocpp::Protocol;
 use crate::ocpp::frame::{Direction, FrameRecord};
 use crate::scenario::{Action, Scenario};
 
@@ -709,16 +710,19 @@ fn reconnects_wait_for_the_registration_and_the_first_connect_is_not_a_step() {
 }
 
 #[test]
-fn only_an_emulator_recording_of_version_1_6_with_commands_converts() {
+fn only_a_supported_emulator_recording_with_commands_converts() {
     let body = [cmd(json!({"command": "heartbeat"}))];
     let error = to_scenario(&lines("csms", "1.6", &body))
         .unwrap_err()
         .to_string();
     assert!(error.contains("emulator"), "{error}");
-    let error = to_scenario(&lines("emulator", "2.0.1", &body))
+    let error = to_scenario(&lines("emulator", "3.0", &body))
         .unwrap_err()
         .to_string();
-    assert!(error.contains("1.6"), "{error}");
+    assert_eq!(
+        error,
+        "this build converts OCPP 1.6, 2.0.1 and 2.1 recordings only (the recording says `3.0`)"
+    );
     let frames_only = [out(json!([2, "a", "Heartbeat", {}]))];
     let error = to_scenario(&lines("emulator", "1.6", &frames_only))
         .unwrap_err()
@@ -776,6 +780,248 @@ fn payload_of(scenario: &Scenario, index: usize) -> Value {
         panic!("send_raw expected at {index}: {:?}", scenario.steps[index]);
     };
     payload.clone()
+}
+
+fn session_2_x(version: &str) -> Recording {
+    let mut body = vec![
+        cmd(json!({"command": "connect"})),
+        out(json!([2, "boot", "BootNotification", {}])),
+        inn(json!([3, "boot", {"status": "Accepted"}])),
+        cmd(json!({"command": "boot"})),
+        cmd(json!({"command": "heartbeat"})),
+        cmd(json!({"command": "plug_in", "evse": 1})),
+        cmd(json!({"command": "status_notification", "evse": 1, "connector": 2})),
+        out(json!([2, "status", "StatusNotification", {"evseId": 1, "connectorId": 2}])),
+        inn(json!([3, "status", {}])),
+        cmd(json!({"command": "authorize", "id_token": "blocked", "token_type": "ISO14443"})),
+        cmd(json!({"command": "authorize", "id_token": "rejected", "token_type": "Local"})),
+        out(json!([2, "auth", "Authorize", {"idToken": {"idToken": "rejected", "type": "Local"}}])),
+        inn(json!([3, "auth", {"idTokenInfo": {"status": "Blocked"}}])),
+        cmd(
+            json!({"command": "present_token", "evse": 1, "id_token": "TAG", "token_type": "Local"}),
+        ),
+        cmd(
+            json!({"command": "present_token", "evse": null, "id_token": "TAG", "token_type": "Local"}),
+        ),
+        cmd(json!({"command": "advance_meter", "evse": 1, "wh_delta": 123})),
+        cmd(json!({"command": "set_charging_state", "evse": 1, "state": "Charging"})),
+        cmd(json!({"command": "stop_transaction", "evse": 1, "reason": "Local"})),
+        cmd(json!({"command": "unplug", "evse": 1})),
+        cmd(json!({"command": "fault", "evse": 1, "connector": 2})),
+        cmd(json!({"command": "clear_fault", "evse": 1, "connector": null})),
+        cmd(
+            json!({"command": "send_security_event", "event_type": "TestEvent", "tech_info": "Details"}),
+        ),
+        cmd(
+            json!({"command": "data_transfer", "vendor_id": "test", "message_id": null, "data": {"key": "value"}}),
+        ),
+        cmd(
+            json!({"command": "send_raw", "action": "Heartbeat", "payload": {}, "validate": false}),
+        ),
+        out(json!([2, "raw", "Heartbeat", {}])),
+        inn(json!([4, "raw", "InternalError", "test error", {}])),
+        cmd(
+            json!({"command": "set_variable", "component": {"name": "OCPPCommCtrlr"},
+            "variable": {"name": "HeartbeatInterval"}, "attributeValue": "30"}),
+        ),
+        cmd(
+            json!({"command": "set_variable", "component": {"name": "EVSE", "instance": "c", "evse": {"id": 1}},
+            "variable": {"name": "Available", "instance": "v"}, "attributeValue": "true"}),
+        ),
+        cmd(
+            json!({"command": "set_variable", "component": {"name": "SecurityCtrlr"},
+            "variable": {"name": "BasicAuthPassword"}, "attributeValue": "***"}),
+        ),
+        cmd(
+            json!({"command": "set_variable", "component": {"name": "Connector", "evse": {"id": 1, "connectorId": 2}},
+            "variable": {"name": "Available"}, "attributeValue": "true"}),
+        ),
+        cmd(json!({"command": "disconnect"})),
+        cmd(json!({"command": "connect"})),
+        cmd(json!({"command": "reconnect"})),
+        cmd(json!({"command": "shutdown"})),
+        cmd(json!({"command": "clear_scripted_replies"})),
+        cmd(json!({"command": "sample_meter", "evse": 1})),
+    ];
+    for (seq, event) in ["Started", "Updated", "Ended"].into_iter().enumerate() {
+        body.extend([
+            out(json!([2, event, "TransactionEvent", {
+                "eventType": event, "seqNo": seq, "timestamp": "2026-01-01T00:00:00Z",
+                "transactionInfo": {"transactionId": "original", "chargingState": "Charging"}
+            }])),
+            inn(json!([3, event, {}])),
+        ]);
+    }
+    if version == "2.1" {
+        body.extend([
+            out(json!([2, "p", "NotifyPriorityCharging", {"transactionId": "original"}])),
+            inn(json!([3, "p", {}])),
+        ]);
+    }
+    lines("emulator", version, &body)
+}
+
+#[test]
+fn replay_2_x_rewrites_transaction_ids_once_per_plan() {
+    let opts = ReplayOptions {
+        no_delay: true,
+        ..ReplayOptions::default()
+    };
+    for version in [Protocol::V201, Protocol::V21] {
+        let recording = session_2_x(version.ocpp_version());
+        let plan = plan_replay(&recording, &opts).unwrap();
+        let second = plan_replay(&recording, &opts).unwrap();
+        let pointer = "/transactionInfo/transactionId";
+        let first = payload_of(&plan.scenario, 3);
+        let id = first.pointer(pointer).unwrap().as_str().unwrap();
+        assert_eq!(uuid::Uuid::parse_str(id).unwrap().get_version_num(), 4);
+        assert_ne!(id, "original");
+        assert_ne!(
+            Some(&json!(id)),
+            payload_of(&second.scenario, 3).pointer(pointer)
+        );
+        assert_eq!(plan.scenario.ocpp_version, Some(version));
+        assert!(
+            plan.scenario
+                .description
+                .contains("(1 BootNotification not replayed)")
+        );
+        assert_eq!(plan.skipped, 0);
+        assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
+        assert_eq!(actions(&plan.scenario), vec!["send_raw"; plan.replayed]);
+        assert!(plan.scenario.steps[2].expect.as_ref().unwrap().error);
+        for (seq, event) in ["Started", "Updated", "Ended"].into_iter().enumerate() {
+            let step = &plan.scenario.steps[3 + seq];
+            assert!(step.capture.is_empty());
+            assert!(
+                matches!(&step.action, Action::SendRaw { call, validate: false, .. } if call == "TransactionEvent")
+            );
+            assert_eq!(
+                payload_of(&plan.scenario, 3 + seq),
+                json!({
+                    "eventType": event, "seqNo": seq, "timestamp": "2026-01-01T00:00:00Z",
+                    "transactionInfo": {"transactionId": id, "chargingState": "Charging"}
+                })
+            );
+        }
+        if version == Protocol::V21 {
+            assert_eq!(payload_of(&plan.scenario, 6)["transactionId"], id);
+        }
+    }
+}
+
+const CONVERTED_2_X: &str = r#"
+name = "expected"
+ocpp_version = "2.0.1"
+[[steps]]
+action = "boot"
+[[steps]]
+action = "heartbeat"
+[[steps]]
+action = "plug"
+evse = 1
+[[steps]]
+action = "status_notification"
+evse = 1
+connector = 2
+[[steps]]
+action = "authorize"
+id_token = "blocked"
+type = "ISO14443"
+[[steps]]
+action = "authorize"
+id_token = "rejected"
+type = "Local"
+expect = { status = "Blocked" }
+[[steps]]
+action = "present_token"
+evse = 1
+id_token = "TAG"
+type = "Local"
+[[steps]]
+action = "present_token"
+id_token = "TAG"
+type = "Local"
+[[steps]]
+action = "meter"
+evse = 1
+wh_delta = 123
+[[steps]]
+action = "charging_state"
+evse = 1
+state = "Charging"
+[[steps]]
+action = "stop_session"
+evse = 1
+reason = "Local"
+[[steps]]
+action = "unplug"
+evse = 1
+[[steps]]
+action = "fault"
+evse = 1
+connector = 2
+[[steps]]
+action = "clear_fault"
+evse = 1
+[[steps]]
+action = "security_event"
+event_type = "TestEvent"
+tech_info = "Details"
+[[steps]]
+action = "data_transfer"
+vendor_id = "test"
+data = { key = "value" }
+[[steps]]
+action = "send_raw"
+call = "Heartbeat"
+payload = {}
+validate = false
+expect = { error = true }
+[[steps]]
+action = "set_variable"
+component = "OCPPCommCtrlr"
+variable = "HeartbeatInterval"
+value = "30"
+[[steps]]
+action = "set_variable"
+component = { name = "EVSE", instance = "c", evse = 1 }
+variable = { name = "Available", instance = "v" }
+value = "true"
+[[steps]]
+action = "disconnect"
+[[steps]]
+action = "wait_for"
+condition = { kind = "disconnected" }
+[[steps]]
+action = "connect"
+[[steps]]
+action = "wait_for"
+condition = { kind = "registration", status = "Accepted" }
+[[steps]]
+action = "reconnect"
+[[steps]]
+action = "wait_for"
+condition = { kind = "registration", status = "Accepted" }
+"#;
+
+#[test]
+fn conversion_2_x_maps_recorded_commands() {
+    let expected = Scenario::from_toml(CONVERTED_2_X).unwrap();
+    for version in [Protocol::V201, Protocol::V21] {
+        let converted = to_scenario(&session_2_x(version.ocpp_version())).unwrap();
+        let scenario = Scenario::from_toml(&converted.toml).unwrap();
+        assert_eq!(scenario.ocpp_version, Some(version));
+        assert_eq!(scenario.steps, expected.steps);
+        assert_eq!(
+            converted.warnings,
+            [
+                "skipped a set_variable command whose value was redacted at +28.0s",
+                "skipped a set_variable command for a connector-level component (the step names the EVSE only) at +29.0s",
+                "skipped `sample_meter` (no scenario step for it) at +35.0s",
+            ]
+        );
+    }
 }
 
 #[test]
@@ -947,12 +1193,12 @@ fn only_an_emulator_recording_can_be_replayed() {
     ];
     let error = plan_replay(&lines("csms", "1.6", &body), &ReplayOptions::default()).unwrap_err();
     assert!(error.to_string().contains("emulator"), "{error}");
-    let error = plan_replay(
-        &lines("emulator", "2.0.1", &body),
-        &ReplayOptions::default(),
-    )
-    .unwrap_err();
-    assert!(error.to_string().contains("1.6"), "{error}");
+    let error =
+        plan_replay(&lines("emulator", "3.0", &body), &ReplayOptions::default()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "this build replays OCPP 1.6, 2.0.1 and 2.1 recordings only (the recording says `3.0`)"
+    );
     let boot_only = [
         out(json!([2, "b", "BootNotification", {}])),
         inn(json!([3, "b", {}])),

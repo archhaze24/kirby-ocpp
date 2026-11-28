@@ -43,10 +43,14 @@ pub fn to_scenario(recording: &Recording) -> Result<ScenarioConversion, RecordEr
             "only a recording made by the emulator can become a scenario (this one was written by another role)",
         ));
     }
-    if recording.header.ocpp_version != Protocol::V16.ocpp_version() {
+    let version = &recording.header.ocpp_version;
+    if !Protocol::ALL
+        .into_iter()
+        .any(|p| p.ocpp_version() == version)
+    {
         return Err(RecordError::invalid(format!(
-            "this build converts OCPP 1.6 recordings only (the recording says `{}`)",
-            clean(&recording.header.ocpp_version, 20)
+            "this build converts OCPP 1.6, 2.0.1 and 2.1 recordings only (the recording says `{}`)",
+            clean(version, 20)
         )));
     }
     let mut converter = Converter::new(recording);
@@ -148,6 +152,7 @@ impl<'a> Converter<'a> {
             ));
         }
         let recording = self.recording;
+        let is_v16 = recording.header.ocpp_version == Protocol::V16.ocpp_version();
         let commands: Vec<&CommandLine> = recording
             .entries
             .iter()
@@ -180,7 +185,11 @@ impl<'a> Converter<'a> {
                         session: line.session,
                         limit,
                     };
-                    self.command(command, scope, &at);
+                    if is_v16 {
+                        self.command(command, scope, &at);
+                    } else {
+                        self.command2(command, scope, &at);
+                    }
                 }
                 _ => self.skip("a command that was too large to record", &at),
             }
@@ -237,7 +246,12 @@ impl<'a> Converter<'a> {
         if is_error {
             return None;
         }
-        let status = payload.pointer("/idTagInfo/status")?.as_str()?;
+        let pointer = if self.recording.header.ocpp_version == Protocol::V16.ocpp_version() {
+            "/idTagInfo/status"
+        } else {
+            "/idTokenInfo/status"
+        };
+        let status = payload.pointer(pointer)?.as_str()?;
         (status != "Accepted").then(|| status.to_owned())
     }
 
@@ -406,6 +420,80 @@ impl<'a> Converter<'a> {
         }
     }
 
+    fn command2(&mut self, command: &Map<String, Value>, scope: Scope, at: &str) {
+        let tag = command.get("command").and_then(Value::as_str).unwrap_or("");
+        let (action, keys): (&str, &[&str]) = match tag {
+            "connect"
+            | "reconnect"
+            | "disconnect"
+            | "boot"
+            | "heartbeat"
+            | "data_transfer"
+            | "send_raw"
+            | "shutdown"
+            | "clear_scripted_replies" => {
+                return self.command(command, scope, at);
+            }
+            "plug_in" => ("plug", &["evse"]),
+            "unplug" => ("unplug", &["evse"]),
+            "present_token" => (tag, &["evse", "id_token", "token_type"]),
+            "authorize" => (tag, &["id_token", "token_type"]),
+            "stop_transaction" => ("stop_session", &["evse", "reason"]),
+            "advance_meter" => ("meter", &["evse", "wh_delta"]),
+            "set_charging_state" => ("charging_state", &["evse", "state"]),
+            "fault" | "clear_fault" | "status_notification" => (tag, &["evse", "connector"]),
+            "send_security_event" => ("security_event", &["event_type", "tech_info"]),
+            "set_variable" => return self.set_variable2(command, at),
+            other => {
+                let label = format!("`{}` (no scenario step for it)", clean(other, 40));
+                self.skip(&label, at);
+                return;
+            }
+        };
+        let mut fields = json!({"action": action});
+        for &key in keys {
+            if let Some(value) = command.get(key).filter(|value| !value.is_null()) {
+                let field = if key == "token_type" { "type" } else { key };
+                fields[field] = value.clone();
+            }
+        }
+        if tag == "authorize"
+            && let Some(status) = self.rejected_status(scope, "Authorize")
+        {
+            fields["expect"] = json!({"status": status});
+        }
+        self.push(fields, at);
+    }
+
+    fn set_variable2(&mut self, command: &Map<String, Value>, at: &str) {
+        let value = command.get("attributeValue");
+        if value.is_some_and(holds_redacted) {
+            self.skip("a set_variable command whose value was redacted", at);
+            return;
+        }
+        let component = command.get("component").unwrap_or(&Value::Null);
+        if component
+            .pointer("/evse/connectorId")
+            .is_some_and(|connector| !connector.is_null())
+        {
+            self.skip(
+                "a set_variable command for a connector-level component (the step names the EVSE only)",
+                at,
+            );
+            return;
+        }
+        let variable = command.get("variable").unwrap_or(&Value::Null);
+        self.push(
+            json!({
+                "action": "set_variable",
+                "component": device_reference(component, component.pointer("/evse/id")),
+                "variable": device_reference(variable, None),
+                "value": value,
+            }),
+            at,
+        );
+    }
+
     fn wait_registered(&mut self, at: &str) {
         self.push(
             json!({"action": "wait_for", "condition": {"kind": "registration", "status": "Accepted"}}),
@@ -476,8 +564,28 @@ impl<'a> Converter<'a> {
             "description = {}",
             string(&format!("Recorded session of {}", clean(station, 60)))
         );
-        out.push_str("ocpp_version = \"1.6\"\nschema = 1\n\n");
+        let _ = writeln!(
+            out,
+            "ocpp_version = {}\nschema = 1\n",
+            string(&self.recording.header.ocpp_version)
+        );
         out.push_str(&self.body);
         out
     }
+}
+
+fn device_reference(reference: &Value, evse: Option<&Value>) -> Value {
+    let name = &reference["name"];
+    let instance = reference.get("instance").filter(|value| !value.is_null());
+    if instance.is_none() && evse.is_none() {
+        return name.clone();
+    }
+    let mut fields = json!({"name": name});
+    if let Some(instance) = instance {
+        fields["instance"] = instance.clone();
+    }
+    if let Some(evse) = evse {
+        fields["evse"] = evse.clone();
+    }
+    fields
 }

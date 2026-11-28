@@ -9,6 +9,7 @@ tag as the GitHub release notes.
 
 ### ✨ Added
 
+- `kirby-ocpp replay` and `scenarios from-recording` take recordings of OCPP 2.0.1 and 2.1 stations. A replay runs on a station of the recording's version (otherwise exit 2 with the `--protocol` to use) and gives every recorded transaction a new UUID; the conversion writes a scenario with the recording's `ocpp_version` and the 2.x steps. See [Recording and replay](docs/emulator.md#recording-and-replay).
 - OCPP 2.1 emulator: a used reservation whose EV does not connect within `EVConnectionTimeOut` ends with `ReservationStatusUpdate` `NoTransaction` (H03.FR.11) instead of returning to the EVSE.
 - `kirby-csms`: transactions of OCPP 2.1 stations carry `tariff_id`, `transaction_limit`, `cost` (currency and totals from `costDetails`) and `priority_charging` in `GET /v1/transactions` and the station state (`null`/`false` for 1.6 and 2.0.1).
 - OCPP 2.x emulator: the EVSE snapshot carries `cost_currency` next to `total_cost`. The 2.x state file is format version 3; files of version 1 and 2 still load.

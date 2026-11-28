@@ -5,7 +5,7 @@ use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
 use kirby_ocpp_core::recording::{Entry, Recording};
-use kirby_ocpp_testkit::{CsmsOptions, MockCsms, TransactionIds};
+use kirby_ocpp_testkit::{CsmsOptions, MockCsms, SubprotocolPolicy, TransactionIds};
 use serde_json::{Value, json};
 
 use crate::support::{ChildGuard, finish, output};
@@ -530,22 +530,38 @@ fn header(role: &str, schema: u32, version: &str) -> Value {
     json!({"type": "header", "schema": schema, "ocpp_version": version, "tool_version": "1", "role": role, "station": "X", "started_at": "2026-01-01T00:00:00Z"})
 }
 
-// A recording of a 2.0.1 session names `2.0.1` in its header and keeps the 2.0.1 frames
-// (needs a 2.0.1 station). It cannot be converted or replayed.
-#[cfg(unix)]
-#[tokio::test(flavor = "multi_thread")]
-async fn a_2_0_1_recording_carries_its_version_and_is_not_convertible() {
-    use kirby_ocpp_testkit::SubprotocolPolicy;
-
-    let csms = MockCsms::start(CsmsOptions {
+async fn mock_2_0_1() -> MockCsms {
+    MockCsms::start(CsmsOptions {
         subprotocol: SubprotocolPolicy::Require("ocpp2.0.1".to_owned()),
         ..CsmsOptions::default()
     })
     .await
-    .expect("mock csms");
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("v201.jsonl");
-    let args = [
+    .expect("mock csms")
+}
+
+async fn recorded_session_2_0_1(dir: &Path) -> PathBuf {
+    let csms = mock_2_0_1().await;
+    let file = dir.join("v201.jsonl");
+    let scenario = dir.join("charge-and-stop.toml");
+    std::fs::write(
+        &scenario,
+        r#"
+name = "charge-and-stop"
+ocpp_version = "2.0.1"
+[[steps]]
+action = "plug"
+evse = 1
+[[steps]]
+action = "start_session"
+evse = 1
+id_token = "TAG"
+[[steps]]
+action = "stop_session"
+evse = 1
+"#,
+    )
+    .unwrap();
+    let output = run(strings(&[
         "--url",
         csms.url(),
         "--id",
@@ -556,16 +572,20 @@ async fn a_2_0_1_recording_carries_its_version_and_is_not_convertible() {
         "--no-tui",
         "--record",
         path(&file),
-    ];
-    let child = ChildGuard::spawn(command(&args).stdout(Stdio::piped()).stderr(Stdio::piped()));
-    let pid = child.id().to_string();
-    csms.wait_for_call("BootNotification", WAIT).await.unwrap();
-    let status = Command::new("kill").args(["-TERM", &pid]).status().unwrap();
-    assert!(status.success());
-    let output = finish(child).await;
+        "run",
+        "--scenario",
+        path(&scenario),
+    ]))
+    .await;
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     csms.shutdown().await;
+    file
+}
 
+#[tokio::test(flavor = "multi_thread")]
+async fn recording_2_0_1_converts_and_validates() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = recorded_session_2_0_1(dir.path()).await;
     let recording = Recording::read(&file).unwrap();
     assert_eq!(recording.header.ocpp_version, "2.0.1");
     assert_eq!(recording.header.station, "REC-V2");
@@ -576,9 +596,103 @@ async fn a_2_0_1_recording_carries_its_version_and_is_not_convertible() {
             .any(|entry| matches!(entry, Entry::Frame(frame)
             if frame.action.as_deref() == Some("BootNotification")))
     );
-    let converted = run(strings(&["scenarios", "from-recording", path(&file)])).await;
-    assert_eq!(converted.status.code(), Some(2), "{}", stderr(&converted));
-    assert!(stderr(&converted).contains("1.6 recordings only"));
+    let scenario = dir.path().join("converted.toml");
+    let converted = run(strings(&[
+        "--protocol",
+        "ocpp2.0.1",
+        "scenarios",
+        "from-recording",
+        path(&file),
+        "-o",
+        path(&scenario),
+    ]))
+    .await;
+    assert_eq!(converted.status.code(), Some(0), "{}", stderr(&converted));
+    let validated = run(strings(&["scenarios", "validate", path(&scenario)])).await;
+    assert_eq!(validated.status.code(), Some(0), "{}", stderr(&validated));
+    let toml = std::fs::read_to_string(&scenario).unwrap();
+    assert!(toml.contains("ocpp_version = \"2.0.1\""));
+    for action in ["plug", "present_token", "stop_session"] {
+        assert!(toml.contains(&format!("action = \"{action}\"")), "{toml}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn recording_2_0_1_replays_with_a_fresh_transaction_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = recorded_session_2_0_1(dir.path()).await;
+    let recording = Recording::read(&file).unwrap();
+    let mut expected: Vec<Value> = recording
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Frame(line) => {
+                let frame = line.frame.as_ref()?;
+                (frame[0] == 2 && frame[2] == "TransactionEvent").then(|| frame[3].clone())
+            }
+            Entry::Command(_) => None,
+        })
+        .collect();
+    assert_eq!(expected.first().unwrap()["eventType"], "Started");
+    assert_eq!(expected.last().unwrap()["eventType"], "Ended");
+    let original_id = expected[0]["transactionInfo"]["transactionId"]
+        .as_str()
+        .unwrap();
+
+    let csms = mock_2_0_1().await;
+    let replay = run(strings(&[
+        "--url",
+        csms.url(),
+        "--id",
+        "REPLAY-V2",
+        "--protocol",
+        "ocpp2.0.1",
+        "--no-persist",
+        "replay",
+        path(&file),
+        "--no-delay",
+    ]))
+    .await;
+    assert_eq!(
+        replay.status.code(),
+        Some(0),
+        "{}{}",
+        text(&replay.stdout),
+        stderr(&replay)
+    );
+    let events: Vec<Value> = csms
+        .received()
+        .into_iter()
+        .filter(|call| call.action == "TransactionEvent")
+        .map(|call| call.payload)
+        .collect();
+    let new_id = events[0]["transactionInfo"]["transactionId"]
+        .as_str()
+        .unwrap();
+    assert_ne!(new_id, original_id);
+    for event in &mut expected {
+        event["transactionInfo"]["transactionId"] = json!(new_id);
+    }
+    assert_eq!(events, expected);
+    csms.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn recording_2_0_1_replay_refuses_a_1_6_station() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = recorded_session_2_0_1(dir.path()).await;
+    let replay = run(strings(&[
+        "--url",
+        &kirby_ocpp_testkit::refused_url(),
+        "replay",
+        path(&file),
+    ]))
+    .await;
+    assert_eq!(replay.status.code(), Some(2), "{}", stderr(&replay));
+    assert!(
+        stderr(&replay).contains("the recording is OCPP 2.0.1; this station speaks ocpp1.6 (start it with --protocol ocpp2.0.1)"),
+        "{}", stderr(&replay)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -312,7 +312,23 @@ The recorder is not the lossy event log: frames go through their own bounded que
 | `data_transfer`, `send_security_event`, `send_raw` | `data_transfer`, `security_event`, `send_raw` |
 | `set_response_rule`, `clear_response_rules` | `set_rule`, `clear_rules` |
 
-Scenario assertions (`expect_call`, `wait_for` and the like) are not commands and do not come back, so converting the recording of a `run` gives its actions without its checks. Limits, all reported as warnings and as comments in the file, never guessed: other commands (local list and charging profile edits, status cycling, outcomes of simulated uploads, scripted replies, ...) have no step and are skipped; the vendor error code of a fault and the measurands of a meter reading are dropped; the CSMS commands of the session (RemoteStartTransaction, Reset, ...) cannot be made to happen by a scenario and are only listed; pauses between steps are not kept; a recording with no command (frames only) converts to nothing. A `${` in recorded text is written escaped, so it stays literal. Only emulator recordings of OCPP 1.6 convert.
+Scenario assertions (`expect_call`, `wait_for` and the like) are not commands and do not come back, so converting the recording of a `run` gives its actions without its checks. Limits, all reported as warnings and as comments in the file, never guessed: other commands (local list and charging profile edits, status cycling, outcomes of simulated uploads, scripted replies, ...) have no step and are skipped; the vendor error code of a fault and the measurands of a meter reading are dropped; the CSMS commands of the session (RemoteStartTransaction, Reset, ...) cannot be made to happen by a scenario and are only listed; pauses between steps are not kept; a recording with no command (frames only) converts to nothing. A `${` in recorded text is written escaped, so it stays literal.
+
+Recordings of OCPP 2.0.1 and 2.1 stations convert too, into a scenario with the recording's `ocpp_version` and the 2.x steps (see [OCPP 2.0.1 scenarios](scenarios.md#ocpp-201-scenarios)). `scenarios from-recording` needs no `--protocol`: the recording says which version it is.
+
+| Command in a 2.x recording | Step |
+| --- | --- |
+| `connect`, `reconnect`, `disconnect`, `boot`, `heartbeat` | as for 1.6 |
+| `plug_in`, `unplug` | `plug`, `unplug` with `evse` |
+| `present_token` | `present_token` (no expected outcome) |
+| `authorize` | `authorize`; a rejected token becomes `expect = { status = "..." }` |
+| `stop_transaction` | `stop_session` with `evse` and `reason` |
+| `advance_meter`, `set_charging_state` | `meter`, `charging_state` |
+| `fault`, `clear_fault`, `status_notification` | the same name |
+| `send_security_event`, `data_transfer`, `send_raw` | `security_event`, `data_transfer`, `send_raw` |
+| `set_variable` | `set_variable`; skipped when the value was redacted or the component names a connector |
+
+The other 2.x commands (external and transaction limits, priority charging, a single meter sample, cancelled CALLs, scripted replies) have no step and are skipped with a warning. Only emulator recordings convert.
 
 ### Replaying a recording
 
@@ -323,8 +339,9 @@ Scenario assertions (`expect_call`, `wait_for` and the like) are not commands an
 * A CALL is skipped with a warning when the recording has no answer to it, when it was too large to be recorded, or when it holds a redacted value: a masked `AuthorizationKey` (or URL password) is never sent as a credential.
 * A CALL the CSMS answered with a CALLERROR in the recording must get a CALLERROR again; any other CALL needs a CALLRESULT (the status inside is not compared).
 * The replay is ephemeral like `run`: no state file is read or written.
+* OCPP 2.0.1 and 2.1 recordings replay on a station of the same version (`--protocol ocpp2.0.1` or `ocpp2.1`); a mismatch exits 2 before connecting with `the recording is OCPP 2.0.1; this station speaks ocpp1.6 (start it with --protocol ocpp2.0.1)`. The station gives 2.x transaction ids itself, so every recorded transaction id is replaced by a new UUID, the same one for every CALL of that transaction, and a new one on every replay. `seqNo`, timestamps and the rest of each payload are sent as recorded.
 
-Only emulator recordings of OCPP 1.6 replay. The recording of a CSMS (`role` `csms`) is refused.
+The recording of a CSMS (`role` `csms`) is refused.
 
 ## Fleet mode
 
@@ -410,7 +427,7 @@ Differences from the 1.6 station:
 * The station boots at start, after a reset and after a manual reconnect or connect; an automatic reconnect with an accepted registration does not boot.
 * A station id that is longer than 48 characters, contains a colon or has characters outside `identifierString` prints a `note:` and is used as given.
 * The terminal UI shows the 2.0.1 tabs and actions; see [For OCPP 2.0.1](#for-ocpp-201).
-* `replay` and `scenarios from-recording` exit 2. `--count` above 1 runs a [fleet](#fleet-mode) in the terminal UI, headless (with `--no-tui` or `--json`, or without a terminal) and with `run`. `run` and `suite` work: a scenario written for the other OCPP version exits 2 with `scenario NAME is for OCPP 1.6; this station speaks ocpp2.0.1` (or the reverse). Built-in names resolve for the station's version, `--connector` is the EVSE and `--id-tag` the `id_token` of a built-in; see [scenarios.md](scenarios.md#running-scenarios).
+* `replay` and `scenarios from-recording` take 2.0.1 recordings, see [Recording and replay](#recording-and-replay). `--count` above 1 runs a [fleet](#fleet-mode) in the terminal UI, headless (with `--no-tui` or `--json`, or without a terminal) and with `run`. `run` and `suite` work: a scenario written for the other OCPP version exits 2 with `scenario NAME is for OCPP 1.6; this station speaks ocpp2.0.1` (or the reverse). Built-in names resolve for the station's version, `--connector` is the EVSE and `--id-tag` the `id_token` of a built-in; see [scenarios.md](scenarios.md#running-scenarios).
 
 Flags that exist for 1.6 only exit 2 when they are given (by flag, environment variable or configuration file) with `--protocol ocpp2.0.1`:
 
@@ -440,7 +457,7 @@ These flags map to the 2.0.1 station: `--connectors` (EVSE count), `--connector`
 * An `idToken` may carry any `type` of at most 20 characters (2.0.1 allows the eight enumerated kinds) and up to 255 characters (2.0.1: 36). A station started with `--protocol ocpp2.0.1` still refuses both before they leave the station or reach its handlers.
 * The 255-character limit applies to the token forms of the terminal UI, to `id_token` in scenario files and to `--id-tag`; the `type` of a scenario step may be any text. The UI offers the 2.0.1 token kinds, plus the stop reason `ReqEnergyTransferRejected`, and shows `OCPP 2.1` where it shows the version.
 * The state files are the 2.0.1 ones, `<id>.station2.json` and `<id>.station2.secrets.json`, with the same format version: the same id started with 2.0.1 and 2.1 shares its state. See [State persistence](#state-persistence).
-* `replay` and `scenarios from-recording` exit 2 with the version in the message, and a fleet (`--count` above 1) works as for 2.0.1. `run`, `suite`, `scenarios` and `check` accept `--protocol ocpp2.1`; the built-in scenarios are the 2.0.1 ones run as 2.1 (see [scenarios.md](scenarios.md#running-scenarios)).
+* `replay` and `scenarios from-recording` take 2.1 recordings as for 2.0.1, and a fleet (`--count` above 1) works as for 2.0.1. `run`, `suite`, `scenarios` and `check` accept `--protocol ocpp2.1`; the built-in scenarios are the 2.0.1 ones run as 2.1 (see [scenarios.md](scenarios.md#running-scenarios)).
 
 ## Response rules
 

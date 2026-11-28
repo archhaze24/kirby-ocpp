@@ -283,9 +283,6 @@ async fn real_main() -> ExitCode {
 
     // `--json` is for machines: it never opens the terminal UI.
     let tui = !no_tui && !json && std::io::stdout().is_terminal();
-    if let Some(reason) = mode_gate(command.as_ref(), config.protocol) {
-        return usage_error(&reason);
-    }
     match command {
         Some(Cmd::Run(args)) if is_fleet => {
             fleet::run(config, spec, &args, connector, json, log_file.as_deref()).await
@@ -334,20 +331,6 @@ async fn real_main() -> ExitCode {
 pub(crate) fn usage_error(error: &str) -> ExitCode {
     eprintln!("error: {error}");
     ExitCode::from(EXIT_USAGE)
-}
-
-/// The reason a mode cannot run with `protocol`, or `None` when it is available.
-fn mode_gate(command: Option<&Cmd>, protocol: Protocol) -> Option<String> {
-    if protocol == Protocol::V16 {
-        return None;
-    }
-    match command {
-        Some(Cmd::Replay(_)) => Some(format!(
-            "`replay` is not available for {} yet",
-            protocol.token()
-        )),
-        _ => None,
-    }
 }
 
 /// A note about a station id that OCPP 2.x does not allow in the URL path: at most 48
@@ -409,10 +392,6 @@ fn scenarios(action: &ScenariosCmd, protocol: Protocol) -> ExitCode {
             )),
         },
         ScenariosCmd::Validate { paths } => validate_scenarios(paths, protocol),
-        ScenariosCmd::FromRecording { .. } if protocol != Protocol::V16 => usage_error(&format!(
-            "`scenarios from-recording` is not available for {} yet",
-            protocol.token()
-        )),
         ScenariosCmd::FromRecording {
             recording,
             output,
@@ -1467,35 +1446,6 @@ mod tests {
 
     fn unused_url() -> String {
         kirby_ocpp_testkit::refused_url()
-    }
-
-    #[test]
-    fn mode_gate_allows_2_x_fleets_in_every_mode_but_replay() {
-        let suite = Some(Cmd::Suite(SuiteArgs::for_sources(Vec::new())));
-        let run = Cmd::Run(RunArgs {
-            scenario: "smoke".to_owned(),
-            report: None,
-            junit: None,
-            persist: false,
-            timeout: 60,
-            id_tag: None,
-            vars: Vec::new(),
-        });
-        let replay = <Cli as clap::Parser>::try_parse_from(["kirby-ocpp", "replay", "rec.jsonl"])
-            .unwrap()
-            .command;
-        assert!(matches!(replay, Some(Cmd::Replay(_))));
-        assert_eq!(mode_gate(None, Protocol::V16), None);
-        assert_eq!(mode_gate(replay.as_ref(), Protocol::V16), None);
-        for protocol in [Protocol::V201, Protocol::V21] {
-            assert_eq!(mode_gate(suite.as_ref(), protocol), None);
-            assert_eq!(mode_gate(None, protocol), None);
-            assert_eq!(mode_gate(Some(&run), protocol), None);
-            assert_eq!(
-                mode_gate(replay.as_ref(), protocol).as_deref(),
-                Some(format!("`replay` is not available for {} yet", protocol.token()).as_str())
-            );
-        }
     }
 
     #[test]

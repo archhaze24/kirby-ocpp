@@ -5,6 +5,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use kirby_ocpp_core::StationConfig;
+use kirby_ocpp_core::ocpp::Protocol;
 use kirby_ocpp_core::recording::{self, Recording, ReplayOptions};
 use kirby_ocpp_tui::stdout_pump::print_lossy;
 use kirby_ocpp_tui::text::sanitize;
@@ -45,6 +46,19 @@ pub async fn run(
         Ok(recorded) => recorded,
         Err(code) => return code,
     };
+    let version = &recorded.header.ocpp_version;
+    if version != config.protocol.ocpp_version()
+        && let Some(protocol) = Protocol::ALL
+            .into_iter()
+            .find(|p| p.ocpp_version() == version)
+    {
+        let rec = sanitize(version);
+        let token = config.protocol.token();
+        let needed = protocol.token();
+        return usage_error(&format!(
+            "the recording is OCPP {rec}; this station speaks {token} (start it with --protocol {needed})"
+        ));
+    }
     if let Some(target) = record
         && same_file(&target.path, &args.recording)
     {
