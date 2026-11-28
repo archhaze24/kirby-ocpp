@@ -24,10 +24,9 @@
 //!   the result: at every instant the limit is the lower of both. On EVSE 0 such a profile
 //!   acts like a max profile, on another EVSE like a default profile of that EVSE.
 //!
-//! The composite schedule has the rules of the 1.6 one: a profile in the other rate unit than
-//! the one asked for does not take part (there is no conversion between `A` and `W`), while the
-//! simulated meter converts both. Where no profile applies, the schedule shows the station's
-//! nominal power. `SmartChargingCtrlr.Enabled` false makes every profile inert.
+//! The composite schedule compares limits in watts like the meter, then expresses the
+//! result in the selected rate unit. Where no profile applies, the schedule shows the
+//! station's nominal power. `SmartChargingCtrlr.Enabled` false makes every profile inert.
 //!
 //! # Admission
 //!
@@ -335,14 +334,6 @@ fn min_f64(left: Option<f64>, right: Option<f64>) -> Option<f64> {
     }
 }
 
-fn min_i32(left: Option<i32>, right: Option<i32>) -> Option<i32> {
-    match (left, right) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, None) => a,
-        (None, b) => b,
-    }
-}
-
 fn round_tenth(value: f64) -> f64 {
     if value < f64::MAX / 10.0 {
         (value * 10.0).round() / 10.0
@@ -600,53 +591,53 @@ impl Eval<'_> {
         };
         let end =
             start + TimeDelta::seconds(i64::from(duration_s.clamp(0, MAX_COMPOSITE_DURATION_S)));
-        let profiles = |external| {
-            let mut profiles = self.legacy(evse, tx, external, (start, end));
-            if let Some(unit) = unit {
-                for entry in &mut profiles {
-                    self.convert_schedule_unit(&mut entry.profile.charging_schedule, unit);
-                }
-            }
-            profiles
-        };
-        let regular = composite_schedule_full(&profiles(false), &request(unit), start);
-        let external_unit = unit.or_else(|| {
-            regular
-                .as_ref()
-                .ok()
-                .map(|schedule| schedule.charging_schedule.charging_rate_unit)
+        let mut regular = self.legacy(evse, tx, false, (start, end));
+        let mut external = self.legacy(evse, tx, true, (start, end));
+        let selected_unit = unit.unwrap_or_else(|| {
+            composite_schedule_full(&regular, &request(None), start)
+                .or_else(|_| composite_schedule_full(&external, &request(None), start))
+                .map_or(ChargingRateUnitType::W, |schedule| {
+                    schedule.charging_schedule.charging_rate_unit
+                })
         });
-        let external = composite_schedule_full(&profiles(true), &request(external_unit), start);
-        match (regular, external) {
+        // Compare power before converting or rounding the result for the wire.
+        for entry in regular.iter_mut().chain(&mut external) {
+            let schedule = &mut entry.profile.charging_schedule;
+            if schedule.charging_rate_unit == ChargingRateUnitType::A {
+                for period in &mut schedule.charging_schedule_period {
+                    period.limit = self.model.amps_to_watts(period.limit, period.number_phases);
+                }
+                schedule.charging_rate_unit = ChargingRateUnitType::W;
+            }
+        }
+        let watts = request(Some(ChargingRateUnitType::W));
+        let mut composite = match (
+            composite_schedule_full(&regular, &watts, start),
+            composite_schedule_full(&external, &watts, start),
+        ) {
             (
                 Err(
                     error @ (CompositeError::UnknownConnector(_)
                     | CompositeError::NonPositiveDuration),
                 ),
                 _,
-            ) => Err(error),
-            (Ok(first), Ok(second)) => Ok(merge_min(&first, &second)),
-            (Ok(only), Err(_)) | (Err(_), Ok(only)) => Ok(only),
-            (Err(_), Err(_)) => Ok(self.station_schedule(evse, duration_s, unit, start)),
+            ) => return Err(error),
+            (Ok(first), Ok(second)) => merge_min(&first, &second),
+            (Ok(only), Err(_)) | (Err(_), Ok(only)) => only,
+            (Err(_), Err(_)) => return Ok(self.station_schedule(evse, duration_s, unit, start)),
+        };
+        if selected_unit == ChargingRateUnitType::A {
+            let schedule = &mut composite.charging_schedule;
+            schedule.charging_rate_unit = selected_unit;
+            for period in &mut schedule.charging_schedule_period {
+                let watts_per_amp = self.model.amps_to_watts(1.0, period.number_phases);
+                period.limit = round_tenth(period.limit / watts_per_amp);
+            }
+            schedule.charging_schedule_period.dedup_by(|a, b| {
+                a.limit.to_bits() == b.limit.to_bits() && a.number_phases == b.number_phases
+            });
         }
-    }
-
-    fn convert_schedule_unit(&self, schedule: &mut LegacySchedule, unit: ChargingRateUnitType) {
-        if schedule.charging_rate_unit == unit {
-            return;
-        }
-        for period in &mut schedule.charging_schedule_period {
-            let limit = match unit {
-                ChargingRateUnitType::W => {
-                    self.model.amps_to_watts(period.limit, period.number_phases)
-                }
-                ChargingRateUnitType::A => {
-                    period.limit / self.model.amps_to_watts(1.0, period.number_phases)
-                }
-            };
-            period.limit = round_tenth(limit);
-        }
-        schedule.charging_rate_unit = unit;
+        Ok(composite)
     }
 
     /// A schedule of the station's nominal power for the whole window.
@@ -687,7 +678,7 @@ fn period_at(schedule: &LegacySchedule, offset: i32) -> Option<&LegacyPeriod> {
     next.checked_sub(1).and_then(|index| periods.get(index))
 }
 
-/// The lower of two composite schedules over the same window (same start and unit).
+/// The lower of two composite schedules in watts over the same window.
 fn merge_min(first: &LegacyComposite, second: &LegacyComposite) -> LegacyComposite {
     let (a, b) = (&first.charging_schedule, &second.charging_schedule);
     let duration = match (a.duration, b.duration) {
@@ -705,14 +696,18 @@ fn merge_min(first: &LegacyComposite, second: &LegacyComposite) -> LegacyComposi
     starts.dedup();
     let mut periods: Vec<LegacyPeriod> = Vec::new();
     for start in starts {
-        let (limit, number_phases) = match (period_at(a, start), period_at(b, start)) {
-            (Some(x), Some(y)) => (
-                x.limit.min(y.limit),
-                min_i32(x.number_phases, y.number_phases),
-            ),
-            (Some(only), None) | (None, Some(only)) => (only.limit, only.number_phases),
+        let period = match (period_at(a, start), period_at(b, start)) {
+            (Some(x), Some(y)) => {
+                if x.limit <= y.limit {
+                    x
+                } else {
+                    y
+                }
+            }
+            (Some(only), None) | (None, Some(only)) => only,
             (None, None) => continue,
         };
+        let (limit, number_phases) = (period.limit, period.number_phases);
         if periods.last().is_some_and(|last| {
             last.limit.to_bits() == limit.to_bits() && last.number_phases == number_phases
         }) {
@@ -1742,6 +1737,14 @@ impl Station2Actor {
             return;
         }
         let now = self.clock.now_utc();
+        for entry in &mut self.charging.entries {
+            if entry.expired(now)
+                && let Some(dynamic) = &mut entry.dynamic
+                && Arc::weak_count(&dynamic.revision) > 0
+            {
+                dynamic.revision = Arc::default();
+            }
+        }
         let pull = self.can_pull_dynamic();
         let next = self
             .sc_eval()
@@ -1821,8 +1824,10 @@ impl Station2Actor {
         revision: &Weak<()>,
         accepted: Option<&PullDynamicScheduleUpdateResponse>,
     ) {
+        let now = self.clock.now_utc();
         let Some(index) = self.charging.entries.iter().position(|entry| {
             entry.id() == id
+                && !entry.expired(now)
                 && entry.dynamic.as_ref().is_some_and(|dynamic| {
                     std::ptr::eq(Arc::as_ptr(&dynamic.revision), revision.as_ptr())
                 })
@@ -2898,6 +2903,82 @@ mod tests {
     }
 
     #[test]
+    fn composite_uses_the_selected_unit_for_external_limits() {
+        let mut entries = Vec::new();
+        put(
+            &mut entries,
+            1,
+            &profile(1, 0, "TxDefaultProfile", "A", &[(0, 10.0)]),
+        )
+        .expect("default");
+        put_external(
+            &mut entries,
+            1,
+            &profile(
+                -1,
+                0,
+                "ChargingStationExternalConstraints",
+                "W",
+                &[(0, 2070.0)],
+            ),
+        )
+        .expect("constraint");
+        let eval = eval(&entries);
+        let schedule = eval
+            .composite(1, 60, None, t0(), None)
+            .expect("composite")
+            .charging_schedule;
+        let period = &schedule.charging_schedule_period[0];
+        assert_eq!(schedule.charging_rate_unit, ChargingRateUnitType::A);
+        assert_eq!(period.start_period, 0);
+        assert_eq!(period.limit.to_bits(), 3.0_f64.to_bits());
+        assert_eq!(
+            Some(eval.model.amps_to_watts(period.limit, period.number_phases)),
+            eval.limit_w(1, None, 1, t0())
+        );
+    }
+
+    #[test]
+    fn ampere_composite_keeps_the_limit_and_phases_of_the_lowest_power() {
+        let mut entries = Vec::new();
+        put(
+            &mut entries,
+            1,
+            &with_period(
+                profile(1, 0, "TxDefaultProfile", "A", &[(0, 6.0)]),
+                "numberPhases",
+                json!(3),
+            ),
+        )
+        .expect("default");
+        put_external(
+            &mut entries,
+            1,
+            &with_period(
+                profile(
+                    -1,
+                    0,
+                    "ChargingStationExternalConstraints",
+                    "W",
+                    &[(0, 2300.0)],
+                ),
+                "numberPhases",
+                json!(1),
+            ),
+        )
+        .expect("constraint");
+        let eval = eval(&entries);
+        let schedule = eval
+            .composite(1, 60, Some(ChargingRateUnitType::A), t0(), None)
+            .expect("composite")
+            .charging_schedule;
+        let period = &schedule.charging_schedule_period[0];
+        let watts = eval.model.amps_to_watts(period.limit, period.number_phases);
+        assert_eq!(watts.to_bits(), 2300.0_f64.to_bits());
+        assert_eq!(Some(watts), eval.limit_w(1, None, 1, t0()));
+    }
+
+    #[test]
     fn without_profiles_the_composite_shows_the_nominal_power() {
         let entries = Vec::new();
         let watts = eval(&entries)
@@ -3876,6 +3957,98 @@ mod tests {
         set_var(&mut a, "Enabled", "false");
         assert!((a.sc_energy_wh(1, now, hour) - nominal).abs() < 1e-6);
         assert!((a.sc_offered_w(1) - nominal).abs() < 1e-6);
+    }
+
+    #[tokio::test]
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn expired_dynamic_profile_does_not_send_its_queued_pull() {
+        use crate::ocpp::v2::messages::RegistrationStatus;
+        use crate::ws::{ConnectOptions, Connection, SchemaSet};
+        use kirby_ocpp_testkit::{CsmsOptions, Fault, MockCsms, Reply, SubprotocolPolicy};
+        use tokio::time::timeout;
+
+        const STEP: Duration = Duration::from_secs(5);
+        let csms = timeout(
+            STEP,
+            MockCsms::start(CsmsOptions {
+                subprotocol: SubprotocolPolicy::Require(Protocol::V21.token().to_owned()),
+                ..CsmsOptions::default()
+            }),
+        )
+        .await
+        .expect("mock CSMS start deadline")
+        .expect("mock CSMS starts");
+        let mut config = StationConfig::new(csms.url()).without_persistence();
+        config.protocol = Protocol::V21;
+        let (conn, _events) = Connection::connect(
+            csms.url(),
+            "CP",
+            &config.tls,
+            Protocol::V21.token(),
+            ConnectOptions {
+                call_timeout: STEP,
+                ..ConnectOptions::default()
+            }
+            .with_schemas(SchemaSet::for_protocol(Protocol::V21).expect("2.1 schemas")),
+        )
+        .await
+        .expect("connect to the mock CSMS");
+        let (_commands, receiver) = mpsc::channel(4);
+        let (events, _) = broadcast::channel(64);
+        let clock = ManualClock::new(t0());
+        let (mut actor, _) =
+            Station2Actor::new(config, Arc::new(clock.clone()), receiver, events, None);
+        actor.state.registration = Some(RegistrationStatus::Accepted);
+        actor.link.conn = Some(conn.clone());
+
+        csms.inject(Fault::silence("Heartbeat"));
+        csms.respond("Heartbeat", |_| Reply::Result(json!({"currentTime": t0()})));
+        csms.respond(PullDynamicScheduleUpdate::NAME, |_| {
+            Reply::Result(json!({"status": "Accepted"}))
+        });
+        let mark = csms.mark();
+        let blocked = conn
+            .enqueue("Heartbeat", json!({}), None, true)
+            .expect("queue a heartbeat");
+        csms.wait_for_call_after(mark, "Heartbeat", |_| true, STEP)
+            .await
+            .expect("blocking heartbeat reaches the CSMS");
+        let heartbeat = csms
+            .calls_since(mark)
+            .into_iter()
+            .find(|call| call.action == "Heartbeat")
+            .expect("blocking heartbeat");
+
+        let mut raw = profile(99, 0, "TxDefaultProfile", "W", &[(0, 2000.0)]);
+        raw["chargingProfileKind"] = json!("Dynamic");
+        raw["dynUpdateTime"] = json!(at(-1));
+        raw["dynUpdateInterval"] = json!(1);
+        raw["validTo"] = json!(at(1));
+        install_in(&mut actor, 1, &raw);
+        actor.on_dynamic_profiles_timer();
+        assert!(actor.charging.dynamic_pulls.contains(&99));
+        let barrier = conn
+            .enqueue("Heartbeat", json!({}), None, true)
+            .expect("queue a heartbeat after the pull");
+
+        clock.set(at(1));
+        actor.on_dynamic_profiles_timer();
+        csms.send_raw(json!([3, heartbeat.message_id, {"currentTime": at(1)}]).to_string())
+            .expect("release the blocking heartbeat");
+        timeout(STEP, blocked.wait())
+            .await
+            .expect("blocking heartbeat deadline")
+            .expect("blocking heartbeat answered");
+        timeout(STEP, barrier.wait())
+            .await
+            .expect("FIFO barrier deadline")
+            .expect("FIFO barrier answered");
+        assert!(
+            csms.calls_since(mark)
+                .iter()
+                .all(|call| call.action != PullDynamicScheduleUpdate::NAME),
+            "a pull was sent after validTo"
+        );
     }
 
     #[tokio::test]

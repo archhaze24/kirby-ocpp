@@ -50,8 +50,8 @@ tag as the GitHub release notes.
 
 - OCPP 2.1 emulator: a `Reset` `ImmediateAndResume` survives a crash or exit during the reset: after the restart the suspended transactions resume after the accepted boot with their id, `seqNo` and previous charging state (B13), instead of resuming as `SuspendedEVSE` or ending once `TxResumptionTimeout` passed.
 - OCPP 2.x emulator: an external limit that changes the power of a running transaction by more than `LimitChangeSignificance` sends `TransactionEvent` `Updated` with `ChargingRateChanged`, when it is set and when it is cleared (K11.FR.04, K13.FR.03).
-- OCPP 2.x emulator: `GetCompositeSchedule` with a `chargingRateUnit` converts profiles in the other unit instead of leaving them out.
-- OCPP 2.1 emulator: a `PullDynamicScheduleUpdate` still waiting to be sent when its profile is cleared or replaced is withdrawn.
+- OCPP 2.x emulator: `GetCompositeSchedule` compares profiles and external limits in watts, as the meter does, and then answers in the requested unit (or the unit of the profiles): profiles in the other unit are converted instead of left out, an external limit in watts also caps an answer in amperes, and each period carries the limit and phase count of the lowest-power source.
+- OCPP 2.1 emulator: a `PullDynamicScheduleUpdate` still waiting to be sent when its profile is cleared, replaced or expires is withdrawn.
 - Emulator: a CALL whose answer had already arrived when the station was disconnected by hand or reset completes with that answer instead of `connection closed`; an answered OCPP 2.x `TransactionEvent` no longer stays queued for sending again.
 - OCPP 2.x emulator: a `RequestStartTransaction` with an `evseId` may claim the EVSE's reservation through its `groupIdToken` (H03.FR.04); before, only the token counted.
 - OCPP 2.x emulator: a master pass token presented at an EVSE whose transaction a token of the same group started now ends all transactions with `MasterPass` (C16.FR.02); before, it stopped only that one with `Local`.
