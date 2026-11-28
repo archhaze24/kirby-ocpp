@@ -19,7 +19,7 @@ use super::toml_out::{escape_placeholders, step, string};
 use super::{MAX_ENTRIES, RecordError, Role, at_text, clean, frame_parts};
 use crate::ocpp::Protocol;
 use crate::ocpp::frame::Direction;
-use crate::scenario::Scenario;
+use crate::scenario::{Action, Scenario};
 
 /// Longest single pause (the `sleep` step's limit).
 const MAX_PAUSE_MS: u64 = 86_400_000;
@@ -193,11 +193,10 @@ pub fn plan_replay(
             } else {
                 "/transactionId"
             };
-            if let Some(Value::String(id)) = payload.pointer_mut(pointer) {
-                let fresh = tx_ids
-                    .entry(id.clone())
+            if let Some(id) = payload.pointer(pointer).and_then(Value::as_str) {
+                tx_ids
+                    .entry(id.to_owned())
                     .or_insert_with(|| Uuid::new_v4().to_string());
-                id.clone_from(fresh);
             }
         } else if let Some(old) = payload.get("transactionId").and_then(Value::as_i64) {
             if let Some(var) = tx_vars.get(&old) {
@@ -290,15 +289,46 @@ pub fn plan_replay(
     );
     let _ = writeln!(text, "ocpp_version = {}\nschema = 1\n", string(version));
     text.push_str(&body);
-    let scenario = Scenario::from_toml_capped(&text, MAX_PLAN_STEPS).map_err(|error| {
+    let mut scenario = Scenario::from_toml_capped(&text, MAX_PLAN_STEPS).map_err(|error| {
         RecordError::invalid(format!("the replay does not fit a scenario: {error}"))
     })?;
+    // The full mapping also covers references before the first TransactionEvent.
+    if !tx_ids.is_empty() {
+        for step in &mut scenario.steps {
+            if let Action::SendRaw { payload, .. } = &mut step.action {
+                rewrite_transaction_ids(payload, &tx_ids);
+            }
+        }
+    }
     Ok(ReplayPlan {
         scenario,
         replayed,
         skipped,
         warnings,
     })
+}
+
+fn rewrite_transaction_ids(payload: &mut Value, tx_ids: &HashMap<String, String>) {
+    match payload {
+        Value::Object(fields) => {
+            for (key, value) in fields {
+                if key == "transactionId"
+                    && let Value::String(id) = value
+                    && let Some(fresh) = tx_ids.get(id)
+                {
+                    id.clone_from(fresh);
+                } else {
+                    rewrite_transaction_ids(value, tx_ids);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                rewrite_transaction_ids(item, tx_ids);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Appends one step; a value TOML cannot hold skips the step with a warning.

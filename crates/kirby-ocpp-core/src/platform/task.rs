@@ -35,7 +35,8 @@ mod wasm {
         let (future, abort) = abortable(future);
         let (sender, result) = oneshot::channel();
         wasm_bindgen_futures::spawn_local(async move {
-            let _ = sender.send(future.await);
+            let outcome = future.await;
+            let _ = sender.send(outcome);
         });
         JoinHandle { abort, result }
     }
@@ -53,9 +54,9 @@ mod wasm {
             self.abort.abort();
         }
 
-        /// Returns whether the task has completed or was aborted.
+        /// Returns whether the task's future has completed or been dropped.
         pub fn is_finished(&self) -> bool {
-            self.abort.is_aborted() || self.result.is_terminated() || !self.result.is_empty()
+            self.result.is_terminated() || !self.result.is_empty()
         }
     }
 

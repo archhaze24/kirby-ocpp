@@ -15,7 +15,6 @@ categories = ["development-tools::testing", "network-programming"]
 name = "kirby_ocpp_core"
 
 [dependencies]
-base64.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
 jsonschema.workspace = true
@@ -30,6 +29,7 @@ url.workspace = true
 uuid.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+base64.workspace = true
 rcgen.workspace = true
 ring.workspace = true
 rustls.workspace = true

@@ -18,14 +18,16 @@ const OTHER: &str = "other";
 #[derive(Clone, Debug)]
 pub struct RttHistogram {
     buckets: [u32; BUCKETS],
-    max_us: u64,
+    min: Duration,
+    max: Duration,
 }
 
 impl Default for RttHistogram {
     fn default() -> Self {
         Self {
             buckets: [0; BUCKETS],
-            max_us: 0,
+            min: Duration::MAX,
+            max: Duration::ZERO,
         }
     }
 }
@@ -41,7 +43,8 @@ impl RttHistogram {
         let fraction = f64::from(rtt.subsec_nanos() % 1_000) / 1_000.0;
         let bucket = bucket_index(micros as f64 + fraction);
         self.buckets[bucket] = self.buckets[bucket].saturating_add(1);
-        self.max_us = self.max_us.max(micros);
+        self.min = self.min.min(rtt);
+        self.max = self.max.max(rtt);
     }
 
     /// Adds another histogram, saturating bucket counts.
@@ -49,10 +52,11 @@ impl RttHistogram {
         for (count, additional) in self.buckets.iter_mut().zip(&other.buckets) {
             *count = count.saturating_add(*additional);
         }
-        self.max_us = self.max_us.max(other.max_us);
+        self.min = self.min.min(other.min);
+        self.max = self.max.max(other.max);
     }
 
-    /// Returns the nearest-rank bucket upper bound in milliseconds, capped at the maximum.
+    /// Returns the nearest-rank bucket upper bound in milliseconds, within the sample range.
     pub fn percentile(&self, p: u8) -> Option<f64> {
         let count = self.buckets.iter().map(|&count| u64::from(count)).sum();
         if count == 0 {
@@ -69,18 +73,10 @@ impl RttHistogram {
                     2_f64.powf(f64::from(u32::try_from(bucket + 1).unwrap_or_default()) / 4.0)
                         / 1_000.0
                 };
-                return Some(upper.min(self.max_ms()));
+                return Some(upper.clamp(duration_ms(self.min), duration_ms(self.max)));
             }
         }
         None
-    }
-
-    #[allow(
-        clippy::cast_precision_loss,
-        reason = "milliseconds are reported as floats"
-    )]
-    fn max_ms(&self) -> f64 {
-        self.max_us as f64 / 1_000.0
     }
 
     fn summary(&self) -> RttSummary {
@@ -89,9 +85,17 @@ impl RttHistogram {
         RttSummary {
             p50: p50.map(round),
             p95: self.percentile(95).map(round),
-            max: p50.map(|_| round(self.max_ms())),
+            max: p50.map(|_| round(duration_ms(self.max))),
         }
     }
+}
+
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "milliseconds are reported as floats"
+)]
+fn duration_ms(duration: Duration) -> f64 {
+    duration.as_nanos() as f64 / 1_000_000.0
 }
 
 fn bucket_index(micros: f64) -> usize {
@@ -416,6 +420,14 @@ mod tests {
     }
 
     #[test]
+    fn histogram_percentile_preserves_fractional_microseconds() {
+        let mut histogram = RttHistogram::default();
+        histogram.record(Duration::from_nanos(1500));
+        assert_eq!(histogram.percentile(100), Some(0.0015));
+        assert_eq!(histogram.percentile(1), Some(0.0015));
+    }
+
+    #[test]
     fn counters_and_histogram_buckets_saturate_when_recorded_or_merged() {
         let mut first = RttHistogram::default();
         first.buckets[0] = u32::MAX;
@@ -426,7 +438,7 @@ mod tests {
         first.merge(&second);
         assert_eq!(first.buckets[0], u32::MAX);
         assert_eq!(first.buckets[bucket_index(9000.0)], 1);
-        assert_eq!(first.max_us, 9000);
+        assert_eq!(first.max, Duration::from_millis(9));
 
         let mut counts = CallCounts {
             sent: u64::MAX,

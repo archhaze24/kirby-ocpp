@@ -116,6 +116,24 @@ fn csms_frames_carry_the_session_protocol_and_emulator_frames_do_not() {
     assert!(!std::fs::read_to_string(&path).unwrap().contains("protocol"));
 }
 
+#[tokio::test(start_paused = true)]
+async fn footer_time_is_at_least_the_last_frame_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let (sink, guard, path) = started(&dir, &RecordOptions::default());
+    tokio::time::advance(std::time::Duration::from_secs(86_400)).await;
+    sink.frame(1, &record(Direction::Out, json!([2, "a", "Heartbeat", {}])));
+    assert_eq!(guard.finish().frames, 1);
+
+    let recording = Recording::read(&path).unwrap();
+    let last_frame_ms = recording.entries.last().unwrap().elapsed_ms();
+    let footer_ms = recording.end.unwrap().elapsed_ms;
+    assert_eq!(last_frame_ms, 86_400_000);
+    assert!(
+        footer_ms >= last_frame_ms,
+        "footer {footer_ms} ms, frame {last_frame_ms} ms"
+    );
+}
+
 #[test]
 fn a_protocol_with_control_characters_is_escaped_in_the_file() {
     let dir = tempfile::tempdir().unwrap();
@@ -908,6 +926,46 @@ fn replay_2_x_rewrites_transaction_ids_once_per_plan() {
             assert_eq!(payload_of(&plan.scenario, 6)["transactionId"], id);
         }
     }
+}
+
+#[test]
+fn replay_2_1_rewrites_nested_transaction_references() {
+    let event = json!({
+        "eventData": [
+            {"transactionId": "original", "actualValue": "original"},
+            {"transactionId": "unknown"},
+            {"transactionId": 7}
+        ]
+    });
+    let recording = lines(
+        "emulator",
+        "2.1",
+        &[
+            out(json!([2, "early", "NotifyEvent", event])),
+            inn(json!([3, "early", {}])),
+            out(json!([2, "start", "TransactionEvent", {
+                "eventType": "Started",
+                "transactionInfo": {"transactionId": "original"}
+            }])),
+            inn(json!([3, "start", {}])),
+            out(json!([2, "late", "NotifyEvent", event])),
+            inn(json!([3, "late", {}])),
+        ],
+    );
+    let options = ReplayOptions {
+        no_delay: true,
+        ..ReplayOptions::default()
+    };
+    let plan = plan_replay(&recording, &options).unwrap();
+    let transaction = payload_of(&plan.scenario, 1);
+    let id = transaction["transactionInfo"]["transactionId"]
+        .as_str()
+        .unwrap();
+    assert_eq!(uuid::Uuid::parse_str(id).unwrap().get_version_num(), 4);
+    let mut expected = event;
+    expected["eventData"][0]["transactionId"] = json!(id);
+    assert_eq!(payload_of(&plan.scenario, 2), expected);
+    assert_eq!(payload_of(&plan.scenario, 0), expected);
 }
 
 const CONVERTED_2_X: &str = r#"

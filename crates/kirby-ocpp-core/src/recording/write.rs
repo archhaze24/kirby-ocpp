@@ -292,6 +292,7 @@ fn write_loop(
         commands: 0,
         bytes,
     };
+    let mut latest_elapsed_ms = 0;
     // The writer itself gave up (size limit, write error).
     let mut stopped = false;
     loop {
@@ -331,6 +332,7 @@ fn write_loop(
                     continue;
                 }
                 bytes += size;
+                latest_elapsed_ms = latest_elapsed_ms.max(line.elapsed_ms);
                 match line.kind {
                     Kind::Frame => counts.frames += 1,
                     Kind::Command => counts.commands += 1,
@@ -352,7 +354,7 @@ fn write_loop(
         "{{\"type\":\"end\",\"frames\":{},\"commands\":{},\"elapsed_ms\":{}",
         counts.frames,
         counts.commands,
-        shared.elapsed_ms()
+        shared.elapsed_ms().max(latest_elapsed_ms)
     );
     if let Some(reason) = shared.failure() {
         end.push_str(",\"incomplete\":");

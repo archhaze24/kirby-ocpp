@@ -58,20 +58,25 @@ async fn spawn_joins_a_local_task_with_its_value() {
 #[wasm_bindgen_test]
 async fn abort_cancels_a_sleeping_task() {
     let (started, running) = oneshot::channel();
+    let value = Rc::new(());
+    let task_value = Rc::clone(&value);
     let mut handle = task::spawn(async move {
         started.send(()).unwrap();
         time::sleep(TEST_LIMIT).await;
+        drop(task_value);
     });
     time::timeout(TEST_LIMIT, running).await.unwrap().unwrap();
     assert!(!handle.is_finished());
     handle.abort();
-    assert!(handle.is_finished());
+    assert!(!handle.is_finished());
+    assert_eq!(Rc::strong_count(&value), 2);
     let error = time::timeout(TEST_LIMIT, &mut handle)
         .await
         .unwrap()
         .unwrap_err();
     assert!(error.is_cancelled());
     assert!(handle.is_finished());
+    assert_eq!(Rc::strong_count(&value), 1);
 }
 
 #[wasm_bindgen_test]

@@ -339,7 +339,7 @@ The other 2.x commands (external and transaction limits, priority charging, a si
 * A CALL is skipped with a warning when the recording has no answer to it, when it was too large to be recorded, or when it holds a redacted value: a masked `AuthorizationKey` (or URL password) is never sent as a credential.
 * A CALL the CSMS answered with a CALLERROR in the recording must get a CALLERROR again; any other CALL needs a CALLRESULT (the status inside is not compared).
 * The replay is ephemeral like `run`: no state file is read or written.
-* OCPP 2.0.1 and 2.1 recordings replay on a station of the same version (`--protocol ocpp2.0.1` or `ocpp2.1`); a mismatch exits 2 before connecting with `the recording is OCPP 2.0.1; this station speaks ocpp1.6 (start it with --protocol ocpp2.0.1)`. The station gives 2.x transaction ids itself, so every recorded transaction id is replaced by a new UUID, the same one for every CALL of that transaction, and a new one on every replay. `seqNo`, timestamps and the rest of each payload are sent as recorded.
+* OCPP 2.0.1 and 2.1 recordings replay on a station of the same version (`--protocol ocpp2.0.1` or `ocpp2.1`); a mismatch exits 2 before connecting with `the recording is OCPP 2.0.1; this station speaks ocpp1.6 (start it with --protocol ocpp2.0.1)`. The station gives 2.x transaction ids itself, so every recorded transaction id is replaced by a new UUID, the same one for every CALL of that transaction (any `transactionId` key holding a recorded id, at any depth, such as in `NotifyEvent`), and a new one on every replay. `seqNo`, timestamps and the rest of each payload are sent as recorded.
 
 The recording of a CSMS (`role` `csms`) is refused.
 
