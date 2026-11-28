@@ -7,6 +7,7 @@
 
 mod client;
 mod events;
+mod mcp;
 mod out;
 mod requests;
 
@@ -182,6 +183,8 @@ enum Cmd {
     Metrics,
     /// Follow the event stream: one JSON line per event, with automatic resume
     Events(EventsArgs),
+    /// Serve the API as Model Context Protocol tools on stdin/stdout (for LLM agents)
+    Mcp,
     /// Write a history or a transaction list as CSV or NDJSON
     #[command(subcommand)]
     Export(ExportCmd),
@@ -561,14 +564,18 @@ async fn export(
     Ok(0)
 }
 
-async fn execute(cli: &CtlCli) -> Result<u8, Fail> {
-    let global = &cli.global;
-    let token = resolve_token(global)?;
-    let endpoint = Endpoint::parse(&global.url).map_err(Fail::Usage)?;
+fn configure_client(
+    global: &Global,
+    token: Option<String>,
+    redact_token: Option<&str>,
+) -> Result<Client, Fail> {
+    let redact = |text| mcp::redacted_text(text, redact_token);
+    let usage = |message| Fail::Usage(redact(message));
+    let endpoint = Endpoint::parse(&global.url).map_err(usage)?;
     if token.is_some() && !endpoint.is_tls() && !endpoint.is_loopback() {
         eprintln!(
             "warning: the token is sent in clear text to {}; use https:// or a tunnel",
-            endpoint.display()
+            redact(endpoint.display().to_owned())
         );
     }
     let files = TlsFiles {
@@ -576,14 +583,25 @@ async fn execute(cli: &CtlCli) -> Result<u8, Fail> {
         cert: global.client_cert.clone(),
         key: global.client_key.clone(),
     };
-    let client = Client::new(endpoint, token, &files, Duration::from_secs(global.timeout))
-        .map_err(Fail::Usage)?;
+    Client::new(endpoint, token, &files, Duration::from_secs(global.timeout)).map_err(usage)
+}
+
+async fn execute(cli: &CtlCli) -> Result<u8, Fail> {
+    let global = &cli.global;
+    let token = resolve_token(global)?;
+    let secret = if matches!(cli.command, Cmd::Mcp) {
+        token.clone()
+    } else {
+        None
+    };
+    let client = configure_client(global, token, secret.as_deref())?;
     let terminal = std::io::stdout().is_terminal();
     let printer = Printer {
         pretty: global.pretty || terminal,
         terminal,
     };
     match &cli.command {
+        Cmd::Mcp => mcp::serve(client, secret.as_deref()).await,
         Cmd::Health => simple(&client, printer, requests::health()).await,
         Cmd::Index => simple(&client, printer, requests::index()).await,
         Cmd::Stations => simple(&client, printer, requests::stations()).await,

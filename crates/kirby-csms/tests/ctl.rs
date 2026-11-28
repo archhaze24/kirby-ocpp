@@ -14,7 +14,7 @@ use std::time::Duration;
 use kirby_ocpp_core::station::Snapshot;
 use kirby_ocpp_core::{Station, StationConfig, StationHandle, SystemClock};
 use rcgen::{BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, KeyPair};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const WAIT: Duration = Duration::from_secs(30);
 
@@ -989,6 +989,418 @@ async fn the_event_tail_follows_live_events_and_gives_up_when_the_server_is_gone
     }
     let status = tail.0.wait().unwrap();
     assert_eq!(status.code(), Some(3));
+}
+
+// ---- MCP -------------------------------------------------------------------------------------
+
+struct Mcp {
+    guard: Guard,
+    lines: Receiver<String>,
+    stderr: Receiver<String>,
+}
+
+impl Mcp {
+    fn start(url: &str, token: Option<&str>) -> Self {
+        let mut command = csms_command(&["ctl", "mcp", "--url", url, "--pretty"]);
+        if let Some(token) = token {
+            command.env("KIRBY_CSMS_API_TOKEN", token);
+        }
+        let mut guard = Guard(
+            command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let stdout = guard.0.stdout.take().unwrap();
+        let mut errors = guard.0.stderr.take().unwrap();
+        let (tx, lines) = mpsc::channel();
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let (tx, stderr) = mpsc::channel();
+        thread::spawn(move || {
+            let mut text = String::new();
+            errors.read_to_string(&mut text).unwrap();
+            let _ = tx.send(text);
+        });
+        Self {
+            guard,
+            lines,
+            stderr,
+        }
+    }
+
+    fn raw(&mut self, text: &str) {
+        writeln!(self.guard.0.stdin.as_mut().unwrap(), "{text}").unwrap();
+    }
+
+    fn send(&mut self, request: &Value) {
+        self.raw(&request.to_string());
+    }
+
+    fn receive(&self) -> Value {
+        serde_json::from_str(&self.lines.recv_timeout(WAIT).expect("MCP reply")).unwrap()
+    }
+
+    fn request(&mut self, method: &str, params: &Value) -> Value {
+        self.send(&json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}));
+        let reply = self.receive();
+        assert_eq!(reply["jsonrpc"], "2.0");
+        assert_eq!(reply["id"], 1);
+        reply
+    }
+
+    fn send_tool(&mut self, id: u32, name: &str, arguments: &Value) {
+        self.send(&json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments}
+        }));
+    }
+
+    fn call(&mut self, name: &str, arguments: &Value) -> Value {
+        self.request("tools/call", &json!({"name": name, "arguments": arguments}))
+    }
+
+    fn tool(&mut self, name: &str, arguments: &Value) -> Value {
+        let reply = self.call(name, arguments);
+        let result = &reply["result"];
+        assert_eq!(result["isError"], false, "{reply}");
+        assert_eq!(result["content"][0]["type"], "text");
+        let text = result["content"][0]["text"].as_str().unwrap();
+        assert_eq!(result["structuredContent"].to_string(), text);
+        result["structuredContent"].clone()
+    }
+
+    fn close_stdin(&mut self) {
+        drop(self.guard.0.stdin.take());
+    }
+
+    fn finish(mut self) -> String {
+        self.close_stdin();
+        assert_eq!(
+            self.lines.recv_timeout(WAIT),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
+        let stderr = self.stderr.recv_timeout(WAIT).expect("MCP stderr EOF");
+        let deadline = std::time::Instant::now() + WAIT;
+        loop {
+            if let Some(status) = self.guard.0.try_wait().unwrap() {
+                assert_eq!(status.code(), Some(0), "{stderr}");
+                return stderr;
+            }
+            assert!(std::time::Instant::now() < deadline, "MCP did not exit");
+            thread::yield_now();
+        }
+    }
+}
+
+#[test]
+fn mcp_protocol_and_tool_schemas() {
+    let csms = Csms::start(&[]);
+    let mut mcp = Mcp::start(&csms.api_url, None);
+    let init = mcp.request("initialize", &json!({"protocolVersion": "2024-11-05"}));
+    assert_eq!(init["result"]["protocolVersion"], "2024-11-05");
+    assert_eq!(init["result"]["serverInfo"]["name"], "kirby-csms");
+    assert_eq!(
+        init["result"]["serverInfo"]["version"],
+        env!("CARGO_PKG_VERSION")
+    );
+    assert_eq!(
+        init["result"]["capabilities"],
+        json!({"tools": {"listChanged": false}})
+    );
+    for params in [json!({}), json!({"protocolVersion": "1900-01-01"})] {
+        assert_eq!(
+            mcp.request("initialize", &params)["result"]["protocolVersion"],
+            "2025-06-18"
+        );
+    }
+    for method in ["notifications/initialized", "unknown_notification"] {
+        mcp.send(&json!({"jsonrpc": "2.0", "method": method}));
+    }
+    assert_eq!(mcp.request("ping", &json!({}))["result"], json!({}));
+    let reply = mcp.request("tools/list", &json!({}));
+    let tools = reply["result"]["tools"].as_array().unwrap();
+    assert_eq!(
+        tools
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "list_stations",
+            "get_station",
+            "get_history",
+            "list_transactions",
+            "list_actions",
+            "send_call",
+            "send_call_to_many",
+            "list_rules",
+            "set_rule",
+            "clear_rule",
+            "list_faults",
+            "add_fault",
+            "remove_fault",
+            "clear_faults",
+            "forget_station",
+            "wait_for_event"
+        ]
+    );
+    for tool in tools {
+        assert_eq!(tool["inputSchema"]["additionalProperties"], false);
+        let name = tool["name"].as_str().unwrap();
+        let read_only =
+            name.starts_with("list_") || name.starts_with("get_") || name == "wait_for_event";
+        assert_eq!(tool["annotations"]["readOnlyHint"], read_only, "{name}");
+        assert_eq!(
+            tool["annotations"]["destructiveHint"],
+            matches!(name, "forget_station" | "clear_faults"),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        mcp.request("bogus", &json!({}))["error"],
+        json!({"code": -32601, "message": "method not found: bogus"})
+    );
+    for (raw, code, message) in [
+        ("[]", -32600, "batches are not supported"),
+        ("{", -32700, "parse error"),
+    ] {
+        mcp.raw(raw);
+        assert_eq!(
+            mcp.receive()["error"],
+            json!({"code": code, "message": message})
+        );
+    }
+    mcp.raw(&" ".repeat(16 * 1024 * 1024 + 1));
+    assert_eq!(
+        mcp.receive()["error"],
+        json!({"code": -32700, "message": "message too large"})
+    );
+    for (tool, arguments) in [
+        ("unknown", json!({})),
+        ("list_stations", json!({"extra": true})),
+        ("get_station", json!({})),
+        ("get_station", json!({"station_id": 7})),
+        ("get_history", json!({"station_id": "A", "limit": 0})),
+        ("wait_for_event", json!({"types": []})),
+    ] {
+        assert_eq!(
+            mcp.call(tool, &arguments)["error"]["code"],
+            -32602,
+            "{tool}"
+        );
+    }
+    mcp.finish();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mcp_calls_a_connected_station_and_reads_its_history() {
+    let csms = Csms::start(&[]);
+    let _station = station(&csms.station_addr, "CP+я").await;
+    let mut mcp = Mcp::start(&csms.api_url, None);
+    assert_eq!(
+        mcp.tool("list_stations", &json!({}))["stations"][0]["id"],
+        "CP+я"
+    );
+    assert_eq!(
+        mcp.tool("list_actions", &json!({"protocol": "ocpp1.6"}))["protocol"],
+        "ocpp1.6"
+    );
+    let reply = mcp.tool(
+        "send_call",
+        &json!({
+            "station_id": "CP+я", "action": "Reset", "payload": {"type": "Soft"}
+        }),
+    );
+    assert_eq!(reply["result"]["status"], "Accepted", "{reply}");
+    let history = mcp.tool(
+        "get_history",
+        &json!({
+            "station_id": "CP+я", "action": "Reset", "kind": "call", "direction": "out", "limit": 1
+        }),
+    );
+    assert_eq!(history["frames"][0]["action"], "Reset");
+    assert_eq!(history["frames"][0]["payload"]["type"], "Soft");
+    mcp.finish();
+}
+
+#[test]
+fn mcp_manages_rules_and_faults() {
+    let csms = Csms::start(&[]);
+    let mut mcp = Mcp::start(&csms.api_url, None);
+    let rule = json!({
+        "action": "Heartbeat", "payload": {"currentTime": "2030-01-01T00:00:00Z"}
+    });
+    assert_eq!(mcp.tool("set_rule", &rule)["set"], true);
+    assert_eq!(
+        mcp.tool("list_rules", &json!({}))["rules"],
+        json!(["Heartbeat"])
+    );
+    assert_eq!(
+        mcp.tool("clear_rule", &json!({"action": "Heartbeat"}))["cleared"],
+        true
+    );
+    assert_eq!(mcp.tool("list_rules", &json!({}))["rules"], json!([]));
+    let invalid = mcp.call(
+        "clear_rule",
+        &json!({
+            "action": "Heartbeat", "station_id": "A", "only_protocol": "ocpp1.6"
+        }),
+    );
+    assert_eq!(
+        invalid["error"],
+        json!({
+            "code": -32602, "message": "invalid params: only_protocol cannot be combined with station_id"
+        })
+    );
+    let invalid = mcp.call(
+        "add_fault",
+        &json!({"action": "Heartbeat", "kind": "invalid_payload"}),
+    );
+    assert_eq!(
+        invalid["error"],
+        json!({
+            "code": -32602, "message": "invalid params: payload is required for kind invalid_payload"
+        })
+    );
+    let added = mcp.tool("add_fault", &json!({
+        "action": "Heartbeat", "kind": "invalid_payload", "payload": {"currentTime": 42}, "times": 3
+    }));
+    let faults = mcp.tool("list_faults", &json!({}));
+    assert_eq!(faults["faults"][0]["id"], added["id"]);
+    assert_eq!(faults["faults"][0]["remaining"], 3);
+    assert_eq!(
+        mcp.tool("remove_fault", &json!({"fault_id": added["id"]}))["removed"],
+        true
+    );
+    mcp.tool(
+        "add_fault",
+        &json!({"action": "Heartbeat", "kind": "silence"}),
+    );
+    mcp.tool("clear_faults", &json!({}));
+    assert_eq!(mcp.tool("list_faults", &json!({}))["faults"], json!([]));
+    mcp.finish();
+}
+
+fn wait_for_streams(csms: &Csms, count: u32) {
+    let deadline = std::time::Instant::now() + WAIT;
+    let metric = format!("kirby_csms_event_streams {count}");
+    while !csms
+        .ctl(&["metrics"])
+        .ok()
+        .stdout
+        .lines()
+        .any(|line| line == metric)
+    {
+        assert!(std::time::Instant::now() < deadline, "expected {metric}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mcp_waits_for_live_events_without_blocking_ping() {
+    let csms = Csms::start(&[]);
+    let _early = station(&csms.station_addr, "early").await;
+    let mut mcp = Mcp::start(&csms.api_url, None);
+    mcp.send_tool(
+        2,
+        "wait_for_event",
+        &json!({
+            "types": ["connected"], "station_id": "live", "timeout_ms": 20_000
+        }),
+    );
+    wait_for_streams(&csms, 1);
+    assert_eq!(mcp.request("ping", &json!({}))["result"], json!({}));
+    let _other = station(&csms.station_addr, "other").await;
+    let _live = station(&csms.station_addr, "live").await;
+    let event = mcp.receive();
+    assert_eq!(event["id"], 2);
+    assert_eq!(event["result"]["structuredContent"]["event"], "connected");
+    assert_eq!(
+        event["result"]["structuredContent"]["data"]["station"],
+        "live"
+    );
+    wait_for_streams(&csms, 0);
+
+    mcp.send_tool(
+        3,
+        "wait_for_event",
+        &json!({"types": ["connected"], "timeout_ms": 20_000}),
+    );
+    wait_for_streams(&csms, 1);
+    mcp.send(&json!({
+        "jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 3}
+    }));
+    wait_for_streams(&csms, 0);
+    assert_eq!(
+        mcp.tool("wait_for_event", &json!({"timeout_ms": 50})),
+        json!({"timed_out": true})
+    );
+
+    mcp.send_tool(4, "wait_for_event", &json!({"timeout_ms": 50}));
+    mcp.close_stdin();
+    let reply = mcp.receive();
+    assert_eq!(reply["id"], 4);
+    assert_eq!(
+        reply["result"]["structuredContent"],
+        json!({"timed_out": true})
+    );
+    mcp.finish();
+}
+
+#[test]
+fn mcp_preserves_api_errors_and_keeps_the_token_private() {
+    fn api_error(reply: &Value, code: &str) {
+        let result = &reply["result"];
+        assert_eq!(result["isError"], true, "{reply}");
+        assert!(result.get("structuredContent").is_none());
+        let error: Value =
+            serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(error["error"]["code"], code);
+        assert!(error["error"]["message"].is_string());
+    }
+
+    let csms = Csms::start(&[]);
+    let mut mcp = Mcp::start(&csms.api_url, None);
+    let reply = mcp.call("get_station", &json!({"station_id": "nobody"}));
+    api_error(&reply, "unknown_station");
+    mcp.finish();
+
+    let dir = tempfile::tempdir().unwrap();
+    let token_file = write(dir.path(), "server.token", "test-server-token");
+    let csms = Csms::start(&["--api-token-file", &token_file]);
+    let token = "test-wrong-token";
+    let mut mcp = Mcp::start(&csms.api_url, Some(token));
+    let reply = mcp.call("list_stations", &json!({}));
+    api_error(&reply, "unauthorized");
+    assert!(!reply.to_string().contains(token));
+    assert!(!mcp.finish().contains(token));
+
+    // A foreign API can reflect the header it received, even in a successful answer.
+    let body = json!([{"echo": token}]).to_string();
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let url = fake_api(response.into_bytes());
+    let mut mcp = Mcp::start(&url, Some(token));
+    let reply = mcp.call("list_stations", &json!({}));
+    assert_eq!(reply["result"]["isError"], false);
+    let items = &reply["result"]["structuredContent"]["items"];
+    assert!(items.is_array());
+    assert_eq!(reply["result"]["content"][0]["text"], items.to_string());
+    assert!(!reply.to_string().contains(token));
+    assert!(!mcp.finish().contains(token));
+
+    let url = fake_api(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n<html>".to_vec());
+    let mut mcp = Mcp::start(&url, None);
+    api_error(&mcp.call("list_stations", &json!({})), "transport");
+    mcp.finish();
 }
 
 // ---- TLS -------------------------------------------------------------------------------------
