@@ -189,11 +189,14 @@ fn store2_refuses_a_newer_file_and_leaves_it_untouched() {
 
     // A newer secrets file: refused and untouched.
     fs::remove_file(store.path()).unwrap();
-    let newer_secrets = r#"{"version": 99, "basic_auth_password": "x"}"#;
-    fs::write(store.secrets_path(), newer_secrets).unwrap();
+    let newer_secrets = format!(
+        r#"{{"version": {}, "basic_auth_password": "x"}}"#,
+        STORE2_VERSION + 1
+    );
+    fs::write(store.secrets_path(), &newer_secrets).unwrap();
     assert!(matches!(
         store.load_secrets2(),
-        Err(StoreError::UnsupportedVersion { found: 99, .. })
+        Err(StoreError::UnsupportedVersion { found, .. }) if found == u64::from(STORE2_VERSION) + 1
     ));
     assert_eq!(
         fs::read_to_string(store.secrets_path()).unwrap(),
@@ -650,6 +653,18 @@ fn a_file_from_before_the_registers_still_loads() {
     assert!(state.tx.meters.is_empty());
     assert_eq!(state.tx.active.len(), 1);
     assert_eq!(state.version, STORE2_VERSION);
+}
+
+#[test]
+fn a_version_3_file_without_reset_intent_loads_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(dir.path());
+    let mut expected = sample();
+    expected.version = 3;
+    let bytes = serde_json::to_vec(&expected).unwrap();
+    fs::write(store.path(), &bytes).unwrap();
+    assert_eq!(loaded2(store.load2().unwrap()), expected);
+    assert_eq!(fs::read(store.path()).unwrap(), bytes);
 }
 
 fn evse_meter(snapshot: &kirby_ocpp_core::Snapshot2, evse: u32) -> u64 {

@@ -33,6 +33,7 @@ use thiserror::Error;
 use crate::ids::{ConnectorId, IdTag};
 use crate::ocpp::Protocol;
 use crate::ocpp::types::{AvailabilityType, ConnectorStatus};
+use crate::ocpp::v2::types::ChargingState;
 use crate::station::authorization::AuthorizationCache;
 use crate::station::certificates::CertificateStore;
 use crate::station::charging_profiles::ChargingProfileStore;
@@ -43,7 +44,7 @@ use crate::station::security::PendingSecurityEvent;
 use crate::station::transaction::TransactionState;
 use crate::station2::{
     AuthCachePersist, DeviceModelPersist, EvseAvail, QueuePersist, ReservationPersist,
-    SmartChargingPersist, TxPersist,
+    SmartChargingPersist, TxId2, TxPersist,
 };
 
 /// Current on-disk format version.
@@ -138,8 +139,16 @@ impl Default for PersistedStation {
     }
 }
 
-/// Current on-disk format version of the OCPP 2.0.1 station state and its secrets file.
-pub const STORE2_VERSION: u32 = 3;
+/// Current on-disk format version of the OCPP 2.x station state and its secrets file.
+/// Version 4 added the pending transaction resumption for `ImmediateAndResume`.
+pub const STORE2_VERSION: u32 = 4;
+
+/// The transaction state to restore on an EVSE after a reset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResetResumeIntent {
+    pub transaction_id: TxId2,
+    pub charging_state_before_reset: ChargingState,
+}
 
 /// Everything an OCPP 2.0.1 station keeps across a restart. It has its own file kind and
 /// version, independent of [`PersistedStation`].
@@ -165,6 +174,9 @@ pub struct PersistedStation2 {
     pub tx: TxPersist,
     /// Transaction events waiting for delivery.
     pub queue: QueuePersist,
+    /// Transactions suspended for an `ImmediateAndResume` reset, keyed by EVSE.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reset_resume: BTreeMap<u32, ResetResumeIntent>,
     /// Reservations (added without a version bump: a file without them loads as none).
     pub reservations: ReservationPersist,
     /// Installed 2.1 defaults. Each entry is validated independently on load.
@@ -199,6 +211,7 @@ impl Default for PersistedStation2 {
             auth_cache: AuthCachePersist::default(),
             tx: TxPersist::default(),
             queue: QueuePersist::default(),
+            reset_resume: BTreeMap::new(),
             reservations: ReservationPersist::default(),
             default_tariffs: Vec::new(),
             charging_profiles: SmartChargingPersist::default(),

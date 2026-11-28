@@ -29,10 +29,12 @@ use chrono::{DateTime, Utc};
 use super::actor::{Internal2, Station2Actor, TimerKey2};
 use super::authorization::AuthCachePersist;
 use super::device_model::DeviceModelPersist;
+use super::reset::{ResetPhase, ResetPlan};
 use super::transactions::TxPersist;
 use super::tx_queue::QueuePersist;
 use crate::config::StationConfig;
 use crate::ocpp::Protocol;
+use crate::ocpp::v2::messages::{BootReason, ResetKind};
 use crate::persist_driver::{FLUSH_DELAY, LoadedState, StateFiles, StateWriter};
 use crate::station::LogLevel;
 use crate::store::{
@@ -78,6 +80,7 @@ impl StateFiles for Files2 {
 pub(crate) struct Persistence2 {
     writer: StateWriter<Files2>,
     boot_count: u64,
+    batching_reset: bool,
 }
 
 impl Persistence2 {
@@ -99,7 +102,11 @@ impl Persistence2 {
         } else {
             0
         };
-        Self { writer, boot_count }
+        Self {
+            writer,
+            boot_count,
+            batching_reset: false,
+        }
     }
 }
 
@@ -132,6 +139,23 @@ impl Station2Actor {
         self.sc_restore(persisted.charging_profiles);
         self.restore_auth_cache(persisted.auth_cache);
         self.restore_default_tariffs(persisted.default_tariffs);
+        persisted.reset_resume.retain(|evse, intent| {
+            self.evse(*evse).is_some()
+                && persisted
+                    .tx
+                    .active
+                    .iter()
+                    .find(|tx| tx.evse == *evse)
+                    .is_some_and(|tx| tx.id == intent.transaction_id)
+        });
+        if self.protocol() == Protocol::V21 && !persisted.reset_resume.is_empty() {
+            self.reset = Some(ResetPlan {
+                kind: ResetKind::ImmediateAndResume,
+                phase: ResetPhase::Rebooting,
+                reason: BootReason::RemoteReset,
+                charging_before_reset: persisted.reset_resume,
+            });
+        }
         self.tx_restore(persisted.tx, persisted.saved_at);
         self.restore_queue(persisted.queue);
         self.reservations_restore(persisted.reservations);
@@ -152,6 +176,15 @@ impl Station2Actor {
             auth_cache: self.persist_auth_cache(),
             tx: self.persist_transactions(),
             queue: self.persist_queue(),
+            reset_resume: self
+                .reset
+                .as_ref()
+                .filter(|plan| {
+                    plan.kind == ResetKind::ImmediateAndResume
+                        && (self.auth.reset_prepared || plan.phase == ResetPhase::Rebooting)
+                })
+                .map(|plan| plan.charging_before_reset.clone())
+                .unwrap_or_default(),
             reservations: self.reservations_persist(),
             default_tariffs,
             charging_profiles: self.sc_persist(),
@@ -183,9 +216,20 @@ impl Station2Actor {
 
     /// An important change: write now (still off the actor task, and still one at a time).
     pub(super) fn flush_now(&mut self) {
+        if self.persistence.batching_reset {
+            return;
+        }
         self.mark_dirty();
         self.timers.cancel(&TimerKey2::PersistFlush);
         self.flush_persistence();
+    }
+
+    /// Commits all EVSE updates of one reset phase in a single state snapshot.
+    pub(super) fn checkpoint_reset(&mut self, update: impl FnOnce(&mut Self)) {
+        self.persistence.batching_reset = true;
+        update(self);
+        self.persistence.batching_reset = false;
+        self.flush_now();
     }
 
     /// The debounce delay of the state file write elapsed.

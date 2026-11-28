@@ -1,5 +1,6 @@
 //! OCPP 2.1 transaction resumption after process restart (E17) and remote reset (B13).
 
+use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -586,6 +587,104 @@ fn hold_reset_boot(csms: &MockCsms, clock: &ManualClock) -> Arc<AtomicBool> {
         }))
     });
     accept_boot
+}
+
+async fn reset_checkpoint(clock: &ManualClock) -> (Vec<u8>, Value) {
+    let csms = v21_csms().await;
+    let dir = tempfile::tempdir().expect("state directory");
+    let (station, task) = boot(&csms, Protocol::V21, dir.path(), clock).await;
+    settings(&csms, true, true).await;
+    start_tx(&csms, &station, true).await;
+    let _accept_boot = hold_reset_boot(&csms, clock);
+    let mark = csms.mark();
+    reset(&csms).await;
+    let suspended = tx_event(&csms, mark, "ResetCommand").await;
+    assert_updated(&suspended, "SuspendedEVSE");
+    wait_snapshot(&station, "the reboot's boot to be pending", |snapshot| {
+        snapshot.registration == Some(RegistrationStatus::Pending)
+    })
+    .await;
+    let path = store(dir.path()).path().to_owned();
+    let checkpoint = timeout(STEP, async {
+        loop {
+            let bytes = tokio::fs::read(&path).await.expect("read reset checkpoint");
+            let file: Value = serde_json::from_slice(&bytes).expect("decode reset checkpoint");
+            if file["tx"]["active"][0]["charging_state"] == "SuspendedEVSE"
+                && file["queue"]["events"] == json!([])
+            {
+                break bytes;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("persist the suspension and delivery of ResetCommand");
+    stop(&station, task).await;
+    (checkpoint, suspended)
+}
+
+#[tokio::test]
+async fn reset_checkpoint_resumes_after_process_restart() {
+    let clock = ManualClock::new(Utc::now());
+    let (checkpoint, suspended) = reset_checkpoint(&clock).await;
+    let csms = v21_csms().await;
+    let dir = tempfile::tempdir().expect("restart state directory");
+    let store = store(dir.path());
+    let file: Value = serde_json::from_slice(&checkpoint).expect("decode checkpoint");
+    assert_eq!(
+        file["reset_resume"],
+        json!({"1": {
+            "transaction_id": suspended["transactionInfo"]["transactionId"],
+            "charging_state_before_reset": "Charging",
+        }})
+    );
+    fs::write(store.path(), checkpoint).expect("restore checkpoint in a separate directory");
+    clock.advance(Duration::seconds(120));
+    let (station, task) = boot(&csms, Protocol::V21, dir.path(), &clock).await;
+    let resumed = tx_event(&csms, 0, "TxResumed").await;
+    assert_updated(&resumed, "Charging");
+    assert_eq!(csms.received()[0].payload["reason"], "RemoteReset");
+    assert_eq!(
+        resumed["transactionInfo"]["transactionId"],
+        suspended["transactionInfo"]["transactionId"]
+    );
+    assert_eq!(
+        resumed["seqNo"].as_i64(),
+        suspended["seqNo"].as_i64().map(|seq| seq + 1)
+    );
+    assert_no_ended(&csms);
+    stop(&station, task).await;
+    let file: Value = serde_json::from_slice(&fs::read(store.path()).expect("read resumed state"))
+        .expect("decode resumed state");
+    assert!(file.get("reset_resume").is_none());
+}
+
+#[tokio::test]
+async fn reset_checkpoint_with_unknown_transaction_follows_e17() {
+    let clock = ManualClock::new(Utc::now());
+    let (checkpoint, suspended) = reset_checkpoint(&clock).await;
+    let mut file: Value = serde_json::from_slice(&checkpoint).expect("decode checkpoint");
+    file["reset_resume"]["1"]["transaction_id"] = json!("unknown-transaction");
+    let csms = v21_csms().await;
+    let dir = tempfile::tempdir().expect("restart state directory");
+    let store = store(dir.path());
+    fs::write(store.path(), file.to_string()).expect("write stale intent fixture");
+    clock.advance(Duration::seconds(120));
+    let (station, task) = boot(&csms, Protocol::V21, dir.path(), &clock).await;
+    let ended = tx_event(&csms, 0, "AbnormalCondition").await;
+    assert_eq!(csms.received()[0].payload["reason"], "PowerUp");
+    assert_eq!(ended["eventType"], "Ended");
+    assert_eq!(ended["transactionInfo"]["stoppedReason"], "PowerLoss");
+    assert_eq!(
+        ended["transactionInfo"]["transactionId"],
+        suspended["transactionInfo"]["transactionId"]
+    );
+    stop(&station, task).await;
+    assert!(
+        loaded2(store.load2().expect("load state"))
+            .reset_resume
+            .is_empty()
+    );
 }
 
 async fn assert_reset_resume(allow_energy: bool) {

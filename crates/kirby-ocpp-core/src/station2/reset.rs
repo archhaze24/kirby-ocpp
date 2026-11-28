@@ -25,6 +25,7 @@ use crate::ocpp::v2::messages::{BootReason, ResetKind, ResetStatus, TriggerReaso
 use crate::ocpp::v2::types::{ChargingState, StopReason};
 use crate::platform::time;
 use crate::station::LogLevel;
+use crate::store::ResetResumeIntent;
 
 /// How often a reset checks whether its events have left the queue.
 const DELIVERY_POLL: Duration = Duration::from_millis(50);
@@ -37,17 +38,17 @@ pub struct ResetPlan {
     /// The reason the next `BootNotification` carries.
     pub reason: BootReason,
     /// The transaction identity and charging state to restore for each affected EVSE.
-    pub(super) charging_before_reset: BTreeMap<u32, (TxId2, ChargingState)>,
+    pub(super) charging_before_reset: BTreeMap<u32, ResetResumeIntent>,
 }
 
 impl ResetPlan {
     pub(super) fn resumes_transaction(&self, evse: u32, id: &TxId2, prepared: bool) -> bool {
         self.kind == ResetKind::ImmediateAndResume
-            && (!prepared
+            && ((!prepared && self.phase == ResetPhase::PreparingTransactions)
                 || self
                     .charging_before_reset
                     .get(&evse)
-                    .is_some_and(|(planned_id, _)| planned_id == id))
+                    .is_some_and(|intent| &intent.transaction_id == id))
     }
 }
 
@@ -141,7 +142,7 @@ impl Station2Actor {
                         self.end_all_transactions();
                     }
                     ResetKind::ImmediateAndResume if !self.auth.reset_prepared => {
-                        self.suspend_for_reset();
+                        self.checkpoint_reset(Self::suspend_for_reset);
                     }
                     ResetKind::OnIdle if self.any_active_tx() => {
                         // A transaction started after the plan became ready: wait for it too.
@@ -215,9 +216,15 @@ impl Station2Actor {
                 .reset
                 .as_ref()
                 .and_then(|plan| plan.charging_before_reset.get(&evse))
-                .filter(|(id, _)| *id == tx.id)
-                .map_or(state, |(_, resume)| *resume);
-            previous.insert(evse, (tx.id.clone(), resume));
+                .filter(|intent| intent.transaction_id == tx.id)
+                .map_or(state, |intent| intent.charging_state_before_reset);
+            previous.insert(
+                evse,
+                ResetResumeIntent {
+                    transaction_id: tx.id.clone(),
+                    charging_state_before_reset: resume,
+                },
+            );
             let suspended = if state == ChargingState::Charging {
                 ChargingState::SuspendedEvse
             } else {
@@ -240,18 +247,22 @@ impl Station2Actor {
         let Some(plan) = self.reset.take() else {
             return;
         };
-        for (evse, (id, state)) in plan.charging_before_reset {
-            if self
-                .active_tx(evse)
-                .is_some_and(|tx| tx.id == id && tx.time_limit_reached(self.clock.now_utc()))
-            {
-                self.check_tx_limits(evse);
+        self.checkpoint_reset(|actor| {
+            for (evse, intent) in plan.charging_before_reset {
+                let id = intent.transaction_id;
+                if actor
+                    .active_tx(evse)
+                    .is_some_and(|tx| tx.id == id && tx.time_limit_reached(actor.clock.now_utc()))
+                {
+                    actor.check_tx_limits(evse);
+                }
+                if let Some(tx) = actor.active_tx(evse).filter(|tx| tx.id == id) {
+                    let state =
+                        actor.resumed_charging_state(tx, intent.charging_state_before_reset);
+                    actor.tx_reset_update(evse, state, TriggerReason::TxResumed);
+                }
             }
-            if let Some(tx) = self.active_tx(evse).filter(|tx| tx.id == id) {
-                let state = self.resumed_charging_state(tx, state);
-                self.tx_reset_update(evse, state, TriggerReason::TxResumed);
-            }
-        }
+        });
         self.raise_security_event("ResetOrReboot");
         self.log(LogLevel::Info, "reset finished".to_owned());
     }
@@ -285,7 +296,13 @@ impl Station2Actor {
         self.auth.reset_deadline = None;
         self.auth.reset_prepared = false;
         self.log(LogLevel::Info, "rebooting".to_owned());
-        self.flush_now();
+        if self
+            .reset
+            .as_ref()
+            .is_none_or(|plan| plan.kind != ResetKind::ImmediateAndResume)
+        {
+            self.flush_now();
+        }
         self.reconnect_for_reset();
     }
 }

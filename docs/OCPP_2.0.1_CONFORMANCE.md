@@ -212,7 +212,7 @@ The specification wins over 1.6 parity. Each entry is either backed by a require
 
 - The emulator's terminal UI browses only station-level device model variables and counts the security events it saw sent instead of listing them.
 - `--count` above 1, `replay` and `scenarios from-recording` are not available for 2.0.1; `run` and `suite` are. The 1.6 response rules (`--rule`, `set_rule`, `clear_rules`) and `request_certificate` do not exist for 2.0.1.
-- No state is shared with 1.6: a station id used with both protocols keeps two independent file sets (`<id>.station2.json`, `<id>.station2.secrets.json`, own format version 2).
+- No state is shared with 1.6: a station id used with both protocols keeps two independent file sets (`<id>.station2.json`, `<id>.station2.secrets.json`, own format version 4).
 - OCPP 2.1 is covered in [OCPP_2.1_CONFORMANCE.md](OCPP_2.1_CONFORMANCE.md).
 - Master pass (C16) has no transaction selection: a token of the `AuthCtrlr.MasterPassGroupId` group always ends all running transactions with `MasterPass`, also when it is presented at an EVSE whose transaction a token of the same group started. The group comes from the `Authorize` answer, the Local Authorization List entry or the authorization cache, in that order. A `RequestStartTransaction` for a token the list or the cache places in that group is `Rejected` (C16.FR.03).
 - The hard limit of the `TransactionEvent` queue refuses new transactions only. `Updated` events that carry a once-only field are never thinned, so a long offline period with many local plug and unplug cycles on running transactions can still grow the queue past it.

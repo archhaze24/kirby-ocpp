@@ -14,6 +14,7 @@ use crate::station::LogLevel;
 use crate::station2::actor::{Station2Actor, TimerKey2};
 use crate::station2::command::Outcome2;
 use crate::station2::types::StartStopPoint;
+use crate::store::ResetResumeIntent;
 
 /// Energy, duration and cost limits of an OCPP 2.1 transaction.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -266,8 +267,13 @@ impl Station2Actor {
                 ChargingState::Idle
             };
             if let Some(plan) = reset {
-                plan.charging_before_reset
-                    .insert(evse, (tx.id.clone(), resumed));
+                plan.charging_before_reset.insert(
+                    evse,
+                    ResetResumeIntent {
+                        transaction_id: tx.id.clone(),
+                        charging_state_before_reset: resumed,
+                    },
+                );
                 None
             } else {
                 tx.charging_state = resumed;

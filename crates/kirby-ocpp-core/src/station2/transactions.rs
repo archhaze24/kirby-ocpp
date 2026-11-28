@@ -1872,9 +1872,9 @@ impl Station2Actor {
         }
     }
 
-    /// E17: resumes transactions after a short interruption when enabled. Otherwise, the EV
-    /// counts as disconnected and transactions end with `PowerLoss`. The events continue
-    /// each transaction's sequence and wait for the boot to be accepted.
+    /// B13: transactions suspended by a reset wait for its accepted boot. E17 resumes other
+    /// transactions after a short interruption when enabled. Otherwise, the EV counts as
+    /// disconnected and transactions end with `PowerLoss`.
     pub(super) fn tx_restore(&mut self, tx: TxPersist, saved_at: Option<DateTime<Utc>>) {
         let timeout = self.tx_resumption_timeout();
         let resume = self.protocol() == Protocol::V21
@@ -1909,8 +1909,12 @@ impl Station2Actor {
                 self.tx.meters.entry(evse).or_default().register_wh =
                     wh_from(active.meter_start_wh) + active.energy_wh;
             }
-            if resume && self.evse(evse).is_some() {
-                self.restore_running_tx(active);
+            let reset_resume = self
+                .reset
+                .as_ref()
+                .is_some_and(|plan| plan.resumes_transaction(evse, &active.id, true));
+            if (reset_resume || resume) && self.evse(evse).is_some() {
+                self.restore_running_tx(active, reset_resume);
                 continue;
             }
             active.ev_connected = false;
@@ -1930,7 +1934,7 @@ impl Station2Actor {
             }
         }
         self.release_restored_requests();
-        if resume {
+        if resume || !self.tx.active.is_empty() {
             self.account_all_statuses();
             self.sync_evse_snapshot();
             self.settle_tx_meters();
@@ -1938,7 +1942,7 @@ impl Station2Actor {
         self.sync_tx_snapshot();
     }
 
-    fn restore_running_tx(&mut self, mut tx: ActiveTx) {
+    fn restore_running_tx(&mut self, mut tx: ActiveTx, reset_resume: bool) {
         let evse = tx.evse;
         if tx.ev_connected {
             if let Some(evse) = self.evse_mut(evse) {
@@ -1956,7 +1960,9 @@ impl Station2Actor {
             }
         }
         let time_limit_reached = tx.time_limit_reached(self.clock.now_utc());
-        tx.charging_state = self.resumed_charging_state(&tx, tx.charging_state);
+        if !reset_resume {
+            tx.charging_state = self.resumed_charging_state(&tx, tx.charging_state);
+        }
         let charging_state = Some(tx.charging_state);
         let mut runtime = std::mem::take(&mut tx.ended_samples);
         runtime.ended.values.truncate(MAX_ENDED_SAMPLES);
@@ -1964,6 +1970,9 @@ impl Station2Actor {
         self.tx.runtime.insert(evse, runtime);
         self.tx.active.insert(evse, tx);
         self.arm_running_cost(evse);
+        if reset_resume {
+            return;
+        }
         if let Some(event) = self.build_event(
             evse,
             TransactionEventKind::Updated,
