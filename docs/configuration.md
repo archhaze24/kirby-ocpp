@@ -662,6 +662,7 @@ The options apply to every `ctl` command and may stand before or after it.
 | `events` | `--station <ID>`, `--last-event-id <ID>`, `--count <COUNT>`, `--once`, `--with-id` | `GET /v1/events` |
 | `export history <ID>` | the filters of `history`; `--as <ndjson\|csv>` (default `ndjson`); `--output <FILE>` | `GET /v1/stations/{id}/history?format=` |
 | `export transactions` | the filters of `transactions`; `--as <csv\|json>` (default `csv`); `--output <FILE>` | `GET /v1/transactions?format=` |
+| `mcp` | | Model Context Protocol server on stdin/stdout; each tool is one of the routes above, see [api.md](api.md#mcp-server) |
 
 - A body field is sent only when its flag is given, so the server's defaults apply otherwise. `--payload` is visible in `ps`; pass a payload that holds a secret through `--payload-file`.
 - `--only-protocol` limits a bulk call, a rule or a fault to stations that negotiated a subprotocol. It sets the `protocol` field of the API. The reserved flag names of the emulator are not used by `ctl`.

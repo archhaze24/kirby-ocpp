@@ -478,13 +478,34 @@ $ kirby-csms ctl events --station CP-1 --with-id --count 2
 {"id":"1794579973220481","event":"frame","data":{"action":"Heartbeat","direction":"in",...}}
 ```
 
-Commands: `health`, `index`, `stations`, `station`, `forget`, `call`, `bulk`, `history`, `transactions`, `rules list|show|set|clear`, `faults list|add|remove|clear`, `metrics`, `events` and `export history|transactions`; each is one request of the [endpoint table](#endpoints) (the route of every command is in the [command table](configuration.md#ctl-commands)).
+Commands: `health`, `index`, `stations`, `station`, `forget`, `call`, `bulk`, `history`, `transactions`, `rules list|show|set|clear`, `faults list|add|remove|clear`, `metrics`, `events`, `export history|transactions` and `mcp` (see [MCP server](#mcp-server)); each other command is one request of the [endpoint table](#endpoints) (the route of every command is in the [command table](configuration.md#ctl-commands)).
 
 - **Exit codes.** `0` success, `1` the API answered with an error status (the error body is on stderr), `2` usage error, `3` the API could not be reached or its answer is unusable, `4` a `call` or `bulk` reached the API but a station answered with a CALLERROR or not at all (`"ok":false`), or a `bulk` pattern matched no station (`no station matched the pattern` on stderr, the empty answer on stdout). A script can tell a refused request from a failed call from a missing server.
 - **Token.** It comes from `KIRBY_CSMS_API_TOKEN` or a token file; there is no token flag, since flag values are visible in `ps`. It is never printed, not even in error messages. `--payload` is visible in `ps` as well: use `--payload-file` (`-` reads stdin) for a payload that holds a secret.
 - **Output.** JSON is printed on one line as the API sent it (indented with `--pretty` and on a terminal). Text that came from stations is untrusted: characters that could drive a terminal are written as escapes, in JSON as `\uXXXX`, so the output stays valid JSON. Station ids and filter values are percent-encoded in the request.
 - **Following events.** `events` prints one JSON line per event and reconnects with `Last-Event-ID` when the stream ends. Once an event with an id has been printed (or `--last-event-id` was given), the reconnect resumes after it, so the tail has no gaps and no repeats within what the server holds (see [Resume](#resume)). Before that, the server has sent no id yet: a reconnect starts from the live stream, events sent while the connection was down are lost, and `events` prints a note on stderr. A `200` answer that is not an event stream (`Content-Type: text/event-stream`) is a transport error. To continue in a later run, print the ids with `--with-id` and pass the last one as `--last-event-id`. `--count N` ends the run after N events, `--once` disables reconnecting.
 - **Limits.** One request per connection, like the server's own limit. An answer larger than 64 MiB is refused. Request bodies follow the limits of the [call endpoints](#endpoints).
+
+### MCP server
+
+`kirby-csms ctl mcp` lets an LLM agent drive a running `kirby-csms`: it serves the API as [Model Context Protocol](https://modelcontextprotocol.io) tools over stdin/stdout (JSON-RPC, protocol versions `2025-06-18`, `2025-03-26` and `2024-11-05`). It takes the connection options of `ctl` (`--url`, the token variables or `--token-file`, `--ca-file`, client certificate, `--timeout`). Register it in the agent as a stdio server, for example:
+
+```json
+{"mcpServers": {"csms": {"command": "kirby-csms", "args": ["ctl", "mcp", "--url", "http://127.0.0.1:9100"]}}}
+```
+
+| Tool | Route |
+| --- | --- |
+| `list_stations`, `get_station`, `forget_station` | `GET /v1/stations`, `GET` / `DELETE /v1/stations/{id}` |
+| `get_history` | `GET /v1/stations/{id}/history` (`limit`, `since`, `action`, `kind`, `direction`) |
+| `list_transactions` | `GET /v1/transactions` |
+| `list_actions` | `GET /v1/actions?protocol=` |
+| `send_call`, `send_call_to_many` | `POST /v1/stations/{id}/calls`, `POST /v1/calls` |
+| `list_rules`, `set_rule`, `clear_rule` | the rule routes, global or for one station |
+| `list_faults`, `add_fault`, `remove_fault`, `clear_faults` | the fault routes |
+| `wait_for_event` | `GET /v1/events`: the next event of the given `types` (and `station_id`) within `timeout_ms` (default 30000, at most 300000), or `{"timed_out": true}` |
+
+A tool returns the API's JSON answer as text and as structured content; an API error or a failed request comes back as a tool error with the API's `{"error":{...}}` body (`{"error":{"code":"transport",...}}` when the API could not be reached). Arguments are checked against each tool's input schema first. `ping` is answered while a `wait_for_event` waits (at most 32 waits at a time), and `notifications/cancelled` ends a wait. stdout carries only protocol messages; the token never appears in any output. End of input ends the server with exit code 0.
 
 ## Errors and limits
 
