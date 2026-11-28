@@ -1163,6 +1163,7 @@ impl Cli {
             persist: !self.no_persist,
             state_dir: self.state_dir,
             nominal_power_w: self.nominal_power_w,
+            ev: None,
             voltage_v: self.voltage_v,
             phases: self.phases,
             response_rules: self.rule,

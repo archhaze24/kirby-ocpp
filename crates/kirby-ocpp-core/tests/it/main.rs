@@ -36,6 +36,7 @@ mod station2_tx_queue;
 mod station2_tx_resume;
 mod station_cancel_call;
 mod station_csms_calls;
+mod station_ev;
 mod station_features;
 mod station_invalid_id;
 mod station_lifecycle;

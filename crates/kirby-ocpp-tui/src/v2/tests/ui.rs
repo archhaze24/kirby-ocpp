@@ -87,6 +87,7 @@ fn evse(id: u32, status_name: &str, plugged: bool, tx: Option<&str>) -> EvseSnap
             remote_start_id: Some(7),
         }),
         meter_wh: 1200,
+        ev_soc: None,
         reservation: None,
         offered_w: None,
         external_limit: false,

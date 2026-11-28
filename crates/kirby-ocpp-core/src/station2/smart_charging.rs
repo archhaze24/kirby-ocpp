@@ -528,6 +528,19 @@ impl Eval<'_> {
         from: DateTime<Utc>,
         to: DateTime<Utc>,
     ) -> f64 {
+        self.energy_wh_with(evse, tx, charging, (from, to), |power, seconds| {
+            power * seconds / 3600.0
+        })
+    }
+
+    fn energy_wh_with(
+        &self,
+        evse: u32,
+        tx: Option<TxView<'_>>,
+        charging: u32,
+        (from, to): (DateTime<Utc>, DateTime<Utc>),
+        mut integrate: impl FnMut(f64, f64) -> f64,
+    ) -> f64 {
         if to <= from {
             return 0.0;
         }
@@ -554,7 +567,7 @@ impl Eval<'_> {
                     limit_w_at(&regular, &request, middle),
                     limit_w_at(&external, &request, middle),
                 );
-                self.model.effective_w(limit) * span.as_seconds_f64() / 3600.0
+                integrate(self.model.effective_w(limit), span.as_seconds_f64())
             })
             .sum()
     }
@@ -1366,20 +1379,26 @@ impl Station2Actor {
     /// The energy in Wh an EVSE draws in `elapsed` from `from`, under the limit in force.
     pub(super) fn sc_energy_wh(&self, evse: u32, from: DateTime<Utc>, elapsed: Duration) -> f64 {
         let eval = self.sc_eval();
+        let ev = self.ev_charge(evse);
         if eval.entries.is_empty() {
-            return energy_wh_for(eval.model.nominal_w, elapsed);
+            return ev.map_or_else(
+                || energy_wh_for(eval.model.nominal_w, elapsed),
+                |mut ev| ev.energy_wh(eval.model.nominal_w, elapsed.as_secs_f64()),
+            );
         }
         let to = chrono::Duration::from_std(elapsed)
             .ok()
             .and_then(|elapsed| from.checked_add_signed(elapsed))
             .unwrap_or(from);
-        eval.energy_wh(
-            evse,
-            self.sc_tx_view(evse),
-            self.charging_evse_count(),
-            from,
-            to,
-        )
+        let tx = self.sc_tx_view(evse);
+        let charging = self.charging_evse_count();
+        if let Some(mut ev) = ev {
+            eval.energy_wh_with(evse, tx, charging, (from, to), |power, seconds| {
+                ev.energy_wh(power, seconds)
+            })
+        } else {
+            eval.energy_wh(evse, tx, charging, from, to)
+        }
     }
 
     /// `SmartChargingCtrlr.Entries`: the profiles installed and not expired.

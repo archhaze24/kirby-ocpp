@@ -266,6 +266,7 @@ impl Station2Actor {
             } else {
                 ChargingState::Idle
             };
+            let resumed = super::ev_charging_state(&self.config, tx, resumed);
             if let Some(plan) = reset {
                 plan.charging_before_reset.insert(
                     evse,
@@ -352,7 +353,8 @@ impl Station2Actor {
                 .as_ref()
                 .is_some_and(|plan| plan.resumes_transaction(evse, &tx.id, true));
         if !reset_suspended {
-            tx.charging_state = ChargingState::SuspendedEvse;
+            tx.charging_state =
+                super::ev_charging_state(&self.config, tx, ChargingState::SuspendedEvse);
         }
         let charging_state = Some(tx.charging_state);
         if self

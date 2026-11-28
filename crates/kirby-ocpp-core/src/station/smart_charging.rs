@@ -657,6 +657,18 @@ pub fn energy_wh(
     from: DateTime<Utc>,
     to: DateTime<Utc>,
 ) -> f64 {
+    energy_wh_with(entries, req, from, to, |power, seconds| {
+        power * seconds / 3600.0
+    })
+}
+
+pub(super) fn energy_wh_with(
+    entries: &[StoredProfile],
+    req: &PowerRequest,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    mut integrate: impl FnMut(f64, f64) -> f64,
+) -> f64 {
     if to <= from {
         return 0.0;
     }
@@ -674,7 +686,7 @@ pub fn energy_wh(
             let power = req
                 .model
                 .effective_w(limit_w_resolved(&usable, req, middle));
-            power * span.as_seconds_f64() / 3600.0
+            integrate(power, span.as_seconds_f64())
         })
         .sum()
 }

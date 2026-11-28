@@ -50,6 +50,8 @@ const MAX_VIEWS: usize = 256;
 const AVAILABILITY: &str = "Available,Occupied,Reserved,Unavailable,Faulted";
 const POINTS: &str = "Authorized,EVConnected,PowerPathClosed,EnergyTransfer";
 const MEASURANDS: &str = "Energy.Active.Import.Register,Power.Active.Import,Current.Import,Voltage";
+const EV_MEASURANDS: &str =
+    "Energy.Active.Import.Register,Power.Active.Import,Current.Import,Voltage,Power.Offered,SoC";
 
 /// Which components a variable belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -745,6 +747,7 @@ pub(crate) type LiveFn<'a> = &'a dyn Fn(LiveVar) -> String;
 /// The values of the variables and the state of the report in progress.
 pub(crate) struct DeviceModel {
     protocol: Protocol,
+    ev_model: bool,
     /// Values that differ from the default, by [`VarSpec::key`].
     values: BTreeMap<String, String>,
     password: Option<String>,
@@ -807,6 +810,7 @@ impl DeviceModel {
     pub(crate) fn new(config: &StationConfig) -> Self {
         Self {
             protocol: wire_protocol(config),
+            ev_model: config.ev.is_some(),
             values: BTreeMap::new(),
             password: None,
             evse_count: config.connector_count.max(1),
@@ -822,6 +826,14 @@ impl DeviceModel {
     fn specs(&self) -> impl Iterator<Item = &'static VarSpec> + use<> {
         let v21 = self.protocol == Protocol::V21;
         TABLE.iter().filter(move |spec| v21 || !spec.v21_only)
+    }
+
+    fn effective_spec(&self, spec: &VarSpec) -> VarSpec {
+        if self.ev_model && spec.values_list == Some(MEASURANDS) {
+            spec.opts(EV_MEASURANDS)
+        } else {
+            *spec
+        }
     }
 
     fn default_value(&self, spec: &VarSpec) -> String {
@@ -945,7 +957,7 @@ impl DeviceModel {
                 weak_secret: length < RECOMMENDED_PASSWORD_CHARS,
             });
         }
-        let value = validate(spec, text)?;
+        let value = validate(&self.effective_spec(spec), text)?;
         self.store(spec, value);
         Ok(Applied {
             spec,
@@ -992,7 +1004,7 @@ impl DeviceModel {
             }) else {
                 continue;
             };
-            if let Ok(value) = validate(spec, text) {
+            if let Ok(value) = validate(&self.effective_spec(spec), text) {
                 self.store(spec, value);
             }
         }
@@ -1185,7 +1197,7 @@ impl DeviceModel {
     }
 
     fn report_item(&self, target: &Target, characteristics: bool, live: LiveFn<'_>) -> ReportData {
-        let spec = target.spec;
+        let spec = self.effective_spec(target.spec);
         let component = Component {
             evse: target.evse.map(|id| EvseRef {
                 id: i32::try_from(id).unwrap_or(i32::MAX),

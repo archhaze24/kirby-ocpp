@@ -70,6 +70,8 @@ pub(crate) enum TimerKey {
     MeterPeriodic(ConnectorId),
     /// Clock-aligned `MeterValues`.
     MeterAligned,
+    /// Settle EV energy even when meter sampling is disabled.
+    EvMeter,
     /// A reservation may have expired.
     ReservationExpiry(ConnectorId),
     /// Next simulated `GetDiagnostics` status.
@@ -316,7 +318,7 @@ impl StationActor {
         state.certificate_request_pending = parts.secrets.pending_key_pem.is_some();
         let queue_high_water = parts.queue.keys().into_iter().max().unwrap_or(0);
         let (snapshot_tx, snapshot_rx) = watch::channel(state.clone());
-        let actor = Self {
+        let mut actor = Self {
             load,
             config,
             clock,
@@ -383,6 +385,10 @@ impl StationActor {
             startup_logs,
             recording: recording.map(|sink| (sink, 0)),
         };
+        if actor.config.ev.is_some() {
+            actor.refresh_ev_meters();
+            actor.snapshot_tx.send_replace(actor.state.clone());
+        }
         (actor, snapshot_rx)
     }
 
@@ -476,6 +482,7 @@ impl StationActor {
             TimerKey::PersistFlush => self.flush_persistence(),
             TimerKey::MeterPeriodic(id) => self.on_meter_periodic(id),
             TimerKey::MeterAligned => self.on_meter_aligned(),
+            TimerKey::EvMeter => {}
             TimerKey::ReservationExpiry(id) => self.on_reservation_timer(id),
             TimerKey::Diagnostics => self.on_diagnostics_timer(),
             TimerKey::Firmware => self.on_firmware_timer(),

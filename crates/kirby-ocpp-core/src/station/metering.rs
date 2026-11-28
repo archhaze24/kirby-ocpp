@@ -20,14 +20,20 @@
 //!   while idle;
 //! * `Energy.Active.Import.Register` = the register, `Energy.Active.Import.Interval` = energy
 //!   since the previous sample;
-//! * temperature and SoC are decorative functions of the energy.
+//! * temperature is a decorative function of the energy.
+//!
+//! With an EV battery configured, SoC follows the energy delivered since transaction start.
+//! The EV caps the power it accepts, tapers from 80% SoC and suspends energy transfer at
+//! the target. The station integrates the taper within each constant charging-profile span.
+//! The station's offer stays independent of the EV. Without a modeled transaction, SoC is
+//! a decorative function of the register.
 //!
 //! The integration state lives in the station actor (`power.rs`); this module is pure.
 
 use chrono::{DateTime, TimeDelta, Utc};
 use thiserror::Error;
 
-use crate::config::StationConfig;
+use crate::config::{EvConfig, StationConfig};
 use crate::ocpp::messages::{MeterValue, SampledValue};
 use crate::ocpp::types::{Location, Measurand, Phase, ReadingContext, UnitOfMeasure, ValueFormat};
 
@@ -89,6 +95,87 @@ pub fn energy_wh_for(power_w: f64, elapsed: std::time::Duration) -> f64 {
     power_w * elapsed.as_secs_f64() / 3600.0
 }
 
+/// The EV's current position on its acceptance curve. Only the register is stored.
+#[derive(Clone, Copy)]
+pub(crate) struct EvCharge {
+    config: EvConfig,
+    cap_w: f64,
+    delivered_wh: f64,
+}
+
+impl EvCharge {
+    pub(crate) fn new(config: EvConfig, nominal_w: f64, delivered_wh: f64) -> Self {
+        Self {
+            config,
+            cap_w: config.max_power_w.map_or(nominal_w, f64::from),
+            delivered_wh,
+        }
+    }
+
+    fn soc(self) -> f64 {
+        (f64::from(self.config.initial_soc)
+            + 100.0 * self.delivered_wh / f64::from(self.config.battery_wh))
+        .clamp(0.0, 100.0)
+    }
+
+    pub(crate) fn reported_soc(self) -> u8 {
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "SoC is clamped to 0..=100"
+        )]
+        {
+            self.soc().round() as u8
+        }
+    }
+
+    fn target_wh(self) -> f64 {
+        f64::from(self.config.battery_wh)
+            * (f64::from(self.config.target_soc) - f64::from(self.config.initial_soc))
+            / 100.0
+    }
+
+    pub(crate) fn target_reached(self) -> bool {
+        self.target_wh() - self.delivered_wh <= 1e-9
+    }
+
+    fn accept_w(self, soc: f64) -> f64 {
+        self.cap_w * (1.0 - 0.045 * (soc - 80.0).max(0.0))
+    }
+
+    pub(crate) fn drawn_w(self, offered_w: f64) -> f64 {
+        if self.target_reached() {
+            0.0
+        } else {
+            offered_w.min(self.accept_w(self.soc()))
+        }
+    }
+
+    /// Integrates a constant station offer, advancing the EV through the span. Power
+    /// is constant until acceptance falls below the offer, then decays exponentially
+    /// because acceptance falls linearly with the energy delivered.
+    pub(crate) fn energy_wh(&mut self, offered_w: f64, seconds: f64) -> f64 {
+        let constant_w = offered_w.min(self.cap_w);
+        if constant_w <= 0.0 || self.target_reached() || seconds <= 0.0 {
+            return 0.0;
+        }
+        let hours = seconds / 3600.0;
+        let battery_wh = f64::from(self.config.battery_wh);
+        let taper_start_wh = (80.0 - f64::from(self.config.initial_soc)) * battery_wh / 100.0;
+        let slope = 4.5 * self.cap_w / battery_wh;
+        let crossing_wh = taper_start_wh + (self.cap_w - constant_w) / slope;
+        let constant_hours = ((crossing_wh - self.delivered_wh).max(0.0) / constant_w).min(hours);
+        let taper_hours = hours - constant_hours;
+        let taper_w = self.drawn_w(offered_w);
+        let remaining_wh = self.target_wh() - self.delivered_wh;
+        let added_wh = (constant_w * constant_hours
+            - taper_w * (-slope * taper_hours).exp_m1() / slope)
+            .min(remaining_wh);
+        self.delivered_wh += added_wh;
+        added_wh
+    }
+}
+
 /// What the meter of one connector (or the station) shows at one instant.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MeterReading {
@@ -102,6 +189,8 @@ pub struct MeterReading {
     pub offered_w: f64,
     /// Energy since the previous sample in Wh.
     pub interval_wh: f64,
+    /// Modeled EV SoC in percent, when the connector has a transaction.
+    pub ev_soc: Option<u8>,
 }
 
 /// Builds one MeterValue with the requested measurands from `reading`.
@@ -257,7 +346,9 @@ fn compute_readings(model: &PowerModel, reading: &MeterReading) -> Readings {
     } else {
         25
     };
-    let soc_percent = if charging {
+    let soc_percent = if let Some(soc) = reading.ev_soc {
+        i64::from(soc)
+    } else if charging {
         (18 + floor_i64(energy_wh / 450.0)).clamp(18, 96)
     } else {
         0
@@ -427,6 +518,7 @@ mod tests {
             power_w,
             offered_w: power_w,
             interval_wh: 12.0,
+            ev_soc: None,
         }
     }
 
@@ -437,7 +529,53 @@ mod tests {
             power_w: 0.0,
             offered_w: 7200.0,
             interval_wh: 0.0,
+            ev_soc: None,
         }
+    }
+
+    #[test]
+    fn ev_acceptance_and_soc() {
+        let config = EvConfig {
+            max_power_w: Some(5000),
+            ..EvConfig::new(1000)
+        };
+        let ev = EvCharge::new(config, 7200.0, 0.0);
+        for (soc, watts) in [
+            (0.0, 5000.0),
+            (79.9, 5000.0),
+            (80.0, 5000.0),
+            (90.0, 2750.0),
+            (100.0, 500.0),
+        ] {
+            assert!((ev.accept_w(soc) - watts).abs() < 1e-9);
+        }
+        for (wh, soc, rounded) in [
+            (-300.0, 0.0, 0),
+            (0.0, 20.0, 20),
+            (105.0, 30.5, 31),
+            (900.0, 100.0, 100),
+        ] {
+            let ev = EvCharge::new(config, 7200.0, wh);
+            assert!((ev.soc() - soc).abs() < 1e-9);
+            assert_eq!(ev.reported_soc(), rounded);
+        }
+    }
+
+    #[test]
+    fn ev_span_integration_matches_split_spans_and_stops_at_target() {
+        let config = EvConfig {
+            initial_soc: 70,
+            ..EvConfig::new(1000)
+        };
+        let mut one = EvCharge::new(config, 7200.0, 0.0);
+        let mut split = one;
+        let whole = one.energy_wh(5500.0, 160.0);
+        let parts: f64 = (0..160).map(|_| split.energy_wh(5500.0, 1.0)).sum();
+        assert!((whole - parts).abs() < 1e-9);
+        assert!(whole > 200.0 && whole < 5500.0 * 160.0 / 3600.0);
+        assert!((whole + one.energy_wh(5500.0, 3600.0) - 300.0).abs() < 1e-9);
+        assert!(one.target_reached());
+        assert!(one.drawn_w(5500.0).abs() < 1e-9);
     }
 
     fn sample(model: &PowerModel, reading: &MeterReading, m: &[Measurand]) -> MeterValue {

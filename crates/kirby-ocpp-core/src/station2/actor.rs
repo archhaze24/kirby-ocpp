@@ -58,6 +58,8 @@ pub(crate) enum TimerKey2 {
     MeterPeriodic(u32),
     /// Clock-aligned samples.
     MeterAligned,
+    /// Settle EV energy even when meter sampling is disabled.
+    EvMeter,
     /// The next `TxEndedInterval` sample of an EVSE with a running transaction.
     TxEndedSample(u32),
     /// The next clock-aligned `TxEndedInterval` sample of such an EVSE.

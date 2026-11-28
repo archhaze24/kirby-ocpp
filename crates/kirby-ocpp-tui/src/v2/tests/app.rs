@@ -49,6 +49,7 @@ fn evse(id: u32) -> EvseSnapshot {
         connectors: vec![connector(1)],
         transaction: None,
         meter_wh: 0,
+        ev_soc: None,
         reservation: None,
         offered_w: None,
         external_limit: false,

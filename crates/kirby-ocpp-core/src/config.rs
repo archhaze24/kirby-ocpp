@@ -196,6 +196,54 @@ fn decode_hex(text: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+/// Battery and charging limits of the simulated EV.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EvConfig {
+    pub battery_wh: u32,
+    #[serde(default = "EvConfig::default_initial_soc")]
+    pub initial_soc: u8,
+    #[serde(default = "EvConfig::default_target_soc")]
+    pub target_soc: u8,
+    pub max_power_w: Option<u32>,
+}
+
+impl EvConfig {
+    /// A battery of the given capacity, starting at 20% and charging to 100%.
+    pub const fn new(battery_wh: u32) -> Self {
+        Self {
+            battery_wh,
+            initial_soc: Self::default_initial_soc(),
+            target_soc: Self::default_target_soc(),
+            max_power_w: None,
+        }
+    }
+
+    const fn default_initial_soc() -> u8 {
+        20
+    }
+
+    const fn default_target_soc() -> u8 {
+        100
+    }
+
+    fn validate(self) -> Result<(), ConfigError> {
+        if self.battery_wh < 1000 {
+            return Err(ConfigError::EvBattery);
+        }
+        if self.initial_soc > 100 {
+            return Err(ConfigError::EvSoc);
+        }
+        if self.target_soc <= self.initial_soc || self.target_soc > 100 {
+            return Err(ConfigError::EvTargetSoc);
+        }
+        if self.max_power_w == Some(0) {
+            return Err(ConfigError::EvMaxPower);
+        }
+        Ok(())
+    }
+}
+
 /// Everything needed to run one emulated charge point.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -234,6 +282,9 @@ pub struct StationConfig {
     pub state_dir: Option<PathBuf>,
     /// Nominal charging power of each connector in watts: the simulated power never exceeds it.
     pub nominal_power_w: u32,
+    /// Enables the EV battery model on every connector.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ev: Option<EvConfig>,
     /// Supply voltage per phase in volts (used for A <-> W conversion and the `Voltage` reading).
     pub voltage_v: u32,
     /// Number of phases the station charges with (1..=3).
@@ -277,6 +328,7 @@ impl Default for StationConfig {
             persist: true,
             state_dir: None,
             nominal_power_w: defaults::NOMINAL_POWER_W,
+            ev: None,
             voltage_v: defaults::VOLTAGE_V,
             phases: defaults::PHASES,
             response_rules: Vec::new(),
@@ -331,6 +383,14 @@ pub enum ConfigError {
     ReconnectBusyLoop,
     #[error("phases must be 1, 2 or 3")]
     InvalidPhases,
+    #[error("ev.battery_wh must be at least 1000")]
+    EvBattery,
+    #[error("ev.soc must be 0 to 100")]
+    EvSoc,
+    #[error("ev.target_soc must be above ev.soc and at most 100")]
+    EvTargetSoc,
+    #[error("ev.max_power_w must be at least 1")]
+    EvMaxPower,
     #[error("response rule `{0}`: action is not an inbound CSMS command or count is zero")]
     InvalidResponseRule(String),
 }
@@ -510,6 +570,9 @@ impl StationConfig {
         }
         if !(1..=3).contains(&self.phases) {
             return Err(ConfigError::InvalidPhases);
+        }
+        if let Some(ev) = self.ev {
+            ev.validate()?;
         }
         if self.tls.cert_file.is_some() != self.tls.key_file.is_some() {
             return Err(ConfigError::TlsCertKeyMismatch);
@@ -789,6 +852,56 @@ mod tests {
         assert_eq!(with(true, 0, 30_000, 5), Ok(()));
         assert_eq!(with(true, 1, 30_000, 0), Ok(()));
         assert_eq!(with(false, 0, 0, 0), Ok(()));
+    }
+
+    #[test]
+    fn ev_config_validation() {
+        let mut config = valid();
+        assert!(config.ev.is_none());
+        let defaults = EvConfig::new(1000);
+        assert_eq!((defaults.initial_soc, defaults.target_soc), (20, 100));
+        for (ev, message) in [
+            (
+                EvConfig {
+                    battery_wh: 999,
+                    ..defaults
+                },
+                "ev.battery_wh must be at least 1000",
+            ),
+            (
+                EvConfig {
+                    initial_soc: 101,
+                    ..defaults
+                },
+                "ev.soc must be 0 to 100",
+            ),
+            (
+                EvConfig {
+                    target_soc: 20,
+                    ..defaults
+                },
+                "ev.target_soc must be above ev.soc and at most 100",
+            ),
+            (
+                EvConfig {
+                    target_soc: 101,
+                    ..defaults
+                },
+                "ev.target_soc must be above ev.soc and at most 100",
+            ),
+            (
+                EvConfig {
+                    max_power_w: Some(0),
+                    ..defaults
+                },
+                "ev.max_power_w must be at least 1",
+            ),
+        ] {
+            config.ev = Some(ev);
+            assert_eq!(config.validate().unwrap_err().to_string(), message);
+        }
+        config.ev = Some(defaults);
+        assert!(config.validate().is_ok());
     }
 
     #[test]

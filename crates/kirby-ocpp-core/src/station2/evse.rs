@@ -392,6 +392,7 @@ impl Station2Actor {
                     connectors,
                     transaction: None,
                     meter_wh: 0,
+                    ev_soc: None,
                     reservation: None,
                     offered_w: None,
                     external_limit: false,

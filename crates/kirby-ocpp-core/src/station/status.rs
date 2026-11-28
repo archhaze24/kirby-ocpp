@@ -155,6 +155,7 @@ impl StationActor {
     /// The connector's reportable state may have changed: notify according to the
     /// discipline described in the module docs. Never blocks, never fails.
     pub(super) fn status_changed(&mut self, id: ConnectorId) {
+        self.apply_ev_target(id);
         if !self.can_send_status(Origin::Station) {
             return;
         }

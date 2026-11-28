@@ -16,11 +16,13 @@
 //!   the wire (samples, Start/StopTransaction, persistence) flushes first; the loop itself
 //!   does not touch the snapshot, so an idle wake-up never produces a state change.
 
+use std::time::Duration;
+
 use chrono::{DateTime, Utc};
 
-use super::actor::StationActor;
-use super::metering::{MeterReading, PowerModel};
-use super::smart_charging::{PowerRequest, energy_wh, limit_w_at};
+use super::actor::{StationActor, TimerKey};
+use super::metering::{EvCharge, MeterReading, PowerModel};
+use super::smart_charging::{PowerRequest, energy_wh, energy_wh_with, limit_w_at};
 use super::transaction::TransactionState;
 use crate::ids::{ConnectorId, TxId};
 use crate::ocpp::types::ConnectorStatus;
@@ -77,6 +79,91 @@ impl StationActor {
         }
     }
 
+    fn ev_charge(&self, id: ConnectorId) -> Option<EvCharge> {
+        let config = self.config.ev?;
+        let connector = self.find_connector(id)?;
+        let start_wh = match &connector.transaction {
+            TransactionState::Active(tx) => tx.meter_start_wh,
+            TransactionState::PendingStart(tx)
+                if self
+                    .queue
+                    .entries()
+                    .iter()
+                    .any(|entry| entry.tx_id == tx.tx_id) =>
+            {
+                tx.meter_start_wh
+            }
+            _ => return None,
+        };
+        let extra_wh = self
+            .meters
+            .get(&id)
+            .map_or(0.0, |m| m.carry_wh + m.pending_wh);
+        let delivered_wh = wh_f64(connector.meter_wh.saturating_sub(start_wh)) + extra_wh;
+        Some(EvCharge::new(
+            config,
+            self.power_model().nominal_w,
+            delivered_wh,
+        ))
+    }
+
+    /// The start register on the wire is a whole Wh. Start the EV at that register.
+    pub(super) fn reset_ev_meter_fraction(&mut self, id: ConnectorId) {
+        if self.config.ev.is_some()
+            && let Some(runtime) = self.meters.get_mut(&id)
+        {
+            runtime.carry_wh = 0.0;
+        }
+    }
+
+    /// A charged battery takes precedence over EVSE-side suspension.
+    pub(super) fn apply_ev_target(&mut self, id: ConnectorId) -> bool {
+        if self.ev_charge(id).is_some_and(EvCharge::target_reached)
+            && let Some(connector) = self.find_connector_mut(id)
+            && matches!(
+                connector.status,
+                ConnectorStatus::Charging | ConnectorStatus::SuspendedEVSE
+            )
+        {
+            connector.status = ConnectorStatus::SuspendedEV;
+            return true;
+        }
+        false
+    }
+
+    /// Refreshes the modeled SoC and target suspension, including in the restored snapshot.
+    pub(super) fn refresh_ev_meters(&mut self) -> bool {
+        let mut charging = false;
+        let mut dirty = false;
+        for index in 0..self.state.connectors.len() {
+            let id = self.state.connectors[index].id;
+            let ev = self.ev_charge(id);
+            if ev.is_some_and(EvCharge::target_reached) {
+                let connector = &mut self.state.connectors[index];
+                if let Some(runtime) = self.meters.get_mut(&id) {
+                    // A fractional target must still be reached after restoring the whole-Wh
+                    // register. Round up once, by less than 1 Wh.
+                    dirty |= flush_energy(&mut connector.meter_wh, runtime, true);
+                }
+                if self.apply_ev_target(id) {
+                    dirty = true;
+                    self.status_changed(id);
+                }
+            }
+            let connector = &mut self.state.connectors[index];
+            connector.ev_soc = ev.map(EvCharge::reported_soc);
+            let ev_charging = ev.is_some() && connector.status == ConnectorStatus::Charging;
+            charging |= ev_charging;
+            if let Some(runtime) = self.meters.get_mut(&id) {
+                runtime.charging = connector.status == ConnectorStatus::Charging;
+            }
+        }
+        if dirty {
+            self.mark_dirty();
+        }
+        charging
+    }
+
     /// Integrates the energy of every connector up to now (see the module docs).
     pub(super) fn settle_meters(&mut self) {
         let now = time::now();
@@ -112,7 +199,14 @@ impl StationActor {
                     .and_then(|d| from.checked_add_signed(d))
                     .unwrap_or(from);
                 let request = self.power_request(id);
-                runtime.pending_wh += energy_wh(self.profiles.profiles(), &request, from, to);
+                let profiles = self.profiles.profiles();
+                runtime.pending_wh += if let Some(mut ev) = self.ev_charge(id) {
+                    energy_wh_with(profiles, &request, from, to, |power, seconds| {
+                        ev.energy_wh(power, seconds)
+                    })
+                } else {
+                    energy_wh(profiles, &request, from, to)
+                };
             }
             if charging && !runtime.charging {
                 runtime.sample_base_wh = register + runtime.carry_wh + runtime.pending_wh;
@@ -121,6 +215,14 @@ impl StationActor {
             runtime.last_utc = now_utc;
             runtime.charging = charging;
             self.meters.insert(id, runtime);
+        }
+        if self.config.ev.is_some() {
+            if self.refresh_ev_meters() {
+                self.timers
+                    .set_if_idle(TimerKey::EvMeter, Duration::from_secs(1));
+            } else {
+                self.timers.cancel(&TimerKey::EvMeter);
+            }
         }
     }
 
@@ -132,17 +234,7 @@ impl StationActor {
             let Some(runtime) = self.meters.get_mut(&connector.id) else {
                 continue;
             };
-            if runtime.pending_wh <= 0.0 {
-                continue;
-            }
-            let total = runtime.carry_wh + runtime.pending_wh;
-            let whole = total.floor();
-            runtime.pending_wh = 0.0;
-            runtime.carry_wh = total - whole;
-            if whole >= 1.0 {
-                connector.meter_wh = connector.meter_wh.saturating_add(floor_u64(whole));
-                changed = true;
-            }
+            changed |= flush_energy(&mut connector.meter_wh, runtime, false);
         }
         if changed {
             self.mark_dirty();
@@ -170,6 +262,7 @@ impl StationActor {
             power_w: 0.0,
             offered_w: 0.0,
             interval_wh: 0.0,
+            ev_soc: None,
         };
         for connector_id in ids {
             let Some(connector) = self.find_connector(connector_id) else {
@@ -179,6 +272,7 @@ impl StationActor {
             let charging = connector.status == ConnectorStatus::Charging;
             let request = self.power_request(connector_id);
             let offered = model.effective_w(limit_w_at(self.profiles.profiles(), &request, now));
+            let ev = self.ev_charge(connector_id);
             let base = self
                 .meters
                 .get(&connector_id)
@@ -187,7 +281,10 @@ impl StationActor {
             reading.charging |= charging;
             reading.offered_w += offered;
             if charging {
-                reading.power_w += offered;
+                reading.power_w += ev.map_or(offered, |ev| ev.drawn_w(offered));
+            }
+            if !id.is_station() {
+                reading.ev_soc = ev.map(EvCharge::reported_soc);
             }
             reading.interval_wh += (register - base).max(0.0);
             if advance_interval && let Some(runtime) = self.meters.get_mut(&connector_id) {
@@ -196,6 +293,22 @@ impl StationActor {
         }
         reading
     }
+}
+
+fn flush_energy(register: &mut u64, runtime: &mut MeterRuntime, at_target: bool) -> bool {
+    let total = runtime.carry_wh + runtime.pending_wh;
+    if total <= 0.0 || (!at_target && runtime.pending_wh <= 0.0) {
+        return false;
+    }
+    let whole = if at_target {
+        (total - 1e-9).ceil()
+    } else {
+        total.floor()
+    };
+    runtime.pending_wh = 0.0;
+    runtime.carry_wh = if at_target { 0.0 } else { total - whole };
+    *register = register.saturating_add(floor_u64(whole));
+    whole >= 1.0
 }
 
 /// Wh counters stay far below 2^53.

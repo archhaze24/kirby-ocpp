@@ -70,6 +70,9 @@ pub struct EvseSnapshot {
     pub transaction: Option<TransactionSnapshot>,
     /// Simulated meter, Wh.
     pub meter_wh: u64,
+    /// EV battery SoC in percent during an active modeled transaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ev_soc: Option<u8>,
     /// The reservation that holds this EVSE; `None` when none is in force.
     #[serde(default)]
     pub reservation: Option<ReservationView2>,

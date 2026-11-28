@@ -56,6 +56,7 @@ use super::snapshot::TransactionSnapshot;
 use super::tariff::AuthorizationTariff;
 use super::tx_queue::QueuedEvent;
 use super::types::{IdTokenRef, Origin2, Reply2, StartStopPoint, TxId2};
+use crate::config::StationConfig;
 use crate::error::StationError;
 use crate::ocpp::Protocol;
 use crate::ocpp::v2::messages::{
@@ -63,12 +64,12 @@ use crate::ocpp::v2::messages::{
     TriggerReason,
 };
 use crate::ocpp::v2::types::{
-    ChargingState, Evse as WireEvse, IdToken, Measurand, MeterValue, ReadingContext, SampledValue,
-    StopReason, Transaction, UnitOfMeasure,
+    ChargingState, Evse as WireEvse, IdToken, Location, Measurand, MeterValue, ReadingContext,
+    SampledValue, StopReason, Transaction, UnitOfMeasure,
 };
 use crate::platform::time::{self, Instant};
 use crate::station::LogLevel;
-use crate::station::metering::{PowerModel, clock_aligned_delay};
+use crate::station::metering::{EvCharge, PowerModel, clock_aligned_delay};
 
 pub use cost::TransactionTariff;
 pub use limits::{LimitKind, TransactionLimit2};
@@ -390,6 +391,11 @@ impl Station2Actor {
         }
     }
 
+    /// Transaction energy is the register delta from the start, including fractional Wh.
+    pub(super) fn ev_charge(&self, evse: u32) -> Option<EvCharge> {
+        ev_charge(&self.config, self.active_tx(evse)?)
+    }
+
     /// The simulated power of `evse` in watts.
     pub(super) fn evse_power_w(&self, evse: u32) -> f64 {
         let charging = self
@@ -398,7 +404,9 @@ impl Station2Actor {
             .get(&evse)
             .is_some_and(|tx| tx.charging_state == ChargingState::Charging);
         if charging {
-            self.sc_offered_w(evse)
+            let offered = self.sc_offered_w(evse);
+            self.ev_charge(evse)
+                .map_or(offered, |ev| ev.drawn_w(offered))
         } else {
             0.0
         }
@@ -476,6 +484,7 @@ impl Station2Actor {
         let now = time::now();
         let now_utc = self.clock.now_utc();
         let ids: Vec<u32> = self.evses.iter().map(|e| e.id).collect();
+        let mut reached = Vec::new();
         for id in ids {
             let (charging_now, idle_now) = self.tx.active.get(&id).map_or((false, false), |tx| {
                 let charging = tx.charging_state == ChargingState::Charging;
@@ -519,6 +528,28 @@ impl Station2Actor {
                 tx.refresh_local_cost();
                 self.arm_tx_limit(id);
             }
+            if self.active_tx(id).is_some_and(|tx| {
+                tx.charging_state != ChargingState::SuspendedEv
+                    && ev_charge(&self.config, tx).is_some_and(EvCharge::target_reached)
+            }) {
+                reached.push(id);
+            }
+        }
+        for evse in reached {
+            self.apply_charging_state(
+                evse,
+                ChargingState::SuspendedEv,
+                TriggerReason::ChargingStateChanged,
+                true,
+            );
+        }
+        if self.config.ev.is_some() {
+            if self.charging_evse_count() > 0 {
+                self.timers
+                    .set_if_idle(TimerKey2::EvMeter, Duration::from_secs(1));
+            } else {
+                self.timers.cancel(&TimerKey2::EvMeter);
+            }
         }
         if !self.tx.active.is_empty() && self.tx.seen_intervals != Some(self.meter_intervals()) {
             self.rearm_meter_timers();
@@ -529,6 +560,12 @@ impl Station2Actor {
     /// Mirrors the transactions and the meters into the snapshot.
     fn sync_tx_snapshot(&mut self) {
         for entry in &mut self.state.evses {
+            entry.ev_soc = self
+                .tx
+                .active
+                .get(&entry.id)
+                .and_then(|tx| ev_charge(&self.config, tx))
+                .map(EvCharge::reported_soc);
             entry.transaction = self.tx.active.get(&entry.id).map(|tx| TransactionSnapshot {
                 transaction_id: tx.id.0.clone(),
                 next_seq_no: tx.next_seq_no,
@@ -562,6 +599,7 @@ impl Station2Actor {
         let model = PowerModel::from_config(&self.config);
         let register = self.tx.meters.get(&evse).map_or(0.0, |m| m.register_wh);
         let power = self.evse_power_w(evse);
+        let ev = self.ev_charge(evse);
         let sampled: Vec<SampledValue> = measurands
             .iter()
             .filter_map(|measurand| {
@@ -573,6 +611,7 @@ impl Station2Actor {
                     Measurand::PowerOffered => (decimal(self.sc_offered_w(evse))?, "W"),
                     Measurand::CurrentImport => (decimal(model.watts_to_amps(power))?, "A"),
                     Measurand::Voltage => (decimal(model.voltage_v)?, "V"),
+                    Measurand::Soc => (Number::from(ev?.reported_soc()), "Percent"),
                     _ => return None,
                 };
                 Some(SampledValue {
@@ -580,7 +619,7 @@ impl Station2Actor {
                     context: Some(context),
                     measurand: Some(*measurand),
                     phase: None,
-                    location: None,
+                    location: (*measurand == Measurand::Soc).then_some(Location::Ev),
                     signed_meter_value: None,
                     unit_of_measure: Some(UnitOfMeasure {
                         unit: Some(unit.to_owned()),
@@ -888,13 +927,22 @@ impl Station2Actor {
         if remote_start_id.is_some() {
             tx.remote_sent = true;
         }
-        let charging_state = extra.charging_state.or_else(|| {
-            (matches!(
-                kind,
-                TransactionEventKind::Started | TransactionEventKind::Ended
-            ) || trigger == TriggerReason::Trigger)
-                .then_some(tx.charging_state)
-        });
+        let charging_state = extra
+            .charging_state
+            .map(|state| {
+                if kind == TransactionEventKind::Ended {
+                    state
+                } else {
+                    ev_charging_state(&self.config, tx, state)
+                }
+            })
+            .or_else(|| {
+                (matches!(
+                    kind,
+                    TransactionEventKind::Started | TransactionEventKind::Ended
+                ) || trigger == TriggerReason::Trigger)
+                    .then_some(tx.charging_state)
+            });
         let request = TransactionEventRequest {
             event_type: kind,
             meter_value: (!meter.is_empty()).then_some(meter),
@@ -964,6 +1012,16 @@ impl Station2Actor {
         extra: EventExtra,
     ) {
         self.settle_tx_meters();
+        self.emit_tx_event(evse, kind, trigger, extra);
+    }
+
+    fn emit_tx_event(
+        &mut self,
+        evse: u32,
+        kind: TransactionEventKind,
+        trigger: TriggerReason,
+        extra: EventExtra,
+    ) {
         match self.build_event(evse, kind, trigger, extra) {
             Some(event) => self.queue_push(event),
             None => self.log(
@@ -1274,6 +1332,7 @@ impl Station2Actor {
             } else {
                 ChargingState::EvConnected
             };
+            let state = ev_charging_state(&self.config, tx, state);
             tx.charging_state = state;
             self.tx_event(
                 evse,
@@ -1408,6 +1467,12 @@ impl Station2Actor {
         trigger: TriggerReason,
     ) {
         self.settle_tx_meters();
+        let target_reached = self.ev_charge(evse).is_some_and(EvCharge::target_reached);
+        let state = if target_reached {
+            ChargingState::SuspendedEv
+        } else {
+            state
+        };
         if state == ChargingState::Charging
             && self
                 .active_tx(evse)
@@ -1416,6 +1481,16 @@ impl Station2Actor {
             self.check_tx_limits(evse);
             return;
         }
+        self.apply_charging_state(evse, state, trigger, target_reached);
+    }
+
+    fn apply_charging_state(
+        &mut self,
+        evse: u32,
+        state: ChargingState,
+        trigger: TriggerReason,
+        target_reached: bool,
+    ) {
         let Some(tx) = self.tx.active.get_mut(&evse) else {
             return;
         };
@@ -1425,9 +1500,11 @@ impl Station2Actor {
             return;
         }
         let was_charging = tx.charging_state == ChargingState::Charging;
+        let ev_connected = tx.ev_connected;
         tx.charging_state = state;
         if was_charging
             && state != ChargingState::Charging
+            && !target_reached
             && self
                 .tx_stop_points()
                 .contains(&StartStopPoint::EnergyTransfer)
@@ -1440,15 +1517,19 @@ impl Station2Actor {
             self.finish(evse, reason, trigger, None);
             return;
         }
-        self.tx_event(
-            evse,
-            TransactionEventKind::Updated,
-            trigger,
-            EventExtra {
-                charging_state: Some(state),
-                ..EventExtra::default()
-            },
-        );
+        let extra = EventExtra {
+            charging_state: Some(state),
+            ..EventExtra::default()
+        };
+        if target_reached {
+            let meter = self.tx.meters.entry(evse).or_default();
+            meter.charging = false;
+            meter.idle = ev_connected;
+            self.arm_tx_limit(evse);
+            self.emit_tx_event(evse, TransactionEventKind::Updated, trigger, extra);
+        } else {
+            self.tx_event(evse, TransactionEventKind::Updated, trigger, extra);
+        }
     }
 
     /// `Command2::SetChargingState`.
@@ -1553,6 +1634,7 @@ impl Station2Actor {
         } else {
             ChargingState::Idle
         };
+        let state = ev_charging_state(&self.config, tx, state);
         tx.authorized = false;
         tx.charging_state = state;
         tx.limit = TransactionLimit2::default();
@@ -1963,6 +2045,7 @@ impl Station2Actor {
         if !reset_resume {
             tx.charging_state = self.resumed_charging_state(&tx, tx.charging_state);
         }
+        tx.charging_state = ev_charging_state(&self.config, &tx, tx.charging_state);
         let charging_state = Some(tx.charging_state);
         let mut runtime = std::mem::take(&mut tx.ended_samples);
         runtime.ended.values.truncate(MAX_ENDED_SAMPLES);
@@ -1995,7 +2078,9 @@ impl Station2Actor {
         tx: &ActiveTx,
         previous: ChargingState,
     ) -> ChargingState {
-        if !tx.authorized && previous == ChargingState::Charging {
+        if ev_charge(&self.config, tx).is_some_and(EvCharge::target_reached) {
+            ChargingState::SuspendedEv
+        } else if !tx.authorized && previous == ChargingState::Charging {
             if tx.ev_connected {
                 ChargingState::EvConnected
             } else {
@@ -2023,6 +2108,7 @@ impl Station2Actor {
         let Some(tx) = self.tx.active.get_mut(&evse) else {
             return;
         };
+        let state = ev_charging_state(&self.config, tx, state);
         tx.charging_state = state;
         self.tx_event(
             evse,
@@ -2033,6 +2119,22 @@ impl Station2Actor {
                 ..EventExtra::default()
             },
         );
+    }
+}
+
+fn ev_charge(config: &StationConfig, tx: &ActiveTx) -> Option<EvCharge> {
+    Some(EvCharge::new(
+        config.ev?,
+        f64::from(config.nominal_power_w),
+        tx.energy_wh,
+    ))
+}
+
+fn ev_charging_state(config: &StationConfig, tx: &ActiveTx, state: ChargingState) -> ChargingState {
+    if ev_charge(config, tx).is_some_and(EvCharge::target_reached) {
+        ChargingState::SuspendedEv
+    } else {
+        state
     }
 }
 

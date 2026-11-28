@@ -35,6 +35,9 @@ pub struct ConnectorSnapshot {
     pub last_id_tag: Option<IdTag>,
     /// Simulated meter, Wh.
     pub meter_wh: u64,
+    /// EV battery SoC in percent during an active modeled transaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ev_soc: Option<u8>,
     pub reservation: Option<Reservation>,
 }
 
@@ -54,6 +57,7 @@ impl ConnectorSnapshot {
             transaction: TransactionState::Idle,
             last_id_tag: None,
             meter_wh: 0,
+            ev_soc: None,
             reservation: None,
         }
     }
