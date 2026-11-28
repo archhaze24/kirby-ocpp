@@ -233,6 +233,7 @@ pub(super) fn event_station(event: &CsmsEvent) -> Option<&str> {
         | CsmsEvent::Disconnected { station, .. }
         | CsmsEvent::Frame { station, .. }
         | CsmsEvent::Malformed { station, .. }
+        | CsmsEvent::UpstreamFailed { station, .. }
         | CsmsEvent::Forgotten { station }
         | CsmsEvent::StateChanged { station } => Some(station),
         CsmsEvent::AuthFailed { station, .. } => station.as_deref(),

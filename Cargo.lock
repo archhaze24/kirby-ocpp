@@ -1391,9 +1391,11 @@ dependencies = [
  "chrono",
  "futures-util",
  "kirby-ocpp-core",
+ "kirby-ocpp-testkit",
  "percent-encoding",
  "rcgen",
  "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
  "tempfile",
@@ -1401,6 +1403,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
+ "url",
  "x509-parser",
 ]
 

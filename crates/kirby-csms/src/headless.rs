@@ -282,6 +282,7 @@ impl Renderer {
         std::mem::take(&mut self.pending)
     }
 
+    #[expect(clippy::too_many_lines, reason = "render event variants in one match")]
     fn print(&mut self, event: &CsmsEvent) {
         let ts = Utc::now();
         // The clock with its trailing space (empty with `--time none`).
@@ -350,6 +351,23 @@ impl Renderer {
                         "{clock}{} sent malformed text: {}",
                         sanitize(station),
                         sanitize(text)
+                    ),
+                );
+            }
+            CsmsEvent::UpstreamFailed {
+                station,
+                url,
+                reason,
+            } => {
+                self.push(
+                    &json!({
+                        "type": "upstream_failed", "ts": stamp, "station": station,
+                        "url": url, "reason": reason,
+                    }),
+                    &format!(
+                        "{clock}{} upstream failed: {}",
+                        sanitize(station),
+                        sanitize(reason)
                     ),
                 );
             }
@@ -443,6 +461,7 @@ fn reason_name(reason: DisconnectReason) -> &'static str {
         DisconnectReason::Injected => "injected",
         DisconnectReason::Forgotten => "forgotten",
         DisconnectReason::PingTimeout => "ping_timeout",
+        DisconnectReason::UpstreamClosed => "upstream_closed",
         _ => "unknown",
     }
 }

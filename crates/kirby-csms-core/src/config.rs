@@ -8,6 +8,37 @@ use rustls::ServerConfig;
 
 use crate::policy::{SubprotocolPolicy, TransactionIds};
 
+/// Configuration for relaying station connections to an upstream CSMS.
+#[derive(Clone)]
+pub struct UpstreamConfig {
+    /// Base WebSocket URL. The station id is appended as a percent-encoded path segment.
+    pub url: url::Url,
+    /// TLS client configuration for `wss://`. `None` uses the system trust store.
+    pub tls: Option<Arc<rustls::ClientConfig>>,
+    /// Time allowed for the TCP, TLS and WebSocket handshakes. Default 10 seconds.
+    pub connect_timeout: Duration,
+}
+
+impl UpstreamConfig {
+    /// A relay target using the default handshake timeout and system trust store.
+    pub fn new(url: url::Url) -> Self {
+        Self {
+            url,
+            tls: None,
+            connect_timeout: Duration::from_secs(10),
+        }
+    }
+}
+
+impl fmt::Debug for UpstreamConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UpstreamConfig")
+            .field("tls", &self.tls.is_some())
+            .field("connect_timeout", &self.connect_timeout)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Configuration of a [`crate::CsmsServer`].
 #[derive(Clone)]
 pub struct CsmsConfig {
@@ -50,6 +81,8 @@ pub struct CsmsConfig {
     /// `Some` serves `wss://` with this rustls configuration; `None` serves plain `ws://`.
     /// Build one from PEM files' contents with [`crate::server_config_from_pem`].
     pub tls: Option<Arc<ServerConfig>>,
+    /// Relay station connections to this upstream CSMS. Default `None`.
+    pub upstream: Option<UpstreamConfig>,
     /// Who may connect. Default: everybody (profile 0). See [`SecurityPolicy`].
     pub security: SecurityPolicy,
     /// Keep `AuthorizationKey` values in recorded frames (history, events). Default `false`:
@@ -178,6 +211,7 @@ impl Default for CsmsConfig {
             max_stations: 100_000,
             max_pending_handshakes: 1024,
             tls: None,
+            upstream: None,
             security: SecurityPolicy::default(),
             show_secrets: false,
             validate_inbound: true,
@@ -204,6 +238,7 @@ impl fmt::Debug for CsmsConfig {
             .field("max_stations", &self.max_stations)
             .field("max_pending_handshakes", &self.max_pending_handshakes)
             .field("tls", &self.tls.is_some())
+            .field("upstream", &self.upstream.is_some())
             .field("security", &self.security)
             .field("show_secrets", &self.show_secrets)
             .field("validate_inbound", &self.validate_inbound)

@@ -21,15 +21,18 @@ futures-util.workspace = true
 kirby-ocpp-core.workspace = true
 percent-encoding.workspace = true
 rustls.workspace = true
+rustls-native-certs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net"] }
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
+url.workspace = true
 x509-parser.workspace = true
 
 [dev-dependencies]
+kirby-ocpp-testkit.workspace = true
 rcgen.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }

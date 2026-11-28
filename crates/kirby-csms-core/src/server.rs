@@ -17,11 +17,12 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, mpsc, oneshot, wat
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, timeout};
 use tokio_rustls::TlsAcceptor;
-use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue, StatusCode};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
+use tokio_tungstenite::tungstenite::{Message, Utf8Bytes};
 use tokio_tungstenite::{WebSocketStream, accept_hdr_async_with_config};
 
 use crate::auth::{self, PeerIdentity};
@@ -36,6 +37,11 @@ use crate::policy::{SubprotocolPolicy, TransactionIdAllocator};
 use crate::rules::{FaultInfo, RuleInfo, Scope, Scripted};
 use crate::schemas::{EngineSchemas, session_protocol};
 use crate::state::{DecodedCall, StationState};
+
+#[path = "relay.rs"]
+mod relay;
+
+use relay::Relay;
 
 const SEC_WEBSOCKET_PROTOCOL: HeaderName = HeaderName::from_static("sec-websocket-protocol");
 /// Time a new socket gets for the TLS and WebSocket handshakes.
@@ -724,13 +730,14 @@ impl CsmsHandle {
         };
         if let (Some(request), Ok(Frame::CallResult { payload, .. })) = (&tracked_request, &result)
         {
-            self.inner.track_result(station, action, request, payload);
+            self.inner
+                .track_result(station, None, action, request, payload);
         }
         if matches!(
             result,
             Ok(Frame::CallError { .. }) | Err(CsmsError::Timeout { .. })
         ) {
-            self.inner.note_failed_call(station);
+            self.inner.note_failed_call(station, None);
         }
         result
     }
@@ -1450,9 +1457,11 @@ impl Inner {
         }
     }
 
-    fn note_failed_call(&self, station: &str) {
+    fn note_failed_call(&self, station: &str, session_id: Option<u64>) {
         let mut state = self.lock();
-        if let Some(rec) = state.stations.get_mut(station) {
+        if let Some(rec) = state.stations.get_mut(station)
+            && session_id.is_none_or(|id| rec.session.as_ref().is_some_and(|link| link.id == id))
+        {
             rec.state.failed_calls += 1;
             self.emit(CsmsEvent::StateChanged {
                 station: station.to_owned(),
@@ -1461,19 +1470,40 @@ impl Inner {
     }
 
     /// Folds the answer of a CSMS-originated CALL into the station's state.
-    fn track_result(&self, station: &str, action: &str, request: &Value, response: &Value) {
+    fn track_result(
+        &self,
+        station: &str,
+        session_id: Option<u64>,
+        action: &str,
+        request: &Value,
+        response: &Value,
+    ) {
         let mut state = self.lock();
         let Some(rec) = state.stations.get_mut(station) else {
             return;
         };
-        if rec
-            .state
-            .apply_result(action, request, response, Utc::now())
+        if session_id.is_none_or(|id| rec.session.as_ref().is_some_and(|link| link.id == id))
+            && rec
+                .state
+                .apply_result(action, request, response, Utc::now())
         {
             self.emit(CsmsEvent::StateChanged {
                 station: station.to_owned(),
             });
         }
+    }
+
+    fn relay_reply(&self, station: &str, subprotocol: Option<&str>, action: &str) -> Option<Reply> {
+        let mut state = self.lock();
+        state
+            .scripted
+            .take_fault(station, subprotocol, action)
+            .or_else(|| {
+                state
+                    .scripted
+                    .rule_payload(station, subprotocol, action)
+                    .map(Reply::Result)
+            })
     }
 
     /// Decides the reply to a CALL from `station`: fault (the station's own first, then
@@ -1620,20 +1650,23 @@ async fn serve_tcp(
     }
 }
 
-async fn run_session<S>(
+struct StationUpgrade {
+    station: String,
+    subprotocol: Option<String>,
+    authorization: Option<HeaderValue>,
+}
+
+async fn accept_station<S>(
     stream: S,
     peer: SocketAddr,
     identity: PeerIdentity,
-    inner: Arc<Inner>,
-    handshake: OwnedSemaphorePermit,
-) where
-    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    inner: &Inner,
+    ws_config: WebSocketConfig,
+) -> Option<(WebSocketStream<S>, StationUpgrade)>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
 {
-    let mut target: Option<(String, Option<String>)> = None;
-    let limit = inner.config.max_message_size;
-    let ws_config = WebSocketConfig::default()
-        .max_message_size(Some(limit))
-        .max_frame_size(Some(limit));
+    let mut target = None;
     // `ErrorResponse` (the refusal) is large, but its type is fixed by tungstenite's `Callback`.
     #[allow(clippy::result_large_err)]
     let callback = |request: &Request, mut response: Response| -> Result<Response, ErrorResponse> {
@@ -1654,7 +1687,7 @@ async fn run_session<S>(
             .ok()
             .map(|chosen| session_protocol(chosen.as_deref()));
         // The id rule comes before the credentials: a bad id is a 400 whatever they are.
-        check_station_id(&inner, peer, chosen_protocol, &id)?;
+        check_station_id(inner, peer, chosen_protocol, &id)?;
         let binary_key = chosen_protocol == Some(Protocol::V16);
         if let Err(denied) =
             auth::check(&inner.config.security, request, &id, &identity, binary_key)
@@ -1666,7 +1699,7 @@ async fn run_session<S>(
             });
             return Err(denied.response());
         }
-        let chosen = chosen_subprotocol(&inner, peer, request, selection)?;
+        let chosen = chosen_subprotocol(inner, peer, request, selection)?;
         if inner.station_limit_reached(&id) {
             return Err(unavailable("too many stations"));
         }
@@ -1675,22 +1708,54 @@ async fn run_session<S>(
                 .map_err(|_| refusal("invalid subprotocol name in configuration"))?;
             response.headers_mut().insert(SEC_WEBSOCKET_PROTOCOL, value);
         }
-        target = Some((id, chosen));
+        let authorization = inner
+            .config
+            .upstream
+            .as_ref()
+            .and_then(|_| request.headers().get(AUTHORIZATION).cloned());
+        target = Some(StationUpgrade {
+            station: id,
+            subprotocol: chosen,
+            authorization,
+        });
         Ok(response)
     };
-    let Ok(Ok(socket)) = timeout(
+    let socket = timeout(
         HANDSHAKE_TIMEOUT,
         accept_hdr_async_with_config(stream, callback, Some(ws_config)),
     )
     .await
+    .ok()?
+    .ok()?;
+    Some((socket, target?))
+}
+
+async fn run_session<S>(
+    stream: S,
+    peer: SocketAddr,
+    identity: PeerIdentity,
+    inner: Arc<Inner>,
+    handshake: OwnedSemaphorePermit,
+) where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let limit = inner.config.max_message_size;
+    let ws_config = WebSocketConfig::default()
+        .max_message_size(Some(limit))
+        .max_frame_size(Some(limit));
+    let Some((
+        socket,
+        StationUpgrade {
+            station,
+            subprotocol,
+            authorization,
+        },
+    )) = accept_station(stream, peer, identity, &inner, ws_config).await
     else {
         return;
     };
     // The socket is established: it no longer counts as a pending handshake.
     drop(handshake);
-    let Some((station, subprotocol)) = target else {
-        return;
-    };
 
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let slots = Arc::new(CallSlots::default());
@@ -1732,10 +1797,23 @@ async fn run_session<S>(
         slots,
         queue: VecDeque::new(),
         in_flight: None,
+        relay: None,
         last_seen: Instant::now(),
         ping_sent: None,
     };
-    guard.reason = session.run(cmd_rx).await;
+    let mut commands = cmd_rx;
+    if let Some(config) = &inner.config.upstream
+        && let Some(reason) = session
+            .connect_relay(config, authorization, ws_config, &mut commands)
+            .await
+    {
+        guard.reason = reason;
+        return;
+    }
+    guard.reason = session.run(commands).await;
+    if let Some(mut relay) = session.relay.take() {
+        relay.close(1000, CLOSE_WRITE_TIMEOUT).await;
+    }
 }
 
 /// Reports the end of a session when dropped, also while unwinding from a panic.
@@ -1775,6 +1853,7 @@ struct Session<S> {
     slots: Arc<CallSlots>,
     queue: VecDeque<QueuedCall>,
     in_flight: Option<InFlight>,
+    relay: Option<Relay>,
     /// When the station last sent anything (a frame of any kind, a pong included).
     last_seen: Instant,
     /// When the outstanding watchdog ping was written; cleared by any inbound message.
@@ -1795,18 +1874,16 @@ where
             }
             let deadline = self.next_deadline();
             let watchdog = self.watchdog_deadline();
+            let relay_ping = self.relay.as_ref().map(|relay| relay.ping_at);
             let ended = tokio::select! {
-                () = async { let _ = stop.wait_for(|stopped| *stopped).await; } => {
-                    self.close(1001, "server shutting down").await;
-                    Some(DisconnectReason::Shutdown)
-                }
+                () = wait_for_stop(&mut stop) => Some(self.shutdown().await),
                 inbound = self.socket.next() => {
                     if matches!(inbound, Some(Ok(_))) {
                         self.last_seen = Instant::now();
                         self.ping_sent = None;
                     }
                     match inbound {
-                        Some(Ok(Message::Text(text))) => self.on_text(text.as_str()).await,
+                        Some(Ok(Message::Text(text))) => self.on_text(text).await,
                         Some(Ok(Message::Binary(bytes))) => {
                             self.inner.emit(CsmsEvent::Malformed {
                                 station: self.station.clone(),
@@ -1817,40 +1894,29 @@ where
                             });
                             None
                         }
-                        Some(Ok(Message::Close(_))) => {
+                        Some(Ok(Message::Close(frame))) => {
                             // RFC 6455 5.5.1: answer a Close with a Close. tungstenite queued
                             // the reply when it read the frame; flushing writes it.
                             let _ = timeout(CLOSE_WRITE_TIMEOUT, self.socket.flush()).await;
+                            if let Some(mut relay) = self.relay.take() {
+                                let code = frame.and_then(|frame| relay::application_code(frame.code.into()));
+                                relay.close(code.unwrap_or(1000), CLOSE_WRITE_TIMEOUT).await;
+                            }
                             Some(DisconnectReason::Closed)
                         }
                         Some(Err(_)) | None => Some(DisconnectReason::Closed),
                         Some(Ok(_)) => None,
                     }
                 }
-                () = async {
-                    match watchdog {
-                        Some(at) => tokio::time::sleep_until(at).await,
+                upstream = async {
+                    match self.relay.as_mut() {
+                        Some(relay) => relay.read().await,
                         None => std::future::pending().await,
                     }
-                } => self.watchdog_fired().await,
-                command = commands.recv() => match command {
-                    // `call()` reserved a slot, so the queue cannot outgrow its limit.
-                    Some(SessionCmd::Call(call)) => {
-                        self.queue.push_back(call);
-                        None
-                    }
-                    Some(SessionCmd::Prune) => {
-                        // Callers that gave up hold a slot until they are popped or pruned.
-                        self.slots.prune.store(false, Ordering::Release);
-                        self.queue.retain(|queued| !queued.reply.is_closed());
-                        None
-                    }
-                    Some(SessionCmd::Close { code, reason }) => {
-                        self.close(code, reason).await;
-                        Some(DisconnectReason::Closed)
-                    }
-                    None => Some(DisconnectReason::Closed),
-                },
+                } => self.on_upstream(upstream).await,
+                () = wait_until(relay_ping) => self.ping_upstream().await,
+                () = wait_until(watchdog) => self.watchdog_fired().await,
+                command = commands.recv() => self.on_command(command).await,
                 // The caller of the outstanding CALL is gone (its future was dropped): wait at
                 // most the default call timeout more for the station, so an abandoned long
                 // timeout cannot block the queue for hours. The answer, if it comes, is
@@ -1868,12 +1934,7 @@ where
                     }
                     None
                 }
-                () = async {
-                    match deadline {
-                        Some(at) => tokio::time::sleep_until(at).await,
-                        None => std::future::pending().await,
-                    }
-                } => {
+                () = wait_until(deadline) => {
                     self.expire_calls();
                     None
                 }
@@ -1881,6 +1942,32 @@ where
             if let Some(reason) = ended {
                 return reason;
             }
+        }
+    }
+
+    async fn shutdown(&mut self) -> DisconnectReason {
+        self.close(1001, "server shutting down").await;
+        DisconnectReason::Shutdown
+    }
+
+    async fn on_command(&mut self, command: Option<SessionCmd>) -> Option<DisconnectReason> {
+        match command {
+            // `call()` reserved a slot, so the queue cannot outgrow its limit.
+            Some(SessionCmd::Call(call)) => {
+                self.queue.push_back(call);
+                None
+            }
+            Some(SessionCmd::Prune) => {
+                // Callers that gave up hold a slot until they are popped or pruned.
+                self.slots.prune.store(false, Ordering::Release);
+                self.queue.retain(|queued| !queued.reply.is_closed());
+                None
+            }
+            Some(SessionCmd::Close { code, reason }) => {
+                self.close(code, reason).await;
+                Some(DisconnectReason::Closed)
+            }
+            None => Some(DisconnectReason::Closed),
         }
     }
 
@@ -1913,6 +2000,20 @@ where
 
     /// Writes the next queued CALL if none is outstanding.
     async fn pump(&mut self) -> Option<DisconnectReason> {
+        if self.in_flight.is_none()
+            && let Some(relay) = self.relay.as_mut()
+        {
+            if relay.upstream_call.is_some() || relay.expired_local_id.is_some() {
+                return None;
+            }
+            if let Some((text, frame)) = relay.next_upstream_call(self.protocol) {
+                let reason = self.send_text(text, Some(&frame)).await;
+                if let Some(relay) = self.relay.as_mut() {
+                    relay.upstream_call = Some(frame);
+                }
+                return reason;
+            }
+        }
         while self.in_flight.is_none() {
             let call = self.queue.pop_front()?;
             if call.reply.is_closed() {
@@ -1922,7 +2023,15 @@ where
                 self.fail_timeout(call.reply, call.action, call.timeout);
                 continue;
             }
-            let id = self.inner.next_message_id();
+            let mut id = self.inner.next_message_id();
+            if self
+                .relay
+                .as_ref()
+                .and_then(|relay| relay.last_upstream_id.as_ref())
+                == Some(&id)
+            {
+                id = self.inner.next_message_id();
+            }
             let frame = Frame::call(id.clone(), call.action.clone(), call.payload);
             if let Some(reason) = self.send(&frame).await {
                 // `call.reply` is dropped here, which the caller sees as ConnectionClosed.
@@ -1958,6 +2067,11 @@ where
             .is_some_and(|flight| flight.deadline <= now)
             && let Some(flight) = self.in_flight.take()
         {
+            if let Some(relay) = self.relay.as_mut() {
+                // A timed-out caller is gone, but the station still owes the wire slot a
+                // reply. An upstream CALL may use the same id, so wait for that reply.
+                relay.expired_local_id = Some(flight.id);
+            }
             self.fail_timeout(flight.reply, flight.action, flight.timeout);
         }
         let mut index = 0;
@@ -1985,29 +2099,18 @@ where
         }));
     }
 
-    async fn on_text(&mut self, text: &str) -> Option<DisconnectReason> {
-        let frame = match Frame::parse_for(self.protocol, text) {
+    async fn on_text(&mut self, text: Utf8Bytes) -> Option<DisconnectReason> {
+        let frame = match Frame::parse_for(self.protocol, text.as_str()) {
             Ok(frame) => frame,
             Err(error) => {
-                if let Some(sink) = &self.inner.recording {
-                    let _state = self.inner.lock();
-                    sink.frame_for_session(
-                        &self.station,
-                        self.subprotocol.as_deref(),
-                        self.link_id,
-                        &FrameRecord {
-                            ts: Utc::now(),
-                            direction: RecordDirection::In,
-                            msg_id: None,
-                            action: None,
-                            frame: Value::String(text.to_owned()),
-                        },
-                    );
-                }
+                self.record_malformed(RecordDirection::In, text.as_str());
                 self.inner.emit(CsmsEvent::Malformed {
                     station: self.station.clone(),
-                    text: malformed_text(text, self.inner.config.show_secrets),
+                    text: malformed_text(text.as_str(), self.inner.config.show_secrets),
                 });
+                if self.relay.is_some() {
+                    return self.send_upstream(text).await;
+                }
                 // Only a CALL with a readable id gets a FormationViolation (FormatViolation
                 // in 2.x); the rest is dropped.
                 return match error.reply_for(self.protocol) {
@@ -2029,23 +2132,28 @@ where
                 action,
                 payload,
             } => {
-                let reply = self.inner.decide(
-                    &self.station,
-                    self.subprotocol.as_deref(),
-                    self.protocol,
-                    &action,
-                    &payload,
-                );
-                self.inner.track(
-                    &self.station,
-                    self.link_id,
-                    self.protocol,
-                    &action,
-                    &payload,
-                    &reply,
-                );
-                self.inner
-                    .observe_inbound(&self.station, self.link_id, &action, &payload, &reply);
+                let reply = if let Some(relay) = self.relay.as_mut() {
+                    if let Some(reply) =
+                        self.inner
+                            .relay_reply(&self.station, self.subprotocol.as_deref(), &action)
+                    {
+                        reply
+                    } else {
+                        if !relay.remember_forwarded(id, action, text.clone()) {
+                            return Some(self.relay_queue_full().await);
+                        }
+                        return self.send_upstream(text).await;
+                    }
+                } else {
+                    self.inner.decide(
+                        &self.station,
+                        self.subprotocol.as_deref(),
+                        self.protocol,
+                        &action,
+                        &payload,
+                    )
+                };
+                self.fold_station_call(&action, &payload, &reply);
                 match reply {
                     Reply::Result(payload) => self.send(&Frame::call_result(id, payload)).await,
                     Reply::Error(code, description) => {
@@ -2067,12 +2175,14 @@ where
                 {
                     return self.complete_call(flight, frame).await;
                 }
-                // Anything else answers a CALL that already timed out, or was never sent.
-                None
+                self.relay_station_result(text, &frame).await
             }
             Frame::Send {
                 action, payload, ..
             } => {
+                if self.relay.is_some() {
+                    return self.send_upstream(text).await;
+                }
                 // Never answered, not even with an error; it touches no CALL bookkeeping.
                 if let Some(reason) = self.send_violation(&action, &payload) {
                     self.inner.emit(CsmsEvent::Malformed {
@@ -2082,11 +2192,23 @@ where
                 }
                 None
             }
-            // A CALLRESULTERROR refers to a CALLRESULT the CSMS sent, so it completes no CALL,
-            // and it is never answered (an error about an error would loop). A frame kind
-            // added later is not a reply either.
+            // A CALLRESULTERROR never completes a CALL or gets an answer.
+            Frame::CallResultError { .. } if self.relay.is_some() => self.send_upstream(text).await,
             _ => None,
         }
+    }
+
+    fn fold_station_call(&self, action: &str, payload: &Value, reply: &Reply) {
+        self.inner.track(
+            &self.station,
+            self.link_id,
+            self.protocol,
+            action,
+            payload,
+            reply,
+        );
+        self.inner
+            .observe_inbound(&self.station, self.link_id, action, payload, reply);
     }
 
     /// Hands the station's reply to the caller. OCPP 2.1: a CALLRESULT that violates the
@@ -2152,18 +2274,49 @@ where
 
     /// Records and writes a frame. `Some` means the socket is gone.
     async fn send(&mut self, frame: &Frame) -> Option<DisconnectReason> {
-        self.inner.record_frame(
-            &self.station,
-            self.subprotocol.as_deref(),
-            self.link_id,
-            Direction::Out,
-            frame,
-        );
-        let write = self.socket.send(Message::text(frame.to_json_string()));
+        self.send_text(frame.to_json_string().into(), Some(frame))
+            .await
+    }
+
+    async fn send_text(
+        &mut self,
+        text: Utf8Bytes,
+        frame: Option<&Frame>,
+    ) -> Option<DisconnectReason> {
+        if let Some(frame) = frame {
+            self.inner.record_frame(
+                &self.station,
+                self.subprotocol.as_deref(),
+                self.link_id,
+                Direction::Out,
+                frame,
+            );
+        } else {
+            self.record_malformed(RecordDirection::Out, text.as_str());
+        }
+        let write = self.socket.send(Message::Text(text));
         match timeout(self.inner.config.write_timeout, write).await {
             Ok(Ok(())) => None,
             // Failed, or the peer stopped reading for too long.
             Ok(Err(_)) | Err(_) => Some(DisconnectReason::Closed),
+        }
+    }
+
+    fn record_malformed(&self, direction: RecordDirection, text: &str) {
+        if let Some(sink) = &self.inner.recording {
+            let _state = self.inner.lock();
+            sink.frame_for_session(
+                &self.station,
+                self.subprotocol.as_deref(),
+                self.link_id,
+                &FrameRecord {
+                    ts: Utc::now(),
+                    direction,
+                    msg_id: None,
+                    action: None,
+                    frame: Value::String(text.to_owned()),
+                },
+            );
         }
     }
 
@@ -2173,6 +2326,17 @@ where
             reason: reason.to_owned().into(),
         }));
         let _ = timeout(CLOSE_WRITE_TIMEOUT, self.socket.send(close)).await;
+    }
+}
+
+async fn wait_for_stop(stop: &mut watch::Receiver<bool>) {
+    let _ = stop.wait_for(|stopped| *stopped).await;
+}
+
+async fn wait_until(deadline: Option<Instant>) {
+    match deadline {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
     }
 }
 

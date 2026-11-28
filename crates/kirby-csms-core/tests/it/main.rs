@@ -7,6 +7,7 @@ mod observe;
 mod probe_close;
 mod protocols;
 mod redaction;
+mod relay;
 mod security;
 mod state;
 mod v201_engine;

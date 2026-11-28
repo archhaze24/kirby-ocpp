@@ -37,6 +37,8 @@ pub enum DisconnectReason {
     Forgotten,
     /// The station answered no WebSocket ping within [`crate::CsmsConfig::pong_timeout`].
     PingTimeout,
+    /// The upstream CSMS connection failed or ended.
+    UpstreamClosed,
 }
 
 /// What happens on the server. Delivered through a `tokio::sync::broadcast` channel: a
@@ -66,6 +68,12 @@ pub enum CsmsEvent {
     },
     /// Text that is not a valid OCPP-J frame arrived (truncated to 512 characters).
     Malformed { station: String, text: String },
+    /// The upstream CSMS connection failed or ended. The URL omits userinfo.
+    UpstreamFailed {
+        station: String,
+        url: String,
+        reason: String,
+    },
     /// A station was removed from the registry.
     Forgotten { station: String },
     /// The station's [`crate::StationState`] changed: after an inbound CALL was tracked

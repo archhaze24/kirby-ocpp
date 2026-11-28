@@ -59,7 +59,7 @@ mod state201;
 mod tls;
 mod typed;
 
-pub use config::{CsmsConfig, SecurityPolicy, SecurityProfile};
+pub use config::{CsmsConfig, SecurityPolicy, SecurityProfile, UpstreamConfig};
 pub use defaults::{
     ACTIONS_PROTOCOL, CHARGE_POINT_ACTIONS, default_reply, default_reply_for,
     is_charge_point_action, is_charge_point_action_for,
