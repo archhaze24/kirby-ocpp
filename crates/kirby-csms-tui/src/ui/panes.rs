@@ -173,6 +173,12 @@ pub(super) fn empty_state(app: &App) -> Vec<Line<'static>> {
             dim(),
         ),
     ];
+    if let Some(upstream) = &app.upstream {
+        lines.push(Line::raw(format!(
+            "Every station is relayed to {}",
+            sanitize(upstream)
+        )));
+    }
     if let Some(web) = &app.web_url {
         lines.push(Line::raw(format!("Web UI: {}", sanitize(web))));
     }

@@ -116,15 +116,14 @@ fn chip(text: &str, color: Color) -> Span<'static> {
 
 fn draw_header(f: &mut Frame<'_>, app: &App, area: Rect) {
     let w = usize::from(area.width);
+    let mut listening = format!("listening on {}", sanitize(&app.url));
+    if let Some(upstream) = &app.upstream {
+        listening.push_str(", relaying to ");
+        listening.push_str(&sanitize(upstream));
+    }
     let first = Line::from(vec![
         Span::styled(" kirby-csms ", Style::new().add_modifier(Modifier::BOLD)),
-        Span::styled(
-            truncate(
-                &format!("listening on {}", sanitize(&app.url)),
-                w.saturating_sub(13),
-            ),
-            dim(),
-        ),
+        Span::styled(truncate(&listening, w.saturating_sub(13)), dim()),
     ]);
     let (conn, total) = (app.connected_count(), app.stations.len());
     let color = if conn > 0 {
@@ -153,6 +152,17 @@ fn draw_header(f: &mut Frame<'_>, app: &App, area: Rect) {
                 "{} auth failure{}",
                 app.auth_failures,
                 if app.auth_failures == 1 { "" } else { "s" }
+            ),
+            Color::Red,
+        ));
+    }
+    if app.upstream_failures > 0 {
+        spans.push(Span::raw(" "));
+        spans.push(chip(
+            &format!(
+                "{} upstream failure{}",
+                app.upstream_failures,
+                if app.upstream_failures == 1 { "" } else { "s" }
             ),
             Color::Red,
         ));

@@ -179,6 +179,10 @@ fn StationPage(id: String) -> impl IntoView {
         let id = id.clone();
         Memo::new(move |_| store.activity.with(|map| map.get(&id).cloned()))
     };
+    let upstream_failure = {
+        let id = id.clone();
+        Memo::new(move |_| store.upstream_failures.with(|map| map.get(&id).cloned()))
+    };
     let tab_id = id.clone();
     let forget_error = RwSignal::new(None::<String>);
     let forget = {
@@ -231,6 +235,13 @@ fn StationPage(id: String) -> impl IntoView {
                 </span>
             </header>
             <ErrorLine text=forget_error/>
+            {move || upstream_failure.get().map(|failure| view! {
+                <p class="error" role="alert">
+                    "Upstream connection failed"
+                    {failure.ts.map(|ts| view! { " at " <Time ts=ts/> })}
+                    ": " {clean(&failure.reason)}
+                </p>
+            })}
             <nav class="tabs" role="tablist" aria-label="Station sections">
                 {Tab::ALL
                     .into_iter()

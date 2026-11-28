@@ -274,9 +274,14 @@ pub struct App {
     pub security_profile: u8,
     /// The URL of the web UI, when the server serves one.
     pub web_url: Option<String>,
+    /// Where stations are relayed (`--upstream`), for display.
+    pub upstream: Option<String>,
     /// Connections refused by the security policy since the UI started.
     pub auth_failures: u64,
     last_auth_notice: Option<DateTime<Utc>>,
+    /// Upstream connections that failed or ended since the UI started.
+    pub upstream_failures: u64,
+    last_upstream_notice: Option<DateTime<Utc>>,
     next_request_id: i32,
 }
 
@@ -450,8 +455,11 @@ impl App {
             rules: Rules::default(),
             security_profile: 0,
             web_url: None,
+            upstream: None,
             auth_failures: 0,
             last_auth_notice: None,
+            upstream_failures: 0,
+            last_upstream_notice: None,
             next_request_id: 1,
         }
     }
@@ -901,6 +909,7 @@ fn reason_text(reason: DisconnectReason) -> &'static str {
         DisconnectReason::Injected => "closed by an injected fault",
         DisconnectReason::Forgotten => "forgotten",
         DisconnectReason::PingTimeout => "ping timeout",
+        DisconnectReason::UpstreamClosed => "upstream closed",
         _ => "disconnected",
     }
 }
@@ -1120,6 +1129,31 @@ fn on_event(app: &mut App, event: CsmsEvent, fx: &mut Vec<Effect>) {
                 app.notify(
                     NoticeLevel::Error,
                     format!("refused {who} from {remote_addr}: {reason}"),
+                );
+            }
+        }
+        CsmsEvent::UpstreamFailed {
+            station, reason, ..
+        } => {
+            let reason = kirby_ocpp_tui::text::sanitize(&reason);
+            app.push_line(
+                &station,
+                LogLevel::Error,
+                format!("upstream failed: {reason}"),
+            );
+            app.upstream_failures += 1;
+            app.dirty = true;
+            // When the upstream goes down every station fails at once: one notice per second.
+            let due = app
+                .last_upstream_notice
+                .is_none_or(|t| app.now - t >= chrono::Duration::seconds(1));
+            if due {
+                app.last_upstream_notice = Some(app.now);
+                let who =
+                    kirby_ocpp_tui::text::truncate(&kirby_ocpp_tui::text::sanitize(&station), 40);
+                app.notify(
+                    NoticeLevel::Error,
+                    format!("upstream failed for {who}: {reason}"),
                 );
             }
         }

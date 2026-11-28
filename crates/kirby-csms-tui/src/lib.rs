@@ -61,6 +61,8 @@ pub struct TuiOptions {
     pub time: TimeMode,
     /// The URL of the web UI, when the server serves one; the station pane names it.
     pub web_url: Option<String>,
+    /// Where stations are relayed (`--upstream`, shown with `<station id>` appended).
+    pub upstream: Option<String>,
 }
 
 impl Default for TuiOptions {
@@ -70,6 +72,7 @@ impl Default for TuiOptions {
             monochrome: false,
             time: TimeMode::Utc,
             web_url: None,
+            upstream: None,
         }
     }
 }
@@ -345,6 +348,7 @@ where
     app.mono = options.monochrome;
     app.time = options.time;
     app.web_url.clone_from(&options.web_url);
+    app.upstream.clone_from(&options.upstream);
     if let Ok(size) = terminal.size() {
         app.size = (size.width, size.height);
     }

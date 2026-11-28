@@ -335,6 +335,39 @@ fn refused_without_a_station_does_not_repeat_the_word_refused() {
     );
 }
 
+#[test]
+fn upstream_failures_are_counted_noticed_once_per_second_and_shown_in_the_header() {
+    let (mut app, _) = app_with(&["CP-1", "CP-2"]);
+    app.upstream = Some("wss://csms.example.com/ocpp/<station id>".to_owned());
+    let failed = |station: &str, reason: &str| {
+        Msg::Event(CsmsEvent::UpstreamFailed {
+            station: station.to_owned(),
+            url: format!("wss://csms.example.com/ocpp/{station}"),
+            reason: reason.to_owned(),
+        })
+    };
+    update(&mut app, failed("CP-1", "closed by upstream (1006)"));
+    assert_eq!(
+        notice(&app),
+        "upstream failed for CP-1: closed by upstream (1006)"
+    );
+    assert_eq!(
+        app.notice.as_ref().map(|n| n.level),
+        Some(NoticeLevel::Error)
+    );
+    app.notice = None;
+    update(&mut app, failed("CP-2", "closed by upstream (1006)"));
+    assert_eq!(app.upstream_failures, 2);
+    assert!(app.notice.is_none(), "throttled");
+
+    let screen = render(&app, 140, 30);
+    assert!(
+        screen.contains("relaying to wss://csms.example.com/ocpp/<station id>"),
+        "{screen}"
+    );
+    assert!(screen.contains("2 upstream failures"), "{screen}");
+}
+
 // ---- drawing ---------------------------------------------------------------------------------
 
 fn render(app: &App, w: u16, h: u16) -> String {

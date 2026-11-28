@@ -82,6 +82,9 @@ pub struct Store {
     pub prefill: RwSignal<Option<Prefill>>,
     /// The action tables read so far, by protocol.
     pub actions: RwSignal<HashMap<String, ActionList>>,
+    /// The latest upstream failure of each station in relay mode (`--upstream`), cleared when
+    /// the station connects again.
+    pub upstream_failures: RwSignal<HashMap<String, UpstreamFailure>>,
     seq: StoredValue<u64>,
     tick_pending: StoredValue<bool>,
     tx_pending: StoredValue<bool>,
@@ -93,6 +96,15 @@ pub struct Store {
 struct StationEvent {
     station: Option<String>,
     ts: Option<String>,
+}
+
+/// An `upstream_failed` event: the relay connection of a station failed or ended.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Default)]
+#[serde(default)]
+pub struct UpstreamFailure {
+    station: Option<String>,
+    pub ts: Option<String>,
+    pub reason: String,
 }
 
 fn current_hash() -> String {
@@ -129,6 +141,7 @@ impl Store {
             activity: RwSignal::new(HashMap::new()),
             prefill: RwSignal::new(None),
             actions: RwSignal::new(HashMap::new()),
+            upstream_failures: RwSignal::new(HashMap::new()),
             seq: StoredValue::new(0),
             tick_pending: StoredValue::new(false),
             tx_pending: StoredValue::new(false),
@@ -448,6 +461,13 @@ impl Store {
                 {
                     self.note_activity(id, ts);
                 }
+                if event.event == "connected"
+                    && let Some(id) = &named.station
+                {
+                    self.upstream_failures.update(|map| {
+                        map.remove(id);
+                    });
+                }
                 // A station that is gone must not stay open.
                 if event.event == "forgotten"
                     && let Some(id) = &named.station
@@ -456,6 +476,15 @@ impl Store {
                     self.navigate(&Route::Fleet);
                 }
                 self.bump_soon();
+            }
+            "upstream_failed" => {
+                if let Ok(failure) = serde_json::from_str::<UpstreamFailure>(&event.data)
+                    && let Some(id) = failure.station.clone()
+                {
+                    self.upstream_failures.update(|map| {
+                        map.insert(id, failure);
+                    });
+                }
             }
             _ => {}
         }
