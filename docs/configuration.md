@@ -13,7 +13,7 @@ Contents: [Precedence and booleans](#precedence-and-booleans) · [kirby-ocpp](#k
 
 ## kirby-ocpp
 
-`kirby-ocpp [OPTIONS] [COMMAND]`. Station options are also accepted after the subcommand. `run --help`, `replay --help`, `suite --help` and `check --help` list them and point here; the help of `version`, `completions` and `scenarios` omits them (they are still accepted there and ignored), `version --help` shows only `--json`, and `state --help` shows only `--id`, `--state-dir` and `--json`. `--url` (or `OCPP_URL`) is the only required value for a real connection; without it the error shows an example and names `kirby-csms --listen 127.0.0.1:9000` as a local peer. `kirby-ocpp --help` groups the flags under the headings Connection, Identity, Fleet, Station, Reconnect, TLS, Output, Faults and Configuration (`run` and `suite` add Scenarios); the tables below use a similar grouping (the headings differ in places).
+`kirby-ocpp [OPTIONS] [COMMAND]`. Station options are also accepted after the subcommand. `run --help`, `replay --help`, `suite --help` and `check --help` list them and point here; the help of `version`, `completions` and `scenarios` omits them (they are still accepted there and ignored), `version --help` shows only `--json`, and `state --help` shows only `--id`, `--state-dir` and `--json`. `--url` (or `OCPP_URL`) is the only required value for a real connection; without it the error shows an example and names `kirby-csms --listen 127.0.0.1:9000` as a local peer. `kirby-ocpp --help` groups the flags under the headings Connection, Identity, Fleet, Station, EV, Reconnect, TLS, Output, Faults and Configuration (`run` and `suite` add Scenarios); the tables below use a similar grouping (the headings differ in places).
 
 ### Station and connection
 
@@ -32,6 +32,10 @@ Contents: [Precedence and booleans](#precedence-and-booleans) · [kirby-ocpp](#k
 | `--nominal-power-w <WATTS>` | | `7200` | Nominal charging power per connector (at least 1); charging profiles can only lower it |
 | `--voltage-v <VOLTS>` | | `230` | Voltage per phase (at least 1), used for A to W conversion and the `Voltage` reading |
 | `--phases <COUNT>` | | `1` | Number of phases, 1 to 3 |
+| `--ev-battery-wh <WH>` | | off | Simulate an EV battery of this capacity on every connector (at least 1000), see [EV battery model](emulator.md#ev-battery-model) |
+| `--ev-soc <PERCENT>` | | `20` | SoC at the start of each transaction, 0 to 100; needs `--ev-battery-wh` |
+| `--ev-target-soc <PERCENT>` | | `100` | SoC at which the EV stops charging, 1 to 100 and above `--ev-soc` (otherwise exit 2); needs `--ev-battery-wh` |
+| `--ev-max-power-w <WATTS>` | | `--nominal-power-w` | Most power the EV accepts (at least 1); needs `--ev-battery-wh` |
 | `--ws-subprotocol <PROTOCOL>` | `OCPP_WS_SUBPROTOCOL` | the token of `--protocol` | Requested WebSocket subprotocol (RFC 6455 token characters only). A value other than the token of `--protocol` is offered as given and prints `note: offering NAME while behaving as PROTOCOL` on stderr; the messages still follow `--protocol` |
 | `--ws-ping <SECONDS>` | `OCPP_WS_PING_INTERVAL` | `30` | WebSocket ping interval; `0` disables pings |
 | `--call-timeout-ms <MILLISECONDS>` | `OCPP_CALL_TIMEOUT_MS` | `30000` | CALL response timeout, 1 to 86400000 |
@@ -235,7 +239,7 @@ For every setting: command-line flag, then environment variable, then the select
 
 * TOML, at most 1 MiB. A file that cannot be read, is too large, is not valid TOML or breaks any rule below exits 2 with a message that names the file and, where it applies, the key path (`connection.url`, `profile.lab.tls.tls_ca`).
 * Top-level `schema = 1` is optional; no other value is accepted. Top-level `protocol` is optional and is `"ocpp1.6"`, `"ocpp2.0.1"` or `"ocpp2.1"`; no other value is accepted. It sets `--protocol` unless the flag or `OCPP_PROTOCOL` is given, and `--print-config=toml` writes the effective one. The name `protocol` is reserved for the OCPP version of the file; synonyms such as `ocpp_version` are rejected as unknown keys. Both keys are accepted only at the top level.
-* Settings sit in tables. The tables match the headings of `kirby-ocpp --help`, in lower case: `[connection]`, `[identity]`, `[station]`, `[tls]`, `[reconnect]`, `[fleet]`, `[faults]` and `[output]`.
+* Settings sit in tables. The tables match the headings of `kirby-ocpp --help`, in lower case: `[connection]`, `[identity]`, `[station]`, `[ev]`, `[tls]`, `[reconnect]`, `[fleet]`, `[faults]` and `[output]`.
 * The key of a setting is the long flag name with `-` replaced by `_`: `--tls-ca` is `tls_ca`, `--reconnect-max-ms` is `reconnect_max_ms`. The key keeps its table even when the table name repeats a prefix (`[tls]` holds `tls_ca`). Values have the type of the flag: text, integer, boolean (`true` or `false`), or an array of text for `rule`. Text values are not trimmed or parsed any differently from the same flag; a value that the flag would refuse (out of range, empty, wrong form) is refused with the same message.
 * Unknown tables and unknown keys are errors, never ignored. A key in the wrong table is an unknown key.
 * Settings that exist for one OCPP version only belong to a version table below the section, such as `[station.v16]`, `[station.v201]` or `[station.v21]`. No setting needs one today; the table names are reserved and hold no keys yet. A file that sets a 1.6-only key (`rule`, `authorization_key_encoding`, `security_profile_fallback`, `additional_root_certificate_check`) is refused with `ocpp2.0.1` and `ocpp2.1`, like the flag.
@@ -247,6 +251,7 @@ For every setting: command-line flag, then environment variable, then the select
 | `[connection]` | `url`, `ws_subprotocol`, `ws_ping`, `call_timeout_ms` |
 | `[identity]` | `id`, `vendor`, `model`, `serial`, `firmware_version` |
 | `[station]` | `connector`, `connectors`, `heartbeat`, `nominal_power_w`, `voltage_v`, `phases`, `no_persist`, `state_dir` |
+| `[ev]` | `ev_battery_wh`, `ev_soc`, `ev_target_soc`, `ev_max_power_w` |
 | `[tls]` | `tls_ca`, `tls_cert`, `tls_key`, `tls_server_name`, `tls_skip_verify`, `additional_root_certificate_check`, `security_profile_fallback`, `authorization_key_encoding` |
 | `[reconnect]` | `reconnect`, `no_reconnect`, `reconnect_initial_ms`, `reconnect_max_ms`, `reconnect_max_attempts` |
 | `[fleet]` | `count`, `id_template`, `first_index`, `stagger_ms` |

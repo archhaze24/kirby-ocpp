@@ -2,7 +2,7 @@
 
 `kirby-ocpp` is a terminal OCPP charge point (station) for 1.6J and, with `--protocol ocpp2.0.1` or `--protocol ocpp2.1`, 2.0.1 and 2.1 (see [OCPP 2.0.1](#ocpp-201) and [OCPP 2.1](#ocpp-21)); the rest of this page describes the 1.6 station unless it says otherwise. It connects to a central system (CSMS), answers its commands, and lets you drive the station by hand (terminal UI), log it (headless) or script it ([scenarios](scenarios.md)). The Security Whitepaper messages are supported too.
 
-Contents: [Quick start](#quick-start) · [Modes](#modes) · [Terminal UI](#terminal-ui) · [Headless mode and exit codes](#headless-mode-and-exit-codes) · [Connection errors](#connection-errors) · [Output levels and color](#output-levels-and-color) · [Version, completions and validation](#version-completions-and-validation) · [Suite mode](#suite-mode) · [Recording and replay](#recording-and-replay) · [Fleet mode](#fleet-mode) · [OCPP 2.0.1](#ocpp-201) · [Response rules](#response-rules) · [State persistence](#state-persistence) · [TLS](#tls) · [Related pages](#related-pages)
+Contents: [Quick start](#quick-start) · [Modes](#modes) · [Terminal UI](#terminal-ui) · [Headless mode and exit codes](#headless-mode-and-exit-codes) · [Connection errors](#connection-errors) · [Output levels and color](#output-levels-and-color) · [Version, completions and validation](#version-completions-and-validation) · [Suite mode](#suite-mode) · [Recording and replay](#recording-and-replay) · [Fleet mode](#fleet-mode) · [EV battery model](#ev-battery-model) · [OCPP 2.0.1](#ocpp-201) · [Response rules](#response-rules) · [State persistence](#state-persistence) · [TLS](#tls) · [Related pages](#related-pages)
 
 ## Quick start
 
@@ -372,6 +372,21 @@ The UI shows a selector row on top (`CP-001 ● CP-002 ○ ...`: id and connecti
 Selector keys work in normal mode only (inside a dialog they are plain input). `Alt` combinations need "Option as Meta" in macOS Terminal.
 
 Exit codes in fleet mode are the same as for a single station: see [configuration.md](configuration.md#exit-codes).
+
+## EV battery model
+
+By default a charging connector draws the station's power (`--nominal-power-w`, lowered by charging profiles) for as long as the transaction runs, and the SoC reading is decorative. `--ev-battery-wh WH` puts a simulated EV battery behind every connector (every EVSE on 2.x, every station of a fleet):
+
+```sh
+kirby-ocpp --url ws://localhost:9000/ocpp --ev-battery-wh 60000 --ev-soc 30 --ev-target-soc 80 --ev-max-power-w 11000
+```
+
+- Each transaction starts at `--ev-soc` (default 20%). The SoC grows with the energy delivered since the start of the transaction: `soc + 100 * delivered Wh / battery Wh`, reported as a whole percent.
+- The EV accepts up to `--ev-max-power-w` (default `--nominal-power-w`) below 80% SoC, then linearly less, down to a tenth of that at 100%. The connector draws the smaller of what the station offers and what the EV accepts, so the energy curve flattens near full.
+- At `--ev-target-soc` (default 100%) the EV stops: the power drops to 0 and stays there for the rest of the transaction. OCPP 1.6 sends `StatusNotification` `SuspendedEV`; OCPP 2.0.1 and 2.1 send `TransactionEvent` `Updated` with `chargingState` `SuspendedEV` and `triggerReason` `ChargingStateChanged`. The transaction keeps running until it is stopped as usual (also with `TxStopPoint` `EnergyTransfer`). A charged battery wins over an EVSE-side suspension.
+- Meter values: `SoC` (location `EV`) is the battery's SoC, `Power.Active.Import` and `Current.Import` follow the drawn power, `Power.Offered` stays the station's offer. Without a transaction the readings are as without the model.
+- The terminal UI shows the SoC in the connector details (`plugged in, battery 45%`; on 2.x `EV battery 45%`) while a transaction runs.
+- Nothing new is stored: the SoC is derived from the meter register and the transaction's start value. Configuration file: table `[ev]` with `ev_battery_wh`, `ev_soc`, `ev_target_soc` and `ev_max_power_w`.
 
 ## Configuration file
 

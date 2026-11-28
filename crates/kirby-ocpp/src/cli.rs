@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use clap::builder::BoolishValueParser;
 use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
-use kirby_ocpp_core::config::{ReconnectConfig, TlsConfig, defaults};
+use kirby_ocpp_core::config::{EvConfig, ReconnectConfig, TlsConfig, defaults};
 use kirby_ocpp_core::fleet::{FleetSpec, MAX_COUNT};
 use kirby_ocpp_core::ids::ConnectorId;
 use kirby_ocpp_core::ocpp::Protocol;
@@ -163,6 +163,35 @@ pub struct Cli {
         value_parser = clap::value_parser!(u8).range(1..=3)
     )]
     pub phases: u8,
+
+    /// Simulate an EV battery of this capacity on every connector (at least 1000): SoC follows
+    /// the delivered energy, power tapers above 80% and charging suspends at --ev-target-soc
+    #[arg(help_heading = "EV", global = true,
+        long, value_name = "WH", value_parser = clap::value_parser!(u32).range(1000..)
+    )]
+    pub ev_battery_wh: Option<u32>,
+
+    /// SoC in percent at the start of each transaction [default: 20]; needs --ev-battery-wh
+    #[arg(help_heading = "EV", global = true,
+        long, value_name = "PERCENT", value_parser = clap::value_parser!(u8).range(0..=100),
+        requires = "ev_battery_wh"
+    )]
+    pub ev_soc: Option<u8>,
+
+    /// SoC in percent at which the EV stops charging, above --ev-soc [default: 100]; needs
+    /// --ev-battery-wh
+    #[arg(help_heading = "EV", global = true,
+        long, value_name = "PERCENT", value_parser = clap::value_parser!(u8).range(1..=100),
+        requires = "ev_battery_wh"
+    )]
+    pub ev_target_soc: Option<u8>,
+
+    /// Most power the EV accepts in watts [default: --nominal-power-w]; needs --ev-battery-wh
+    #[arg(help_heading = "EV", global = true,
+        long, value_name = "WATTS", value_parser = clap::value_parser!(u32).range(1..),
+        requires = "ev_battery_wh"
+    )]
+    pub ev_max_power_w: Option<u32>,
 
     /// Do not save station state such as local auth list and charging profiles
     #[arg(help_heading = "Station", global = true,
@@ -1036,6 +1065,18 @@ impl Cli {
         values.push(("nominal_power_w", int(u64::from(self.nominal_power_w))));
         values.push(("voltage_v", int(u64::from(self.voltage_v))));
         values.push(("phases", int(u64::from(self.phases))));
+        if let Some(battery_wh) = self.ev_battery_wh {
+            values.push(("ev_battery_wh", int(u64::from(battery_wh))));
+        }
+        if let Some(soc) = self.ev_soc {
+            values.push(("ev_soc", int(u64::from(soc))));
+        }
+        if let Some(soc) = self.ev_target_soc {
+            values.push(("ev_target_soc", int(u64::from(soc))));
+        }
+        if let Some(watts) = self.ev_max_power_w {
+            values.push(("ev_max_power_w", int(u64::from(watts))));
+        }
         values.push(("no_persist", Value::Bool(self.no_persist)));
         if let Some(dir) = &self.state_dir {
             values.push(("state_dir", path(dir)));
@@ -1117,12 +1158,32 @@ impl Cli {
         }
     }
 
+    /// The EV model of `--ev-battery-wh` and its companions, with the SoC range checked here
+    /// so that the error names the flags.
+    fn ev_config(&self) -> Result<Option<EvConfig>, String> {
+        let Some(battery_wh) = self.ev_battery_wh else {
+            return Ok(None);
+        };
+        let mut ev = EvConfig::new(battery_wh);
+        ev.initial_soc = self.ev_soc.unwrap_or(ev.initial_soc);
+        ev.target_soc = self.ev_target_soc.unwrap_or(ev.target_soc);
+        ev.max_power_w = self.ev_max_power_w;
+        if ev.target_soc <= ev.initial_soc {
+            return Err(format!(
+                "--ev-target-soc {} must be above --ev-soc {}",
+                ev.target_soc, ev.initial_soc
+            ));
+        }
+        Ok(Some(ev))
+    }
+
     /// Maps the parsed options onto the core configuration (not yet validated).
     ///
     /// # Errors
     /// The URL is the only option without a default; its absence is reported with
     /// both ways to set it, which clap's generic "required argument" error does not do.
     pub fn into_config(self) -> Result<StationConfig, String> {
+        let ev = self.ev_config()?;
         let url = self.url.ok_or_else(|| {
             "the Central System URL is required: use --url or set OCPP_URL, for example \
              `kirby-ocpp --url ws://localhost:9000/ocpp`; for a local peer to connect to, run \
@@ -1163,7 +1224,7 @@ impl Cli {
             persist: !self.no_persist,
             state_dir: self.state_dir,
             nominal_power_w: self.nominal_power_w,
-            ev: None,
+            ev,
             voltage_v: self.voltage_v,
             phases: self.phases,
             response_rules: self.rule,

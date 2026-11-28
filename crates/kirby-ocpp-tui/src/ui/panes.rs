@@ -245,10 +245,10 @@ fn connector_lines(c: &ConnectorSnapshot) -> Vec<Line<'static>> {
         ),
         kv(
             "EV",
-            if c.ev_connected {
-                "plugged in"
-            } else {
-                "not connected"
+            match (c.ev_connected, c.ev_soc) {
+                (true, Some(soc)) => format!("plugged in, battery {soc}%"),
+                (true, None) => "plugged in".to_owned(),
+                (false, _) => "not connected".to_owned(),
             },
         ),
         kv("availability", c.availability.to_string()),

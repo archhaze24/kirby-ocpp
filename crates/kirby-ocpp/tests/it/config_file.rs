@@ -530,3 +530,69 @@ fn json_print_config_applies_the_file_and_keeps_its_shape() {
     let bad = run(&["--url", "ws://h:1/x", "--print-config=yaml"], &[]);
     assert_eq!(bad.status.code(), Some(2));
 }
+
+#[test]
+fn ev_model_flags_are_validated_and_round_trip_through_the_ev_table() {
+    const URL: &str = "ws://h:1/x";
+    for (args, needle) in [
+        (&["--ev-soc", "30"][..], "--ev-battery-wh"),
+        (&["--ev-max-power-w", "3000"], "--ev-battery-wh"),
+        (&["--ev-battery-wh", "999"], "--ev-battery-wh"),
+        (&["--ev-battery-wh", "40000", "--ev-soc", "101"], "--ev-soc"),
+        (
+            &[
+                "--ev-battery-wh",
+                "40000",
+                "--ev-soc",
+                "80",
+                "--ev-target-soc",
+                "80",
+            ],
+            "--ev-target-soc 80 must be above --ev-soc 80",
+        ),
+        (
+            &["--ev-battery-wh", "40000", "--ev-soc", "100"],
+            "--ev-target-soc 100 must be above --ev-soc 100",
+        ),
+    ] {
+        let mut all = vec!["--url", URL];
+        all.extend_from_slice(args);
+        let error = rejected(&all, &[]);
+        assert!(error.contains(needle), "{args:?}: {error}");
+    }
+
+    let text = print(
+        &[
+            "--url",
+            URL,
+            "--ev-battery-wh",
+            "40000",
+            "--ev-soc",
+            "30",
+            "--ev-target-soc",
+            "90",
+            "--ev-max-power-w",
+            "11000",
+        ],
+        &[],
+    );
+    assert!(
+        text.contains(
+            "[ev]\nev_battery_wh = 40000\nev_soc = 30\nev_target_soc = 90\nev_max_power_w = 11000\n"
+        ),
+        "{text}"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let file = write(dir.path(), "station.toml", &text);
+    assert_eq!(print(&["--config", &file], &[]), text);
+    let json = run(&["--config", &file, "--print-config=json"], &[]);
+    let value: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(
+        value["ev"],
+        serde_json::json!({"battery_wh": 40000, "initial_soc": 30, "target_soc": 90, "max_power_w": 11000})
+    );
+
+    let file = write(dir.path(), "partial.toml", "[ev]\nev_soc = 30\n");
+    let error = rejected(&["--config", &file, "--url", URL], &[]);
+    assert!(error.contains("--ev-battery-wh"), "{error}");
+}

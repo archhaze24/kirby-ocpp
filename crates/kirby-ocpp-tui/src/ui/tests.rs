@@ -479,6 +479,18 @@ fn connector_status_and_detail_labels_are_not_cut_or_glued() {
 }
 
 #[test]
+fn connector_details_show_the_ev_battery_with_the_ev_model() {
+    let mut a = app();
+    a.snapshot.connectors[0].ev_connected = true;
+    keys(&mut a, "3");
+    let t = render(&a, 130, 30);
+    assert!(t.contains("plugged in") && !t.contains("battery"), "{t}");
+    a.snapshot.connectors[0].ev_soc = Some(21);
+    let t = render(&a, 130, 30);
+    assert!(t.contains("plugged in, battery 21%"), "{t}");
+}
+
+#[test]
 fn active_response_rules_are_listed_in_the_station_pane() {
     let mut a = app();
     assert!(render(&a, 120, 40).contains("rules"));

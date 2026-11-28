@@ -289,6 +289,17 @@ fn details_show_the_full_transaction_id_and_wire_values() {
 }
 
 #[test]
+fn evse_details_show_the_ev_battery_only_with_the_ev_model() {
+    let mut a = app();
+    a.set_tab(Tab2::Evse);
+    let text = render(&a, 110, 40);
+    assert!(!text.contains("EV battery"), "{text}");
+    a.snapshot.evses[0].ev_soc = Some(45);
+    let text = render(&a, 110, 40);
+    assert!(text.contains("EV battery       45%"), "{text}");
+}
+
+#[test]
 fn evse_details_show_the_reservation_and_the_limit() {
     let mut a = app();
     a.set_tab(Tab2::Evse);

@@ -361,6 +361,9 @@ fn evse_lines(app: &App2, transaction_first: bool) -> Vec<Line<'static>> {
         base.push(kv("  fault", if c.fault { "yes" } else { "no" }));
     }
     base.push(kv("meter", format!("{} Wh", evse.meter_wh)));
+    if let Some(soc) = evse.ev_soc {
+        base.push(kv("EV battery", format!("{soc}%")));
+    }
     match &evse.reservation {
         // On its own line: it needs the width of the pane.
         Some(r) => base.push(Line::from(Span::raw(format!(

@@ -69,6 +69,15 @@ pub const SCHEMA: Schema = Schema {
             keys: &[],
         },
         Section {
+            path: &["ev"],
+            keys: &[
+                KeySpec::new("ev_battery_wh", Kind::Integer),
+                KeySpec::new("ev_soc", Kind::Integer),
+                KeySpec::new("ev_target_soc", Kind::Integer),
+                KeySpec::new("ev_max_power_w", Kind::Integer),
+            ],
+        },
+        Section {
             path: &["tls"],
             keys: &[
                 KeySpec::new("tls_ca", Kind::Path),
