@@ -185,6 +185,7 @@ Every step has `action` plus the fields of that action, and may add `name` (show
 | `sleep` | `ms` (at most 86400000) | Wait |
 | `wait_for` | `condition`, `timeout_ms` (default 5000) | Wait until the station snapshot satisfies the condition |
 | `expect_call` | `call`, optional `direction` (`in`/`out`) and `match`, `timeout_ms` (default 5000) | Wait for a CALL frame, see [expect_call](#expect_call) |
+| `expect_reply` | `call`, optional `match`, `error`, `error_code`, `within_ms`, `timeout_ms` (default 5000) | Wait for the CSMS answer to a CALL the station sent, see [expect_reply](#expect_reply) |
 | `send_raw` | `call`, `payload` (default `{}`), `validate` (default `true`) | Send any CALL; `validate = false` skips the schema check so malformed requests can be tested |
 | `data_transfer` | `vendor_id`, optional `message_id`, `data` | Send DataTransfer |
 | `set_rule` | `rule` | Add a [response rule](emulator.md#response-rules), for example `"Reset=reject*2"` |
@@ -257,7 +258,7 @@ action = "stop_tx"                  # alias: stop_session
 evse = 1
 ```
 
-Steps that read and write as in 1.6: `connect`, `disconnect`, `reconnect`, `boot`, `heartbeat`, `sleep`, `expect_call`, `send_raw`, `repeat` and `reply`. `name`, `expect` and the `${var}` placeholders work the same. The steps below differ.
+Steps that read and write as in 1.6: `connect`, `disconnect`, `reconnect`, `boot`, `heartbeat`, `sleep`, `expect_call`, `expect_reply`, `send_raw`, `repeat` and `reply`. `name`, `expect` and the `${var}` placeholders work the same. The steps below differ.
 
 | Action | Fields | What it does |
 | --- | --- | --- |
@@ -311,6 +312,49 @@ The CALLs it considers are those seen since the previous matched `expect_call` (
 
 If events were lost because the runner fell behind and the wanted CALL is not among the frames seen before the loss, the step fails with "the scenario runner fell behind"; it reports the loss once, so it does not poison later `expect_call` steps.
 
+### expect_reply
+
+Waits for the answer the CSMS gave to a CALL the station sent, also one the station sent by itself (the `TransactionEvent` of a `plug`, a `StatusNotification`, a periodic `MeterValues`). Use it to check the central system: its answer statuses, payload fields and response time.
+
+```toml
+[[steps]]
+action = "boot"
+
+[[steps]]
+action = "expect_reply"
+call = "BootNotification"
+match = { status = "Accepted", interval = { "$gt" = 0 }, currentTime = { "$datetime" = true } }
+within_ms = 2000
+```
+
+| Field | Meaning |
+| --- | --- |
+| `call` | An action the station sends in the file's protocol (`Reset` in a 1.6 file is a load error) |
+| `match` | The CALLRESULT payload must contain this subset, with [match operators](#match-operators) |
+| `error` | `true`: the answer must be a CALLERROR. Not with `match` |
+| `error_code` | With `error = true`: the CALLERROR code must be this one |
+| `within_ms` | The answer must arrive at most this long after the station sent the CALL (1 to 86400000) |
+| `timeout_ms` | How long to wait, 1 to 86400000, default 5000 |
+
+The answers it considers are those that arrived since the previous matched `expect_reply` (or the scenario start), oldest first, so an answer that came before the step still counts. An answer of the wrong kind or with a payload that does not match is skipped, not a failure; the step waits for a later one until `timeout_ms`. A match consumes every answer up to it; `expect_reply` keeps its own place, independent of `expect_call`. The matching answer also has to be valid against the response schema of the session's protocol.
+
+Failures read `no answer to Heartbeat within 5000 ms`, `no answer to BootNotification matched within 5000 ms; last answer: CALLRESULT {...}` (the payload cut at 200 characters, or `CALLERROR <code>: <description>`), `answer to StartTransaction took 2350 ms (expected within 2000 ms)` and `the answer to BootNotification violates its response schema: ...`. The report evidence names the action, the expected fields of the step and the last answer. The runner keeps answers only for actions some `expect_reply` names, at most 10 000 (about 16 MiB); if it fell behind, the step fails with "the scenario runner fell behind", like `expect_call`.
+
+### Match operators
+
+`match` of `expect_call` and `expect_reply`, and `expect.payload`, compare by subset: objects by key, arrays element by element with equal length, everything else by equality. Where a value cannot be known in advance, write an operator object instead: an object whose keys all start with `$`. All its operators must hold.
+
+| Operator | Matches |
+| --- | --- |
+| `{ "$exists" = true }` / `false` | The key is present (any value) / absent. Only as the value of an object key |
+| `{ "$type" = "integer" }` | A value of that JSON type: `string`, `integer`, `number` (integers too), `boolean`, `object`, `array`, `null` |
+| `{ "$gt" = 0 }`, `$gte`, `$lt`, `$lte` | A number that compares so with the operand |
+| `{ "$in" = ["Accepted", "Pending"] }` | A value equal to one of the elements |
+| `{ "$ne" = "Rejected" }` | A present value that differs from the operand |
+| `{ "$datetime" = true }` | A string in RFC 3339 form (`2026-11-29T10:00:00Z`) |
+
+Combine them: `interval = { "$type" = "integer", "$gte" = 10 }`. An unknown operator, an operand of the wrong kind or an object that mixes `$` keys and plain keys fails when the file loads, so `scenarios validate` finds it.
+
 ### reply
 
 `reply` scripts the station's answer to a command the CSMS sends. Where [`set_rule`](emulator.md#response-rules) makes the station misbehave in a fixed way, `reply` gives the exact CALLRESULT payload or CALLERROR, so a scenario can test how the CSMS handles a refusal, an odd status or an error it did not expect.
@@ -360,7 +404,7 @@ Semantics:
 | Key | Meaning |
 | --- | --- |
 | `status` | The `status` of the answer must equal this (for `authorize`, the idTag status; for `start_tx`, `Accepted` or the rejection status) |
-| `payload` | The CALLRESULT payload must contain this subset. Only steps that return the raw answer have one, for example `send_raw` and `data_transfer`; elsewhere the step fails |
+| `payload` | The CALLRESULT payload must contain this subset ([match operators](#match-operators) allowed). Only steps that return the raw answer have one, for example `send_raw` and `data_transfer`; elsewhere the step fails |
 | `error` | The step must fail with a station error (for example a CALLERROR or a timeout). If it succeeds the step fails. Combined with `status` or `payload` it is a load error (`error = true` excludes them) |
 
 `authorize` and `start_tx` imply `status = "Accepted"` unless the step sets another status, so a rejected tag stops the scenario; set `expect = { status = "Blocked" }` to test rejection. `expect` on `sleep`, `wait_for` and `expect_call` is accepted but has no effect.
