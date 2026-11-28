@@ -493,9 +493,10 @@ async fn write_only_variables_are_reported_without_a_value() {
 async fn a_second_report_while_one_is_sent_is_rejected() {
     for protocol in VERSIONS {
         let csms = csms_for(protocol).await;
-        // The first chunk is never answered, so the report stays in progress.
+        // The first of several chunks (40 EVSEs) is never answered, so the report stays
+        // in progress.
         csms.respond("NotifyReport", |_| Reply::Silence);
-        let (station, task) = start(protocol, &csms).await;
+        let (station, task) = start_with(protocol, &csms, 40).await;
         let mut events = station.subscribe();
         let first = call(
             &csms,
@@ -531,6 +532,38 @@ async fn a_second_report_while_one_is_sent_is_rejected() {
         )
         .await;
         assert_eq!(status, "Accepted");
+        stop(&station, task).await;
+    }
+}
+
+#[tokio::test]
+async fn a_report_whose_last_chunk_is_queued_no_longer_blocks_the_next() {
+    for protocol in VERSIONS {
+        let csms = csms_for(protocol).await;
+        // The only chunk stays unanswered: the CSMS may ask again before it answers.
+        csms.respond("NotifyReport", |_| Reply::Silence);
+        let (station, task) = start(protocol, &csms).await;
+        let first = call(
+            &csms,
+            "GetReport",
+            json!({"requestId": 1, "componentVariable": [
+                {"component": {"name": "EVSE", "evse": {"id": 1}}, "variable": {"name": "AvailabilityState"}}
+            ]}),
+        )
+        .await;
+        assert_eq!(first["status"], json!("Accepted"));
+        let chunk = csms
+            .wait_for_call("NotifyReport", STEP)
+            .await
+            .expect("the only chunk");
+        assert_eq!(chunk.get("tbc"), None, "a single chunk");
+        let second = call(
+            &csms,
+            "GetReport",
+            json!({"requestId": 2, "componentCriteria": ["Available"]}),
+        )
+        .await;
+        assert_eq!(second["status"], json!("Accepted"), "{second}");
         stop(&station, task).await;
     }
 }

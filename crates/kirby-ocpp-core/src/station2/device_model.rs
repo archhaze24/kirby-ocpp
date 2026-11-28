@@ -1360,10 +1360,23 @@ impl Station2Actor {
         }
         job.in_flight = true;
         let request = job.take_chunk(size, now);
+        // The report is done once its last chunk is queued: the CSMS may ask for the next
+        // report as soon as it answers, before this actor sees that answer.
+        let last = job.remaining.is_empty();
+        if last {
+            self.dm.report = None;
+        }
         self.call::<crate::ocpp::v2::messages::NotifyReport>(
             super::types::Origin2::Triggered,
             &request,
-            |actor, result| match result {
+            move |actor, result| match result {
+                Ok(_) if last => {}
+                Err(error) if last => {
+                    actor.log(
+                        LogLevel::Warn,
+                        format!("NotifyReport failed, the report is incomplete: {error}"),
+                    );
+                }
                 Ok(_) => {
                     let more = actor.dm.report.as_mut().is_some_and(|job| {
                         job.in_flight = false;

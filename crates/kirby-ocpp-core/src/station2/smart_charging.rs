@@ -1861,8 +1861,20 @@ impl Station2Actor {
         let Some(request) = self.charging.reports.pop_front() else {
             return;
         };
-        self.charging.report_in_flight = true;
-        self.call::<ReportChargingProfiles>(Origin2::Triggered, &request, |actor, result| {
+        // The report is done once its last part is queued: the CSMS may ask for the next
+        // report as soon as it answers, before this actor sees that answer.
+        let last = self.charging.reports.is_empty();
+        self.charging.report_in_flight = !last;
+        self.call::<ReportChargingProfiles>(Origin2::Triggered, &request, move |actor, result| {
+            if last {
+                if let Err(error) = result {
+                    actor.log(
+                        LogLevel::Warn,
+                        format!("ReportChargingProfiles failed, the report is incomplete: {error}"),
+                    );
+                }
+                return;
+            }
             actor.charging.report_in_flight = false;
             match result {
                 Ok(_) => {

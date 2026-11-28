@@ -329,9 +329,11 @@ async fn base_report_is_sent_in_chunks_after_the_reply() {
 #[tokio::test]
 async fn second_base_report_while_chunking_is_rejected() {
     let csms = v201_csms().await;
-    // The first chunk is never answered, so the report stays in progress.
+    // The first of several chunks is never answered, so the report stays in progress.
     csms.respond("NotifyReport", |_| Reply::Silence);
-    let (station, task) = booted_station(&csms).await;
+    let (station, task) = spawn_with_evses(&csms, 40);
+    station.connect().await.expect("connect");
+    wait_booted(&station).await;
     let mut events = station.subscribe();
     let first = call(
         &csms,

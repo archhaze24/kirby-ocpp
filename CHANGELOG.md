@@ -48,6 +48,7 @@ tag as the GitHub release notes.
 
 ### 🐛 Fixed
 
+- OCPP 2.x emulator: a `GetReport`, `GetBaseReport` or `GetChargingProfiles` that arrives right after the CSMS answered the last part of the previous report is served instead of being refused as busy.
 - OCPP 2.1 emulator: a `Reset` `ImmediateAndResume` survives a crash or exit during the reset: after the restart the suspended transactions resume after the accepted boot with their id, `seqNo` and previous charging state (B13), instead of resuming as `SuspendedEVSE` or ending once `TxResumptionTimeout` passed.
 - OCPP 2.x emulator: an external limit that changes the power of a running transaction by more than `LimitChangeSignificance` sends `TransactionEvent` `Updated` with `ChargingRateChanged`, when it is set and when it is cleared (K11.FR.04, K13.FR.03).
 - OCPP 2.x emulator: `GetCompositeSchedule` compares profiles and external limits in watts, as the meter does, and then answers in the requested unit (or the unit of the profiles): profiles in the other unit are converted instead of left out, an external limit in watts also caps an answer in amperes, and each period carries the limit and phase count of the lowest-power source.
