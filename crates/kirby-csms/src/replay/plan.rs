@@ -1,15 +1,16 @@
 //! Validation and correlation of CSMS recordings before replay.
 //!
 //! The whole file is checked before anything binds or sends. The plan keeps the CSMS CALLs in
-//! recorded order and, per station, the recorded `StartTransaction` identities that a
-//! `RemoteStopTransaction` is later tied to.
+//! recorded order and, per station, the identities of the transaction starts they refer to.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use kirby_ocpp_core::ocpp::Protocol;
 use kirby_ocpp_core::ocpp::frame::{Direction, Frame};
 use kirby_ocpp_core::recording::{Entry, Recording, Role, holds_redacted};
 use serde_json::Value;
+
+use crate::headless::sanitize;
 
 /// Characters of a recorded protocol name shown in an error.
 const MAX_SHOWN_PROTOCOL: usize = 40;
@@ -17,8 +18,24 @@ const MAX_SHOWN_PROTOCOL: usize = 40;
 /// Longest station id and `idTag` the plan accepts.
 const MAX_STATION_ID: usize = 128;
 const MAX_ID_TAG: usize = kirby_csms_core::MAX_OBSERVED_ID_TAG;
-/// Most `StartTransaction`s kept per station: recorded in the plan, live in the runner.
+const MAX_V2_TRANSACTION_ID: usize = 36;
+/// Most transaction starts kept per station: recorded in the plan, live in the runner.
 pub(super) const MAX_LIVE_STARTS: usize = 1024;
+
+const TRANSACTION_ID: &str = "/transactionId";
+const PROFILE_TRANSACTION_ID: &str = "/chargingProfile/transactionId";
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) enum TransactionId {
+    Number(i32),
+    Text(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct TransactionMapping {
+    pub start: usize,
+    pub pointer: &'static str,
+}
 
 /// A CALL the CSMS sent in the recording.
 #[derive(Debug, Clone)]
@@ -28,25 +45,44 @@ pub(super) struct Step {
     pub action: String,
     /// The recorded payload, unchanged; placeholders such as `${x}` are literal text.
     pub payload: Value,
-    /// For `RemoteStopTransaction`: the position of the recorded `StartTransaction` of this
-    /// station that owns the recorded transaction id.
-    pub start: Option<usize>,
+    /// Which start supplied the recorded transaction id and where to replace it.
+    pub transaction: Option<TransactionMapping>,
     /// The recording holds a CALLERROR as the answer.
     pub expect_error: bool,
     /// The station was booted (answer `Accepted`) before this CALL in the recording.
     pub needs_boot: bool,
 }
 
-/// A recorded `StartTransaction` of one station, in order of arrival.
+/// The identity of a recorded start, in the order it arrived for its station.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct RecordedStart {
-    pub connector: u32,
-    pub id_tag: String,
+pub(super) enum RecordedStart {
+    V16 {
+        connector: u32,
+        id_tag: String,
+    },
+    V2 {
+        evse: Option<u32>,
+        id_token: Option<String>,
+    },
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct StationPlan {
+    pub protocol: Protocol,
     pub starts: Vec<RecordedStart>,
+}
+
+impl StationPlan {
+    fn record_start(&mut self, start: RecordedStart) -> Result<usize, String> {
+        let position = self.starts.len();
+        if position >= MAX_LIVE_STARTS {
+            return Err(format!(
+                "a station started more than {MAX_LIVE_STARTS} transactions in the recording"
+            ));
+        }
+        self.starts.push(start);
+        Ok(position)
+    }
 }
 
 #[derive(Debug)]
@@ -67,13 +103,30 @@ struct Pending {
 #[derive(Default)]
 struct StationScratch {
     session: u64,
-    /// `starts` index, recorded transaction id and whether the transaction is still running.
-    started: Vec<(Option<i32>, bool)>,
+    /// Active recorded transaction ids, indexed by their start position.
+    active: Vec<Option<TransactionId>>,
     boot_answered: bool,
+}
+
+impl StationScratch {
+    fn end_transaction(&mut self, id: &TransactionId) {
+        for active in &mut self.active {
+            if active.as_ref() == Some(id) {
+                *active = None;
+            }
+        }
+    }
 }
 
 fn transaction_id(value: &Value) -> Option<i32> {
     value.as_i64().and_then(|id| i32::try_from(id).ok())
+}
+
+fn v2_transaction_id(value: &Value) -> Option<&str> {
+    value.as_str().filter(|id| {
+        !id.is_empty()
+            && id.chars().take(MAX_V2_TRANSACTION_ID + 1).count() <= MAX_V2_TRANSACTION_ID
+    })
 }
 
 fn holds_key(value: &Value, key: &str) -> bool {
@@ -84,6 +137,110 @@ fn holds_key(value: &Value, key: &str) -> bool {
         }
         _ => false,
     }
+}
+
+fn holds_unmapped_id(value: &Value, allowed: &[&str]) -> bool {
+    let (Some((head, tail)), Some(fields)) = (allowed.split_first(), value.as_object()) else {
+        return holds_key(value, "transactionId");
+    };
+    fields.iter().any(|(key, value)| {
+        if key == head {
+            holds_unmapped_id(value, tail)
+        } else {
+            key == "transactionId" || holds_key(value, "transactionId")
+        }
+    })
+}
+
+fn active_start(
+    active: &[Option<TransactionId>],
+    id: &TransactionId,
+    missing: impl FnOnce() -> String,
+) -> Result<usize, String> {
+    let mut matching = active
+        .iter()
+        .enumerate()
+        .filter(|(_, tx)| tx.as_ref() == Some(id));
+    let first = matching.next().map(|(position, _)| position);
+    if matching.next().is_some() {
+        return Err("a recorded transaction id is active more than once".into());
+    }
+    first.ok_or_else(missing)
+}
+
+fn v2_mapping(
+    action: &str,
+    payload: &Value,
+    scratch: &StationScratch,
+) -> Result<Option<TransactionMapping>, String> {
+    let (pointer, allowed): (Option<&str>, &[&str]) = match action {
+        "RequestStopTransaction"
+        | "GetTransactionStatus"
+        | "CostUpdated"
+        | "ChangeTransactionTariff"
+        | "UsePriorityCharging" => (Some(TRANSACTION_ID), &["transactionId"]),
+        "SetChargingProfile" => (
+            Some(PROFILE_TRANSACTION_ID),
+            &["chargingProfile", "transactionId"],
+        ),
+        _ => (None, &[]),
+    };
+    if holds_unmapped_id(payload, allowed) {
+        return Err(format!(
+            "a recorded {} carries a transaction id where the replay cannot map it",
+            kirby_ocpp_core::text::escape_unsafe(action)
+        ));
+    }
+    let Some((pointer, value)) =
+        pointer.and_then(|pointer| Some((pointer, payload.pointer(pointer)?)))
+    else {
+        return Ok(None);
+    };
+    let missing = || {
+        format!(
+            "a recorded {} names a transaction that was not started earlier in the recording",
+            kirby_ocpp_core::text::escape_unsafe(action)
+        )
+    };
+    let id = TransactionId::Text(v2_transaction_id(value).ok_or_else(missing)?.to_owned());
+    let start = active_start(&scratch.active, &id, missing)?;
+    Ok(Some(TransactionMapping { start, pointer }))
+}
+
+fn record_transaction_event(
+    payload: &Value,
+    station: &mut StationPlan,
+    scratch: &mut StationScratch,
+) -> Result<(), String> {
+    let id = payload
+        .pointer("/transactionInfo/transactionId")
+        .and_then(v2_transaction_id);
+    match payload.get("eventType").and_then(Value::as_str) {
+        Some("Started") => {
+            let id = id.ok_or("a recorded TransactionEvent has no valid transaction identity")?;
+            station.record_start(RecordedStart::V2 {
+                evse: payload
+                    .pointer("/evse/id")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok()),
+                id_token: payload
+                    .pointer("/idToken/idToken")
+                    .and_then(Value::as_str)
+                    .filter(|token| token.len() <= MAX_ID_TAG)
+                    .map(str::to_owned),
+            })?;
+            scratch
+                .active
+                .push(Some(TransactionId::Text(id.to_owned())));
+        }
+        Some("Ended") => {
+            if let Some(id) = id {
+                scratch.end_transaction(&TransactionId::Text(id.to_owned()));
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// Validate the entire file before the runner sends any CALL.
@@ -128,20 +285,16 @@ pub(super) fn plan(recording: &Recording) -> Result<Plan, String> {
             return Err("a frame has an invalid session".into());
         }
         // A recording without the key (or with null) predates it or has no subprotocol: 1.6.
-        if let Some(protocol) = line
-            .protocol
-            .as_deref()
-            .filter(|protocol| *protocol != Protocol::V16.token())
-        {
-            let shown: String = kirby_ocpp_core::text::escape_unsafe(protocol)
+        let token = line.protocol.as_deref().unwrap_or(Protocol::V16.token());
+        let Some(protocol) = Protocol::from_token(token) else {
+            let shown: String = kirby_ocpp_core::text::escape_unsafe(token)
                 .chars()
                 .take(MAX_SHOWN_PROTOCOL)
                 .collect();
             return Err(format!(
-                "a session used the protocol \"{shown}\"; only {} sessions can be replayed",
-                Protocol::V16.token()
+                "a session used the protocol \"{shown}\"; only ocpp1.6, ocpp2.0.1 and ocpp2.1 sessions can be replayed"
             ));
-        }
+        };
         let scratch_entry = scratch.entry(station.clone()).or_default();
         if scratch_entry.session == 0 {
             scratch_entry.session = line.session;
@@ -151,14 +304,26 @@ pub(super) fn plan(recording: &Recording) -> Result<Plan, String> {
                     .into(),
             );
         }
+        let station_plan = stations
+            .entry(station.clone())
+            .or_insert_with(|| StationPlan {
+                protocol,
+                starts: Vec::new(),
+            });
+        if station_plan.protocol != protocol {
+            return Err(format!(
+                "a session of station {} changes its protocol",
+                sanitize(station)
+            ));
+        }
         let Some(value) = &line.frame else {
             return Err("a recording frame is missing or truncated".into());
         };
         if line.truncated_bytes.is_some() || line.invalid_bytes.is_some() {
             return Err("a recording frame is truncated or invalid".into());
         }
-        let frame =
-            Frame::parse(&value.to_string()).map_err(|_| "a recording frame is malformed")?;
+        let frame = Frame::parse_for(protocol, &value.to_string())
+            .map_err(|_| "a recording frame is malformed")?;
         if frame.id().is_empty() {
             return Err("a recording frame has an empty message id".into());
         }
@@ -180,8 +345,9 @@ pub(super) fn plan(recording: &Recording) -> Result<Plan, String> {
                                 .into(),
                         );
                     }
-                    let mut start = None;
-                    if action == "RemoteStopTransaction" {
+                    let transaction = if protocol != Protocol::V16 {
+                        v2_mapping(&action, &payload, scratch_entry)?
+                    } else if action == "RemoteStopTransaction" {
                         if payload.as_object().is_some_and(|fields| {
                             fields.values().any(|v| holds_key(v, "transactionId"))
                         }) {
@@ -196,34 +362,39 @@ pub(super) fn plan(recording: &Recording) -> Result<Plan, String> {
                             .ok_or(
                                 "a recorded RemoteStopTransaction has no valid transaction id",
                             )?;
-                        let mut owners = scratch_entry
-                            .started
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, (tx, running))| *running && *tx == Some(id));
-                        let owner = owners.next().map(|(position, _)| position);
-                        if owners.next().is_some() {
-                            return Err("a recorded transaction id is active more than once".into());
-                        }
-                        start = Some(owner.ok_or(
-                            "a recorded RemoteStopTransaction names a transaction that was not started and answered earlier in the recording",
-                        )?);
+                        let start = active_start(
+                            &scratch_entry.active,
+                            &TransactionId::Number(id),
+                            || {
+                                "a recorded RemoteStopTransaction names a transaction that was not started and answered earlier in the recording".into()
+                            },
+                        )?;
+                        Some(TransactionMapping {
+                            start,
+                            pointer: TRANSACTION_ID,
+                        })
                     } else if holds_key(&payload, "transactionId") {
                         return Err(format!(
                             "a recorded {} carries a transaction id; only RemoteStopTransaction is supported",
                             kirby_ocpp_core::text::escape_unsafe(&action)
                         ));
-                    }
+                    } else {
+                        None
+                    };
                     slot = Some(steps.len());
                     steps.push(Step {
                         station: station.clone(),
                         elapsed_ms: line.elapsed_ms,
                         action: action.clone(),
                         payload,
-                        start,
+                        transaction,
                         expect_error: false,
                         needs_boot: scratch_entry.boot_answered,
                     });
+                } else if protocol != Protocol::V16 {
+                    if action == "TransactionEvent" {
+                        record_transaction_event(&payload, station_plan, scratch_entry)?;
+                    }
                 } else if action == "StartTransaction" {
                     let connector = payload
                         .get("connectorId")
@@ -236,28 +407,17 @@ pub(super) fn plan(recording: &Recording) -> Result<Plan, String> {
                     let (Some(connector), Some(id_tag)) = (connector, id_tag) else {
                         return Err("a recorded StartTransaction has no valid identity".into());
                     };
-                    let plan = stations.entry(station.clone()).or_default();
-                    if plan.starts.len() >= MAX_LIVE_STARTS {
-                        return Err(format!(
-                            "a station started more than {MAX_LIVE_STARTS} transactions in the recording"
-                        ));
-                    }
-                    slot = Some(plan.starts.len());
-                    plan.starts.push(RecordedStart {
+                    slot = Some(station_plan.record_start(RecordedStart::V16 {
                         connector,
                         id_tag: id_tag.to_owned(),
-                    });
-                    scratch_entry.started.push((None, false));
+                    })?);
+                    scratch_entry.active.push(None);
                 } else if action == "StopTransaction" {
                     let id = payload
                         .get("transactionId")
                         .and_then(transaction_id)
                         .ok_or("a recorded StopTransaction has no valid transaction id")?;
-                    for (tx, running) in &mut scratch_entry.started {
-                        if *tx == Some(id) {
-                            *running = false;
-                        }
-                    }
+                    scratch_entry.end_transaction(&TransactionId::Number(id));
                 }
                 let key = (station.clone(), outbound, id);
                 if pending
@@ -274,6 +434,7 @@ pub(super) fn plan(recording: &Recording) -> Result<Plan, String> {
                     return Err("a recording contains ambiguous concurrent CALL ids".into());
                 }
             }
+            Frame::Send { .. } | Frame::CallResultError { .. } => {}
             reply => {
                 let key = (station.clone(), !outbound, reply.id().to_owned());
                 let Some(call) = pending.remove(&key) else {
@@ -285,7 +446,7 @@ pub(super) fn plan(recording: &Recording) -> Result<Plan, String> {
                     }
                 } else if let Frame::CallResult { payload, .. } = &reply {
                     match call.action.as_str() {
-                        "StartTransaction" => {
+                        "StartTransaction" if protocol == Protocol::V16 => {
                             let id = payload.get("transactionId").and_then(transaction_id);
                             if id.is_none()
                                 || payload
@@ -300,9 +461,9 @@ pub(super) fn plan(recording: &Recording) -> Result<Plan, String> {
                             }
                             if let Some(slot) = call
                                 .index
-                                .and_then(|index| scratch_entry.started.get_mut(index))
+                                .and_then(|index| scratch_entry.active.get_mut(index))
                             {
-                                *slot = (id, true);
+                                *slot = id.map(TransactionId::Number);
                             }
                         }
                         "BootNotification"
@@ -321,7 +482,7 @@ pub(super) fn plan(recording: &Recording) -> Result<Plan, String> {
     // except a start, whose live counterpart could not be tied to a recorded answer.
     if pending
         .values()
-        .any(|call| call.outbound || (call.action == "StartTransaction"))
+        .any(|call| call.outbound || call.index.is_some())
     {
         return Err("a recorded CSMS CALL or StartTransaction has no matching reply".into());
     }
@@ -329,11 +490,9 @@ pub(super) fn plan(recording: &Recording) -> Result<Plan, String> {
         return Err("the recording contains no CSMS CALLs".into());
     };
     let span_ms = last.elapsed_ms - first.elapsed_ms;
-    for step in &steps {
-        stations.entry(step.station.clone()).or_default();
-    }
     // Only stations that receive a CALL are waited for.
-    stations.retain(|station, _| steps.iter().any(|step| &step.station == station));
+    let recipients: HashSet<_> = steps.iter().map(|step| step.station.as_str()).collect();
+    stations.retain(|station, _| recipients.contains(station.as_str()));
     Ok(Plan {
         steps,
         stations,
@@ -408,9 +567,21 @@ mod tests {
     fn ties_a_stop_to_its_start_and_keeps_payloads_literal() {
         let result = plan(&sample()).unwrap();
         assert_eq!(result.steps.len(), 1);
-        assert_eq!(result.steps[0].start, Some(0));
+        assert_eq!(
+            result.steps[0].transaction,
+            Some(TransactionMapping {
+                start: 0,
+                pointer: TRANSACTION_ID
+            })
+        );
         assert_eq!(result.steps[0].payload["transactionId"], 7);
-        assert_eq!(result.stations["CP-1"].starts[0].id_tag, "${literal}");
+        assert_eq!(
+            result.stations["CP-1"].starts[0],
+            RecordedStart::V16 {
+                connector: 1,
+                id_tag: "${literal}".to_owned()
+            }
+        );
         assert!(!result.steps[0].expect_error);
     }
 
@@ -429,13 +600,18 @@ mod tests {
 
     #[test]
     fn rejects_an_unsupported_session_protocol_with_a_clean_message() {
-        for protocol in ["ocpp2.0.1", "ocpp2.1", "OCPP1.6", "ocpp1.6 ", ""] {
+        for protocol in ["OCPP1.6", "ocpp1.6 ", ""] {
             let mut record = sample();
             if let Entry::Frame(line) = &mut record.entries[2] {
                 line.protocol = Some(protocol.to_owned());
             }
             let error = plan(&record).unwrap_err();
-            assert!(error.contains("protocol"), "{protocol:?}: {error}");
+            assert_eq!(
+                error,
+                format!(
+                    "a session used the protocol \"{protocol}\"; only ocpp1.6, ocpp2.0.1 and ocpp2.1 sessions can be replayed"
+                )
+            );
         }
         let hostile = format!("ocpp2.0.1\u{1b}[31m\n{}", "x".repeat(10_000));
         let mut record = sample();
@@ -448,6 +624,178 @@ mod tests {
             "{error:?}"
         );
         assert!(error.len() < 300, "{}", error.len());
+    }
+
+    #[test]
+    fn rejects_protocol_changes_in_one_session() {
+        let mut record = sample();
+        if let Entry::Frame(line) = &mut record.entries[2] {
+            line.protocol = Some("ocpp2.0.1".into());
+        }
+        assert_eq!(
+            plan(&record).unwrap_err(),
+            "a session of station CP-1 changes its protocol"
+        );
+    }
+
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "call sites pass json! literals"
+    )]
+    fn v2_frame(direction: &str, value: Value) -> Value {
+        let mut line = frame(direction, 1, value);
+        line["station"] = json!("CP-2");
+        line["protocol"] = json!("ocpp2.0.1");
+        line
+    }
+
+    fn event(id: &str, kind: &str, tx: &str) -> Value {
+        v2_frame(
+            "in",
+            json!([2,id,"TransactionEvent",{
+                "eventType":kind,"transactionInfo":{"transactionId":tx},
+                "evse":{"id":2},"idToken":{"idToken":"A","type":"Central"}
+            }]),
+        )
+    }
+
+    #[test]
+    fn maps_v2_calls_in_a_mixed_recording() {
+        for protocol in ["ocpp2.0.1", "ocpp2.1"] {
+            let mut frames = vec![
+                frame("out", 1, json!([2,"r","Reset",{"type":"Soft"}])),
+                frame("in", 1, json!([3,"r",{"status":"Accepted"}])),
+            ];
+            let mut v2 = vec![event("s", "Started", "old"), event("e", "Ended", "old")];
+            if protocol == "ocpp2.1" {
+                v2.push(v2_frame("in", json!([6, "send", "NotifyEvent", {}])));
+            }
+            for (index, (action, payload)) in [
+                ("RequestStopTransaction", json!({"transactionId":"tx"})),
+                ("GetTransactionStatus", json!({"transactionId":"tx"})),
+                ("CostUpdated", json!({"transactionId":"tx"})),
+                ("ChangeTransactionTariff", json!({"transactionId":"tx"})),
+                ("UsePriorityCharging", json!({"transactionId":"tx"})),
+                (
+                    "SetChargingProfile",
+                    json!({"evseId":2,"chargingProfile":{
+                        "chargingProfilePurpose":"TxProfile","transactionId":"tx"
+                    }}),
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                v2.push(event(&format!("s{index}"), "Started", "tx"));
+                v2.push(v2_frame(
+                    "out",
+                    json!([2, index.to_string(), action, payload]),
+                ));
+                v2.push(v2_frame("in", json!([3, index.to_string(), {}])));
+                v2.push(event(&format!("e{index}"), "Ended", "tx"));
+            }
+            frames.extend(v2.into_iter().map(|mut line| {
+                line["protocol"] = json!(protocol);
+                line
+            }));
+            let planned = plan(&recording(frames)).unwrap();
+            assert_eq!(planned.stations.len(), 2);
+            assert_eq!(planned.steps.len(), 7);
+            assert_eq!(planned.stations["CP-1"].protocol, Protocol::V16);
+            assert_eq!(planned.stations["CP-2"].protocol.token(), protocol);
+            assert_eq!(
+                planned.stations["CP-2"].starts[1],
+                RecordedStart::V2 {
+                    evse: Some(2),
+                    id_token: Some("A".into())
+                }
+            );
+            for (index, pointer) in [TRANSACTION_ID; 5]
+                .into_iter()
+                .chain([PROFILE_TRANSACTION_ID])
+                .enumerate()
+            {
+                assert_eq!(
+                    planned.steps[index + 1].transaction,
+                    Some(TransactionMapping {
+                        start: index + 1,
+                        pointer
+                    })
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_v2_transaction_correlation() {
+        let missing = v2_frame(
+            "in",
+            json!([2,"s","TransactionEvent",{"eventType":"Started"}]),
+        );
+        let start = event("s", "Started", "tx");
+        let stop = v2_frame(
+            "out",
+            json!([2,"r","RequestStopTransaction",{"transactionId":"tx"}]),
+        );
+        let end = event("e", "Ended", "tx");
+        let another = event("s2", "Started", "tx");
+        let no_start = "a recorded RequestStopTransaction names a transaction that was not started earlier in the recording";
+        for (frames, message) in [
+            (
+                vec![missing],
+                "a recorded TransactionEvent has no valid transaction identity",
+            ),
+            (vec![stop.clone()], no_start),
+            (vec![start.clone(), end, stop.clone()], no_start),
+            (
+                vec![start, another, stop],
+                "a recorded transaction id is active more than once",
+            ),
+        ] {
+            assert_eq!(plan(&recording(frames)).unwrap_err(), message);
+        }
+        for (action, payload) in [
+            ("GetVariables", json!({"transactionId":"tx"})),
+            (
+                "RequestStopTransaction",
+                json!({"transactionId":"tx","customData":[{"transactionId":"tx"}]}),
+            ),
+            (
+                "SetChargingProfile",
+                json!({"chargingProfile":[{"transactionId":"tx"}]}),
+            ),
+            (
+                "SetChargingProfile",
+                json!({"chargingProfile":{"transactionId":"tx"},"transactionId":"tx"}),
+            ),
+        ] {
+            let call = v2_frame("out", json!([2, "r", action, payload]));
+            assert_eq!(
+                plan(&recording(vec![call])).unwrap_err(),
+                format!(
+                    "a recorded {action} carries a transaction id where the replay cannot map it"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn caps_recorded_v2_starts_even_when_they_are_unanswered_and_ended() {
+        let mut frames = Vec::new();
+        for index in 0..MAX_LIVE_STARTS {
+            frames.push(event(&format!("s{index}"), "Started", "tx"));
+            frames.push(event(&format!("e{index}"), "Ended", "tx"));
+        }
+        frames.push(v2_frame("out", json!([2, "r", "GetTransactionStatus", {}])));
+        frames.push(v2_frame("in", json!([3, "r", {"messagesInQueue":false}])));
+        let planned = plan(&recording(frames.clone())).unwrap();
+        assert_eq!(planned.stations["CP-2"].starts.len(), MAX_LIVE_STARTS);
+        assert_eq!(planned.steps[0].transaction, None);
+        frames.push(event("excess", "Started", "tx"));
+        assert_eq!(
+            plan(&recording(frames)).unwrap_err(),
+            format!("a station started more than {MAX_LIVE_STARTS} transactions in the recording")
+        );
     }
 
     #[test]

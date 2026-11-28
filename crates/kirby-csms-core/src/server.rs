@@ -1102,8 +1102,7 @@ impl Inner {
         }
     }
 
-    /// Reports an answered `BootNotification`, `StartTransaction` or `StopTransaction` of the
-    /// session, unless the session was replaced or forgotten meanwhile.
+    /// Reports boot and transaction observations unless the session was replaced or forgotten.
     fn observe_inbound(
         &self,
         station: &str,
@@ -1112,32 +1111,44 @@ impl Inner {
         request: &Value,
         reply: &Reply,
     ) {
-        if self.observer.is_none()
-            || !matches!(
-                action,
-                "BootNotification" | "StartTransaction" | "StopTransaction"
-            )
-        {
+        let Some(observer) = &self.observer else {
+            return;
+        };
+        if !matches!(
+            action,
+            "BootNotification" | "StartTransaction" | "StopTransaction" | "TransactionEvent"
+        ) {
             return;
         }
         let state = self.lock();
-        if state
-            .stations
-            .get(station)
-            .and_then(|rec| rec.session.as_ref())
-            .map(|s| s.id)
-            != Some(session_id)
-        {
+        let Some(record) = state.stations.get(station).filter(|record| {
+            record
+                .session
+                .as_ref()
+                .is_some_and(|link| link.id == session_id)
+        }) else {
+            return;
+        };
+        let session = SessionId(session_id);
+        let protocol = session_protocol(record.info.subprotocol.as_deref());
+        if action == "TransactionEvent" {
+            if protocol != Protocol::V16
+                && let Some(event) = Observation::transaction_event(station, session, request)
+            {
+                observer.send(event);
+            }
+            return;
+        }
+        if protocol != Protocol::V16 && action != "BootNotification" {
             return;
         }
         let station = station.to_owned();
-        let session = SessionId(session_id);
         let int = |value: Option<&Value>| {
             value
                 .and_then(Value::as_i64)
                 .and_then(|n| i32::try_from(n).ok())
         };
-        self.observe(|| match action {
+        observer.send(match action {
             "BootNotification" => Observation::Boot {
                 station,
                 session,

@@ -14,16 +14,18 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use serde_json::Value;
 use tokio::sync::mpsc;
 
 use crate::server::ConnectedSession;
+use crate::state201::MAX_TRANSACTION_ID_LEN;
 
 /// Identity of one session (one WebSocket connection) of a server run. A replacement
 /// connection of the same station has a different id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SessionId(pub(crate) u64);
 
-/// Longest `idTag` kept in an [`Observation::Start`]; a longer one is reported as `None`.
+/// Longest `idTag` or `idToken` kept in a start observation, in bytes.
 pub const MAX_OBSERVED_ID_TAG: usize = 255;
 
 /// One fact about a session, in the order the engine saw it.
@@ -62,6 +64,66 @@ pub enum Observation {
         /// `transactionId` of the request; `None` when missing or not a valid number.
         transaction_id: Option<i32>,
     },
+    /// A 2.x `TransactionEvent` with `eventType` `Started`, regardless of the reply.
+    TransactionStarted {
+        station: String,
+        session: SessionId,
+        evse: Option<u32>,
+        /// The request token, or `None` when missing or longer than [`MAX_OBSERVED_ID_TAG`].
+        id_token: Option<String>,
+        transaction_id: String,
+    },
+    /// A 2.x `TransactionEvent` with `eventType` `Ended`, regardless of the reply.
+    TransactionEnded {
+        station: String,
+        session: SessionId,
+        transaction_id: String,
+    },
+}
+
+impl Observation {
+    pub(crate) fn transaction_event(
+        station: &str,
+        session: SessionId,
+        request: &Value,
+    ) -> Option<Self> {
+        let kind = request.get("eventType")?.as_str()?;
+        if !matches!(kind, "Started" | "Ended") {
+            return None;
+        }
+        let id = request
+            .pointer("/transactionInfo/transactionId")?
+            .as_str()?;
+        if id.is_empty()
+            || id.chars().take(MAX_TRANSACTION_ID_LEN + 1).count() > MAX_TRANSACTION_ID_LEN
+        {
+            return None;
+        }
+        let station = station.to_owned();
+        let transaction_id = id.to_owned();
+        Some(if kind == "Started" {
+            Self::TransactionStarted {
+                station,
+                session,
+                evse: request
+                    .pointer("/evse/id")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok()),
+                id_token: request
+                    .pointer("/idToken/idToken")
+                    .and_then(Value::as_str)
+                    .filter(|token| token.len() <= MAX_OBSERVED_ID_TAG)
+                    .map(str::to_owned),
+                transaction_id,
+            }
+        } else {
+            Self::TransactionEnded {
+                station,
+                session,
+                transaction_id,
+            }
+        })
+    }
 }
 
 /// Why [`Observer::recv`] has no more observations.

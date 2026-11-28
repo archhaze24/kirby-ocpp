@@ -576,8 +576,46 @@ async fn replay_refuses_a_station_that_negotiated_ocpp_2_1() {
     let verdict = csms.wait(|v| v["type"] == "replay");
     assert_eq!(verdict["status"], "failed", "{verdict}");
     assert_eq!(
-        verdict["error"], "station CP-21 negotiated ocpp2.1; only ocpp1.6 stations can be replayed",
+        verdict["error"], "station CP-21 negotiated ocpp2.1; the recording has ocpp1.6 for it",
         "{verdict}"
     );
     assert_eq!(csms.finish(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn replay_rewrites_ocpp_2_1_tx_profile_transaction_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.jsonl");
+    let mut profile = json!({"evseId": 1, "chargingProfile": {
+        "id": 1, "stackLevel": 0, "chargingProfilePurpose": "TxProfile",
+        "chargingProfileKind": "Absolute", "transactionId": "tx-1",
+        "chargingSchedule": [{"id": 1, "startSchedule": NOW, "chargingRateUnit": "W",
+            "chargingSchedulePeriod": [{"startPeriod": 0, "limit": 5000}]}]
+    }});
+    let lines = [
+        json!({"type": "header", "schema": 1, "ocpp_version": "1.6", "role": "csms"}),
+        json!({"type": "frame", "seq": 0, "elapsed_ms": 0, "session": 1, "station": "CP-21",
+            "protocol": "ocpp2.1", "direction": "in",
+            "frame": [2, "start", "TransactionEvent", transaction_event("Started", 0)]}),
+        json!({"type": "frame", "seq": 1, "elapsed_ms": 1, "session": 1, "station": "CP-21",
+            "protocol": "ocpp2.1", "direction": "out", "frame": [2, "a", "SetChargingProfile", profile]}),
+        json!({"type": "frame", "seq": 2, "elapsed_ms": 2, "session": 1, "station": "CP-21",
+            "protocol": "ocpp2.1", "direction": "in", "frame": [3, "a", {"status": "Accepted"}]}),
+        json!({"type": "end", "frames": 3, "commands": 0, "elapsed_ms": 2}),
+    ];
+    let text = lines.map(|line| line.to_string()).join("\n") + "\n";
+    std::fs::write(&path, text).unwrap();
+    let mut csms = Csms::spawn(&["--replay", path.to_str().unwrap(), "--timeout", "30"]);
+    csms.station_addr = csms.addr_of("listening");
+    let mut cp = Raw::connect(&csms, "CP-21", "ocpp2.1").await;
+    let mut started = transaction_event("Started", 0);
+    started["transactionInfo"]["transactionId"] = json!("live-tx");
+    assert_eq!(cp.call("TransactionEvent", started).await[0], 3);
+    let (action, payload) = cp.serve(json!({"status": "Accepted"})).await;
+    profile["chargingProfile"]["transactionId"] = json!("live-tx");
+    assert_eq!(action, "SetChargingProfile");
+    assert_eq!(payload, profile);
+    let verdict = csms.wait(|v| v["type"] == "replay");
+    assert_eq!(verdict["status"], "passed", "{verdict}");
+    assert_eq!(csms.finish(), 0);
 }

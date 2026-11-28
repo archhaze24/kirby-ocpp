@@ -3,13 +3,14 @@
 
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
+use kirby_ocpp_core::recording::{Entry, Recording};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -64,11 +65,18 @@ impl Csms {
     }
 
     fn spawn(extra: &[&str]) -> Self {
+        Self::spawn_with_format(extra, true)
+    }
+
+    fn spawn_with_format(extra: &[&str], json: bool) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_kirby-csms"));
         for var in ENV_VARS {
             command.env_remove(var);
         }
-        command.args(["--listen", "127.0.0.1:0", "--json", "--subprotocol", POLICY]);
+        command.args(["--listen", "127.0.0.1:0", "--subprotocol", POLICY]);
+        if json {
+            command.arg("--json");
+        }
         command.args(extra);
         let mut child = command
             .stdin(Stdio::piped())
@@ -105,13 +113,23 @@ impl Csms {
 
     /// The next JSON line (from here on) that satisfies `pred`.
     fn wait(&mut self, pred: impl Fn(&Value) -> bool) -> Value {
+        self.wait_match(|line| serde_json::from_str::<Value>(line).ok().filter(&pred))
+    }
+
+    fn wait_match<T>(&mut self, parse: impl Fn(&str) -> Option<T>) -> T {
+        let deadline = Instant::now() + WAIT;
         loop {
-            match self.lines.recv_timeout(WAIT) {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                !remaining.is_zero(),
+                "no matching line; output: {:#?}",
+                self.seen
+            );
+            match self.lines.recv_timeout(remaining) {
                 Ok(line) => {
-                    self.seen.push(line.clone());
-                    if let Ok(value) = serde_json::from_str::<Value>(&line)
-                        && pred(&value)
-                    {
+                    let result = parse(&line);
+                    self.seen.push(line);
+                    if let Some(value) = result {
                         return value;
                     }
                 }
@@ -443,24 +461,31 @@ async fn the_offer_decides_between_ocpp_1_6_and_2_0_1() {
     assert_eq!(protocol("CP-new"), "ocpp2.0.1");
 }
 
-/// A recording of one `DataTransfer` the server sent to `station`, written as an OCPP 1.6
-/// session (the format of the file does not name a protocol).
-fn recording(station: &str) -> String {
+/// A recording of one `DataTransfer` the server sent to `station`.
+fn recording(station: &str, protocol: Option<&str>) -> String {
     let frames = [
         ("out", 0, json!([2, "a", "DataTransfer", {"vendorId": "v"}])),
         ("in", 1, json!([3, "a", {"status": "Rejected"}])),
     ];
+    recording_with(station, protocol, &frames)
+}
+
+fn recording_with(station: &str, protocol: Option<&str>, frames: &[(&str, u64, Value)]) -> String {
     let mut lines = vec![
         json!({"type": "header", "schema": 1, "ocpp_version": "1.6", "role": "csms"}).to_string(),
     ];
     for (seq, (direction, elapsed, frame)) in frames.iter().enumerate() {
         lines.push(
             json!({"type": "frame", "seq": seq, "elapsed_ms": elapsed, "session": 1,
-                "station": station, "direction": direction, "frame": frame})
+                "station": station, "protocol": protocol, "direction": direction, "frame": frame})
             .to_string(),
         );
     }
-    lines.push(json!({"type": "end", "frames": 2, "commands": 0, "elapsed_ms": 1}).to_string());
+    lines.push(
+        json!({"type": "end", "frames": frames.len(), "commands": 0,
+        "elapsed_ms": frames.last().map_or(0, |frame| frame.1)})
+        .to_string(),
+    );
     lines.join("\n") + "\n"
 }
 
@@ -468,16 +493,275 @@ fn recording(station: &str) -> String {
 async fn replay_refuses_a_station_that_negotiated_ocpp_2_0_1() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session.jsonl");
-    std::fs::write(&path, recording("CP-201")).unwrap();
+    std::fs::write(&path, recording("CP-201", None)).unwrap();
     let mut csms = Csms::start_replay(Path::new(&path).to_str().unwrap());
     let cp = Raw::connect(&csms, "CP-201", "ocpp2.0.1").await;
     assert_eq!(cp.negotiated, "ocpp2.0.1");
     let verdict = csms.wait(|v| v["type"] == "replay");
     assert_eq!(verdict["status"], "failed", "{verdict}");
     assert_eq!(
-        verdict["error"],
-        "station CP-201 negotiated ocpp2.0.1; only ocpp1.6 stations can be replayed",
+        verdict["error"], "station CP-201 negotiated ocpp2.0.1; the recording has ocpp1.6 for it",
         "{verdict}"
     );
     assert_eq!(csms.finish(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn replay_refuses_ocpp_1_6_for_an_ocpp_2_0_1_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.jsonl");
+    std::fs::write(&path, recording("CP-201", Some("ocpp2.0.1"))).unwrap();
+    let mut csms = Csms::start_replay(path.to_str().unwrap());
+    let cp = Raw::connect(&csms, "CP-201", "ocpp1.6").await;
+    assert_eq!(cp.negotiated, "ocpp1.6");
+    let verdict = csms.wait(|v| v["type"] == "replay");
+    assert_eq!(verdict["status"], "failed", "{verdict}");
+    assert_eq!(
+        verdict["error"], "station CP-201 negotiated ocpp1.6; the recording has ocpp2.0.1 for it",
+        "{verdict}"
+    );
+    assert_eq!(csms.finish(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn replay_requires_the_matching_ocpp_2_0_1_start_to_be_live() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.jsonl");
+    std::fs::write(
+        &path,
+        recording_with(
+            "CP-201",
+            Some("ocpp2.0.1"),
+            &[
+                ("out", 0, json!([2, "a", "DataTransfer", {"vendorId": "v"}])),
+                (
+                    "in",
+                    0,
+                    json!([2, "s", "TransactionEvent", transaction_event("Started", 0)]),
+                ),
+                ("in", 0, json!([3, "a", {"status": "Rejected"}])),
+                (
+                    "out",
+                    0,
+                    json!([2, "b", "RequestStopTransaction", {"transactionId": "tx-1"}]),
+                ),
+                ("in", 0, json!([3, "b", {"status": "Accepted"}])),
+            ],
+        ),
+    )
+    .unwrap();
+    for (kind, expected) in [
+        (
+            "different",
+            "TransactionEvent Started number 1 of station CP-201 differs from the recording (EVSE or idToken)",
+        ),
+        (
+            "ended",
+            "the transaction of TransactionEvent Started number 1 of station CP-201 is no longer active",
+        ),
+        (
+            "missing",
+            "station CP-201 has not made TransactionEvent Started number 1",
+        ),
+    ] {
+        let mut replay = Csms::spawn(&[
+            "--replay",
+            path.to_str().unwrap(),
+            "--timeout",
+            "25",
+            "--call-timeout",
+            "2",
+        ]);
+        replay.station_addr = replay.addr_of("listening");
+        let mut station = Raw::connect(&replay, "CP-201", "ocpp2.0.1").await;
+        let gate = station.recv().await;
+        assert_eq!(gate[2], "DataTransfer");
+        if kind != "missing" {
+            let mut started = transaction_event("Started", 0);
+            if kind == "different" {
+                started["evse"]["id"] = json!(2);
+            }
+            assert_eq!(station.call("TransactionEvent", started).await[0], 3);
+        }
+        if kind == "ended" {
+            let ended = transaction_event("Ended", 1);
+            assert_eq!(station.call("TransactionEvent", ended).await[0], 3);
+        }
+        station
+            .send(&json!([3, gate[1], {"status": "Rejected"}]))
+            .await;
+        let verdict = replay.wait(|line| line["type"] == "replay");
+        assert_eq!(verdict["sent"], 1, "{kind}: {verdict}");
+        assert_eq!(verdict["error"], expected, "{kind}: {verdict}");
+        assert_eq!(replay.finish(), 1);
+    }
+}
+
+const START_AND_WAIT: &str = r#"
+name = "replay-start-and-wait"
+ocpp_version = "2.0.1"
+
+[[steps]]
+action = "plug"
+evse = 1
+
+[[steps]]
+action = "start_tx"
+evse = 1
+id_token = "REPLAY-TAG"
+capture = { tx = "/transaction_id" }
+
+[[steps]]
+action = "expect_call"
+call = "RequestStopTransaction"
+direction = "in"
+match = { transactionId = "${tx}" }
+timeout_ms = 20000
+
+[[steps]]
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+"#;
+
+const RECORD_STOP: &str = r#"
+name = "record-stop"
+ocpp_version = "2.0.1"
+
+[[steps]]
+action = "wait_call"
+station = "CP-201"
+call = "TransactionEvent"
+payload_contains = { eventType = "Started" }
+capture = { tx = "/transactionInfo/transactionId" }
+timeout_ms = 20000
+
+[[steps]]
+action = "call"
+station = "CP-201"
+call = "RequestStopTransaction"
+payload = { transactionId = "${tx}" }
+expect_status = "Accepted"
+"#;
+
+struct Station(Child);
+
+impl Station {
+    fn start(url: &str, scenario: &Path) -> Self {
+        // Cargo exposes only this package's binary to its integration tests.
+        let binary = PathBuf::from(env!("CARGO_BIN_EXE_kirby-csms"))
+            .with_file_name(format!("kirby-ocpp{}", std::env::consts::EXE_SUFFIX));
+        let mut command = Command::new(&binary);
+        for (key, _) in std::env::vars_os() {
+            let name = key.to_string_lossy();
+            if name.starts_with("OCPP_") || name.starts_with("KIRBY_OCPP_") {
+                command.env_remove(key);
+            }
+        }
+        Self(
+            command
+                .args([
+                    "--url",
+                    url,
+                    "--id",
+                    "CP-201",
+                    "--protocol",
+                    "ocpp2.0.1",
+                    "--no-persist",
+                ])
+                .arg("--state-dir")
+                .arg(scenario.parent().unwrap())
+                .args(["run", "--scenario"])
+                .arg(scenario)
+                .args(["--timeout", "25"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "build kirby-ocpp alongside kirby-csms: {}: {error}",
+                        binary.display()
+                    )
+                }),
+        )
+    }
+}
+
+impl Drop for Station {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn stop_ids(path: &Path) -> (String, String) {
+    let recording = Recording::read(path).unwrap();
+    assert!(recording.is_complete());
+    assert_eq!(recording.header.ocpp_version, "1.6");
+    let mut started = None;
+    let mut stopped = None;
+    for entry in recording.entries {
+        let Entry::Frame(line) = entry else { continue };
+        assert_eq!(line.protocol.as_deref(), Some("ocpp2.0.1"));
+        let frame = line.frame.unwrap();
+        if frame[2] == "TransactionEvent" && frame[3]["eventType"] == "Started" {
+            started = Some(
+                frame[3]["transactionInfo"]["transactionId"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            );
+        }
+        if frame[2] == "RequestStopTransaction" {
+            stopped = Some(frame[3]["transactionId"].as_str().unwrap().to_owned());
+        }
+    }
+    (started.unwrap(), stopped.unwrap())
+}
+
+#[test]
+fn replay_maps_the_id_of_a_real_ocpp_2_0_1_station() {
+    let dir = tempfile::tempdir().unwrap();
+    let scenario = dir.path().join("station.toml");
+    let script = dir.path().join("csms.toml");
+    let source = dir.path().join("source.jsonl");
+    let live = dir.path().join("live.jsonl");
+    std::fs::write(&scenario, START_AND_WAIT).unwrap();
+    std::fs::write(&script, RECORD_STOP).unwrap();
+
+    let mut csms = Csms::spawn(&[
+        "--script",
+        script.to_str().unwrap(),
+        "--record",
+        source.to_str().unwrap(),
+        "--timeout",
+        "25",
+    ]);
+    let url = csms.wait(|v| v["type"] == "listening")["url"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let station = Station::start(&url, &scenario);
+    assert_eq!(csms.finish(), 0);
+    drop(station);
+    let (recorded_id, recorded_stop) = stop_ids(&source);
+    assert_eq!(recorded_stop, recorded_id);
+
+    let mut replay = Csms::spawn_with_format(
+        &[
+            "--replay",
+            source.to_str().unwrap(),
+            "--record",
+            live.to_str().unwrap(),
+            "--timeout",
+            "25",
+        ],
+        false,
+    );
+    let url = replay.wait_match(|line| line.strip_prefix("listening on ").map(str::to_owned));
+    let _station = Station::start(&url, &scenario);
+    replay.wait_match(|line| line.starts_with("replay PASSED").then_some(()));
+    assert_eq!(replay.finish(), 0);
+    let (live_id, live_stop) = stop_ids(&live);
+    assert_ne!(live_id, recorded_id);
+    assert_eq!(live_stop, live_id);
 }

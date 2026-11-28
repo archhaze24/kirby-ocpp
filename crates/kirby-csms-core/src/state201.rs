@@ -48,7 +48,7 @@ pub const MAX_METER_EVSES: usize = 1024;
 pub const MAX_SEQ_RANGES: usize = 32;
 
 /// Schema limits of the strings the fold stores (characters).
-const MAX_TRANSACTION_ID_LEN: usize = 36;
+pub(crate) const MAX_TRANSACTION_ID_LEN: usize = 36;
 const MAX_ID_TOKEN_LEN: usize = 36;
 /// OCPP 2.1 widened `idToken` to 255 characters.
 const MAX_ID_TOKEN_LEN_V21: usize = 255;

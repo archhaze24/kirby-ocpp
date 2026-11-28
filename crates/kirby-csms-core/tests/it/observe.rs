@@ -5,7 +5,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use kirby_csms_core::{
     CsmsConfig, CsmsHandle, CsmsServer, Fault, Frame, Observation, ObserveError, Observer,
-    StartOptions,
+    StartOptions, SubprotocolPolicy,
 };
 use serde_json::json;
 use tokio::time::timeout;
@@ -33,13 +33,21 @@ async fn start(capacity: usize, tweak: impl FnOnce(&mut CsmsConfig)) -> (CsmsHan
 }
 
 async fn connect(csms: &CsmsHandle, id: &str) -> Raw {
+    connect_for(csms, id, "ocpp1.6").await
+}
+
+async fn connect_for(csms: &CsmsHandle, id: &str, protocol: &str) -> Raw {
     let mut request = format!("{}/ocpp/{id}", csms.url())
         .into_client_request()
         .unwrap();
     request
         .headers_mut()
-        .insert("Sec-WebSocket-Protocol", "ocpp1.6".parse().unwrap());
-    tokio_tungstenite::connect_async(request).await.unwrap().0
+        .insert("Sec-WebSocket-Protocol", protocol.parse().unwrap());
+    timeout(STEP, tokio_tungstenite::connect_async(request))
+        .await
+        .unwrap()
+        .unwrap()
+        .0
 }
 
 /// Sends a CALL and returns the reply.
@@ -168,6 +176,70 @@ async fn refused_and_unanswered_starts_carry_no_transaction_id() {
         }
     );
     csms.shutdown().await;
+}
+
+#[tokio::test]
+async fn transaction_events_are_observed_independently_of_replies() {
+    for protocol in ["ocpp2.0.1", "ocpp2.1"] {
+        let (csms, mut observer) = start(64, |config| {
+            config.history_cap = 0;
+            config.subprotocol = SubprotocolPolicy::Require(protocol.into());
+        })
+        .await;
+        csms.inject(Fault::call_error("TransactionEvent"));
+        csms.inject(Fault::silence("TransactionEvent"));
+        let mut socket = connect_for(&csms, "CP-2", protocol).await;
+        let event = |kind: &str, seq: u32| {
+            json!([2, seq.to_string(), "TransactionEvent", {
+                "eventType":kind, "seqNo":seq, "timestamp":"2026-01-01T00:00:00Z",
+                "triggerReason":"Authorized",
+                "transactionInfo":{"transactionId":"station-assigned"},
+                "evse":{"id":3},
+                "idToken":{"idToken":"TAG","type":"Central"}
+            }])
+        };
+        let answer = exchange(&mut socket, &event("Started", 0).to_string()).await;
+        assert!(matches!(answer, Frame::CallError { .. }));
+        socket
+            .send(Message::text(event("Ended", 1).to_string()))
+            .await
+            .unwrap();
+        let Observation::Connected(token) = next(&mut observer).await else {
+            panic!("connect first")
+        };
+        assert_eq!(
+            next(&mut observer).await,
+            Observation::TransactionStarted {
+                station: "CP-2".into(),
+                session: token.id(),
+                evse: Some(3),
+                id_token: Some("TAG".into()),
+                transaction_id: "station-assigned".into(),
+            }
+        );
+        assert_eq!(
+            next(&mut observer).await,
+            Observation::TransactionEnded {
+                station: "CP-2".into(),
+                session: token.id(),
+                transaction_id: "station-assigned".into(),
+            }
+        );
+        let mut oversize = event("Started", 2);
+        oversize[3]["idToken"]["idToken"] = json!("X".repeat(256));
+        let _ = exchange(&mut socket, &oversize.to_string()).await;
+        assert_eq!(
+            next(&mut observer).await,
+            Observation::TransactionStarted {
+                station: "CP-2".into(),
+                session: token.id(),
+                evse: Some(3),
+                id_token: None,
+                transaction_id: "station-assigned".into(),
+            }
+        );
+        csms.shutdown().await;
+    }
 }
 
 #[tokio::test]

@@ -27,7 +27,7 @@ impl Replay {
     /// Reads and validates the whole recording; nothing binds or sends before this succeeds.
     ///
     /// # Errors
-    /// A message for a file that cannot be read, is not a complete OCPP 1.6 CSMS recording,
+    /// A message for a file that cannot be read, is not a complete CSMS recording,
     /// holds data that cannot be replayed safely, or spans more than `timeout_secs`.
     pub fn load(path: &Path, timeout_secs: u64) -> Result<Self, String> {
         let recording = Recording::read(path).map_err(|error| {
