@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use kirby_csms_core::{
-    CsmsConfig, CsmsHandle, CsmsServer, Fault, Frame, Observation, ObserveError, Observer,
-    StartOptions, SubprotocolPolicy,
+    CsmsConfig, CsmsHandle, CsmsServer, Fault, Frame, Observation, ObserveError, ObservedIdToken,
+    Observer, StartOptions, SubprotocolPolicy,
 };
 use serde_json::json;
 use tokio::time::timeout;
@@ -213,8 +213,9 @@ async fn transaction_events_are_observed_independently_of_replies() {
                 station: "CP-2".into(),
                 session: token.id(),
                 evse: Some(3),
-                id_token: Some("TAG".into()),
+                id_token: ObservedIdToken::Present("TAG".into()),
                 transaction_id: "station-assigned".into(),
+                seq_no: Some(0),
             }
         );
         assert_eq!(
@@ -234,8 +235,9 @@ async fn transaction_events_are_observed_independently_of_replies() {
                 station: "CP-2".into(),
                 session: token.id(),
                 evse: Some(3),
-                id_token: None,
+                id_token: ObservedIdToken::Invalid,
                 transaction_id: "station-assigned".into(),
+                seq_no: Some(2),
             }
         );
         csms.shutdown().await;

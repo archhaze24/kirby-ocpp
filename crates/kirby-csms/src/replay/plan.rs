@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use kirby_csms_core::ObservedIdToken;
 use kirby_ocpp_core::ocpp::Protocol;
 use kirby_ocpp_core::ocpp::frame::{Direction, Frame};
 use kirby_ocpp_core::recording::{Entry, Recording, Role, holds_redacted};
@@ -62,7 +63,8 @@ pub(super) enum RecordedStart {
     },
     V2 {
         evse: Option<u32>,
-        id_token: Option<String>,
+        id_token: ObservedIdToken,
+        seq_no: Option<u32>,
     },
 }
 
@@ -218,20 +220,32 @@ fn record_transaction_event(
     match payload.get("eventType").and_then(Value::as_str) {
         Some("Started") => {
             let id = id.ok_or("a recorded TransactionEvent has no valid transaction identity")?;
+            let id = TransactionId::Text(id.to_owned());
+            let seq_no = payload
+                .get("seqNo")
+                .and_then(Value::as_u64)
+                .and_then(|n| u32::try_from(n).ok());
+            if let Some(index) = scratch
+                .active
+                .iter()
+                .position(|active| active.as_ref() == Some(&id))
+            {
+                if seq_no.is_some()
+                    && matches!(station.starts.get(index), Some(RecordedStart::V2 { seq_no: first, .. }) if *first == seq_no)
+                {
+                    return Ok(());
+                }
+                return Err("a recorded TransactionEvent Started repeats an active transaction with another seqNo".into());
+            }
             station.record_start(RecordedStart::V2 {
                 evse: payload
                     .pointer("/evse/id")
                     .and_then(Value::as_u64)
                     .and_then(|n| u32::try_from(n).ok()),
-                id_token: payload
-                    .pointer("/idToken/idToken")
-                    .and_then(Value::as_str)
-                    .filter(|token| token.len() <= MAX_ID_TAG)
-                    .map(str::to_owned),
+                id_token: ObservedIdToken::from_transaction_event(payload),
+                seq_no,
             })?;
-            scratch
-                .active
-                .push(Some(TransactionId::Text(id.to_owned())));
+            scratch.active.push(Some(id));
         }
         Some("Ended") => {
             if let Some(id) = id {
@@ -660,6 +674,57 @@ mod tests {
     }
 
     #[test]
+    fn replay_v2_keeps_multibyte_start_tokens() {
+        let token = "é".repeat(255);
+        let mut start = event("s", "Started", "tx");
+        start["frame"][3]["idToken"]["idToken"] = json!(token);
+        let frames = [
+            start,
+            v2_frame(
+                "out",
+                json!([2,"r","RequestStopTransaction",{"transactionId":"tx"}]),
+            ),
+            v2_frame("in", json!([3,"r",{"status":"Accepted"}])),
+        ];
+        let plan = plan(&recording(
+            frames
+                .into_iter()
+                .map(|mut frame| {
+                    frame["protocol"] = json!("ocpp2.1");
+                    frame
+                })
+                .collect(),
+        ))
+        .unwrap();
+        let RecordedStart::V2 { id_token, .. } = &plan.stations["CP-2"].starts[0] else {
+            panic!("expected a 2.x start");
+        };
+        assert_eq!(id_token, &ObservedIdToken::Present(token));
+    }
+
+    #[test]
+    fn replay_v2_counts_a_retried_recorded_start_once() {
+        let mut start = event("s", "Started", "tx");
+        start["frame"][3]["seqNo"] = json!(0);
+        let mut retry = start.clone();
+        retry["frame"][1] = json!("retry");
+        let plan = plan(&recording(vec![
+            start,
+            v2_frame("out", json!([4, "s", "InternalError", "", {}])),
+            retry,
+            v2_frame("out", json!([3, "retry", {}])),
+            v2_frame(
+                "out",
+                json!([2,"r","RequestStopTransaction",{"transactionId":"tx"}]),
+            ),
+            v2_frame("in", json!([3,"r",{"status":"Accepted"}])),
+        ]))
+        .unwrap();
+        assert_eq!(plan.stations["CP-2"].starts.len(), 1);
+        assert_eq!(plan.steps[0].transaction.unwrap().start, 0);
+    }
+
+    #[test]
     fn maps_v2_calls_in_a_mixed_recording() {
         for protocol in ["ocpp2.0.1", "ocpp2.1"] {
             let mut frames = vec![
@@ -707,7 +772,8 @@ mod tests {
                 planned.stations["CP-2"].starts[1],
                 RecordedStart::V2 {
                     evse: Some(2),
-                    id_token: Some("A".into())
+                    id_token: ObservedIdToken::Present("A".into()),
+                    seq_no: None,
                 }
             );
             for (index, pointer) in [TRANSACTION_ID; 5]
@@ -732,14 +798,19 @@ mod tests {
             "in",
             json!([2,"s","TransactionEvent",{"eventType":"Started"}]),
         );
-        let start = event("s", "Started", "tx");
+        let mut start = event("s", "Started", "tx");
+        start["frame"][3]["seqNo"] = json!(0);
         let stop = v2_frame(
             "out",
             json!([2,"r","RequestStopTransaction",{"transactionId":"tx"}]),
         );
         let end = event("e", "Ended", "tx");
         let another = event("s2", "Started", "tx");
+        let mut other_seq = another.clone();
+        other_seq["frame"][3]["seqNo"] = json!(1);
         let no_start = "a recorded RequestStopTransaction names a transaction that was not started earlier in the recording";
+        let wrong_seq =
+            "a recorded TransactionEvent Started repeats an active transaction with another seqNo";
         for (frames, message) in [
             (
                 vec![missing],
@@ -747,10 +818,8 @@ mod tests {
             ),
             (vec![stop.clone()], no_start),
             (vec![start.clone(), end, stop.clone()], no_start),
-            (
-                vec![start, another, stop],
-                "a recorded transaction id is active more than once",
-            ),
+            (vec![start.clone(), another, stop.clone()], wrong_seq),
+            (vec![start, other_seq, stop], wrong_seq),
         ] {
             assert_eq!(plan(&recording(frames)).unwrap_err(), message);
         }

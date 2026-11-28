@@ -580,18 +580,31 @@ async fn replay_requires_the_matching_ocpp_2_0_1_start_to_be_live() {
             let mut started = transaction_event("Started", 0);
             if kind == "different" {
                 started["evse"]["id"] = json!(2);
+                timeout(
+                    WAIT,
+                    station.send(&json!([2, "s", "TransactionEvent", started])),
+                )
+                .await
+                .unwrap();
+            } else {
+                assert_eq!(station.call("TransactionEvent", started).await[0], 3);
             }
-            assert_eq!(station.call("TransactionEvent", started).await[0], 3);
         }
         if kind == "ended" {
             let ended = transaction_event("Ended", 1);
             assert_eq!(station.call("TransactionEvent", ended).await[0], 3);
         }
-        station
-            .send(&json!([3, gate[1], {"status": "Rejected"}]))
-            .await;
+        if kind != "different" {
+            station
+                .send(&json!([3, gate[1], {"status": "Rejected"}]))
+                .await;
+        }
         let verdict = replay.wait(|line| line["type"] == "replay");
-        assert_eq!(verdict["sent"], 1, "{kind}: {verdict}");
+        assert_eq!(
+            verdict["sent"],
+            u32::from(kind != "different"),
+            "{kind}: {verdict}"
+        );
         assert_eq!(verdict["error"], expected, "{kind}: {verdict}");
         assert_eq!(replay.finish(), 1);
     }

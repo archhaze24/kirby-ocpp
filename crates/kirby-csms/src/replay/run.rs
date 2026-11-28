@@ -11,7 +11,9 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use futures_util::FutureExt as _;
-use kirby_csms_core::{ConnectedSession, CsmsHandle, Frame, Observation, Observer, Protocol};
+use kirby_csms_core::{
+    ConnectedSession, CsmsHandle, Frame, Observation, ObservedIdToken, Observer, Protocol,
+};
 use serde_json::Value;
 use tokio::time::{Instant, sleep_until, timeout_at};
 
@@ -19,9 +21,10 @@ use super::plan::{MAX_LIVE_STARTS, Plan, RecordedStart, Step, TransactionId};
 use crate::headless::sanitize;
 
 struct LiveStart {
-    connector_or_evse: Option<u32>,
-    id_tag_or_token: Option<String>,
+    connector: Option<u32>,
+    id_tag: Option<String>,
     transaction_id: Option<TransactionId>,
+    seq_no: Option<u32>,
 }
 
 struct Live {
@@ -57,6 +60,51 @@ impl Live {
         }
         self.starts.push(start);
         Ok(())
+    }
+
+    fn record_v2_start(
+        &mut self,
+        station: &str,
+        recorded: &[RecordedStart],
+        evse: Option<u32>,
+        id_token: &ObservedIdToken,
+        transaction_id: String,
+        seq_no: Option<u32>,
+    ) -> Result<(), String> {
+        let id = TransactionId::Text(transaction_id);
+        if let Some(first) = self
+            .active
+            .get(&id)
+            .and_then(|index| self.starts.get(*index))
+        {
+            if seq_no.is_some() && first.seq_no == seq_no {
+                return Ok(());
+            }
+            return Err(format!(
+                "station {} sent TransactionEvent Started again for an active transaction with another seqNo",
+                sanitize(station)
+            ));
+        }
+        let position = self.starts.len();
+        if matches!(id_token, ObservedIdToken::Invalid)
+            || !matches!(recorded.get(position), Some(RecordedStart::V2 { evse: expected_evse, id_token: expected_token, .. })
+                if *expected_evse == evse && expected_token == id_token)
+        {
+            return Err(format!(
+                "TransactionEvent Started number {} of station {} differs from the recording (EVSE or idToken)",
+                position + 1,
+                sanitize(station)
+            ));
+        }
+        self.record_start(
+            station,
+            LiveStart {
+                connector: None,
+                id_tag: None,
+                transaction_id: Some(id),
+                seq_no,
+            },
+        )
     }
 }
 
@@ -161,9 +209,10 @@ impl Tracker<'_> {
                     live.record_start(
                         &station,
                         LiveStart {
-                            connector_or_evse: connector,
-                            id_tag_or_token: id_tag,
+                            connector,
+                            id_tag,
                             transaction_id: transaction_id.map(TransactionId::Number),
+                            seq_no: None,
                         },
                     )?;
                 }
@@ -183,15 +232,17 @@ impl Tracker<'_> {
                 evse,
                 id_token,
                 transaction_id,
+                seq_no,
             } => {
+                let plan = self.plan;
                 if let Some(live) = self.current(&station, session) {
-                    live.record_start(
+                    live.record_v2_start(
                         &station,
-                        LiveStart {
-                            connector_or_evse: evse,
-                            id_tag_or_token: id_token,
-                            transaction_id: Some(TransactionId::Text(transaction_id)),
-                        },
+                        &plan.stations[&station].starts,
+                        evse,
+                        &id_token,
+                        transaction_id,
+                        seq_no,
                     )?;
                 }
             }
@@ -225,6 +276,17 @@ impl Tracker<'_> {
         }
     }
 
+    /// Applies a full buffer of pending facts without waiting for any to arrive.
+    fn drain_observations(&mut self) -> Result<(), String> {
+        for _ in 0..super::OBSERVER_CAPACITY {
+            let Some(result) = tokio::task::unconstrained(self.pump()).now_or_never() else {
+                break;
+            };
+            result?;
+        }
+        Ok(())
+    }
+
     async fn prepare_payload(
         &mut self,
         step: &Step,
@@ -236,14 +298,7 @@ impl Tracker<'_> {
             .filter(|_| self.plan.stations[&step.station].protocol != Protocol::V16);
         let ready = loop {
             if v2_mapping.is_some() {
-                // Apply a full buffer of pending facts before testing whether the start is live.
-                for _ in 0..super::OBSERVER_CAPACITY {
-                    let Some(result) = tokio::task::unconstrained(self.pump()).now_or_never()
-                    else {
-                        break;
-                    };
-                    result?;
-                }
+                self.drain_observations()?;
             }
             if self.live.get(&step.station).is_some_and(|live| {
                 (!step.needs_boot || live.booted)
@@ -297,18 +352,13 @@ impl Tracker<'_> {
             .get(&step.station)
             .ok_or_else(|| format!("station {station} is not connected"))?;
         let recorded = &self.plan.stations[&step.station].starts;
-        if let RecordedStart::V2 { evse, id_token } = &recorded[index] {
+        if matches!(recorded[index], RecordedStart::V2 { .. }) {
             let number = index + 1;
             let Some(start) = live.starts.get(index) else {
                 return Err(format!(
                     "station {station} has not made TransactionEvent Started number {number}"
                 ));
             };
-            if start.connector_or_evse != *evse || start.id_tag_or_token != *id_token {
-                return Err(format!(
-                    "TransactionEvent Started number {number} of station {station} differs from the recording (EVSE or idToken)"
-                ));
-            }
             if let Some(id @ TransactionId::Text(text)) = &start.transaction_id
                 && live.active.get(id) == Some(&index)
             {
@@ -328,8 +378,8 @@ impl Tracker<'_> {
                     position + 1
                 )
             })?;
-            if start.connector_or_evse != Some(*connector)
-                || start.id_tag_or_token.as_deref() != Some(id_tag.as_str())
+            if start.connector != Some(*connector)
+                || start.id_tag.as_deref() != Some(id_tag.as_str())
             {
                 return Err(format!(
                     "StartTransaction number {} of station {station} differs from the recording (connector or idTag)",
@@ -433,5 +483,102 @@ pub(super) async fn run(
         *sent += 1;
         tracker.completed = number + 1;
     }
+    if plan
+        .stations
+        .values()
+        .any(|station| station.protocol != Protocol::V16)
+    {
+        tracker.drain_observations()?;
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::replay::plan::StationPlan;
+    use kirby_csms_core::{CsmsConfig, CsmsServer, StartOptions, SubprotocolPolicy};
+    use tokio::time::timeout;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    #[tokio::test]
+    async fn replay_v2_checks_a_start_without_a_mapped_call() {
+        let mut config = CsmsConfig::new("127.0.0.1:0".parse().unwrap());
+        config.subprotocol = SubprotocolPolicy::Require(Protocol::V21.token().into());
+        let (handle, observer) = timeout(
+            Duration::from_secs(5),
+            CsmsServer::start_with(
+                config,
+                StartOptions {
+                    observe: Some(8),
+                    ..StartOptions::default()
+                },
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let mut observer = observer.unwrap();
+        let mut request = format!("{}/ocpp/CP-2", handle.url())
+            .into_client_request()
+            .unwrap();
+        request.headers_mut().insert(
+            "Sec-WebSocket-Protocol",
+            Protocol::V21.token().parse().unwrap(),
+        );
+        let (_socket, _) = timeout(
+            Duration::from_secs(5),
+            tokio_tungstenite::connect_async(request),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let plan = Plan {
+            stations: [(
+                "CP-2".into(),
+                StationPlan {
+                    protocol: Protocol::V21,
+                    starts: vec![RecordedStart::V2 {
+                        evse: Some(1),
+                        id_token: ObservedIdToken::Present("TAG".into()),
+                        seq_no: Some(0),
+                    }],
+                },
+            )]
+            .into(),
+            steps: Vec::new(),
+            span_ms: 0,
+        };
+        let mut tracker = Tracker {
+            plan: &plan,
+            observer: &mut observer,
+            live: HashMap::new(),
+            completed: 0,
+        };
+        let Observation::Connected(session) =
+            timeout(Duration::from_secs(5), tracker.observer.recv())
+                .await
+                .unwrap()
+                .unwrap()
+        else {
+            panic!("expected a connection");
+        };
+        let id = session.id();
+        tracker.absorb(Observation::Connected(session)).unwrap();
+        let result = tracker.absorb(Observation::TransactionStarted {
+            station: "CP-2".into(),
+            session: id,
+            evse: Some(2),
+            id_token: ObservedIdToken::Present("TAG".into()),
+            transaction_id: "live".into(),
+            seq_no: Some(0),
+        });
+        assert_eq!(
+            result,
+            Err("TransactionEvent Started number 1 of station CP-2 differs from the recording (EVSE or idToken)".into())
+        );
+        timeout(Duration::from_secs(5), handle.shutdown())
+            .await
+            .unwrap();
+    }
 }

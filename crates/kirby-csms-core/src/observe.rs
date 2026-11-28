@@ -25,8 +25,32 @@ use crate::state201::MAX_TRANSACTION_ID_LEN;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SessionId(pub(crate) u64);
 
-/// Longest `idTag` or `idToken` kept in a start observation, in bytes.
+/// Longest 1.6 `idTag` kept in a start observation, in bytes.
 pub const MAX_OBSERVED_ID_TAG: usize = 255;
+
+/// Identity of the optional `idToken` in a 2.x transaction event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ObservedIdToken {
+    Absent,
+    Present(String),
+    Invalid,
+}
+
+impl ObservedIdToken {
+    /// Extracts a token bounded by the 2.1 schema's 255-character limit.
+    pub fn from_transaction_event(request: &Value) -> Self {
+        const MAX_CHARS: usize = 255;
+        let Some(token) = request.get("idToken") else {
+            return Self::Absent;
+        };
+        match token.get("idToken").and_then(Value::as_str) {
+            Some(value) if value.chars().take(MAX_CHARS + 1).count() <= MAX_CHARS => {
+                Self::Present(value.to_owned())
+            }
+            _ => Self::Invalid,
+        }
+    }
+}
 
 /// One fact about a session, in the order the engine saw it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,9 +93,9 @@ pub enum Observation {
         station: String,
         session: SessionId,
         evse: Option<u32>,
-        /// The request token, or `None` when missing or longer than [`MAX_OBSERVED_ID_TAG`].
-        id_token: Option<String>,
+        id_token: ObservedIdToken,
         transaction_id: String,
+        seq_no: Option<u32>,
     },
     /// A 2.x `TransactionEvent` with `eventType` `Ended`, regardless of the reply.
     TransactionEnded {
@@ -109,12 +133,12 @@ impl Observation {
                     .pointer("/evse/id")
                     .and_then(Value::as_u64)
                     .and_then(|n| u32::try_from(n).ok()),
-                id_token: request
-                    .pointer("/idToken/idToken")
-                    .and_then(Value::as_str)
-                    .filter(|token| token.len() <= MAX_OBSERVED_ID_TAG)
-                    .map(str::to_owned),
+                id_token: ObservedIdToken::from_transaction_event(request),
                 transaction_id,
+                seq_no: request
+                    .get("seqNo")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok()),
             }
         } else {
             Self::TransactionEnded {

@@ -619,3 +619,249 @@ async fn replay_rewrites_ocpp_2_1_tx_profile_transaction_id() {
     assert_eq!(verdict["status"], "passed", "{verdict}");
     assert_eq!(csms.finish(), 0);
 }
+
+fn replay_recording(path: &std::path::Path, starts: &[Value], stop_tx: &str) {
+    let frames = std::iter::once(("out", json!([2, "gate", "DataTransfer", {"vendorId": "v"}])))
+        .chain(
+            starts
+                .iter()
+                .map(|frame| (if frame[0] == 2 { "in" } else { "out" }, frame.clone())),
+        )
+        .chain([
+            ("in", json!([3, "gate", {"status": "Rejected"}])),
+            (
+                "out",
+                json!([2, "stop", "RequestStopTransaction", {"transactionId": stop_tx}]),
+            ),
+            ("in", json!([3, "stop", {"status": "Accepted"}])),
+        ]);
+    let mut lines = vec![json!({"type":"header", "schema":1, "ocpp_version":"1.6", "role":"csms"})];
+    for (seq, (direction, frame)) in frames.enumerate() {
+        lines.push(
+            json!({"type":"frame", "seq":seq, "elapsed_ms":0, "session":1, "station":"CP-21",
+            "protocol":"ocpp2.1", "direction":direction, "frame":frame}),
+        );
+    }
+    lines.push(json!({"type":"end", "frames":lines.len()-1, "commands":0, "elapsed_ms":0}));
+    std::fs::write(
+        path,
+        lines
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n",
+    )
+    .unwrap();
+}
+
+fn started(tx: &str, evse: u32, token: Option<&str>) -> Value {
+    let mut payload = transaction_event("Started", 0);
+    payload["transactionInfo"]["transactionId"] = json!(tx);
+    payload["evse"]["id"] = json!(evse);
+    if let Some(token) = token {
+        payload["idToken"]["idToken"] = json!(token);
+    } else {
+        payload.as_object_mut().unwrap().remove("idToken");
+    }
+    payload
+}
+
+async fn start_replay(path: &std::path::Path) -> (Csms, Raw, Value) {
+    let mut csms = Csms::spawn(&[
+        "--replay",
+        path.to_str().unwrap(),
+        "--timeout",
+        "15",
+        "--stdin",
+    ]);
+    csms.station_addr = csms.addr_of("listening");
+    let mut cp = Raw::connect(&csms, "CP-21", "ocpp2.1").await;
+    let gate = cp.recv().await;
+    assert_eq!(gate[2], "DataTransfer");
+    (csms, cp, gate)
+}
+
+async fn finish_replay_calls(cp: &mut Raw, gate: &Value, starts: Vec<Value>) -> Option<Value> {
+    timeout(WAIT, async {
+        for (index, payload) in starts.into_iter().enumerate() {
+            let frame = json!([2, format!("live-{index}"), "TransactionEvent", payload]);
+            if cp
+                .socket
+                .send(Message::text(frame.to_string()))
+                .await
+                .is_err()
+            {
+                return None;
+            }
+        }
+        let reply = json!([3, gate[1], {"status": "Rejected"}]);
+        if cp
+            .socket
+            .send(Message::text(reply.to_string()))
+            .await
+            .is_err()
+        {
+            return None;
+        }
+        while let Some(Ok(message)) = cp.socket.next().await {
+            if let Message::Text(text) = message {
+                let frame: Value = serde_json::from_str(&text).unwrap();
+                if frame[0] == 2 {
+                    assert_eq!(frame[2], "RequestStopTransaction");
+                    cp.send(&json!([3, frame[1], {"status":"Accepted"}])).await;
+                    return Some(frame[3]["transactionId"].clone());
+                }
+            }
+        }
+        None
+    })
+    .await
+    .expect("replay CALLs in time")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn replay_v2_rejects_a_divergent_start_before_the_mapped_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.jsonl");
+    replay_recording(
+        &path,
+        &[
+            json!([2, "a", "TransactionEvent", started("old-a", 1, Some("A"))]),
+            json!([2, "b", "TransactionEvent", started("old-b", 2, Some("B"))]),
+        ],
+        "old-b",
+    );
+    let (mut csms, mut cp, gate) = start_replay(&path).await;
+    let stop = finish_replay_calls(
+        &mut cp,
+        &gate,
+        vec![
+            started("new-a", 1, Some("B")),
+            started("new-b", 2, Some("B")),
+        ],
+    )
+    .await;
+    let verdict = csms.wait(|v| v["type"] == "replay");
+    assert_eq!(
+        verdict["error"],
+        "TransactionEvent Started number 1 of station CP-21 differs from the recording (EVSE or idToken)",
+        "{verdict}"
+    );
+    assert_eq!(stop, None);
+    assert_eq!(csms.finish(), 1);
+}
+
+async fn replay_v2_token_case(recorded: Option<&str>, live: Option<&str>, matches: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.jsonl");
+    replay_recording(
+        &path,
+        &[json!([
+            2,
+            "a",
+            "TransactionEvent",
+            started("old", 1, recorded)
+        ])],
+        "old",
+    );
+    let (mut csms, mut cp, gate) = start_replay(&path).await;
+    let stop = finish_replay_calls(&mut cp, &gate, vec![started("new", 1, live)]).await;
+    let verdict = csms.wait(|v| v["type"] == "replay");
+    if matches {
+        assert_eq!(verdict["status"], "passed", "{verdict}");
+        assert_eq!(stop, Some(json!("new")));
+        assert_eq!(csms.finish(), 0);
+    } else {
+        assert_eq!(
+            verdict["error"],
+            "TransactionEvent Started number 1 of station CP-21 differs from the recording (EVSE or idToken)",
+            "{verdict}"
+        );
+        assert_eq!(stop, None);
+        assert_eq!(csms.finish(), 1);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn replay_v2_rejects_unequal_multibyte_tokens() {
+    replay_v2_token_case(Some(&"é".repeat(128)), Some(&"ø".repeat(128)), false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn replay_v2_rejects_an_absent_live_token_for_a_multibyte_token() {
+    replay_v2_token_case(Some(&"é".repeat(128)), None, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn replay_v2_rejects_overlong_tokens_even_if_equal() {
+    let token = "é".repeat(256);
+    replay_v2_token_case(Some(&token), Some(&token), false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn replay_v2_matches_equal_multibyte_tokens() {
+    let token = "é".repeat(255);
+    replay_v2_token_case(Some(&token), Some(&token), true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn replay_v2_ignores_started_retries_after_callerror() {
+    for recorded_retry in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        let start = started("old", 1, Some("TAG"));
+        let mut frames = vec![json!([2, "s", "TransactionEvent", start])];
+        if recorded_retry {
+            frames.extend([
+                json!([4, "s", "InternalError", "", {}]),
+                json!([2, "retry", "TransactionEvent", start]),
+                json!([3, "retry", {}]),
+            ]);
+        }
+        replay_recording(&path, &frames, "old");
+        let (mut csms, mut cp, gate) = start_replay(&path).await;
+        csms.send(r#"{"cmd":"faults","op":"inject","action":"TransactionEvent","kind":"call_error","times":1}"#);
+        csms.wait(|v| v["type"] == "fault" && v["injected"] == true);
+        let live = started("new", 1, Some("TAG"));
+        let answer = timeout(WAIT, cp.call("TransactionEvent", live.clone()))
+            .await
+            .unwrap();
+        assert_eq!(answer[0], 4, "{answer}");
+        let stop = finish_replay_calls(&mut cp, &gate, vec![live]).await;
+        let verdict = csms.wait(|v| v["type"] == "replay");
+        assert_eq!(verdict["status"], "passed", "{verdict}");
+        assert_eq!(stop, Some(json!("new")));
+        assert_eq!(csms.finish(), 0);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn replay_v2_rejects_started_retries_with_another_live_sequence() {
+    for seq_no in [Some(1), None] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        replay_recording(
+            &path,
+            &[json!([2, "s", "TransactionEvent", started("old", 1, None)])],
+            "old",
+        );
+        let (mut csms, mut cp, gate) = start_replay(&path).await;
+        let live = started("new", 1, None);
+        let mut retry = live.clone();
+        if let Some(seq_no) = seq_no {
+            retry["seqNo"] = json!(seq_no);
+        } else {
+            retry.as_object_mut().unwrap().remove("seqNo");
+        }
+        let stop = finish_replay_calls(&mut cp, &gate, vec![live, retry]).await;
+        let verdict = csms.wait(|v| v["type"] == "replay");
+        assert_eq!(
+            verdict["error"],
+            "station CP-21 sent TransactionEvent Started again for an active transaction with another seqNo",
+            "{verdict}"
+        );
+        assert_eq!(stop, None);
+        assert_eq!(csms.finish(), 1);
+    }
+}

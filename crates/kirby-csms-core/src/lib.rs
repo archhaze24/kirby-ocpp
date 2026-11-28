@@ -68,7 +68,9 @@ pub use error::CsmsError;
 pub use event::{CsmsEvent, Direction, DisconnectReason, FrameEntry, StationInfo};
 pub use fault::{Fault, Reply, Responder};
 pub use kirby_ocpp_core::ocpp::{ErrorCode, Frame, Protocol};
-pub use observe::{MAX_OBSERVED_ID_TAG, Observation, ObserveError, Observer, SessionId};
+pub use observe::{
+    MAX_OBSERVED_ID_TAG, Observation, ObserveError, ObservedIdToken, Observer, SessionId,
+};
 pub use policy::{SubprotocolPolicy, TransactionIdAllocator, TransactionIds};
 pub use rules::{
     FaultInfo, MAX_FAULT_BYTES, MAX_FAULTS, MAX_FAULTS_PER_STATION, MAX_RULE_BYTES,
