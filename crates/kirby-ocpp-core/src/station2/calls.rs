@@ -440,6 +440,116 @@ mod tests {
         drop(pending);
     }
 
+    fn disconnect(actor: &mut Station2Actor) {
+        let (reply, mut outcome) = oneshot::channel();
+        actor.cmd_disconnect(reply);
+        assert_eq!(outcome.try_recv().unwrap().unwrap(), Outcome2::Done);
+    }
+
+    fn assert_teardown_preserves_replies(teardown: impl FnOnce(&mut Station2Actor)) {
+        use crate::ocpp::frame::ErrorCode;
+
+        let mut actor = actor();
+        let (connection, mut reply) = Connection::test_reply_channel();
+        actor.link.conn = Some(connection);
+        let mut send_heartbeat = || {
+            let (sender, outcome) = oneshot::channel();
+            actor.cmd_send_raw("Heartbeat".to_owned(), serde_json::json!({}), true, sender);
+            outcome
+        };
+        let mut success = send_heartbeat();
+        let mut failure = send_heartbeat();
+        let mut unanswered = send_heartbeat();
+        let payload = serde_json::json!({"currentTime": "2026-11-10T00:00:00Z"});
+        let details = serde_json::json!({"test": true});
+        reply().send(Ok(payload.clone())).unwrap();
+        reply()
+            .send(Err(CallError::Rpc {
+                action: "Heartbeat".to_owned(),
+                code: ErrorCode::InternalError,
+                description: "test failure".to_owned(),
+                details: details.clone(),
+            }))
+            .unwrap();
+        let _pending = reply();
+
+        teardown(&mut actor);
+
+        let success = success.try_recv().unwrap();
+        let failure = failure.try_recv().unwrap();
+        assert!(
+            matches!(&success, Ok(Outcome2::Response { payload: actual }) if *actual == payload)
+                && matches!(
+                    &failure,
+                    Err(StationError::Call(CallError::Rpc {
+                        action,
+                        code: ErrorCode::InternalError,
+                        description,
+                        details: actual,
+                    })) if action == "Heartbeat" && description == "test failure" && *actual == details
+                ),
+            "expected a CALLRESULT and CALLERROR, got {success:?} and {failure:?}"
+        );
+        assert!(matches!(
+            unanswered.try_recv().unwrap(),
+            Err(StationError::Call(CallError::Closed { code: None }))
+        ));
+        assert!(actor.calls.pending.is_empty());
+    }
+
+    #[tokio::test]
+    async fn teardown_preserves_replies_on_disconnect() {
+        assert_teardown_preserves_replies(disconnect);
+    }
+
+    #[tokio::test]
+    async fn teardown_preserves_replies_on_reset_reconnect() {
+        assert_teardown_preserves_replies(Station2Actor::reconnect_for_reset);
+    }
+
+    #[tokio::test]
+    async fn teardown_preserves_transaction_event_acknowledgement_on_disconnect() {
+        use super::super::tx_queue::QueuedEvent;
+        use crate::ocpp::Protocol;
+        use crate::ocpp::v2::messages::TransactionEventKind;
+        use crate::ws::SchemaSet;
+
+        let mut actor = actor();
+        let schemas = SchemaSet::for_protocol(Protocol::V201).unwrap();
+        let (connection, mut reply) = Connection::test_reply_channel_with(schemas);
+        actor.link.conn = Some(connection);
+        actor.state.registration = Some(RegistrationStatus::Accepted);
+        for seq_no in [1, 2] {
+            actor.queue_enqueue(QueuedEvent {
+                payload: serde_json::json!({
+                    "eventType": "Updated",
+                    "timestamp": "2026-11-10T00:00:00Z",
+                    "triggerReason": "MeterValuePeriodic",
+                    "seqNo": seq_no,
+                    "transactionInfo": {"transactionId": "tx"}
+                }),
+                evse: 1,
+                transaction_id: "tx".to_owned(),
+                kind: TransactionEventKind::Updated,
+                seq_no,
+                attempts: 0,
+                offline: false,
+            });
+        }
+        actor.flush_queue();
+        let next_token = actor.calls.next_token;
+        reply().send(Ok(serde_json::json!({}))).unwrap();
+
+        disconnect(&mut actor);
+
+        let queued = actor.queued_events();
+        assert_eq!(queued.len(), 1, "the acknowledged event must be removed");
+        assert_eq!(queued[0].seq_no, 2);
+        assert!(queued[0].offline);
+        assert_eq!(actor.calls.next_token, next_token);
+        assert!(actor.calls.pending.is_empty());
+    }
+
     #[tokio::test]
     async fn close_drains_more_replies_than_the_cooperative_budget() {
         let mut actor = actor();

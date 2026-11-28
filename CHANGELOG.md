@@ -46,6 +46,7 @@ tag as the GitHub release notes.
 
 ### 🐛 Fixed
 
+- Emulator: a CALL whose answer had already arrived when the station was disconnected by hand or reset completes with that answer instead of `connection closed`; an answered OCPP 2.x `TransactionEvent` no longer stays queued for sending again.
 - OCPP 2.x emulator: a `RequestStartTransaction` with an `evseId` may claim the EVSE's reservation through its `groupIdToken` (H03.FR.04); before, only the token counted.
 - OCPP 2.x emulator: a master pass token presented at an EVSE whose transaction a token of the same group started now ends all transactions with `MasterPass` (C16.FR.02); before, it stopped only that one with `Local`.
 - OCPP 2.x emulator: a queued transaction event that is not valid for the connection's protocol (an event queued under 2.1, sent after a restart as 2.0.1) is dropped at once instead of holding the queue through all its retries.

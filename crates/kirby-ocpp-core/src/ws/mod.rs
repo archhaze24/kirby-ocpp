@@ -574,11 +574,21 @@ impl Connection {
     /// emits [`ConnectionEvent::Closed`] with `by_us: true`. Calls not yet answered
     /// fail with [`CallError::Closed`].
     pub fn close(&self) {
+        self.stop_sending();
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.open.store(false, Ordering::SeqCst);
             let _ = self.commands.send(task::Command::Close);
         }
+    }
+
+    /// Rejects new outbound messages while the station finishes processing replies.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(clippy::unused_self, reason = "the browser has no WebSocket transport")
+    )]
+    pub(crate) fn stop_sending(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.open.store(false, Ordering::SeqCst);
     }
 
     /// `true` while the socket is open (and no close has been requested).

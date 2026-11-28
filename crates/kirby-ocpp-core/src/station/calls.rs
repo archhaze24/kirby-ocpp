@@ -141,6 +141,9 @@ impl Attempts {
                         ),
                     ));
                     time::sleep(delay).await;
+                    if !connection.is_open() {
+                        return Err(CallError::Closed { code: None });
+                    }
                     attempt += 1;
                     let enqueue =
                         || connection.enqueue(name, payload.clone(), Some(timeout), validate);
@@ -516,6 +519,75 @@ mod tests {
         ));
         assert!(actor.calls.is_empty());
         drop(pending);
+    }
+
+    fn assert_teardown_preserves_replies(teardown: impl FnOnce(&mut StationActor)) {
+        use super::super::command::Command;
+        use crate::ocpp::frame::ErrorCode;
+
+        let mut actor = actor();
+        let (connection, mut reply) = Connection::test_reply_channel();
+        actor.link.conn = Some(connection);
+        let mut send_heartbeat = || {
+            let (sender, outcome) = oneshot::channel();
+            actor.execute(
+                Command::SendRaw {
+                    action: "Heartbeat".to_owned(),
+                    payload: serde_json::json!({}),
+                    validate: true,
+                },
+                sender,
+            );
+            outcome
+        };
+        let mut success = send_heartbeat();
+        let mut failure = send_heartbeat();
+        let mut unanswered = send_heartbeat();
+        let payload = serde_json::json!({"currentTime": "2026-11-10T00:00:00Z"});
+        let details = serde_json::json!({"test": true});
+        reply().send(Ok(payload.clone())).unwrap();
+        reply()
+            .send(Err(CallError::Rpc {
+                action: "Heartbeat".to_owned(),
+                code: ErrorCode::InternalError,
+                description: "test failure".to_owned(),
+                details: details.clone(),
+            }))
+            .unwrap();
+        let _pending = reply();
+
+        teardown(&mut actor);
+
+        let success = success.try_recv().unwrap();
+        let failure = failure.try_recv().unwrap();
+        assert!(
+            matches!(&success, Ok(Outcome::Response { payload: actual }) if *actual == payload)
+                && matches!(
+                    &failure,
+                    Err(StationError::Call(CallError::Rpc {
+                        action,
+                        code: ErrorCode::InternalError,
+                        description,
+                        details: actual,
+                    })) if action == "Heartbeat" && description == "test failure" && *actual == details
+                ),
+            "expected a CALLRESULT and CALLERROR, got {success:?} and {failure:?}"
+        );
+        assert!(matches!(
+            unanswered.try_recv().unwrap(),
+            Err(StationError::Call(CallError::Closed { code: None }))
+        ));
+        assert!(actor.calls.is_empty());
+    }
+
+    #[tokio::test]
+    async fn teardown_preserves_replies_on_disconnect() {
+        assert_teardown_preserves_replies(StationActor::disconnect);
+    }
+
+    #[tokio::test]
+    async fn teardown_preserves_replies_on_reset_reconnect() {
+        assert_teardown_preserves_replies(StationActor::reconnect_for_hard_reset);
     }
 
     #[tokio::test]

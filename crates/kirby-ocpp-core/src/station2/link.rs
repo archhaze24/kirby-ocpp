@@ -254,9 +254,10 @@ impl Station2Actor {
         if let Some(handle) = self.link.connecting.take() {
             handle.abort();
         }
-        let connection = self.link.conn.clone();
+        let connection = self.link.conn.take();
         let mut events = self.link.events.take();
         self.drain_buffered_events(events.as_mut());
+        self.finish_answered_calls();
         self.link_down(&CallError::Closed { code: None });
         close_in_background(connection, events);
         self.state.connection = ConnectionState::Disconnected;
@@ -268,9 +269,10 @@ impl Station2Actor {
     /// A simulated reboot: closes the connection before opening a new one (even with
     /// automatic reconnect disabled). The registration is cleared, so the new link boots.
     pub(super) fn reconnect_for_reset(&mut self) {
-        let connection = self.link.conn.clone();
+        let connection = self.link.conn.take();
         let mut events = self.link.events.take();
         self.drain_buffered_events(events.as_mut());
+        self.finish_answered_calls();
         self.link_down(&CallError::Closed { code: None });
         if let Some(connection) = connection {
             connection.close();

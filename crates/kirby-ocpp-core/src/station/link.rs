@@ -85,9 +85,10 @@ impl StationActor {
         if let Some(handle) = self.link.connecting.take() {
             handle.abort();
         }
-        let connection = self.link.conn.clone();
+        let connection = self.link.conn.take();
         let mut events = self.link.events.take();
         self.drain_buffered_events(events.as_mut());
+        self.finish_closing_calls(connection.as_ref());
         self.link_down(&CallError::Closed { code: None });
         close_in_background(connection, events);
         self.state.connection = ConnectionState::Disconnected;
@@ -97,9 +98,10 @@ impl StationActor {
     /// Hard `Reset`: closes the connection and opens a new one right away (even with
     /// automatic reconnect disabled); the boot follows through the normal lifecycle.
     pub(super) fn reconnect_for_hard_reset(&mut self) {
-        let connection = self.link.conn.clone();
+        let connection = self.link.conn.take();
         let mut events = self.link.events.take();
         self.drain_buffered_events(events.as_mut());
+        self.finish_closing_calls(connection.as_ref());
         self.link_down(&CallError::Closed { code: None });
         close_in_background(connection, events);
         self.link.wanted = true;
@@ -109,6 +111,14 @@ impl StationActor {
             handle.abort();
         }
         self.start_connect();
+    }
+
+    fn finish_closing_calls(&mut self, connection: Option<&Connection>) {
+        if let Some(connection) = connection {
+            // Pending transaction retries can still hold their own connection handle.
+            connection.stop_sending();
+        }
+        self.finish_answered_calls();
     }
 
     fn start_connect(&mut self) {
