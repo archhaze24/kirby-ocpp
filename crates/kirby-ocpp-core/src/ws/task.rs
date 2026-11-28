@@ -7,8 +7,10 @@
 //! outstanding calls and emits the final `Closed` event.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Weak};
+use std::future::{Future, poll_fn};
+use std::pin::pin;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::task::Poll;
 use std::time::Duration;
 
 use chrono::Utc;
@@ -29,7 +31,7 @@ use super::{ConnectOptions, ConnectionEvent, EVENT_CAPACITY, IncomingCall, Schem
 use crate::error::CallError;
 use crate::ocpp::Protocol;
 use crate::ocpp::frame::{
-    Direction, ErrorCode, Frame, FrameRecord, redact_malformed_text, redact_secrets,
+    Direction, ErrorCode, Frame, FrameError, FrameRecord, redact_malformed_text, redact_secrets,
 };
 use crate::ocpp::responder::ReplyHandle;
 use crate::platform::task;
@@ -109,9 +111,29 @@ type Flow = Result<(), Stop>;
 enum Step {
     Command(Option<Command>),
     Reply(Option<Frame>),
-    Socket(Option<Result<Message, WsError>>),
+    Socket(Option<Result<Incoming, WsError>>),
     Timeouts,
     Ping,
+}
+
+enum Incoming {
+    Ocpp(Option<FrameRecord>, IncomingFrame),
+    InvalidBinary,
+    Ping,
+    Pong,
+    Close(Option<CloseFrame>),
+    Ignored,
+}
+
+enum IncomingFrame {
+    Unhandled(Frame),
+    Malformed(FrameError),
+    Answered(Option<RejectedResult>),
+}
+
+struct RejectedResult {
+    warning: String,
+    rejection: Option<(Box<Frame>, String)>,
 }
 
 /// Starts the task for an established WebSocket. Returns the open flag, the command
@@ -121,14 +143,14 @@ pub(super) fn spawn<S>(
     options: &ConnectOptions,
     load: Option<Arc<crate::stats::LoadStats>>,
 ) -> (
-    Arc<AtomicBool>,
+    Arc<Mutex<bool>>,
     mpsc::UnboundedSender<Command>,
     mpsc::Receiver<ConnectionEvent>,
 )
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let open = Arc::new(AtomicBool::new(true));
+    let open = Arc::new(Mutex::new(true));
     let (commands_tx, commands_rx) = mpsc::unbounded_channel();
     let (events_tx, events_rx) = mpsc::channel(EVENT_CAPACITY);
     let (replies_tx, replies_rx) = mpsc::unbounded_channel();
@@ -159,7 +181,7 @@ struct Task {
     write_timeout: Duration,
     ping_interval: Option<Duration>,
     schemas: SchemaSet,
-    open: Arc<AtomicBool>,
+    open: Arc<Mutex<bool>>,
     events: mpsc::Sender<ConnectionEvent>,
     /// Cloned into every [`ReplyHandle`]; replies come back through `replies`.
     replies: mpsc::UnboundedSender<Frame>,
@@ -183,6 +205,7 @@ impl Task {
         S: AsyncRead + AsyncWrite + Unpin + Send,
     {
         let (mut sink, mut stream) = ws.split();
+        let open = Arc::clone(&self.open);
         // A zero period would panic in `interval_at`; it disables pings, as in `StationConfig`.
         let mut ping = self
             .ping_interval
@@ -197,7 +220,22 @@ impl Task {
                 biased;
                 reply = replies.recv() => Step::Reply(reply),
                 command = commands.recv() => Step::Command(command),
-                message = stream.next() => Step::Socket(message),
+                message = poll_fn(|cx| {
+                    // A close request must see any answer read by this poll. Keep the
+                    // lock through reply delivery without waiting on the event channel.
+                    let open = open.lock().unwrap_or_else(PoisonError::into_inner);
+                    if !*open {
+                        return Poll::Pending;
+                    }
+                    match stream.poll_next_unpin(cx) {
+                        Poll::Ready(Some(Ok(message))) => {
+                            Poll::Ready(Some(Ok(self.read_message(message))))
+                        }
+                        Poll::Ready(Some(Err(error))) => Poll::Ready(Some(Err(error))),
+                        Poll::Ready(None) => Poll::Ready(None),
+                        Poll::Pending => Poll::Pending,
+                    }
+                }) => Step::Socket(message),
                 () = until(deadline) => Step::Timeouts,
                 () = tick(&mut ping) => Step::Ping,
             };
@@ -264,6 +302,10 @@ impl Task {
         W: Sink<Message, Error = WsError> + Unpin,
     {
         while !self.queue.is_empty() && (!self.serialize || self.pending.is_empty()) {
+            if !*self.open.lock().unwrap_or_else(PoisonError::into_inner) {
+                self.fail_queue(Some(NORMAL_CLOSE));
+                return Ok(());
+            }
             let Some(call) = self.queue.pop_front() else {
                 break;
             };
@@ -284,11 +326,20 @@ impl Task {
                 let _ = reply.send(Err(CallError::Cancelled { action }));
                 continue;
             }
-            if let Err(stop) = self.send_message(sink, message).await {
-                let _ = reply.send(Err(CallError::Closed {
-                    code: Some(ABNORMAL_CLOSE),
-                }));
-                return Err(stop);
+            match self.send_queued_call(sink, message).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    let code = Some(NORMAL_CLOSE);
+                    let _ = reply.send(Err(CallError::Closed { code }));
+                    self.fail_queue(code);
+                    return Ok(());
+                }
+                Err(stop) => {
+                    let _ = reply.send(Err(CallError::Closed {
+                        code: Some(ABNORMAL_CLOSE),
+                    }));
+                    return Err(stop);
+                }
             }
             // The clock starts when the CALL is on the wire.
             let sent_at = time::now();
@@ -308,6 +359,38 @@ impl Task {
             self.record_written(&frame, Some(action)).await?;
         }
         Ok(())
+    }
+
+    /// Starts a queued CALL only while the link accepts sends. A started write
+    /// still flushes, bounded by the write timeout.
+    async fn send_queued_call<W>(&self, sink: &mut W, message: Message) -> Result<bool, Stop>
+    where
+        W: Sink<Message, Error = WsError> + Unpin,
+    {
+        let send = async {
+            let fed = {
+                let mut feed = pin!(sink.feed(message));
+                poll_fn(|cx| {
+                    let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+                    if *open {
+                        feed.as_mut().poll(cx).map(Some)
+                    } else {
+                        Poll::Ready(None)
+                    }
+                })
+                .await
+            };
+            let Some(fed) = fed else {
+                return Ok(false);
+            };
+            fed?;
+            sink.flush().await?;
+            Ok(true)
+        };
+        match timeout(self.write_timeout, send).await {
+            Ok(result) => result.map_err(|error| abort(&error)),
+            Err(_) => Err(write_timed_out()),
+        }
     }
 
     /// Writes one frame and reports it as [`ConnectionEvent::Frame`].
@@ -379,37 +462,45 @@ impl Task {
         self.write(frame, Some(action), sink).await
     }
 
-    async fn incoming_message<W>(&mut self, message: Message, sink: &mut W) -> Flow
+    fn read_message(&mut self, message: Message) -> Incoming {
+        match message {
+            Message::Text(text) => self.read_text(text.as_str()),
+            Message::Binary(bytes) => match std::str::from_utf8(&bytes) {
+                Ok(text) => self.read_text(text),
+                Err(_) => Incoming::InvalidBinary,
+            },
+            Message::Ping(_) => Incoming::Ping,
+            Message::Pong(_) => Incoming::Pong,
+            Message::Close(frame) => Incoming::Close(frame),
+            Message::Frame(_) => Incoming::Ignored,
+        }
+    }
+
+    async fn incoming_message<W>(&mut self, message: Incoming, sink: &mut W) -> Flow
     where
         W: Sink<Message, Error = WsError> + Unpin,
     {
         match message {
-            Message::Text(text) => self.incoming_text(text.as_str(), sink).await,
-            Message::Binary(bytes) => match std::str::from_utf8(&bytes) {
-                Ok(text) => self.incoming_text(text, sink).await,
-                Err(_) => {
-                    self.warn("binary WebSocket message ignored, OCPP-J is text only".to_owned())
-                        .await
-                }
-            },
+            Incoming::Ocpp(record, frame) => self.incoming_frame(record, frame, sink).await,
+            Incoming::InvalidBinary => {
+                self.warn("binary WebSocket message ignored, OCPP-J is text only".to_owned())
+                    .await
+            }
             // tungstenite queued the pong; the flush writes it out.
-            Message::Ping(_) => match timeout(self.write_timeout, sink.flush()).await {
+            Incoming::Ping => match timeout(self.write_timeout, sink.flush()).await {
                 Ok(flushed) => flushed.map_err(|error| abort(&error)),
                 Err(_) => Err(write_timed_out()),
             },
-            Message::Pong(_) => {
+            Incoming::Pong => {
                 self.awaiting_pong = false;
                 Ok(())
             }
-            Message::Close(frame) => Err(Stop::Peer(frame)),
-            Message::Frame(_) => Ok(()),
+            Incoming::Close(frame) => Err(Stop::Peer(frame)),
+            Incoming::Ignored => Ok(()),
         }
     }
 
-    async fn incoming_text<W>(&mut self, text: &str, sink: &mut W) -> Flow
-    where
-        W: Sink<Message, Error = WsError> + Unpin,
-    {
+    fn read_text(&mut self, text: &str) -> Incoming {
         let received_at = time::now();
         let protocol = self.schemas.registry().protocol();
         let frame = match Frame::parse_for(protocol, text) {
@@ -422,12 +513,7 @@ impl Task {
                     action: None,
                     frame: Value::String(redact_malformed_text(text, self.show_secrets)),
                 };
-                self.emit(ConnectionEvent::Frame(record)).await?;
-                self.warn(error.to_string()).await?;
-                return match error.reply_for(protocol) {
-                    Some(reply) => self.write(reply, None, sink).await,
-                    None => Ok(()),
-                };
+                return Incoming::Ocpp(Some(record), IncomingFrame::Malformed(error));
             }
         };
 
@@ -458,32 +544,85 @@ impl Task {
             action,
             frame: self.recorded(&frame),
         };
-        if let Err(stop) = self.emit(ConnectionEvent::Frame(record)).await {
-            if let Some(pending) = pending {
-                let _ = pending.reply.send(Err(CallError::Closed {
-                    code: Some(NORMAL_CLOSE),
-                }));
+        // Keep the frame ahead of the answer when there is room in the channel.
+        let record = if pending.is_some()
+            && let Ok(permit) = self.events.try_reserve()
+        {
+            permit.send(ConnectionEvent::Frame(record));
+            None
+        } else {
+            Some(record)
+        };
+        let frame = match (frame, pending) {
+            (Frame::CallResult { id, payload }, Some(pending)) => {
+                IncomingFrame::Answered(self.call_result(&id, pending, payload))
             }
-            return Err(stop);
-        }
+            (
+                Frame::CallError {
+                    code,
+                    description,
+                    details,
+                    ..
+                },
+                Some(pending),
+            ) => {
+                let _ = pending.reply.send(Err(CallError::Rpc {
+                    action: pending.action,
+                    code,
+                    description,
+                    details,
+                }));
+                IncomingFrame::Answered(None)
+            }
+            (frame, _) => IncomingFrame::Unhandled(frame),
+        };
+        Incoming::Ocpp(record, frame)
+    }
 
+    async fn incoming_frame<W>(
+        &mut self,
+        record: Option<FrameRecord>,
+        frame: IncomingFrame,
+        sink: &mut W,
+    ) -> Flow
+    where
+        W: Sink<Message, Error = WsError> + Unpin,
+    {
+        if let Some(record) = record {
+            self.emit(ConnectionEvent::Frame(record)).await?;
+        }
+        let frame = match frame {
+            IncomingFrame::Unhandled(frame) => frame,
+            IncomingFrame::Malformed(error) => {
+                self.warn(error.to_string()).await?;
+                return match error.reply_for(self.schemas.registry().protocol()) {
+                    Some(reply) => self.write(reply, None, sink).await,
+                    None => Ok(()),
+                };
+            }
+            IncomingFrame::Answered(rejected) => {
+                if let Some(RejectedResult { warning, rejection }) = rejected {
+                    self.warn(warning).await?;
+                    if let Some((frame, action)) = rejection {
+                        self.write(*frame, Some(action), sink).await?;
+                    }
+                }
+                return self.pump(sink).await;
+            }
+        };
         match frame {
             Frame::Call {
                 id,
                 action,
                 payload,
             } => self.incoming_call(id, action, payload, sink).await,
-            Frame::CallResult { id, payload } => {
-                self.call_result(&id, pending, payload, sink).await
+            Frame::CallResult { id, .. } => {
+                debug!(message_id = %id, "CALLRESULT for an unknown or expired CALL ignored");
+                Ok(())
             }
-            Frame::CallError {
-                id,
-                code,
-                description,
-                details,
-            } => {
-                self.call_error(&id, pending, code, description, details, sink)
-                    .await
+            Frame::CallError { id, .. } => {
+                debug!(message_id = %id, "CALLERROR for an unknown or expired CALL ignored");
+                Ok(())
             }
             Frame::Send {
                 id,
@@ -596,76 +735,38 @@ impl Task {
         .await
     }
 
-    async fn call_result<W>(
-        &mut self,
-        id: &str,
-        pending: Option<Pending>,
-        payload: Value,
-        sink: &mut W,
-    ) -> Flow
-    where
-        W: Sink<Message, Error = WsError> + Unpin,
-    {
-        let Some(pending) = pending else {
-            debug!(message_id = %id, "CALLRESULT for an unknown or expired CALL ignored");
-            return Ok(());
-        };
+    fn call_result(&self, id: &str, pending: Pending, payload: Value) -> Option<RejectedResult> {
         let protocol = self.schemas.registry().protocol();
-        let mut rejection = None;
-        let result = match self
+        match self
             .schemas
             .registry()
             .validate_response(&pending.action, &payload)
         {
-            Ok(()) => Ok(payload),
+            Ok(()) => {
+                let _ = pending.reply.send(Ok(payload));
+                None
+            }
             Err(violation) => {
                 let label = protocol_label(protocol);
-                self.warn(format!(
+                let warning = format!(
                     "CALLRESULT for {} violates the {label} schema: {violation}",
                     pending.action
-                ))
-                .await?;
+                );
                 // OCPP 2.1 tells the sender its response could not be processed.
-                if protocol == Protocol::V21 {
-                    rejection = Some(Frame::call_result_error(
-                        id,
-                        violation.error_code_for(protocol),
-                        violation.errors.join("; "),
-                    ));
-                }
-                Err(CallError::Schema(violation))
+                let rejection = (protocol == Protocol::V21).then(|| {
+                    (
+                        Box::new(Frame::call_result_error(
+                            id,
+                            violation.error_code_for(protocol),
+                            violation.errors.join("; "),
+                        )),
+                        pending.action,
+                    )
+                });
+                let _ = pending.reply.send(Err(CallError::Schema(violation)));
+                Some(RejectedResult { warning, rejection })
             }
-        };
-        let _ = pending.reply.send(result);
-        if let Some(frame) = rejection {
-            self.write(frame, Some(pending.action), sink).await?;
         }
-        self.pump(sink).await
-    }
-
-    async fn call_error<W>(
-        &mut self,
-        id: &str,
-        pending: Option<Pending>,
-        code: ErrorCode,
-        description: String,
-        details: Value,
-        sink: &mut W,
-    ) -> Flow
-    where
-        W: Sink<Message, Error = WsError> + Unpin,
-    {
-        let Some(pending) = pending else {
-            debug!(message_id = %id, "CALLERROR for an unknown or expired CALL ignored");
-            return Ok(());
-        };
-        let _ = pending.reply.send(Err(CallError::Rpc {
-            action: pending.action,
-            code,
-            description,
-            details,
-        }));
-        self.pump(sink).await
     }
 
     /// Fails the CALLs whose response did not arrive in time. A late response for
@@ -744,7 +845,7 @@ impl Task {
         W: Sink<Message, Error = WsError> + Unpin,
         R: Stream<Item = Result<Message, WsError>> + Unpin,
     {
-        self.open.store(false, Ordering::SeqCst);
+        *self.open.lock().unwrap_or_else(PoisonError::into_inner) = false;
         let known_code = match &stop {
             Stop::Requested => Some(NORMAL_CLOSE),
             Stop::Peer(frame) => frame.as_ref().map(|frame| u16::from(frame.code)),
@@ -789,6 +890,10 @@ impl Task {
             }
             let _ = pending.reply.send(Err(CallError::Closed { code }));
         }
+        self.fail_queue(code);
+    }
+
+    fn fail_queue(&mut self, code: Option<u16>) {
         for call in self.queue.drain(..) {
             let _ = call.reply.send(Err(CallError::Closed { code }));
         }
@@ -902,8 +1007,7 @@ mod tests {
     struct Rig {
         peer: WebSocketStream<tokio::io::DuplexStream>,
         events: mpsc::Receiver<ConnectionEvent>,
-        // Dropping the last command sender stops the task.
-        commands: mpsc::UnboundedSender<Command>,
+        connection: super::super::Connection,
     }
 
     async fn rig(schemas: SchemaSet) -> Rig {
@@ -919,11 +1023,16 @@ mod tests {
             ..ConnectOptions::default()
         }
         .with_schemas(schemas);
-        let (_open, commands, events) = spawn(ws, &options, load);
+        let (open, commands, events) = spawn(ws, &options, load);
         Rig {
             peer,
             events,
-            commands,
+            connection: super::super::Connection {
+                open,
+                commands,
+                default_timeout: options.call_timeout,
+                schemas: options.schemas,
+            },
         }
     }
 
@@ -932,18 +1041,7 @@ mod tests {
             &mut self,
             call_timeout: Duration,
         ) -> (String, oneshot::Receiver<Result<Value, CallError>>) {
-            let (reply, result) = oneshot::channel();
-            assert!(
-                self.commands
-                    .send(Command::Call(OutboundCall {
-                        action: "Heartbeat".to_owned(),
-                        payload: serde_json::json!({}),
-                        timeout: call_timeout,
-                        reply,
-                        guard: None,
-                    }))
-                    .is_ok()
-            );
+            let result = self.queue_call(call_timeout);
             let message = timeout(DEADLINE, self.peer.next())
                 .await
                 .unwrap()
@@ -954,11 +1052,52 @@ mod tests {
             (frame[1].as_str().unwrap().to_owned(), result)
         }
 
+        fn queue_call(
+            &self,
+            call_timeout: Duration,
+        ) -> oneshot::Receiver<Result<Value, CallError>> {
+            self.connection
+                .enqueue("Heartbeat", serde_json::json!({}), Some(call_timeout), true)
+                .unwrap()
+                .0
+        }
+
         async fn reply_with(&mut self, frame: Value) {
             self.peer
                 .send(Message::Text(frame.to_string().into()))
                 .await
                 .unwrap();
+        }
+
+        async fn fill_events(&mut self) {
+            // The outbound CALL supplies one record. Each unmatched answer adds one more.
+            timeout(DEADLINE, async {
+                for _ in 1..EVENT_CAPACITY {
+                    self.reply_with(serde_json::json!([3, "unmatched", {}]))
+                        .await;
+                }
+                while self.events.len() < EVENT_CAPACITY {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+
+        async fn send_answer_and_wait_for_count(
+            &mut self,
+            id: &str,
+            payload: &Value,
+            load: &crate::stats::LoadStats,
+        ) {
+            timeout(DEADLINE, async {
+                self.reply_with(serde_json::json!([3, id, payload])).await;
+                while load.snapshot().calls.overall.counts.results == 0 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
         }
 
         /// Sends `text` from the peer and returns the code of the CALLERROR it gets back.
@@ -983,6 +1122,59 @@ mod tests {
             assert_eq!(frame[0], 4, "a CALLERROR: {frame}");
             frame[2].as_str().unwrap().to_owned()
         }
+    }
+
+    #[tokio::test]
+    async fn received_answer_survives_close_with_full_events() {
+        let load = Arc::new(crate::stats::LoadStats::new());
+        let mut rig = rig_with_load(SchemaSet::default(), Some(load.clone())).await;
+        let (id, answer) = rig.outbound_call(DEADLINE).await;
+        rig.fill_events().await;
+        let payload = serde_json::json!({"currentTime": "2026-01-01T00:00:00Z"});
+        rig.send_answer_and_wait_for_count(&id, &payload, &load)
+            .await;
+
+        rig.connection.close();
+        let ready_at_teardown = !answer.is_empty();
+        drop(rig.events);
+        let received = timeout(DEADLINE, answer).await.unwrap();
+        assert!(
+            matches!(&received, Ok(Ok(actual)) if *actual == payload),
+            "expected Ok(Ok({payload})), got {received:?}"
+        );
+        assert!(ready_at_teardown, "answer was pending at teardown");
+    }
+
+    #[tokio::test]
+    async fn queued_call_stays_off_wire_after_close_with_full_events() {
+        let load = Arc::new(crate::stats::LoadStats::new());
+        let mut rig = rig_with_load(SchemaSet::default(), Some(load.clone())).await;
+        let (id, _answer) = rig.outbound_call(DEADLINE).await;
+        let queued = rig.queue_call(DEADLINE);
+        rig.fill_events().await;
+        let payload = serde_json::json!({"currentTime": "2026-01-01T00:00:00Z"});
+        rig.send_answer_and_wait_for_count(&id, &payload, &load)
+            .await;
+
+        rig.connection.close();
+        let drain = tokio::spawn(crate::link_driver::wait_for_close(rig.events));
+        let next = timeout(DEADLINE, rig.peer.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(next, Message::Close(_)),
+            "expected Close, got {next:?}"
+        );
+        timeout(DEADLINE, rig.peer.flush()).await.unwrap().unwrap();
+        assert!(matches!(
+            timeout(DEADLINE, queued).await.unwrap(),
+            Ok(Err(CallError::Closed {
+                code: Some(NORMAL_CLOSE)
+            }))
+        ));
+        timeout(DEADLINE, drain).await.unwrap().unwrap();
     }
 
     #[tokio::test(start_paused = true)]

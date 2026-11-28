@@ -53,9 +53,9 @@ mod tls;
 pub(crate) use tls::WILDCARD_REFUSED;
 
 use std::path::PathBuf;
-#[cfg(not(target_arch = "wasm32"))]
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -310,7 +310,7 @@ pub enum SendError {
 #[cfg(not(target_arch = "wasm32"))]
 pub struct Connection {
     commands: mpsc::UnboundedSender<task::Command>,
-    open: Arc<AtomicBool>,
+    open: Arc<Mutex<bool>>,
     default_timeout: Duration,
     schemas: SchemaSet,
 }
@@ -356,7 +356,7 @@ impl Connection {
         let (commands, mut receiver) = mpsc::unbounded_channel();
         let connection = Self {
             commands,
-            open: Arc::new(AtomicBool::new(true)),
+            open: Arc::new(Mutex::new(true)),
             default_timeout: Duration::from_secs(10),
             schemas,
         };
@@ -605,20 +605,22 @@ impl Connection {
         }
     }
 
-    /// Rejects new outbound messages while the station finishes processing replies.
+    /// Stops new CALLs and waits for any reply being read to reach its waiter.
     #[cfg_attr(
         target_arch = "wasm32",
         allow(clippy::unused_self, reason = "the browser has no WebSocket transport")
     )]
     pub(crate) fn stop_sending(&self) {
         #[cfg(not(target_arch = "wasm32"))]
-        self.open.store(false, Ordering::SeqCst);
+        {
+            *self.open.lock().unwrap_or_else(PoisonError::into_inner) = false;
+        }
     }
 
     /// `true` while the socket is open (and no close has been requested).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn is_open(&self) -> bool {
-        self.open.load(Ordering::SeqCst)
+        *self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether the connection is open. This target has no WebSocket transport.

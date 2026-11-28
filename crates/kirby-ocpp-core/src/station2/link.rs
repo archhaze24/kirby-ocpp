@@ -256,7 +256,8 @@ impl Station2Actor {
         }
         // Taken before `link_down`, which then no longer sees it: count the drop here.
         let connection = self.link.conn.take();
-        if connection.is_some() {
+        if let Some(connection) = &connection {
+            connection.stop_sending();
             self.load.disconnected();
         }
         let mut events = self.link.events.take();
@@ -275,7 +276,8 @@ impl Station2Actor {
     pub(super) fn reconnect_for_reset(&mut self) {
         // Taken before `link_down`, which then no longer sees it: count the drop here.
         let connection = self.link.conn.take();
-        if connection.is_some() {
+        if let Some(connection) = &connection {
+            connection.stop_sending();
             self.load.disconnected();
         }
         let mut events = self.link.events.take();
@@ -319,6 +321,9 @@ impl Station2Actor {
             "BasicAuthPassword changed; reconnecting with it".to_owned(),
         );
         let connection = self.link.conn.clone();
+        if let Some(connection) = &connection {
+            connection.stop_sending();
+        }
         let mut events = self.link.events.take();
         self.drain_buffered_events(events.as_mut());
         self.finish_answered_calls();

@@ -91,8 +91,7 @@ impl StationActor {
             self.load.disconnected();
         }
         let mut events = self.link.events.take();
-        self.drain_buffered_events(events.as_mut());
-        self.finish_closing_calls(connection.as_ref());
+        self.finish_closing_calls(connection.as_ref(), events.as_mut());
         self.link_down(&CallError::Closed { code: None });
         close_in_background(connection, events);
         self.state.connection = ConnectionState::Disconnected;
@@ -108,8 +107,7 @@ impl StationActor {
             self.load.disconnected();
         }
         let mut events = self.link.events.take();
-        self.drain_buffered_events(events.as_mut());
-        self.finish_closing_calls(connection.as_ref());
+        self.finish_closing_calls(connection.as_ref(), events.as_mut());
         self.link_down(&CallError::Closed { code: None });
         close_in_background(connection, events);
         self.link.wanted = true;
@@ -121,11 +119,16 @@ impl StationActor {
         self.start_connect();
     }
 
-    fn finish_closing_calls(&mut self, connection: Option<&Connection>) {
+    fn finish_closing_calls(
+        &mut self,
+        connection: Option<&Connection>,
+        events: Option<&mut tokio::sync::mpsc::Receiver<ConnectionEvent>>,
+    ) {
         if let Some(connection) = connection {
             // Pending transaction retries can still hold their own connection handle.
             connection.stop_sending();
         }
+        self.drain_buffered_events(events);
         self.finish_answered_calls();
     }
 
