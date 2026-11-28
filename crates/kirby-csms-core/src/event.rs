@@ -63,6 +63,8 @@ pub enum CsmsEvent {
     /// A frame crossed the wire.
     Frame {
         station: String,
+        /// When the frame was recorded; the same instant as the history entry.
+        ts: DateTime<Utc>,
         direction: Direction,
         frame: Frame,
     },

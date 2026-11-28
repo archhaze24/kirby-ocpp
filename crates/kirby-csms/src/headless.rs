@@ -284,7 +284,10 @@ impl Renderer {
 
     #[expect(clippy::too_many_lines, reason = "render event variants in one match")]
     fn print(&mut self, event: &CsmsEvent) {
-        let ts = Utc::now();
+        let ts = match event {
+            CsmsEvent::Frame { ts, .. } => *ts,
+            _ => Utc::now(),
+        };
         // The clock with its trailing space (empty with `--time none`).
         let clock = time_mode().prefix(ts);
         let stamp = ts.to_rfc3339_opts(SecondsFormat::Millis, true);
@@ -323,6 +326,7 @@ impl Renderer {
                 station,
                 direction,
                 frame,
+                ..
             } => {
                 let (name, arrow) = match direction {
                     Direction::In => ("in", "<-"),
@@ -507,6 +511,36 @@ pub fn frame_json(frame: &Frame) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn frame_json_uses_the_recorded_timestamp() {
+        use kirby_csms_core::{CsmsConfig, CsmsServer};
+        use tokio::time::timeout;
+
+        let deadline = Duration::from_secs(5);
+        let handle = timeout(
+            deadline,
+            CsmsServer::start(CsmsConfig::new("127.0.0.1:0".parse().unwrap())),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let stamp = "2026-01-02T03:04:05.678Z";
+        let event = CsmsEvent::Frame {
+            station: "CP-1".to_owned(),
+            ts: stamp.parse().unwrap(),
+            direction: Direction::In,
+            frame: Frame::call("heartbeat", "Heartbeat", json!({})),
+        };
+        let rendered = Renderer::new(&handle).render(&event);
+        timeout(deadline, handle.shutdown()).await.unwrap();
+
+        let [(value, human)] = rendered.as_slice() else {
+            panic!("expected one rendered frame, got {rendered:?}");
+        };
+        assert_eq!(value["ts"], stamp);
+        assert!(human.starts_with(&time_mode().prefix(stamp.parse().unwrap())));
+    }
 
     #[tokio::test]
     async fn connected_json_uses_event_metadata_without_a_registry_entry() {

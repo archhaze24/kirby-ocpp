@@ -787,6 +787,7 @@ impl Backlog {
                     payload,
                     ..
                 },
+            ..
         } = event
         {
             let Some(&needs_payload) = self.wanted.get(&action) else {
@@ -1591,6 +1592,7 @@ times = 2
     fn inbound(station: &str, action: &str, payload: Value) -> CsmsEvent {
         CsmsEvent::Frame {
             station: station.to_owned(),
+            ts: chrono::DateTime::UNIX_EPOCH,
             direction: Direction::In,
             frame: Frame::call("1", action, payload),
         }

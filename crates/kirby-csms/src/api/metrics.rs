@@ -313,6 +313,7 @@ mod tests {
     fn call(direction: Direction, action: &str) -> CsmsEvent {
         CsmsEvent::Frame {
             station: "CP-1".to_owned(),
+            ts: chrono::DateTime::UNIX_EPOCH,
             direction,
             frame: Frame::Call {
                 id: "1".into(),

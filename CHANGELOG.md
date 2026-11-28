@@ -32,6 +32,7 @@ tag as the GitHub release notes.
 - CSMS command forms: titles name the station and protocol (`Reset → CP-16 (1.6)`), single-value selectors are hidden, raw JSON fields start with the smallest valid payload from the schema, and `required` reads as a hint until the field is edited or a send is attempted. The palette lists common actions first and OCPP 2.1-only actions last; the empty prompt shows `type to filter`.
 - CSMS terminal UI: `q` asks `y/q quit, n/Esc stay` while stations are connected or commands are pending; `Ctrl-C` still quits at once.
 - `kirby-csms-core`: `CsmsEvent::Connected` carries the `remote_addr` and `subprotocol` of the connection it reports. Code that matches `Connected { station }` needs `Connected { station, .. }`.
+- `kirby-csms-core`: `CsmsEvent::Frame` carries the `ts` of the history entry it reports, and the JSON and SSE lines use it, so a frame has one timestamp everywhere. Code that matches `Frame { station, direction, frame }` needs `..`.
 - Command palette of both UIs: without a query the entries are ordered by task (connect, plug, authorize and transactions, messages, faults, scenarios, configuration), the emulator palette shows each accelerator, and labels are short verb phrases (`Send BootNotification`, `Edit config keys...`, `Show pending calls...`, `Set response rule...`).
 - JSON popups (log row details, command answers) are as tall as their content instead of filling the screen; longer content scrolls.
 - Emulator terminal UI: the Scenarios tab shows the selected scenario's description wrapped in the details pane instead of cutting it off at 80 columns.
@@ -50,6 +51,7 @@ tag as the GitHub release notes.
 
 ### 🐛 Fixed
 
+- CSMS web UI: a frame no longer shows twice in the log when its live event and its history entry were stamped a millisecond apart.
 - OCPP 2.x emulator: a `GetReport`, `GetBaseReport` or `GetChargingProfiles` that arrives right after the CSMS answered the last part of the previous report is served instead of being refused as busy.
 - OCPP 2.1 emulator: a `Reset` `ImmediateAndResume` survives a crash or exit during the reset: after the restart the suspended transactions resume after the accepted boot with their id, `seqNo` and previous charging state (B13), instead of resuming as `SuspendedEVSE` or ending once `TxResumptionTimeout` passed.
 - OCPP 2.x emulator: an external limit that changes the power of a running transaction by more than `LimitChangeSignificance` sends `TransactionEvent` `Updated` with `ChargingRateChanged`, when it is set and when it is cleared (K11.FR.04, K13.FR.03).

@@ -1326,6 +1326,7 @@ impl Inner {
         direction: Direction,
         frame: &Frame,
     ) {
+        let ts = Utc::now();
         let recording = self.recording.as_ref().map(|sink| {
             #[cfg(test)]
             count_locked_bytes(|| frame.to_json_string().len());
@@ -1334,7 +1335,7 @@ impl Inner {
                 subprotocol,
                 session_id,
                 &FrameRecord {
-                    ts: Utc::now(),
+                    ts,
                     direction: match direction {
                         Direction::In => RecordDirection::In,
                         Direction::Out => RecordDirection::Out,
@@ -1404,7 +1405,7 @@ impl Inner {
                 rec.history.push_back(HistoryItem {
                     seq,
                     entry: Arc::new(FrameEntry {
-                        ts: Utc::now(),
+                        ts,
                         direction,
                         frame: stored,
                     }),
@@ -1417,6 +1418,7 @@ impl Inner {
         }
         self.emit(CsmsEvent::Frame {
             station: station.to_owned(),
+            ts,
             direction,
             frame: event,
         });
@@ -2782,6 +2784,7 @@ mod tests {
             events.try_recv(),
             Ok(CsmsEvent::Frame {
                 station: "CP".to_owned(),
+                ts: csms.history("CP").unwrap()[0].ts,
                 direction: Direction::In,
                 frame
             })

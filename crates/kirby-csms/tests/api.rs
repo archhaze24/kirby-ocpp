@@ -749,6 +749,36 @@ impl Sse {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn event_stream_frame_timestamp_matches_history() {
+    let csms = Csms::start(&[]);
+    tokio::time::timeout(WAIT, async {
+        let (status, mut events) = Sse::open(&csms.api_addr, "/v1/events?station=CP-1", &[]).await;
+        assert_eq!(status, 200);
+        let cp = station(&csms.station_addr, "CP-1").await;
+        let event = events
+            .wait_event(|event| {
+                event["type"] == "frame"
+                    && event["direction"] == "in"
+                    && event["action"] == "BootNotification"
+            })
+            .await;
+        let (status, history) = csms.get("/v1/stations/CP-1/history").await;
+        assert_eq!(status, 200);
+        let frame = history["frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|frame| frame["direction"] == event["direction"] && frame["id"] == event["id"])
+            .expect("the streamed frame is in history");
+        assert!(frame["ts"].is_string());
+        assert_eq!(event["ts"], frame["ts"]);
+        cp.shutdown().await.unwrap();
+    })
+    .await
+    .expect("compare a boot frame across the event stream and history");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn event_stream_with_station_filter() {
     let csms = Csms::start(&[]);
     let (status, mut all) = Sse::open(&csms.api_addr, "/v1/events", &[]).await;

@@ -83,6 +83,7 @@ pub(crate) fn type_text(app: &mut App, text: &str) {
 pub(crate) fn frame_msg(station: &str, dir: Direction, frame: Frame) -> Msg {
     Msg::Event(CsmsEvent::Frame {
         station: station.to_owned(),
+        ts: at(0),
         direction: dir,
         frame,
     })

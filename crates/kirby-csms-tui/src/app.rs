@@ -1075,6 +1075,7 @@ fn on_event(app: &mut App, event: CsmsEvent, fx: &mut Vec<Effect>) {
             station,
             direction,
             frame,
+            ..
         } => {
             match direction {
                 CsmsDir::In => app.frames_in += 1,

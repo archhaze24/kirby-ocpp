@@ -332,6 +332,46 @@ async fn queued_connected_event_keeps_its_session_metadata() {
 }
 
 #[tokio::test]
+async fn frame_events_share_the_history_timestamp() {
+    let csms = start(|_| {}).await;
+    let mut events = csms.subscribe();
+    let station = "CP-TIMESTAMPS";
+    let mut socket = timeout(STEP, raw_connect(&csms, "/ocpp/CP-TIMESTAMPS"))
+        .await
+        .unwrap();
+    let call = Frame::call("heartbeat", "Heartbeat", json!({}));
+    timeout(STEP, raw_send(&mut socket, &call.to_json_string()))
+        .await
+        .unwrap();
+    let reply = timeout(STEP, raw_recv(&mut socket)).await.unwrap();
+    assert!(matches!(reply, Frame::CallResult { .. }));
+
+    for (direction, frame) in [(Direction::In, call), (Direction::Out, reply)] {
+        let event = timeout(
+            STEP,
+            wait_event(&mut events, "matching frame", |event| {
+                matches!(event, CsmsEvent::Frame {
+                    station: id, direction: dir, frame: seen, ..
+                } if id == station && *dir == direction && *seen == frame)
+            }),
+        )
+        .await
+        .unwrap();
+        let CsmsEvent::Frame { ts, .. } = event else {
+            unreachable!();
+        };
+        let entry = csms
+            .history(station)
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.direction == direction && entry.frame == frame)
+            .unwrap();
+        assert_eq!(ts, entry.ts, "{direction:?}");
+    }
+    timeout(STEP, csms.shutdown()).await.unwrap();
+}
+
+#[tokio::test]
 async fn frame_history_respects_the_cap() {
     let csms = start(|config| config.history_cap = 5).await;
     let mut events = csms.subscribe();
@@ -757,6 +797,7 @@ async fn events_arrive_in_order_connected_frames_disconnected() {
                 station,
                 direction,
                 frame,
+                ..
             } => {
                 assert_eq!(station, "CP-EV");
                 (*direction, frame.clone())
