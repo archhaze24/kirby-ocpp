@@ -175,7 +175,7 @@ pub enum Condition2 {
 }
 
 /// Steps that read and write like their 1.6 counterparts.
-const NEUTRAL_TAGS: [&str; 9] = [
+const NEUTRAL_TAGS: [&str; 10] = [
     "connect",
     "disconnect",
     "reconnect",
@@ -183,6 +183,7 @@ const NEUTRAL_TAGS: [&str; 9] = [
     "heartbeat",
     "sleep",
     "expect_call",
+    "expect_reply",
     "send_raw",
     "reply",
 ];

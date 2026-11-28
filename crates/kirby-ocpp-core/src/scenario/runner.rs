@@ -13,7 +13,9 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::{broadcast, mpsc};
 
+use super::matcher::json_subset;
 use super::model::{Action, Expect, ReplyError, Step};
+use super::replies::Replies;
 use super::vars::{self, Vars};
 use super::{CancelToken, Scenario, ScenarioError};
 use crate::error::StationError;
@@ -334,6 +336,7 @@ async fn run_inner<T: ScenarioTarget>(
         wanted: wanted_calls(scenario),
         frames: VecDeque::new(),
         frame_bytes: 0,
+        replies: Replies::new(scenario),
         cancel,
         vars,
         index: 0,
@@ -393,7 +396,7 @@ async fn run_inner<T: ScenarioTarget>(
         let evidence = std::mem::take(&mut ctx.evidence);
         let mut report = StepReport::new(index, name, status, millis(step_started.elapsed()));
         report.detail.label = label;
-        report.detail.action = action;
+        report.detail.action = evidence.action.unwrap_or(action);
         if matches!(report.status, StepStatus::Failed(_)) {
             report.detail.params = evidence.params.or_else(|| step_params(flat_step.step));
             report.detail.expected = evidence.expected;
@@ -474,6 +477,7 @@ async fn finish_replies<T: ScenarioTarget>(
 /// What a failed step can tell about itself beyond the reason text.
 #[derive(Debug, Default)]
 pub struct Evidence {
+    pub(crate) action: Option<String>,
     pub(crate) params: Option<Value>,
     pub(crate) expected: Option<Value>,
     pub(crate) actual: Option<String>,
@@ -525,9 +529,9 @@ fn millis(duration: Duration) -> u64 {
 }
 
 /// CALL frames kept for `expect_call` at most (the oldest unmatched ones go first).
-const FRAME_CAP: usize = 10_000;
+pub(super) const FRAME_CAP: usize = 10_000;
 /// Approximate bytes of kept frames at most.
-const FRAME_BYTES: usize = 16 * 1024 * 1024;
+pub(super) const FRAME_BYTES: usize = 16 * 1024 * 1024;
 
 /// `wanted` key for an `expect_call` whose call name is a placeholder.
 const ANY_CALL: &str = "*";
@@ -566,6 +570,7 @@ struct Ctx<'a, T: ScenarioTarget = StationHandle> {
     /// match is dropped. Frames of steps without a payload match keep no payload.
     frames: VecDeque<(FrameRecord, usize)>,
     frame_bytes: usize,
+    replies: Replies,
     cancel: &'a CancelToken,
     vars: Vars,
     /// Index of the running step in the expanded scenario (tags scripted replies).
@@ -577,6 +582,7 @@ impl<T: ScenarioTarget> Ctx<'_, T> {
         let Event::Frame(mut record) = event else {
             return;
         };
+        self.replies.record(&record, self.handle.protocol());
         if record.frame.get(0).and_then(Value::as_u64) != Some(2) {
             return;
         }
@@ -620,6 +626,7 @@ impl<T: ScenarioTarget> Ctx<'_, T> {
     }
 
     fn note_lost(&mut self, missed: u64) {
+        self.replies.note_lost(missed);
         self.lagged = self.lagged.saturating_add(missed);
         self.loss_at.get_or_insert(self.frames.len());
     }
@@ -679,6 +686,10 @@ impl<T: ScenarioTarget> Ctx<'_, T> {
                 self.expect_call(call, *direction, matches.as_ref(), *timeout_ms)
                     .await?,
             ),
+            Action::ExpectReply { timeout_ms, .. } => {
+                self.expect_reply(&step.action, *timeout_ms).await?;
+                None
+            }
             _ => {
                 // The target maps the step to a command and checks its outcome. Evidence it
                 // collects (expected, actual) joins the step's own parameters.
@@ -781,6 +792,29 @@ impl<T: ScenarioTarget> Ctx<'_, T> {
                     return Err(format!("timed out after {timeout_ms} ms waiting for a {call} CALL"));
                 }
                 () = self.cancel.cancelled() => return Err("cancelled".to_owned()),
+            }
+        }
+    }
+
+    async fn expect_reply(&mut self, step: &Action, timeout_ms: u64) -> Result<(), String> {
+        let deadline = time::now() + Duration::from_millis(timeout_ms);
+        loop {
+            self.pump();
+            if let Some(verdict) =
+                self.replies
+                    .verdict(step, time::now() >= deadline, &mut self.evidence)
+            {
+                return verdict;
+            }
+            tokio::select! {
+                biased;
+                () = self.cancel.cancelled() => return Err("cancelled".to_owned()),
+                () = sleep_until(deadline) => {},
+                event = self.events.recv() => match event {
+                    Ok(event) => self.record(event),
+                    Err(broadcast::error::RecvError::Lagged(missed)) => self.note_lost(missed),
+                    Err(broadcast::error::RecvError::Closed) => return Err("station stopped".to_owned()),
+                }
             }
         }
     }
@@ -1081,6 +1115,7 @@ fn to_command(action: &Action) -> Result<Command, String> {
         Action::Sleep { .. }
         | Action::WaitFor { .. }
         | Action::ExpectCall { .. }
+        | Action::ExpectReply { .. }
         | Action::Reply { .. }
         | Action::Repeat { .. } => {
             return Err("not a command".to_owned());
@@ -1214,7 +1249,9 @@ fn substitute_step(step: &Step, vars: &Vars) -> Result<Step, String> {
                 .map_err(|e| format!("{} after substituting variables: {e}", step.action.name()))?;
         }
     }
-    if let Some(expect) = &mut out.expect {
+    if !matches!(step.action, Action::ExpectReply { .. })
+        && let Some(expect) = &mut out.expect
+    {
         if let Some(status) = &mut expect.status {
             *status =
                 vars::substitute_str(status, vars).map_err(|e| format!("expect.status: {e}"))?;
@@ -1225,20 +1262,6 @@ fn substitute_step(step: &Step, vars: &Vars) -> Result<Step, String> {
         }
     }
     Ok(out)
-}
-
-/// `true` if every part of `expected` is present in `actual` (objects are matched by key,
-/// arrays element-wise, everything else by equality).
-pub(crate) fn json_subset(expected: &Value, actual: &Value) -> bool {
-    match (expected, actual) {
-        (Value::Object(e), Value::Object(a)) => e
-            .iter()
-            .all(|(key, value)| a.get(key).is_some_and(|v| json_subset(value, v))),
-        (Value::Array(e), Value::Array(a)) => {
-            e.len() == a.len() && e.iter().zip(a).all(|(e, a)| json_subset(e, a))
-        }
-        _ => expected == actual,
-    }
 }
 
 #[cfg(test)]
@@ -1261,6 +1284,56 @@ mod tests {
             &json!([1, {"x": 1, "y": 2}])
         ));
         assert!(!json_subset(&json!([1]), &json!([1, 2])));
+    }
+
+    #[test]
+    fn match_operators() {
+        for (pattern, yes, no) in [
+            (json!({"$type": "string"}), json!("a"), json!(1)),
+            (json!({"$type": "integer"}), json!(1.0), json!(1.5)),
+            (json!({"$type": "number"}), json!(1), json!("1")),
+            (json!({"$type": "boolean"}), json!(true), json!(0)),
+            (json!({"$type": "object"}), json!({}), json!([])),
+            (json!({"$type": "array"}), json!([]), json!({})),
+            (json!({"$type": "null"}), json!(null), json!(false)),
+            (json!({"$gt": 2}), json!(3), json!(2)),
+            (json!({"$gte": 2}), json!(2), json!(1)),
+            (json!({"$lt": 2}), json!(1), json!(2)),
+            (json!({"$lte": 2}), json!(2), json!("1")),
+            (
+                json!({"$in": [{"v": 1}]}),
+                json!({"v": 1}),
+                json!({"v": 1, "w": 2}),
+            ),
+            (json!({"$ne": 1}), json!(2), json!(1)),
+            (
+                json!({"$datetime": true}),
+                json!("2026-11-29T01:00:00+01:00"),
+                json!("2026-11-29"),
+            ),
+            (
+                json!({"a": {"$exists": true}}),
+                json!({"a": null}),
+                json!({}),
+            ),
+            (
+                json!({"a": {"$exists": false}}),
+                json!({}),
+                json!({"a": null}),
+            ),
+            (json!({"a": {"$ne": null}}), json!({"a": 1}), json!({})),
+            (
+                json!({"a": [{"b": {"$gt": 2, "$lt": 4}}]}),
+                json!({"a": [{"b": 3}]}),
+                json!({"a": [{"b": 4}]}),
+            ),
+        ] {
+            assert!(json_subset(&pattern, &yes), "{pattern} should match {yes}");
+            assert!(
+                !json_subset(&pattern, &no),
+                "{pattern} should not match {no}"
+            );
+        }
     }
 
     fn call_event(action: &str, id: &str) -> Event {
@@ -1294,6 +1367,7 @@ mod tests {
                 wanted: HashMap::from([("Heartbeat".to_owned(), false)]),
                 frames: VecDeque::new(),
                 frame_bytes: 0,
+                replies: Replies::default(),
                 cancel: &cancel,
                 vars: Vars::new(),
                 index: 0,

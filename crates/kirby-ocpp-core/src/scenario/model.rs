@@ -210,6 +210,20 @@ pub enum Action {
         #[serde(default = "default_timeout_ms")]
         timeout_ms: u64,
     },
+    /// Wait for the CSMS answer to a station CALL.
+    ExpectReply {
+        call: String,
+        #[serde(default, rename = "match", skip_serializing_if = "Option::is_none")]
+        matches: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error_code: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        within_ms: Option<u64>,
+        #[serde(default = "default_timeout_ms")]
+        timeout_ms: u64,
+    },
     SendRaw {
         call: String,
         #[serde(default = "default_payload")]
@@ -440,6 +454,7 @@ impl Action {
             Self::Sleep { .. } => "sleep",
             Self::WaitFor { .. } => "wait_for",
             Self::ExpectCall { .. } => "expect_call",
+            Self::ExpectReply { .. } => "expect_reply",
             Self::SendRaw { .. } => "send_raw",
             Self::DataTransfer { .. } => "data_transfer",
             Self::SetRule { .. } => "set_rule",
@@ -998,6 +1013,57 @@ fn validate_reply(
     Ok(())
 }
 
+fn validate_expect_reply(action: &Action, protocol: Protocol) -> Result<(), String> {
+    let Action::ExpectReply {
+        call,
+        matches,
+        error,
+        error_code,
+        timeout_ms,
+        within_ms,
+    } = action
+    else {
+        return Ok(());
+    };
+    let station_call = match protocol {
+        Protocol::V16 => {
+            // DataTransfer is bidirectional; the other 1.6 schemas cover either a station
+            // CALL or one of the commands in INBOUND_ACTIONS.
+            call == "DataTransfer"
+                || (!crate::station::response_rules::INBOUND_ACTIONS.contains(&call.as_str())
+                    && schema_registry().is_some_and(|schemas| schemas.knows_action(call)))
+        }
+        _ => crate::ocpp::v2::registry::lookup_for(protocol, call)
+            .is_some_and(|info| info.direction.station_may_send() && !info.send_only),
+    };
+    if !station_call {
+        return Err(format!(
+            "action `expect_reply`: `{call}` is not a message the station sends in OCPP {}",
+            protocol.ocpp_version()
+        ));
+    }
+    if error == &Some(true) && matches.is_some() {
+        return Err("`match` cannot be combined with `error = true`".to_owned());
+    }
+    if error != &Some(true) && error_code.is_some() {
+        return Err("`error_code` needs `error = true`".to_owned());
+    }
+    match *timeout_ms {
+        0 => return Err("`timeout_ms` must be positive".to_owned()),
+        ms if ms > MAX_WAIT_MS => {
+            return Err("`timeout_ms` / `ms` must be at most 86400000 (one day)".to_owned());
+        }
+        _ => {}
+    }
+    match within_ms {
+        Some(0) => Err("`within_ms` must be positive".to_owned()),
+        Some(ms) if *ms > MAX_WAIT_MS => {
+            Err("`within_ms` must be at most 86400000 (one day)".to_owned())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// The CALLERROR codes of OCPP 2.0.1 (OCPP-J, Part 4).
 pub(super) const ERROR_CODES_V201: [&str; 12] = [
     "FormatViolation",
@@ -1335,6 +1401,21 @@ fn parse_step(mut table: toml::Table, open_loops: usize, mode: Protocol) -> Resu
                 )
             })?
     };
+    validate_expect_reply(&action, mode)?;
+    match &action {
+        Action::ExpectCall {
+            matches: Some(pattern),
+            ..
+        }
+        | Action::ExpectReply {
+            matches: Some(pattern),
+            ..
+        } => super::matcher::validate(pattern)?,
+        _ => {}
+    }
+    if let Some(pattern) = expect.as_ref().and_then(|expect| expect.payload.as_ref()) {
+        super::matcher::validate(pattern)?;
+    }
     if !capture.is_empty() && !action.accepts_capture() {
         return Err(if v2 {
             format!(

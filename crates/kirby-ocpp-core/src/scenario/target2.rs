@@ -10,9 +10,10 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
+use super::matcher::json_subset;
 use super::model::{Action, Expect, Step};
 use super::model2::{Action2, Condition2};
-use super::runner::{Evidence, ScenarioTarget, WaitFailure, json_subset, scripted_reply, sealed};
+use super::runner::{Evidence, ScenarioTarget, WaitFailure, scripted_reply, sealed};
 use super::vars;
 use crate::error::StationError;
 use crate::ocpp::Protocol;
@@ -242,6 +243,7 @@ fn to_commands(step: &Step, protocol: Protocol) -> Result<Vec<Command2>, String>
         Action::Sleep { .. }
         | Action::WaitFor { .. }
         | Action::ExpectCall { .. }
+        | Action::ExpectReply { .. }
         | Action::Reply { .. }
         | Action::Repeat { .. } => return Err("not a command".to_owned()),
         _ => return Err(not_for_2_x(step, protocol)),

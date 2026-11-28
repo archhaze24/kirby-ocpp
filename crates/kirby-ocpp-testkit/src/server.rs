@@ -337,6 +337,38 @@ impl MockCsms {
             .map_err(|_| TestkitError::NotConnected)
     }
 
+    /// Delivers a CALLRESULT for the first matching CALL after `mark`, with simulated latency.
+    /// Use a silence fault to suppress the automatic reply to that CALL.
+    pub async fn send_delayed_result(
+        &self,
+        mark: usize,
+        action: &str,
+        payload: Value,
+        delay: Duration,
+        timeout: Duration,
+    ) -> TestkitResult<()> {
+        let what = format!("CP {action} CALL");
+        let (connection, id) = wait_until(&self.shared, &what, timeout, |state| {
+            state.received.get(mark..)?.iter().find_map(|received| {
+                (received.action == action)
+                    .then(|| (received.connection, received.message_id.clone()))
+            })
+        })
+        .await?;
+        tokio::time::sleep(delay).await;
+        let outbound = self
+            .shared
+            .lock()
+            .open
+            .get(&connection)
+            .cloned()
+            .ok_or(TestkitError::NotConnected)?;
+        let frame = Frame::CallResult { id, payload };
+        outbound
+            .send(Outbound::Text(frame.to_json_string()))
+            .map_err(|_| TestkitError::NotConnected)
+    }
+
     /// Scripts a fault for the next occurrences of an action. Faults are used in the order injected.
     pub fn inject(&self, fault: Fault) {
         self.shared.inject(fault);
