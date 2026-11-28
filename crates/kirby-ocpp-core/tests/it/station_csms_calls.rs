@@ -574,7 +574,7 @@ async fn user_data_transfer_returns_the_csms_answer() {
     let rig = booted().await;
     let Outcome::Response { payload } = rig
         .send(Command::DataTransfer {
-            vendor_id: "archhaze24".into(),
+            vendor_id: "kirby-ocpp".into(),
             message_id: Some("ping".into()),
             data: None,
         })

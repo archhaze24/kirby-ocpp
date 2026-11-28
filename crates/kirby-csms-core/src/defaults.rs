@@ -101,7 +101,7 @@ pub fn default_reply_for(
             "transactionId": transaction_id.unwrap_or_default(),
             "idTagInfo": start_info(id_tag, now),
         }),
-        "DataTransfer" => json!({ "status": "Accepted", "data": "pong" }),
+        "DataTransfer" => data_transfer_reply(payload),
         // The CSMS never signs anything itself, but accepts the request (a test then
         // scripts the `CertificateSigned` that follows).
         "SignCertificate" => json!({ "status": "Accepted" }),
@@ -113,10 +113,26 @@ pub fn default_reply_for(
     Reply::Result(body)
 }
 
+/// `DataTransfer` in every protocol: the vendor id `kirby-ocpp` and the ids under it
+/// (`kirby-ocpp.conformance`) get `Accepted` with `data` `pong`; the CSMS implements no
+/// other vendor, so every other id gets `UnknownVendorId`.
+pub(crate) fn data_transfer_reply(payload: &Value) -> Value {
+    let vendor = payload
+        .get("vendorId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if vendor == "kirby-ocpp" || vendor.starts_with("kirby-ocpp.") {
+        json!({ "status": "Accepted", "data": "pong" })
+    } else {
+        json!({ "status": "UnknownVendorId" })
+    }
+}
+
 /// Magic idTags for `Authorize`.
 fn authorize_info(id_tag: &str, now: DateTime<Utc>) -> Value {
     match id_tag {
         "BADTAG" => json!({ "status": "Blocked" }),
+        "INVALIDAUTH" => json!({ "status": "Invalid" }),
         "EXPIREDAUTH" => json!({ "status": "Accepted", "expiryDate": expired(now) }),
         "PARENTAUTH" => json!({ "status": "Accepted", "parentIdTag": "PARENTTAG" }),
         "CONCURRENTAUTH" => json!({ "status": "ConcurrentTx" }),
@@ -128,6 +144,7 @@ fn authorize_info(id_tag: &str, now: DateTime<Utc>) -> Value {
 fn start_info(id_tag: &str, now: DateTime<Utc>) -> Value {
     match id_tag {
         "BLOCKSTART" => json!({ "status": "Blocked" }),
+        "INVALIDSTART" => json!({ "status": "Invalid" }),
         "EXPIREDSTART" => json!({ "status": "Accepted", "expiryDate": expired(now) }),
         "CONCURRENTSTART" => json!({ "status": "ConcurrentTx" }),
         _ => json!({ "status": "Accepted" }),
@@ -165,6 +182,32 @@ mod tests {
         };
         assert_eq!(body["transactionId"], 9);
         assert_eq!(body["idTagInfo"]["status"], "ConcurrentTx");
+        for (action, tag) in [
+            ("Authorize", "INVALIDAUTH"),
+            ("StartTransaction", "INVALIDSTART"),
+        ] {
+            let Reply::Result(body) = default_reply(action, &json!({"idTag": tag}), 5, Some(9))
+            else {
+                panic!("expected a result");
+            };
+            assert_eq!(body["idTagInfo"]["status"], "Invalid", "{action} {tag}");
+        }
+    }
+
+    #[test]
+    fn data_transfer_knows_only_its_own_vendor() {
+        let answer = |vendor: &str| {
+            let Reply::Result(body) =
+                default_reply("DataTransfer", &json!({"vendorId": vendor}), 5, None)
+            else {
+                panic!("expected a result");
+            };
+            body
+        };
+        let pong = json!({"status": "Accepted", "data": "pong"});
+        assert_eq!(answer("kirby-ocpp"), pong);
+        assert_eq!(answer("kirby-ocpp.conformance"), pong);
+        assert_eq!(answer("Vendor"), json!({"status": "UnknownVendorId"}));
     }
 
     #[test]

@@ -408,7 +408,7 @@ async fn outbound_data_transfer_returns_the_answer() {
     let rig = Rig::new().await;
     let outcome = rig
         .send(Command2::DataTransfer {
-            vendor_id: "acme".to_owned(),
+            vendor_id: "kirby-ocpp".to_owned(),
             message_id: Some("ping".to_owned()),
             data: Some(json!({"n": 1})),
         })
@@ -420,7 +420,7 @@ async fn outbound_data_transfer_returns_the_answer() {
     let sent = rig.calls("DataTransfer");
     assert_eq!(
         sent,
-        [json!({"vendorId": "acme", "messageId": "ping", "data": {"n": 1}})]
+        [json!({"vendorId": "kirby-ocpp", "messageId": "ping", "data": {"n": 1}})]
     );
     rig.stop().await;
 }

@@ -373,7 +373,7 @@ async fn station_side_steps_change_state_and_send_notifications() {
             {"action": "set_variable", "component": {"name": "TxCtrlr"},
              "variable": {"name": "EVConnectionTimeOut"}, "value": "90"},
             {"action": "security_event", "event_type": "SettingSystemTime", "tech_info": "set by a test"},
-            {"action": "data_transfer", "vendor_id": "vendor", "message_id": "m1",
+            {"action": "data_transfer", "vendor_id": "kirby-ocpp", "message_id": "m1",
              "data": {"nested": [1, 2]},
              "expect": {"status": "Accepted", "payload": {"data": "pong"}}, "capture": {"reply": "/data"}},
             {"action": "heartbeat"},

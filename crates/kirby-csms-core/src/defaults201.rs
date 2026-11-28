@@ -34,7 +34,7 @@ pub(crate) fn default_reply(
             Some(token) => json!({ "idTokenInfo": id_token_info(Some(token), now) }),
             None => json!({}),
         },
-        "DataTransfer" => json!({ "status": "Accepted", "data": "pong" }),
+        "DataTransfer" => crate::defaults::data_transfer_reply(payload),
         // The CSMS never signs anything itself, but accepts the request (a test then
         // scripts the `CertificateSigned` that follows).
         "SignCertificate" => json!({ "status": "Accepted" }),
@@ -66,6 +66,7 @@ fn id_token_info(token: Option<&Value>, now: DateTime<Utc>) -> Value {
             "cacheExpiryDateTime": iso(now - TimeDelta::seconds(60)),
         }),
         "CONCURRENTAUTH" | "CONCURRENTSTART" => json!({ "status": "ConcurrentTx" }),
+        "INVALIDAUTH" | "INVALIDSTART" => json!({ "status": "Invalid" }),
         "PARENTAUTH" => json!({
             "status": "Accepted",
             "groupIdToken": { "idToken": "PARENTTAG", "type": "Central" },
@@ -263,6 +264,9 @@ pub(crate) mod tests {
             for token in ["CONCURRENTAUTH", "CONCURRENTSTART"] {
                 assert_eq!(status(action, token), json!({ "status": "ConcurrentTx" }));
             }
+            for token in ["INVALIDAUTH", "INVALIDSTART"] {
+                assert_eq!(status(action, token), json!({ "status": "Invalid" }));
+            }
             for token in ["EXPIREDAUTH", "EXPIREDSTART"] {
                 assert_eq!(
                     status(action, token),
@@ -281,6 +285,18 @@ pub(crate) mod tests {
             );
             assert_eq!(status(action, "ANYTHING"), json!({ "status": "Accepted" }));
         }
+    }
+
+    #[test]
+    fn data_transfer_knows_only_its_own_vendor() {
+        let answer = |vendor: &str| body("DataTransfer", &json!({ "vendorId": vendor }));
+        let pong = json!({ "status": "Accepted", "data": "pong" });
+        assert_eq!(answer("kirby-ocpp"), pong);
+        assert_eq!(answer("kirby-ocpp.conformance"), pong);
+        let unknown = json!({ "status": "UnknownVendorId" });
+        assert_eq!(answer("org.example"), unknown);
+        assert_eq!(answer("kirby-ocppx"), unknown);
+        assert_eq!(body("DataTransfer", &json!({})), unknown);
     }
 
     #[test]
