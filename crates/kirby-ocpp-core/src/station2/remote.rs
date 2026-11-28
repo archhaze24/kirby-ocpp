@@ -20,6 +20,12 @@ use crate::ocpp::v2::messages::{
 use crate::ocpp::v2::types::{IdTokenType, StatusInfo};
 use crate::station::LogLevel;
 
+struct RemoteStart {
+    id: i32,
+    token: IdTokenRef,
+    reservation_group: Option<String>,
+}
+
 fn status_info(reason: &str) -> StatusInfo {
     StatusInfo {
         reason_code: reason.to_owned(),
@@ -62,22 +68,23 @@ impl Station2Actor {
     fn remote_start_evse(
         &self,
         requested: Option<i32>,
-        token: &IdTokenRef,
+        start: &RemoteStart,
     ) -> Result<u32, &'static str> {
         if !self.registration_accepted() {
             // B02.FR.05
             return Err("NotRegistered");
         }
-        // H03: an EVSE held for another token is not offered; the group is the one the
-        // station knows for the token.
+        let token = &start.token;
         let group = self.group_of_token(token, None);
         if group.is_some() && group == self.master_pass_group_id() {
             return Err("MasterPass");
         }
         let refusal = |id: u32, defer_group: bool| {
             self.remote_start_refusal(id)?;
-            if self.reservation_blocks(id, token, group.as_deref())
-                && !(defer_group
+            let requested_group = self.requested_reservation_group(id, start);
+            if self.reservation_blocks(id, token, requested_group.or(group.as_deref()))
+                && !(requested_group.is_none()
+                    && defer_group
                     && self.authorize_remote_start()
                     && self.reservation_group_needs_authorize(token)
                     && self.reservation_group_may_allow(id, token))
@@ -103,28 +110,35 @@ impl Station2Actor {
         }
     }
 
+    /// H03.FR.04: the request group applies only to a reservation for the named EVSE.
+    fn requested_reservation_group<'a>(
+        &self,
+        evse: u32,
+        start: &'a RemoteStart,
+    ) -> Option<&'a str> {
+        start
+            .reservation_group
+            .as_deref()
+            .filter(|_| self.reservation_view(evse).is_some())
+    }
+
     /// Authorizes the token of a remote start (unless the CSMS checks it in the event) and
     /// hands it to the transaction engine.
-    fn begin_remote_start(&mut self, evse: u32, token: IdTokenRef, remote_start_id: i32) {
+    fn begin_remote_start(&mut self, evse: u32, start: RemoteStart) {
         // F01.FR.02/03, C05.FR.01: the CSMS checks the token in the `TransactionEvent`.
-        if token.kind == IdTokenType::Central || !self.authorize_remote_start() {
-            self.start_with_reservation(
-                evse,
-                &token,
-                None,
-                false,
-                remote_start_id,
-                AuthorizationTariff::Default,
-            );
+        if start.token.kind == IdTokenType::Central || !self.authorize_remote_start() {
+            self.start_with_reservation(evse, &start, None, false, AuthorizationTariff::Default);
             return;
         }
-        let presented = token.clone();
+        let remote_start_id = start.id;
+        let token = start.token.clone();
         self.tx
             .remote_authorizing
             .insert(evse, Some(remote_start_id));
         self.authorize_asking_csms(token, Some(evse), move |actor, decision| {
+            let presented = &start.token;
             if actor.tx.remote_authorizing.remove(&evse).flatten() != Some(remote_start_id) {
-                actor.forget_driver_tariff(&presented);
+                actor.forget_driver_tariff(presented);
                 return;
             }
             let accepted = matches!(
@@ -140,9 +154,9 @@ impl Station2Actor {
                 return;
             }
             // C16.FR.03: a master pass token starts no transaction.
-            if actor.is_master_pass(&presented, &decision) {
+            if actor.is_master_pass(presented, &decision) {
                 actor.sc_forget_pending(evse, remote_start_id);
-                actor.forget_driver_tariff(&presented);
+                actor.forget_driver_tariff(presented);
                 actor.log(
                     LogLevel::Warn,
                     format!("remote start on EVSE {evse}: a master pass token starts nothing"),
@@ -151,7 +165,7 @@ impl Station2Actor {
             }
             if let Err(reason) = actor.remote_start_refusal(evse) {
                 actor.sc_forget_pending(evse, remote_start_id);
-                actor.forget_driver_tariff(&presented);
+                actor.forget_driver_tariff(presented);
                 actor.log(
                     LogLevel::Warn,
                     format!("remote start on EVSE {evse} failed: {reason}"),
@@ -163,14 +177,7 @@ impl Station2Actor {
                 AuthDecision::Offline { tariff, .. } => (None, tariff),
                 AuthDecision::Rejected { .. } => return,
             };
-            actor.start_with_reservation(
-                evse,
-                &presented,
-                info.as_ref(),
-                true,
-                remote_start_id,
-                tariff,
-            );
+            actor.start_with_reservation(evse, &start, info.as_ref(), true, tariff);
         });
     }
 
@@ -192,14 +199,18 @@ impl Station2Actor {
     fn start_with_reservation(
         &mut self,
         evse: u32,
-        token: &IdTokenRef,
+        start: &RemoteStart,
         info: Option<&Value>,
         note_group: bool,
-        remote_start_id: i32,
         tariff: AuthorizationTariff,
     ) {
+        let token = &start.token;
+        let remote_start_id = start.id;
         let group = self.group_of_token(token, group_in(info));
-        if self.reservation_blocks(evse, token, group.as_deref()) {
+        let reservation_group = self
+            .requested_reservation_group(evse, start)
+            .or(group.as_deref());
+        if self.reservation_blocks(evse, token, reservation_group) {
             self.sc_forget_pending(evse, remote_start_id);
             self.forget_driver_tariff(token);
             let why = self.reserved_for(evse, token, "requested");
@@ -209,7 +220,7 @@ impl Station2Actor {
             );
             return;
         }
-        self.reservation_claim(evse, token, group.as_deref());
+        self.reservation_claim(evse, token, reservation_group);
         match self.on_authorized_with_tariff(
             evse,
             token.clone(),
@@ -240,11 +251,18 @@ pub(super) fn request_start_transaction(
     responder: Responder<RequestStartTransaction>,
     request: RequestStartTransactionRequest,
 ) {
-    let token = IdTokenRef {
-        id_token: request.id_token.id_token,
-        kind: request.id_token.kind,
+    let start = RemoteStart {
+        id: request.remote_start_id,
+        token: IdTokenRef {
+            id_token: request.id_token.id_token,
+            kind: request.id_token.kind,
+        },
+        reservation_group: request
+            .evse_id
+            .and(request.group_id_token)
+            .map(|token| token.id_token),
     };
-    let evse = match actor.remote_start_evse(request.evse_id, &token) {
+    let evse = match actor.remote_start_evse(request.evse_id, &start) {
         Ok(evse) => evse,
         Err(reason) => {
             actor.log(
@@ -296,7 +314,7 @@ pub(super) fn request_start_transaction(
             custom_data: None,
         },
     );
-    actor.begin_remote_start(evse, token, request.remote_start_id);
+    actor.begin_remote_start(evse, start);
 }
 
 #[allow(

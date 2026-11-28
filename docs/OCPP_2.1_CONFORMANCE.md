@@ -82,7 +82,7 @@ The 2.1 functional blocks beyond 2.0.1: bidirectional power transfer (V2X), DER 
 - `GetCompositeSchedule` has whole-second periods: when a `Dynamic` profile's `duration` runs out within a second, the composite may show its limit up to one second longer than the meter applies it.
 - The emulator's terminal UI offers the eight 2.0.1 token types in the token form; another type can be sent with `send_raw`.
 - `replay` and `scenarios from-recording` are not available for 2.1.
-- A station id used with 2.0.1 and 2.1 shares one file set; the files record the protocol that wrote them, which is not checked on load. Transaction events queued offline under 2.1 can fail 2.0.1 validation after a switch (a token longer than 36 characters, a 2.1-only trigger reason) and are dropped after their retries.
+- A station id used with 2.0.1 and 2.1 shares one file set; the files record the protocol that wrote them, which is not checked on load. Transaction events queued offline under 2.1 can fail 2.0.1 validation after a switch (a token longer than 36 characters, a 2.1-only trigger reason) and are dropped before sending, without waiting for retries; the next event goes at once.
 
 ## CSMS side (`kirby-csms`)
 

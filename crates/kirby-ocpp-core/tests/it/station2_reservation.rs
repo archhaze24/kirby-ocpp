@@ -656,6 +656,43 @@ async fn authorize_resolves_uncached_reservation_group_for_remote_start() {
 }
 
 #[tokio::test]
+async fn a_remote_start_uses_the_requested_reservation_group() {
+    for protocol in [Protocol::V201, Protocol::V21] {
+        let rig = if protocol == Protocol::V21 {
+            Rig::start_with_mock(v21_csms().await, protocol, "Accepted", |_| {}).await
+        } else {
+            Rig::new().await
+        };
+        rig.set_variable("AuthCtrlr", "AuthorizeRemoteStart", "false")
+            .await;
+        let expiry = rig.in_future(Duration::hours(1));
+        let mut reservation = reserve_body(58, Some(1), "A", &expiry);
+        reservation["groupIdToken"] = central("G");
+        assert_eq!(rig.status_of("ReserveNow", reservation).await, "Accepted");
+        rig.send(Command2::PlugIn { evse: 1 }).await;
+        let request = |group| {
+            json!({
+                "remoteStartId": 1,
+                "idToken": {"idToken": "B", "type": "ISO14443"},
+                "groupIdToken": central(group),
+                "evseId": 1,
+            })
+        };
+        let rejected = rig.call("RequestStartTransaction", request("H")).await;
+        assert_eq!(rejected["status"], "Rejected");
+        assert_eq!(rejected["statusInfo"]["reasonCode"], "Reserved");
+        assert_eq!(
+            rig.status_of("RequestStartTransaction", request("G")).await,
+            "Accepted",
+            "{protocol:?}: matching request group"
+        );
+        assert_eq!(rig.wait_event("Started").await["reservationId"], 58);
+        assert_eq!(rig.calls("Authorize"), Vec::<Value>::new());
+        rig.stop().await;
+    }
+}
+
+#[tokio::test]
 async fn only_the_reserving_token_starts_on_a_reserved_evse() {
     let rig = Rig::new().await;
     assert_eq!(rig.reserve(5, Some(1), "A").await, "Accepted");

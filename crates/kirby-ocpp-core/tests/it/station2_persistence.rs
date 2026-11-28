@@ -508,6 +508,59 @@ async fn queued_events_survive_flagged_offline_and_arrive_in_order_after_boot() 
 }
 
 #[tokio::test]
+async fn an_invalid_queued_request_is_discarded_without_waiting_for_retry() {
+    let csms = v201_csms().await;
+    let dir = tempfile::tempdir().unwrap();
+    let tx = "33333333-3333-4333-8333-333333333333";
+    let mut state = PersistedStation2::new(ID);
+    state.protocol = Protocol::V21.token().to_owned();
+    state.device_model.values = BTreeMap::from([
+        (
+            "OCPPCommCtrlr.MessageAttempts.TransactionEvent".to_owned(),
+            "2".to_owned(),
+        ),
+        (
+            "OCPPCommCtrlr.MessageAttemptInterval.TransactionEvent".to_owned(),
+            "600".to_owned(),
+        ),
+    ]);
+    let mut invalid = queued(tx, 1, TransactionEventKind::Updated);
+    invalid.payload["triggerReason"] = json!("TxResumed");
+    invalid.payload["offline"] = json!(true);
+    invalid.offline = true;
+    state.queue.events = vec![invalid, queued(tx, 2, TransactionEventKind::Ended)];
+    store(dir.path()).save2(&state).unwrap();
+
+    let (station, join) = spawn(&csms, dir.path());
+    station
+        .send(kirby_ocpp_core::Command2::Connect)
+        .await
+        .unwrap();
+    wait_booted(&station).await;
+    csms.wait_for_call_after(
+        0,
+        "TransactionEvent",
+        |event| event["eventType"] == "Ended" && event["seqNo"] == 2,
+        std::time::Duration::from_secs(10),
+    )
+    .await
+    .expect("Ended is sent before the retry interval");
+    wait_snapshot(&station, "transaction queue empty", |s| {
+        s.queued_events == 0
+    })
+    .await;
+    station.shutdown().await.unwrap();
+    timeout(STEP, join).await.unwrap().unwrap();
+    assert!(
+        calls_of(&csms, "TransactionEvent")
+            .iter()
+            .all(|event| event["seqNo"] != 1)
+    );
+    let saved = loaded2(store(dir.path()).load2().unwrap());
+    assert_eq!(saved.queue.events, Vec::<QueuedEvent>::new());
+}
+
+#[tokio::test]
 async fn the_password_set_by_the_csms_reaches_only_the_secrets_file() {
     // Needs the device model (S2).
     let csms = v201_csms().await;

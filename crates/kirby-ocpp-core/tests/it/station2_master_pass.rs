@@ -304,10 +304,12 @@ async fn a_master_pass_from_the_cache_ends_transactions_without_asking_again() {
     }
 }
 
-#[tokio::test]
-async fn a_master_pass_from_the_local_list_ends_transactions_without_authorize() {
+async fn local_list_master_pass_ends_transactions(same_group: bool) {
     for protocol in VERSIONS {
         let rig = Rig::new(protocol).await;
+        rig.start_on(1, if same_group { "MASTER-DRIVER" } else { "CARD1" })
+            .await;
+        rig.start_on(2, "CARD2").await;
         rig.set_master_group(MASTER_GROUP).await;
         let reply = rig
             .csms
@@ -331,8 +333,6 @@ async fn a_master_pass_from_the_local_list_ends_transactions_without_authorize()
             panic!("not a CALLRESULT: {reply:?}");
         };
         assert_eq!(payload["status"], "Accepted");
-        rig.start_on(1, "CARD1").await;
-        rig.start_on(2, "CARD2").await;
         rig.send(Command2::SetVariable {
             component: Component {
                 name: "AuthCtrlr".to_owned(),
@@ -349,8 +349,11 @@ async fn a_master_pass_from_the_local_list_ends_transactions_without_authorize()
         })
         .await;
 
-        let outcome = rig.present(None, "LISTED").await.expect("accepted");
+        let evse = same_group.then_some(1);
+        let outcome = rig.present(evse, "LISTED").await.expect("accepted");
         assert!(matches!(outcome, Outcome2::Done), "{outcome:?}");
+        let first = rig.wait_events("Ended", 1).await;
+        assert_eq!(first[0]["transactionInfo"]["stoppedReason"], "MasterPass");
         for event in rig.wait_events("Ended", 2).await {
             assert_eq!(event["transactionInfo"]["stoppedReason"], "MasterPass");
             assert_eq!(event["triggerReason"], "StopAuthorized");
@@ -364,6 +367,16 @@ async fn a_master_pass_from_the_local_list_ends_transactions_without_authorize()
         }));
         rig.stop().await;
     }
+}
+
+#[tokio::test]
+async fn a_master_pass_from_the_local_list_ends_transactions_without_authorize() {
+    local_list_master_pass_ends_transactions(false).await;
+}
+
+#[tokio::test]
+async fn a_local_list_master_pass_takes_precedence_over_a_same_group_stop() {
+    local_list_master_pass_ends_transactions(true).await;
 }
 
 #[tokio::test]

@@ -46,6 +46,9 @@ tag as the GitHub release notes.
 
 ### 🐛 Fixed
 
+- OCPP 2.x emulator: a `RequestStartTransaction` with an `evseId` may claim the EVSE's reservation through its `groupIdToken` (H03.FR.04); before, only the token counted.
+- OCPP 2.x emulator: a master pass token presented at an EVSE whose transaction a token of the same group started now ends all transactions with `MasterPass` (C16.FR.02); before, it stopped only that one with `Local`.
+- OCPP 2.x emulator: a queued transaction event that is not valid for the connection's protocol (an event queued under 2.1, sent after a restart as 2.0.1) is dropped at once instead of holding the queue through all its retries.
 - OCPP 2.x emulator: a `ReservationStatusUpdate` (`Expired`, `Removed`, `NoTransaction`) whose connection closed before it was answered is sent again after the next registration instead of being lost.
 - `kirby-csms`: `power_w` of a transaction is cleared when it stops instead of keeping the last sample.
 - Refusals shown in the emulator status line no longer start with `invalid argument:`; the message stands alone (`EVSE 1 does not exist`).

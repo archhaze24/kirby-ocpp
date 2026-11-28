@@ -602,8 +602,15 @@ impl Station2Actor {
     /// transaction (C16.FR.03) and ends all running ones (C16.FR.02: the station has no UI).
     fn present_with_master_pass(&mut self, evse: Option<u32>, token: IdTokenRef, reply: Reply2) {
         let picked = self.pick_evse(evse, &token, None, true);
-        if let Ok((evse, _)) = picked
-            && self.token_ends_authorization(evse, &token, None)
+        let stop_evse = picked
+            .as_ref()
+            .ok()
+            .map(|&(evse, _)| evse)
+            .filter(|&evse| self.token_ends_authorization(evse, &token, None));
+        // A known master-pass group needs an authorization decision before a local stop.
+        let group = stop_evse.and_then(|_| self.group_of_token(&token, None));
+        if let Some(evse) = stop_evse
+            && group != self.master_pass_group_id()
         {
             self.on_stopped_by_token(evse, token);
             let _ = reply.send(Ok(Outcome2::Done));
@@ -617,6 +624,14 @@ impl Station2Actor {
                 if actor.is_master_pass(&presented, &decision) {
                     actor.stop_all_by_master_pass(&presented);
                     // The requester may have gone away; nothing to do about that.
+                    let _ = reply.send(Ok(Outcome2::Done));
+                    return;
+                }
+                if let Some(evse) = stop_evse
+                    && actor.token_ends_authorization(evse, &presented, group.as_deref())
+                {
+                    actor.forget_driver_tariff(&presented);
+                    actor.on_stopped_by_token(evse, presented);
                     let _ = reply.send(Ok(Outcome2::Done));
                     return;
                 }

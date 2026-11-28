@@ -9,6 +9,7 @@
 //! * A failure while the link is up (CALLERROR, timeout, bad answer) counts as an attempt: the
 //!   head waits `attempts x MessageAttemptInterval` and is sent again unchanged, and it is
 //!   discarded after `MessageAttempts` failures (E13).
+//! * An event that fails request schema validation is discarded before transmission.
 //! * A closed link is not a failed attempt. The queue closes and the entries stay; every
 //!   undelivered entry is flagged `offline` (E11.FR.07). Delivery starts again when the boot
 //!   or the reconnect has been accepted ([`Station2Actor::flush_queue`]).
@@ -30,6 +31,7 @@ use super::actor::{Station2Actor, TimerKey2};
 use super::types::{IdTokenRef, Origin2};
 use crate::error::CallError;
 use crate::ocpp::Protocol;
+use crate::ocpp::schema::PayloadKind;
 use crate::ocpp::v2::messages::TransactionEventKind;
 use crate::ocpp::v2::types::IdToken;
 use crate::station::LogLevel;
@@ -311,7 +313,9 @@ impl Station2Actor {
         let attempts = head.attempts;
         let seq_no = head.seq_no;
         let limit = self.tx_attempts().max(1);
-        if attempts >= limit {
+        if attempts >= limit
+            || matches!(error, CallError::Schema(violation) if violation.kind == PayloadKind::Request)
+        {
             self.queue.events.pop_front();
             self.sync_queue_count();
             self.log(
