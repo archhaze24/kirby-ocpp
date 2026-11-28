@@ -365,6 +365,9 @@ The UI shows a selector row on top (`CP-001 ● CP-002 ○ ...`: id and connecti
 | `<` `>` | Previous / next station |
 | `Alt-1` .. `Alt-9` | Jump to station 1..9 |
 | `Alt-c` / `Alt-d` | Connect / disconnect all stations |
+| `Alt-l` | Fleet load statistics: totals, one row per station, one per action; see [Load statistics](scenarios.md#load-statistics) |
+
+`Alt-l` (or the palette entry `Fleet load statistics`) opens the popup ` Fleet load `, refreshed on every tick while it is open: the totals line and the error counters, then a table with one row per station (the selected station reversed) and one with one row per action; `↑` `↓` `PgUp` `PgDn` `Home` `End` scroll, `Esc`, `q` or `Alt-l` close it, and narrow terminals drop the `Reconn`, `Disc`, `T/O`, `Err` and `p95 ms` columns in that order.
 
 Selector keys work in normal mode only (inside a dialog they are plain input). `Alt` combinations need "Option as Meta" in macOS Terminal.
 

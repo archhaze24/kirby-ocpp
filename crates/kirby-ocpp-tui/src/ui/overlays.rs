@@ -368,6 +368,7 @@ pub(crate) fn help_everywhere(tabs: &str, item: &str, logs: usize, fleet: bool) 
             row("< >", "Previous or next station"),
             row("Alt-1..9", "Jump to a station"),
             row("Alt-c/d", "Connect or disconnect every station"),
+            row("Alt-l", "Fleet load statistics"),
             row(
                 "",
                 "Strip markers: ● connected, ◐ connecting, ○ offline, * a transaction runs",

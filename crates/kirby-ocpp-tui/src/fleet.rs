@@ -12,6 +12,7 @@ use kirby_ocpp_core::ws::ConnectionState;
 
 use crate::app::{App, Effect, Mode, Msg, NoticeLevel, update};
 use crate::logview::{LOG_BYTE_BUDGET, LogStore};
+use crate::ui::load::{self, LoadPopup};
 
 /// Most log rows kept per station when there is more than one.
 pub const FLEET_LOG_CAPACITY: usize = 500;
@@ -68,11 +69,13 @@ pub struct FleetApp {
     pub selected: usize,
     pub dirty: bool,
     pub quit: bool,
+    /// The fleet load popup, while it is open. The event loop refreshes it on every tick.
+    pub load: Option<LoadPopup>,
 }
 
 impl FleetApp {
     /// Builds the model from per-station apps. With more than one station each app gets
-    /// the fleet help and a smaller log buffer.
+    /// the fleet help, a smaller log buffer and the fleet-wide palette entries.
     pub fn new(mut apps: Vec<App>) -> Self {
         if apps.len() > 1 {
             let count = apps.len();
@@ -80,6 +83,7 @@ impl FleetApp {
             for app in &mut apps {
                 app.in_fleet = true;
                 app.log = LogStore::new(capacity).with_byte_budget(fleet_log_bytes(count));
+                app.catalog.push(crate::actions::fleet_load_def());
             }
         }
         Self {
@@ -87,6 +91,7 @@ impl FleetApp {
             selected: 0,
             dirty: true,
             quit: false,
+            load: None,
         }
     }
 
@@ -122,7 +127,8 @@ impl FleetApp {
 }
 
 /// The selector keys, active in normal mode only: `<` `>` previous/next station,
-/// Alt-1..9 jump to station 1..9, Alt-c / Alt-d connect / disconnect all stations.
+/// Alt-1..9 jump to station 1..9, Alt-c / Alt-d connect / disconnect all stations, Alt-l
+/// opens the fleet load popup.
 pub(crate) fn selector_key(key: KeyEvent) -> Option<SelectorKey> {
     if key.kind == KeyEventKind::Release {
         return None;
@@ -137,6 +143,7 @@ pub(crate) fn selector_key(key: KeyEvent) -> Option<SelectorKey> {
         }
         KeyCode::Char('c') if alt && !ctrl => Some(SelectorKey::ConnectAll),
         KeyCode::Char('d') if alt && !ctrl => Some(SelectorKey::DisconnectAll),
+        KeyCode::Char('l') if alt && !ctrl => Some(SelectorKey::LoadStats),
         _ => None,
     }
 }
@@ -146,6 +153,7 @@ pub(crate) enum SelectorKey {
     Jump(usize),
     ConnectAll,
     DisconnectAll,
+    LoadStats,
 }
 
 /// The station after moving `delta` places from `selected` in a fleet of `count`, wrapping
@@ -160,24 +168,34 @@ pub fn update_fleet(fleet: &mut FleetApp, msg: FleetMsg) -> Vec<FleetEffect> {
     match msg {
         FleetMsg::Key(key) => {
             let normal = matches!(fleet.current().mode, Mode::Normal);
-            match fleet.is_fleet().then(|| selector_key(key)).flatten() {
-                Some(sel) if normal => match sel {
-                    SelectorKey::Step(d) => fleet.select_relative(d),
-                    SelectorKey::Jump(i) => fleet.select(i),
-                    SelectorKey::ConnectAll => {
-                        out.push(FleetEffect::ConnectAll);
-                        fleet
-                            .current_mut()
-                            .notify(NoticeLevel::Info, "connecting all stations...");
-                    }
-                    SelectorKey::DisconnectAll => {
-                        out.push(FleetEffect::DisconnectAll);
-                        fleet
-                            .current_mut()
-                            .notify(NoticeLevel::Info, "disconnecting all stations...");
-                    }
-                },
-                _ => to_selected(fleet, Msg::Key(key), &mut out),
+            if fleet.load.is_some() {
+                fleet.dirty = true;
+            }
+            // The popup owns the keyboard while it is open.
+            if !load::intercept(&mut fleet.load, key) {
+                match fleet.is_fleet().then(|| selector_key(key)).flatten() {
+                    Some(sel) if normal => match sel {
+                        SelectorKey::Step(d) => fleet.select_relative(d),
+                        SelectorKey::Jump(i) => fleet.select(i),
+                        SelectorKey::ConnectAll => {
+                            out.push(FleetEffect::ConnectAll);
+                            fleet
+                                .current_mut()
+                                .notify(NoticeLevel::Info, "connecting all stations...");
+                        }
+                        SelectorKey::DisconnectAll => {
+                            out.push(FleetEffect::DisconnectAll);
+                            fleet
+                                .current_mut()
+                                .notify(NoticeLevel::Info, "disconnecting all stations...");
+                        }
+                        SelectorKey::LoadStats => {
+                            load::open(&mut fleet.load);
+                            fleet.dirty = true;
+                        }
+                    },
+                    _ => to_selected(fleet, Msg::Key(key), &mut out),
+                }
             }
         }
         FleetMsg::Paste(text) => to_selected(fleet, Msg::Paste(text), &mut out),
@@ -224,11 +242,14 @@ pub fn update_fleet(fleet: &mut FleetApp, msg: FleetMsg) -> Vec<FleetEffect> {
 fn to_selected(fleet: &mut FleetApp, msg: Msg, out: &mut Vec<FleetEffect>) {
     let station = fleet.selected;
     let effects = update(fleet.current_mut(), msg);
-    out.extend(
-        effects
-            .into_iter()
-            .map(|effect| FleetEffect::Station { station, effect }),
-    );
+    for effect in effects {
+        if effect == Effect::FleetLoad {
+            load::open(&mut fleet.load);
+            fleet.dirty = true;
+        } else {
+            out.push(FleetEffect::Station { station, effect });
+        }
+    }
 }
 
 /// How the selector shows one station: connection glyph and whether a transaction runs.
@@ -597,15 +618,136 @@ mod tests {
 
     #[test]
     fn fleet_help_lists_the_selector_keys() {
-        let has = |in_fleet: bool| {
+        let has = |in_fleet: bool, key: &str| {
             let mut app = fleet_of(1).apps.remove(0);
             app.in_fleet = in_fleet;
             crate::ui::help_sections(&app)
                 .iter()
                 .flat_map(|s| s.lines.iter())
-                .any(|l| l.contains("Alt-1"))
+                .any(|l| l.contains(key))
         };
-        assert!(has(true));
-        assert!(!has(false));
+        assert!(has(true, "Alt-1"));
+        assert!(!has(false, "Alt-1"));
+        assert!(has(true, "Alt-l  "));
+        assert!(!has(false, "Alt-l  "));
+    }
+
+    fn open_load(fleet: &mut FleetApp) {
+        update_fleet(fleet, alt('l'));
+        crate::ui::load::sample(fleet.load.as_mut().expect("Alt-l opens the popup"));
+    }
+
+    #[test]
+    fn alt_l_opens_the_load_popup_with_a_row_per_station() {
+        let mut fleet = fleet_of(3);
+        update_fleet(&mut fleet, chr('>'));
+        open_load(&mut fleet);
+        let text = render(&fleet, 100, 30);
+        assert!(text.contains(" Fleet load "), "{text}");
+        assert!(text.contains("2/3 booted in 0.9 s · 60 CALLs"), "{text}");
+        assert!(text.contains("CALLERRORs 3 · timeouts 6"), "{text}");
+        assert!(
+            text.contains("Station  Booted  CALLs  p50 ms  p95 ms  max ms  Err  T/O  Disc  Reconn"),
+            "{text}"
+        );
+        for id in ["CP-001", "CP-002", "CP-003"] {
+            let rows = text
+                .lines()
+                .filter(|l| l.contains(&format!("│ {id}")))
+                .count();
+            assert_eq!(rows, 1, "{id}: {text}");
+        }
+        assert!(
+            text.lines()
+                .any(|l| l.contains("Action") && l.contains("CALLs") && l.contains("T/O")),
+            "{text}"
+        );
+        // The selected station (CP-002) is the reversed row of the station table.
+        let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        term.draw(|f| crate::ui::draw_fleet(f, &fleet)).unwrap();
+        let buf = term.backend().buffer();
+        let reversed: Vec<String> = (0..30)
+            .filter(|&y| {
+                buf[(10, y)]
+                    .modifier
+                    .contains(ratatui::style::Modifier::REVERSED)
+            })
+            .map(|y| (0..100).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .filter(|row| row.contains("│ CP-0"))
+            .collect();
+        assert_eq!(reversed.len(), 1, "{reversed:?}");
+        assert!(reversed[0].contains("CP-002"), "{reversed:?}");
+    }
+
+    #[test]
+    fn the_load_popup_is_a_dialog_and_closes_with_esc_q_or_alt_l() {
+        let mut fleet = fleet_of(2);
+        open_load(&mut fleet);
+        // Selector keys and tab keys do nothing while it is open.
+        update_fleet(&mut fleet, chr('>'));
+        update_fleet(&mut fleet, chr(':'));
+        assert_eq!(fleet.selected, 0);
+        assert!(matches!(fleet.current().mode, Mode::Normal));
+        assert!(fleet.load.is_some());
+        update_fleet(&mut fleet, key(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(fleet.load.is_none());
+        assert!(!render(&fleet, 100, 30).contains("┌ Fleet load "));
+        for close in [chr('q'), alt('l')] {
+            open_load(&mut fleet);
+            update_fleet(&mut fleet, close);
+            assert!(fleet.load.is_none());
+            assert!(!fleet.quit, "q closes the popup, it does not quit");
+        }
+        update_fleet(&mut fleet, chr('>'));
+        assert_eq!(fleet.selected, 1, "the keys work again");
+    }
+
+    #[test]
+    fn the_load_popup_drops_columns_at_40_columns() {
+        let mut fleet = fleet_of(3);
+        open_load(&mut fleet);
+        let text = render(&fleet, 40, 30);
+        assert!(
+            text.lines()
+                .any(|l| l.contains("Station") && l.contains("Booted") && l.contains("CALLs")),
+            "{text}"
+        );
+        assert!(text.contains("p50 ms") && text.contains("max ms"), "{text}");
+        for gone in ["Reconn", "Disc", "T/O", "Err", "p95 ms"] {
+            assert!(!text.contains(gone), "{gone}: {text}");
+        }
+    }
+
+    #[test]
+    fn alt_l_does_nothing_with_one_station_or_in_a_dialog() {
+        let mut fleet = fleet_of(1);
+        update_fleet(&mut fleet, alt('l'));
+        assert!(fleet.load.is_none());
+        let mut fleet = fleet_of(2);
+        update_fleet(&mut fleet, chr(':'));
+        update_fleet(&mut fleet, alt('l'));
+        assert!(fleet.load.is_none());
+    }
+
+    #[test]
+    fn the_palette_offers_fleet_load_in_a_fleet_only() {
+        let offers = |fleet: &FleetApp| {
+            fleet
+                .current()
+                .catalog
+                .iter()
+                .any(|a| a.label == "Fleet load statistics")
+        };
+        assert!(!offers(&fleet_of(1)));
+        let mut fleet = fleet_of(2);
+        assert!(offers(&fleet));
+        update_fleet(&mut fleet, chr(':'));
+        for c in "fleet load".chars() {
+            update_fleet(&mut fleet, chr(c));
+        }
+        let effects = update_fleet(&mut fleet, key(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(effects.is_empty(), "{effects:?}");
+        assert!(fleet.load.is_some());
+        assert!(matches!(fleet.current().mode, Mode::Normal));
     }
 }

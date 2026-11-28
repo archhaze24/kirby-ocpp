@@ -1,6 +1,7 @@
 //! Drawing. `draw` is a pure function of the [`App`]; it never mutates it.
 
 mod browser;
+pub(crate) mod load;
 pub(crate) mod overlays;
 pub(crate) mod panes;
 
@@ -59,6 +60,14 @@ fn draw_fleet_colored(f: &mut Frame<'_>, fleet: &FleetApp) {
     });
     draw_selector(f, stations, fleet.selected, strip);
     draw_in(f, fleet.current(), rest);
+    if let Some(popup) = &fleet.load {
+        let ids: Vec<&str> = fleet
+            .apps
+            .iter()
+            .map(|app| app.snapshot.charge_point_id.as_str())
+            .collect();
+        load::draw(f, rest, popup, &ids, fleet.selected);
+    }
 }
 
 /// Splits the screen of a fleet into the selector row and the station below it. Draws the

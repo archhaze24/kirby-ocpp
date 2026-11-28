@@ -103,6 +103,21 @@ pub enum ActionId {
     CancelScenario,
     /// The commands waiting for the Central System, with a way to cancel one.
     PendingCalls,
+    /// The fleet load popup; offered in a fleet only (see [`fleet_load_def`]).
+    FleetLoad,
+}
+
+/// The palette entry of the fleet load popup, added to the catalogue of each station of a fleet.
+#[must_use]
+pub fn fleet_load_def() -> ActionDef {
+    ActionDef {
+        id: ActionId::FleetLoad,
+        tab: Tab::Station,
+        // `Alt-l` opens it from every tab.
+        key: None,
+        label: "Fleet load statistics".to_owned(),
+        desc: "Show CALL counts, round trips, errors and reconnects of the whole fleet, per station and per action (key Alt-l).".to_owned(),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -83,6 +83,8 @@ pub enum Effect2 {
     RunScenario(Box<Scenario>),
     RunScenarioFile(String),
     CancelScenario,
+    /// Open the fleet load popup (fleet only; the fleet model handles it).
+    FleetLoad,
     Copy {
         text: String,
         what: String,

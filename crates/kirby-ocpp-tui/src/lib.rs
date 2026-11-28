@@ -356,6 +356,12 @@ pub async fn run_fleet(stations: &[StationHandle], options: TuiOptions) -> Resul
                 }
             }
         }
+        if let Some(popup) = model.load.as_mut()
+            && (is_tick || !popup.is_loaded())
+        {
+            popup.set(ctxs.iter().map(|ctx| ctx.handle.load_stats()).collect());
+            model.dirty = true;
+        }
         if is_tick && model.dirty {
             guard.terminal().draw(|f| ui::draw_fleet(f, &model))?;
             model.dirty = false;
@@ -412,6 +418,8 @@ async fn execute(effect: Effect, ctx: &mut Ctx, guard: &mut terminal::TerminalGu
             });
         }
         Effect::CancelScenario => ctx.cancel.cancel(),
+        // The fleet model opens the popup; nothing reaches the loop.
+        Effect::FleetLoad => {}
         Effect::Copy { text, what } => {
             let (level, text) =
                 clipboard::copy_with_fallback(&text, &what, guard.terminal().backend_mut()).await;

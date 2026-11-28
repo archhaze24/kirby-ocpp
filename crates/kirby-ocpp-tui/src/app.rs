@@ -251,6 +251,8 @@ pub enum Effect {
     RunScenario(Box<Scenario>),
     RunScenarioFile(String),
     CancelScenario,
+    /// Open the fleet load popup (fleet only; the fleet model handles it).
+    FleetLoad,
     /// Stop waiting for the oldest unanswered CALL of `action` (`Command::CancelCall`).
     CancelCall {
         action: String,
@@ -618,6 +620,7 @@ impl App {
             }
             ActionId::LogSearch => self.mode = Mode::Form(Form::search(&self.log.search)),
             ActionId::PendingCalls => self.mode = Mode::Pending(0),
+            ActionId::FleetLoad => fx.push(Effect::FleetLoad),
             ActionId::LogPause => {
                 self.log.toggle_follow();
                 let state = if self.log.follow {

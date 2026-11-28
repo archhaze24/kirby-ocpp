@@ -301,6 +301,7 @@ impl App2 {
             ActionId2::DeviceModel => self.mode = Mode2::DeviceModel(DeviceBrowser::new()),
             ActionId2::SecurityEvent => self.mode = Mode2::Form(security_event_form()),
             ActionId2::PendingCalls => self.mode = Mode2::Pending(0),
+            ActionId2::FleetLoad => fx.push(Effect2::FleetLoad),
             ActionId2::PlugToggle => {
                 let plugged = self
                     .selected_evse()

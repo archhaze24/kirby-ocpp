@@ -16,6 +16,7 @@ use kirby_ocpp_core::station2::{Snapshot2, Station2Handle};
 use ratatui::Frame;
 use tokio::sync::mpsc;
 
+use super::actions::fleet_load_def2;
 use super::app::{App2, Effect2, Mode2, Msg2};
 use super::run::{Ctx, Out, execute, forward_station};
 use super::ui::draw_in;
@@ -27,6 +28,7 @@ use crate::fleet::{
 };
 use crate::logview::LogStore;
 use crate::terminal::TerminalGuard;
+use crate::ui::load::{self, LoadPopup};
 use crate::ui::{draw_selector, split_selector};
 use crate::{EVENT_QUEUE, Inbound, TuiError, TuiOptions, text};
 
@@ -65,11 +67,13 @@ pub struct FleetApp2 {
     pub selected: usize,
     pub dirty: bool,
     pub quit: bool,
+    /// The fleet load popup, while it is open. The event loop refreshes it on every tick.
+    pub load: Option<LoadPopup>,
 }
 
 impl FleetApp2 {
     /// Builds the model from per-station apps. With more than one station each app gets the
-    /// fleet help and a smaller log buffer.
+    /// fleet help, a smaller log buffer and the fleet-wide palette entries.
     pub fn new(mut apps: Vec<App2>) -> Self {
         if apps.len() > 1 {
             let count = apps.len();
@@ -77,6 +81,7 @@ impl FleetApp2 {
             for app in &mut apps {
                 app.in_fleet = true;
                 app.log = LogStore::new(capacity).with_byte_budget(fleet_log_bytes(count));
+                app.catalog.push(fleet_load_def2());
             }
         }
         Self {
@@ -84,6 +89,7 @@ impl FleetApp2 {
             selected: 0,
             dirty: true,
             quit: false,
+            load: None,
         }
     }
 
@@ -127,26 +133,36 @@ pub fn update_fleet2(fleet: &mut FleetApp2, msg: FleetMsg2) -> Vec<FleetEffect2>
     match msg {
         FleetMsg2::Key(key) => {
             let normal = matches!(fleet.current().mode, Mode2::Normal);
-            match fleet.is_fleet().then(|| selector_key(key)).flatten() {
-                Some(sel) if normal => match sel {
-                    SelectorKey::Step(d) => {
-                        fleet.select(step_selection(fleet.selected, fleet.apps.len(), d));
-                    }
-                    SelectorKey::Jump(i) => fleet.select(i),
-                    SelectorKey::ConnectAll => {
-                        out.push(FleetEffect2::ConnectAll);
-                        fleet
-                            .current_mut()
-                            .notify(NoticeLevel::Info, "connecting all stations...");
-                    }
-                    SelectorKey::DisconnectAll => {
-                        out.push(FleetEffect2::DisconnectAll);
-                        fleet
-                            .current_mut()
-                            .notify(NoticeLevel::Info, "disconnecting all stations...");
-                    }
-                },
-                _ => to_selected(fleet, Msg2::Key(key), &mut out),
+            if fleet.load.is_some() {
+                fleet.dirty = true;
+            }
+            // The popup owns the keyboard while it is open.
+            if !load::intercept(&mut fleet.load, key) {
+                match fleet.is_fleet().then(|| selector_key(key)).flatten() {
+                    Some(sel) if normal => match sel {
+                        SelectorKey::Step(d) => {
+                            fleet.select(step_selection(fleet.selected, fleet.apps.len(), d));
+                        }
+                        SelectorKey::Jump(i) => fleet.select(i),
+                        SelectorKey::ConnectAll => {
+                            out.push(FleetEffect2::ConnectAll);
+                            fleet
+                                .current_mut()
+                                .notify(NoticeLevel::Info, "connecting all stations...");
+                        }
+                        SelectorKey::DisconnectAll => {
+                            out.push(FleetEffect2::DisconnectAll);
+                            fleet
+                                .current_mut()
+                                .notify(NoticeLevel::Info, "disconnecting all stations...");
+                        }
+                        SelectorKey::LoadStats => {
+                            load::open(&mut fleet.load);
+                            fleet.dirty = true;
+                        }
+                    },
+                    _ => to_selected(fleet, Msg2::Key(key), &mut out),
+                }
             }
         }
         FleetMsg2::Paste(text) => to_selected(fleet, Msg2::Paste(text), &mut out),
@@ -193,11 +209,14 @@ pub fn update_fleet2(fleet: &mut FleetApp2, msg: FleetMsg2) -> Vec<FleetEffect2>
 fn to_selected(fleet: &mut FleetApp2, msg: Msg2, out: &mut Vec<FleetEffect2>) {
     let station = fleet.selected;
     let effects = update2(fleet.current_mut(), msg);
-    out.extend(
-        effects
-            .into_iter()
-            .map(|effect| FleetEffect2::Station { station, effect }),
-    );
+    for effect in effects {
+        if effect == Effect2::FleetLoad {
+            load::open(&mut fleet.load);
+            fleet.dirty = true;
+        } else {
+            out.push(FleetEffect2::Station { station, effect });
+        }
+    }
 }
 
 /// Draws the whole fleet UI: with several stations a selector row on top and the selected
@@ -223,6 +242,14 @@ fn draw_fleet_colored(f: &mut Frame<'_>, fleet: &FleetApp2) {
     });
     draw_selector(f, stations, fleet.selected, strip);
     draw_in(f, fleet.current(), rest);
+    if let Some(popup) = &fleet.load {
+        let ids: Vec<&str> = fleet
+            .apps
+            .iter()
+            .map(|app| app.snapshot.charge_point_id.as_str())
+            .collect();
+        crate::ui::load::draw(f, rest, popup, &ids, fleet.selected);
+    }
 }
 
 /// Runs the UI over one or more OCPP 2.x stations until the user quits. With more than one
@@ -345,6 +372,12 @@ pub async fn run_fleet2(stations: &[Station2Handle], options: TuiOptions) -> Res
                     }
                 }
             }
+        }
+        if let Some(popup) = model.load.as_mut()
+            && (is_tick || !popup.is_loaded())
+        {
+            popup.set(ctxs.iter().map(|ctx| ctx.handle.load_stats()).collect());
+            model.dirty = true;
         }
         if is_tick && model.dirty {
             guard.terminal().draw(|f| draw_fleet2(f, &model))?;
@@ -645,9 +678,120 @@ mod tests {
             help_sections2(&app)
                 .iter()
                 .flat_map(|s| s.lines.iter())
-                .any(|l| l.contains("Alt-1"))
+                .any(|l| l.contains("Alt-1") || l.contains("Alt-l  "))
         };
         assert!(has(true));
         assert!(!has(false));
+    }
+
+    fn open_load(fleet: &mut FleetApp2) {
+        update_fleet2(fleet, alt('l'));
+        crate::ui::load::sample(fleet.load.as_mut().expect("Alt-l opens the popup"));
+    }
+
+    #[test]
+    fn alt_l_opens_the_load_popup_with_a_row_per_station() {
+        let mut fleet = fleet_of(3);
+        update_fleet2(&mut fleet, chr('>'));
+        open_load(&mut fleet);
+        let text = render(&fleet, 100, 30);
+        assert!(text.contains(" Fleet load "), "{text}");
+        assert!(text.contains("2/3 booted in 0.9 s · 60 CALLs"), "{text}");
+        assert!(text.contains("CALLERRORs 3 · timeouts 6"), "{text}");
+        assert!(
+            text.contains("Station  Booted  CALLs  p50 ms  p95 ms  max ms  Err  T/O  Disc  Reconn"),
+            "{text}"
+        );
+        for id in ["CP-001", "CP-002", "CP-003"] {
+            let rows = text
+                .lines()
+                .filter(|l| l.contains(&format!("│ {id}")))
+                .count();
+            assert_eq!(rows, 1, "{id}: {text}");
+        }
+        let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        term.draw(|f| draw_fleet2(f, &fleet)).unwrap();
+        let buf = term.backend().buffer();
+        let reversed: Vec<String> = (0..30)
+            .filter(|&y| {
+                buf[(10, y)]
+                    .modifier
+                    .contains(ratatui::style::Modifier::REVERSED)
+            })
+            .map(|y| (0..100).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .filter(|row| row.contains("│ CP-0"))
+            .collect();
+        assert_eq!(reversed.len(), 1, "{reversed:?}");
+        assert!(reversed[0].contains("CP-002"), "{reversed:?}");
+    }
+
+    #[test]
+    fn the_load_popup_is_a_dialog_and_closes_with_esc_q_or_alt_l() {
+        let mut fleet = fleet_of(2);
+        open_load(&mut fleet);
+        update_fleet2(&mut fleet, chr('>'));
+        update_fleet2(&mut fleet, chr(':'));
+        assert_eq!(fleet.selected, 0);
+        assert!(matches!(fleet.current().mode, Mode2::Normal));
+        update_fleet2(&mut fleet, key(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(fleet.load.is_none());
+        assert!(!render(&fleet, 100, 30).contains("┌ Fleet load "));
+        for close in [chr('q'), alt('l')] {
+            open_load(&mut fleet);
+            update_fleet2(&mut fleet, close);
+            assert!(fleet.load.is_none());
+            assert!(!fleet.quit, "q closes the popup, it does not quit");
+        }
+        update_fleet2(&mut fleet, chr('>'));
+        assert_eq!(fleet.selected, 1, "the keys work again");
+    }
+
+    #[test]
+    fn the_load_popup_drops_columns_at_40_columns() {
+        let mut fleet = fleet_of(3);
+        open_load(&mut fleet);
+        let text = render(&fleet, 40, 30);
+        assert!(
+            text.lines()
+                .any(|l| l.contains("Station") && l.contains("Booted") && l.contains("CALLs")),
+            "{text}"
+        );
+        assert!(text.contains("p50 ms") && text.contains("max ms"), "{text}");
+        for gone in ["Reconn", "Disc", "T/O", "Err", "p95 ms"] {
+            assert!(!text.contains(gone), "{gone}: {text}");
+        }
+    }
+
+    #[test]
+    fn alt_l_does_nothing_with_one_station_or_in_a_dialog() {
+        let mut fleet = fleet_of(1);
+        update_fleet2(&mut fleet, alt('l'));
+        assert!(fleet.load.is_none());
+        let mut fleet = fleet_of(2);
+        update_fleet2(&mut fleet, chr(':'));
+        update_fleet2(&mut fleet, alt('l'));
+        assert!(fleet.load.is_none());
+    }
+
+    #[test]
+    fn the_palette_offers_fleet_load_in_a_fleet_only() {
+        let offers = |fleet: &FleetApp2| {
+            fleet
+                .current()
+                .catalog
+                .iter()
+                .any(|a| a.label == "Fleet load statistics")
+        };
+        assert!(!offers(&fleet_of(1)));
+        let mut fleet = fleet_of(2);
+        assert!(offers(&fleet));
+        update_fleet2(&mut fleet, chr(':'));
+        for c in "fleet load".chars() {
+            update_fleet2(&mut fleet, chr(c));
+        }
+        let effects = update_fleet2(&mut fleet, key(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(effects.is_empty(), "{effects:?}");
+        assert!(fleet.load.is_some());
+        assert!(matches!(fleet.current().mode, Mode2::Normal));
     }
 }

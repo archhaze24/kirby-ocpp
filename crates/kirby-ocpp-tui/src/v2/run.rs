@@ -231,6 +231,8 @@ pub(super) async fn execute(effect: Effect2, ctx: &mut Ctx, guard: &mut Terminal
             });
         }
         Effect2::CancelScenario => ctx.cancel.cancel(),
+        // The fleet model opens the popup; nothing reaches the loop.
+        Effect2::FleetLoad => {}
         Effect2::Copy { text, what } => {
             let (level, text) =
                 clipboard::copy_with_fallback(&text, &what, guard.terminal().backend_mut()).await;

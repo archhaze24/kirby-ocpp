@@ -71,6 +71,8 @@ pub enum ActionId2 {
     SecurityEvent,
     /// The commands waiting for the CSMS.
     PendingCalls,
+    /// The fleet load popup; offered in a fleet only (see [`fleet_load_def2`]).
+    FleetLoad,
     // EVSE
     PlugToggle,
     FaultToggle,
@@ -117,6 +119,19 @@ pub struct ActionDef2 {
     pub key: Option<char>,
     pub label: String,
     pub desc: String,
+}
+
+/// The palette entry of the fleet load popup, added to the catalogue of each station of a fleet.
+#[must_use]
+pub fn fleet_load_def2() -> ActionDef2 {
+    ActionDef2 {
+        id: ActionId2::FleetLoad,
+        tab: Tab2::Station,
+        // `Alt-l` opens it from every tab.
+        key: None,
+        label: "Fleet load statistics".to_owned(),
+        desc: "Show CALL counts, round trips, errors and reconnects of the whole fleet, per station and per action (key Alt-l).".to_owned(),
+    }
 }
 
 /// Accelerators of the first built-in scenarios; the rest are reached with the arrow keys or
