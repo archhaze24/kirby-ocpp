@@ -1586,6 +1586,14 @@ impl Station2Actor {
         self.dm.flag(SMART, "NotifyChargingLimitWithSchedules")
     }
 
+    /// `SmartChargingCtrlr.LimitChangeSignificance`, in percent.
+    pub(super) fn smart_limit_change_significance(&self) -> f64 {
+        self.dm
+            .station_text(SMART, "LimitChangeSignificance", None)
+            .parse()
+            .unwrap_or(0.0)
+    }
+
     /// `SmartChargingCtrlr.ExternalControlSignalsEnabled`.
     pub(super) fn smart_external_signals(&self) -> bool {
         self.dm.flag(SMART, "ExternalControlSignalsEnabled")

@@ -26,6 +26,7 @@
 //! gate.
 
 use std::collections::HashMap;
+use std::sync::Weak;
 
 use futures_util::FutureExt;
 use futures_util::future::{AbortHandle, Abortable, BoxFuture};
@@ -121,6 +122,18 @@ impl Station2Actor {
         validate: bool,
         cont: Continuation2,
     ) {
+        self.call_raw_guarded(origin, action, payload, validate, None, cont);
+    }
+
+    fn call_raw_guarded(
+        &mut self,
+        origin: Origin2,
+        action: &str,
+        payload: Value,
+        validate: bool,
+        guard: Option<Weak<()>>,
+        cont: Continuation2,
+    ) {
         let Some(connection) = self.link.conn.clone() else {
             cont(self, Err(CallError::NotConnected));
             return;
@@ -136,7 +149,7 @@ impl Station2Actor {
         let timeout = self.config.call_timeout();
         // Queue the CALL synchronously, in call order: the order in which reply futures are
         // polled must not reorder what goes on the wire.
-        let queued = connection.enqueue(action, payload, Some(timeout), validate);
+        let queued = connection.enqueue_guarded(action, payload, Some(timeout), validate, guard);
         let (task, registration) = AbortHandle::new_pair();
         self.calls.results.push(Box::pin(async move {
             let result = Abortable::new(async move { queued?.wait().await }, registration)
@@ -166,6 +179,16 @@ impl Station2Actor {
         req: &A::Req,
         cont: impl FnOnce(&mut Self, Result<A::Res, CallError>) + Send + 'static,
     ) {
+        self.call_guarded::<A>(origin, req, None, cont);
+    }
+
+    pub(super) fn call_guarded<A: OutboundAction>(
+        &mut self,
+        origin: Origin2,
+        req: &A::Req,
+        guard: Option<Weak<()>>,
+        cont: impl FnOnce(&mut Self, Result<A::Res, CallError>) + Send + 'static,
+    ) {
         let payload = match serde_json::to_value(req) {
             Ok(payload) => payload,
             Err(source) => {
@@ -179,11 +202,12 @@ impl Station2Actor {
                 return;
             }
         };
-        self.call_raw(
+        self.call_raw_guarded(
             origin,
             A::NAME,
             payload,
             true,
+            guard,
             Box::new(move |actor, result| {
                 let typed = result.and_then(|value| {
                     serde_json::from_value::<A::Res>(value).map_err(|source| CallError::Decode {
@@ -237,6 +261,8 @@ impl Station2Actor {
             // keeps the generic one.
             Ok(_) if call.action == "BootNotification" && call.origin == Origin2::Station => {}
             Ok(_) => self.log(LogLevel::Success, format!("{} accepted", call.action)),
+            // The transport withdrew an invalidated CALL before sending it.
+            Err(CallError::Cancelled { .. }) => {}
             Err(error) => self.log(LogLevel::Error, error.to_string()),
         }
         (call.continuation)(self, result);

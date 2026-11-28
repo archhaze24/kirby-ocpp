@@ -53,9 +53,9 @@ mod tls;
 pub(crate) use tls::WILDCARD_REFUSED;
 
 use std::path::PathBuf;
-use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -477,14 +477,27 @@ impl Connection {
     ///
     /// # Errors
     /// [`CallError::NotConnected`] when the socket is closed, [`CallError::Schema`] when
-    /// `validate` is set and the request violates its schema.
-    #[cfg(not(target_arch = "wasm32"))]
+    /// `validate` is set and the request violates its schema, or
+    /// [`CallError::UnsupportedInBrowser`] on wasm32.
     pub fn enqueue(
         &self,
         action: &str,
         payload: Value,
         timeout: Option<Duration>,
         validate: bool,
+    ) -> Result<PendingReply, CallError> {
+        self.enqueue_guarded(action, payload, timeout, validate, None)
+    }
+
+    /// Queues a CALL that can only be written while its guard is alive.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn enqueue_guarded(
+        &self,
+        action: &str,
+        payload: Value,
+        timeout: Option<Duration>,
+        validate: bool,
+        guard: Option<Weak<()>>,
     ) -> Result<PendingReply, CallError> {
         if !self.is_open() {
             return Err(CallError::NotConnected);
@@ -499,6 +512,7 @@ impl Connection {
             payload,
             timeout: timeout.unwrap_or(self.default_timeout),
             reply,
+            guard,
         };
         self.commands
             .send(task::Command::Call(call))
@@ -506,17 +520,15 @@ impl Connection {
         Ok(PendingReply(response))
     }
 
-    /// Queues a CALL.
-    ///
-    /// # Errors
-    /// [`CallError::UnsupportedInBrowser`] on this target.
     #[cfg(target_arch = "wasm32")]
-    pub fn enqueue(
+    #[expect(clippy::unused_self, reason = "matches the native transport method")]
+    pub(crate) fn enqueue_guarded(
         &self,
         _action: &str,
         _payload: Value,
         _timeout: Option<Duration>,
         _validate: bool,
+        _guard: Option<Weak<()>>,
     ) -> Result<PendingReply, CallError> {
         Err(CallError::UnsupportedInBrowser)
     }

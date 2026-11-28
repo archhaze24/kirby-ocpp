@@ -45,7 +45,7 @@
 //! else survives a restart (K01.FR.27).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
@@ -56,6 +56,7 @@ use super::actor::{Station2Actor, TimerKey2};
 use super::calls::call_failure;
 use super::command::Outcome2;
 use super::link::sanitize;
+use super::transactions::EventExtra;
 use super::types::{Origin2, Reply2};
 use crate::error::{CallError, StationError};
 use crate::ids::{ConnectorId, TxId};
@@ -81,9 +82,9 @@ use crate::ocpp::v2::messages::{
     PriorityChargingStatus, PullDynamicScheduleUpdate, PullDynamicScheduleUpdateRequest,
     PullDynamicScheduleUpdateResponse, RecurrencyKind, ReportChargingProfiles,
     ReportChargingProfilesRequest, SetChargingProfile, SetChargingProfileRequest,
-    SetChargingProfileResponse, UpdateDynamicSchedule, UpdateDynamicScheduleRequest,
-    UpdateDynamicScheduleResponse, UsePriorityCharging, UsePriorityChargingRequest,
-    UsePriorityChargingResponse,
+    SetChargingProfileResponse, TransactionEventKind, TriggerReason, UpdateDynamicSchedule,
+    UpdateDynamicScheduleRequest, UpdateDynamicScheduleResponse, UsePriorityCharging,
+    UsePriorityChargingRequest, UsePriorityChargingResponse,
 };
 use crate::ocpp::v2::types::{ChargingState, StatusInfo, WireEnum};
 use crate::ocpp::{Protocol, SchemaRegistry};
@@ -148,7 +149,7 @@ pub(crate) struct Entry {
 
 #[derive(Debug, Clone, Default)]
 struct DynamicState {
-    /// A pull answer is applied only to the revision that requested it.
+    /// A queued pull and its answer are only valid while this revision is installed.
     revision: Arc<()>,
     retry_at: Option<Instant>,
 }
@@ -343,7 +344,12 @@ fn min_i32(left: Option<i32>, right: Option<i32>) -> Option<i32> {
 }
 
 fn round_tenth(value: f64) -> f64 {
-    (value * 10.0).round() / 10.0
+    if value < f64::MAX / 10.0 {
+        (value * 10.0).round() / 10.0
+    } else {
+        // Keep limits that have no fractional precision representable on the wire.
+        value.min(f64::MAX)
+    }
 }
 
 impl Eval<'_> {
@@ -594,22 +600,23 @@ impl Eval<'_> {
         };
         let end =
             start + TimeDelta::seconds(i64::from(duration_s.clamp(0, MAX_COMPOSITE_DURATION_S)));
-        let regular = composite_schedule_full(
-            &self.legacy(evse, tx, false, (start, end)),
-            &request(unit),
-            start,
-        );
+        let profiles = |external| {
+            let mut profiles = self.legacy(evse, tx, external, (start, end));
+            if let Some(unit) = unit {
+                for entry in &mut profiles {
+                    self.convert_schedule_unit(&mut entry.profile.charging_schedule, unit);
+                }
+            }
+            profiles
+        };
+        let regular = composite_schedule_full(&profiles(false), &request(unit), start);
         let external_unit = unit.or_else(|| {
             regular
                 .as_ref()
                 .ok()
                 .map(|schedule| schedule.charging_schedule.charging_rate_unit)
         });
-        let external = composite_schedule_full(
-            &self.legacy(evse, tx, true, (start, end)),
-            &request(external_unit),
-            start,
-        );
+        let external = composite_schedule_full(&profiles(true), &request(external_unit), start);
         match (regular, external) {
             (
                 Err(
@@ -622,6 +629,24 @@ impl Eval<'_> {
             (Ok(only), Err(_)) | (Err(_), Ok(only)) => Ok(only),
             (Err(_), Err(_)) => Ok(self.station_schedule(evse, duration_s, unit, start)),
         }
+    }
+
+    fn convert_schedule_unit(&self, schedule: &mut LegacySchedule, unit: ChargingRateUnitType) {
+        if schedule.charging_rate_unit == unit {
+            return;
+        }
+        for period in &mut schedule.charging_schedule_period {
+            let limit = match unit {
+                ChargingRateUnitType::W => {
+                    self.model.amps_to_watts(period.limit, period.number_phases)
+                }
+                ChargingRateUnitType::A => {
+                    period.limit / self.model.amps_to_watts(1.0, period.number_phases)
+                }
+            };
+            period.limit = round_tenth(limit);
+        }
+        schedule.charging_rate_unit = unit;
     }
 
     /// A schedule of the station's nominal power for the whole window.
@@ -1313,13 +1338,16 @@ impl Station2Actor {
         }) {
             return 0.0;
         }
+        self.sc_effective_limit_w(evse, self.clock.now_utc())
+    }
+
+    fn sc_effective_limit_w(&self, evse: u32, at: DateTime<Utc>) -> f64 {
         let eval = self.sc_eval();
-        let now = self.clock.now_utc();
         eval.model.effective_w(eval.limit_w(
             evse,
             self.sc_tx_view(evse),
             self.charging_evse_count(),
-            now,
+            at,
         ))
     }
 
@@ -1756,7 +1784,10 @@ impl Station2Actor {
                 .iter()
                 .filter_map(|entry| {
                     self.pull_delay(entry, now).filter(Duration::is_zero)?;
-                    Some((entry.id(), Arc::clone(&entry.dynamic.as_ref()?.revision)))
+                    Some((
+                        entry.id(),
+                        Arc::downgrade(&entry.dynamic.as_ref()?.revision),
+                    ))
                 })
                 .take(available)
                 .collect();
@@ -1766,9 +1797,10 @@ impl Station2Actor {
                     charging_profile_id: id,
                     custom_data: None,
                 };
-                self.call::<PullDynamicScheduleUpdate>(
+                self.call_guarded::<PullDynamicScheduleUpdate>(
                     Origin2::Station,
                     &request,
+                    Some(revision.clone()),
                     move |actor, result| {
                         actor.charging.dynamic_pulls.remove(&id);
                         let response = result
@@ -1786,15 +1818,14 @@ impl Station2Actor {
     fn complete_dynamic_pull(
         &mut self,
         id: i32,
-        revision: &Arc<()>,
+        revision: &Weak<()>,
         accepted: Option<&PullDynamicScheduleUpdateResponse>,
     ) {
         let Some(index) = self.charging.entries.iter().position(|entry| {
             entry.id() == id
-                && entry
-                    .dynamic
-                    .as_ref()
-                    .is_some_and(|dynamic| Arc::ptr_eq(&dynamic.revision, revision))
+                && entry.dynamic.as_ref().is_some_and(|dynamic| {
+                    std::ptr::eq(Arc::as_ptr(&dynamic.revision), revision.as_ptr())
+                })
         }) else {
             return;
         };
@@ -1853,7 +1884,9 @@ impl Station2Actor {
     /// once and the CSMS is told with `NotifyChargingLimit`; the command completes with the
     /// answer.
     pub(super) fn cmd_set_external_limit(&mut self, evse: u32, value: &Value, reply: Reply2) {
-        match self.install_external_limit(evse, value) {
+        let now = self.clock.now_utc();
+        let before = self.active_charging_limits(now);
+        match self.install_external_limit(evse, value, now) {
             Ok(schedules) => {
                 let request = NotifyChargingLimitRequest {
                     charging_schedule: self.smart_notify_with_schedules().then_some(schedules),
@@ -1873,6 +1906,7 @@ impl Station2Actor {
                         .map_err(call_failure);
                     let _ = reply.send(answer);
                 });
+                self.report_charging_rate_changes(before, now);
             }
             Err(error) => {
                 let _ = reply.send(Err(error));
@@ -1885,6 +1919,7 @@ impl Station2Actor {
         &mut self,
         evse: u32,
         value: &Value,
+        now: DateTime<Utc>,
     ) -> Result<Vec<Value>, StationError> {
         if !self.smart_charging_enabled() || !self.smart_external_signals() {
             return Err(StationError::InvalidState {
@@ -1894,7 +1929,6 @@ impl Station2Actor {
                     .to_owned(),
             });
         }
-        let now = self.clock.now_utc();
         self.sc_prune(now);
         let raw = self.external_profile(value, now)?;
         // What is stored is reported and notified as it is: it must be a valid profile.
@@ -1944,6 +1978,7 @@ impl Station2Actor {
             LogLevel::Info,
             format!("external limit {} set on EVSE {evse}", entry.id()),
         );
+        self.settle_meters();
         install(&mut self.charging.entries, entry);
         self.mark_dirty();
         Ok(schedules)
@@ -2019,11 +2054,14 @@ impl Station2Actor {
     /// `Command2::ClearExternalLimit`: the external limits of `evse` end; the CSMS is told
     /// with `ClearedChargingLimit`.
     pub(super) fn cmd_clear_external_limit(&mut self, evse: u32, reply: Reply2) {
-        let before = self.charging.entries.len();
+        let now = self.clock.now_utc();
+        let before = self.active_charging_limits(now);
+        self.settle_meters();
+        let profiles = self.charging.entries.len();
         self.charging
             .entries
             .retain(|entry| !(entry.is_external() && entry.stored.evse == evse));
-        if self.charging.entries.len() == before {
+        if self.charging.entries.len() == profiles {
             let _ = reply.send(Err(StationError::InvalidState {
                 connector: None,
                 reason: format!("no external limit on EVSE {evse}"),
@@ -2048,6 +2086,29 @@ impl Station2Actor {
                 .map_err(call_failure);
             let _ = reply.send(answer);
         });
+        self.report_charging_rate_changes(before, now);
+    }
+
+    fn active_charging_limits(&self, at: DateTime<Utc>) -> Vec<(u32, f64)> {
+        self.active_tx_evses()
+            .into_iter()
+            .map(|evse| (evse, self.sc_effective_limit_w(evse, at)))
+            .collect()
+    }
+
+    fn report_charging_rate_changes(&mut self, before: Vec<(u32, f64)>, at: DateTime<Utc>) {
+        let significance = self.smart_limit_change_significance();
+        for (evse, previous) in before {
+            let change = (self.sc_effective_limit_w(evse, at) - previous).abs();
+            if change * 100.0 > previous * significance {
+                self.tx_event(
+                    evse,
+                    TransactionEventKind::Updated,
+                    TriggerReason::ChargingRateChanged,
+                    EventExtra::default(),
+                );
+            }
+        }
     }
 }
 

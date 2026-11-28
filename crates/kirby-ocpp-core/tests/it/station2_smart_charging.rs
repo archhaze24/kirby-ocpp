@@ -540,6 +540,40 @@ async fn without_profiles_the_composite_schedule_shows_the_nominal_power() {
 }
 
 #[tokio::test]
+async fn the_composite_schedule_converts_between_amperes_and_watts() {
+    let rig = Rig::start("Accepted", |config| config.phases = 3).await;
+    for (installed_unit, installed_limit, requested_unit, expected) in [
+        ("A", 10.0, "W", 2300.0),
+        ("W", 2300.0, "A", 10.0),
+        ("W", 2400.0, "A", 10.4),
+    ] {
+        let mut raw = profile(
+            rig.now(),
+            1,
+            0,
+            "TxDefaultProfile",
+            installed_unit,
+            installed_limit,
+        );
+        raw["chargingSchedule"][0]["chargingSchedulePeriod"][0]["numberPhases"] = json!(1);
+        set_accepted(&rig, 1, raw).await;
+        let reply = rig
+            .call(
+                "GetCompositeSchedule",
+                json!({"evseId": 1, "duration": 60, "chargingRateUnit": requested_unit}),
+            )
+            .await;
+        assert_eq!(reply["status"], "Accepted", "{reply}");
+        assert_eq!(reply["schedule"]["chargingRateUnit"], requested_unit);
+        assert_eq!(
+            reply["schedule"]["chargingSchedulePeriod"][0]["limit"].as_f64(),
+            Some(expected)
+        );
+    }
+    rig.stop().await;
+}
+
+#[tokio::test]
 async fn the_composite_schedule_stacks_and_caps() {
     let rig = Rig::new().await;
     let now = rig.now();
@@ -571,9 +605,9 @@ async fn the_composite_schedule_stacks_and_caps() {
     .await;
     assert!((limit_of(&ask(1).await) - 4.0).abs() < 1e-9);
     assert!((limit_of(&ask(2).await) - 4.0).abs() < 1e-9);
-    // A profile of the other unit does not take part in the composite.
-    set_accepted(&rig, 1, profile(now, 4, 2, "TxDefaultProfile", "W", 1000.0)).await;
-    assert!((limit_of(&ask(1).await) - 4.0).abs() < 1e-9);
+    // A higher-stack profile of the other unit takes part after conversion.
+    set_accepted(&rig, 1, profile(now, 4, 2, "TxDefaultProfile", "W", 690.0)).await;
+    assert!((limit_of(&ask(1).await) - 3.0).abs() < 1e-9);
     rig.stop().await;
 }
 
@@ -1024,6 +1058,47 @@ async fn an_external_limit_is_notified_installed_and_released() {
         matches!(again, Err(StationError::InvalidState { .. })),
         "{again:?}"
     );
+    rig.stop().await;
+}
+
+#[tokio::test]
+async fn significant_external_limit_changes_emit_charging_rate_changed() {
+    let rig = Rig::new().await;
+    rig.set_variable("SmartChargingCtrlr", "LimitChangeSignificance", "10")
+        .await;
+    rig.start_transaction(1).await;
+    rig.wait_event("Updated").await;
+    let baseline = rig.calls("TransactionEvent");
+    let seq = baseline.last().unwrap()["seqNo"].as_u64().unwrap();
+    let tx = rig.transaction_id(1);
+    let updated = rig.events_of("Updated").len();
+
+    rig.station
+        .set_external_limit(1, external_schedule("W", 2000.0))
+        .await
+        .expect("external limit");
+    rig.wait_events("Updated", updated + 1).await;
+    assert_eq!(rig.calls("TransactionEvent").len(), baseline.len() + 1);
+    rig.station.clear_external_limit(1).await.expect("released");
+    rig.wait_events("Updated", updated + 2).await;
+    assert_eq!(rig.calls("TransactionEvent").len(), baseline.len() + 2);
+    wait_snapshot(&rig.station, "an empty transaction event queue", |s| {
+        s.queued_events == 0
+    })
+    .await;
+    rig.station
+        .set_external_limit(1, external_schedule("W", 7000.0))
+        .await
+        .expect("external limit");
+    rig.send(Command2::Heartbeat).await;
+    let events = rig.calls("TransactionEvent");
+    assert_eq!(events.len(), baseline.len() + 2);
+    for (event, expected_seq) in events[baseline.len()..].iter().zip([seq + 1, seq + 2]) {
+        assert_eq!(event["eventType"], "Updated", "{event}");
+        assert_eq!(event["triggerReason"], "ChargingRateChanged", "{event}");
+        assert_eq!(event["transactionInfo"]["transactionId"], tx);
+        assert_eq!(event["seqNo"], expected_seq);
+    }
     rig.stop().await;
 }
 

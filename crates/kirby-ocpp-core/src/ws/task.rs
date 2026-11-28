@@ -7,8 +7,8 @@
 //! outstanding calls and emits the final `Closed` event.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use chrono::Utc;
@@ -80,6 +80,7 @@ pub(super) struct OutboundCall {
     pub payload: Value,
     pub timeout: Duration,
     pub reply: oneshot::Sender<Result<Value, CallError>>,
+    pub guard: Option<Weak<()>>,
 }
 
 /// A CALL we sent and have not got an answer to.
@@ -274,13 +275,16 @@ impl Task {
                 payload,
                 timeout,
                 reply,
+                guard,
             } = call;
             let id = new_message_id();
             let frame = Frame::call(id.clone(), action.clone(), payload);
-            if let Err(stop) = self
-                .send_message(sink, Message::Text(frame.to_json_string().into()))
-                .await
-            {
+            let message = Message::Text(frame.to_json_string().into());
+            if guard.is_some_and(|guard| guard.strong_count() == 0) {
+                let _ = reply.send(Err(CallError::Cancelled { action }));
+                continue;
+            }
+            if let Err(stop) = self.send_message(sink, message).await {
                 let _ = reply.send(Err(CallError::Closed {
                     code: Some(ABNORMAL_CLOSE),
                 }));
@@ -936,6 +940,7 @@ mod tests {
                         payload: serde_json::json!({}),
                         timeout: call_timeout,
                         reply,
+                        guard: None,
                     }))
                     .is_ok()
             );
@@ -1316,6 +1321,7 @@ mod tests {
                     payload: serde_json::json!({}),
                     timeout: DEADLINE,
                     reply,
+                    guard: None,
                 }))
                 .unwrap();
             let sent = timeout(DEADLINE, rig.peer.next())

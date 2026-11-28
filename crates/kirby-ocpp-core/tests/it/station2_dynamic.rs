@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use chrono::{Duration, Utc};
 use kirby_ocpp_core::ocpp::Protocol;
-use kirby_ocpp_core::{Clock, ManualClock, Station2Handle, SystemClock};
+use kirby_ocpp_core::{Clock, Command2, ManualClock, Station2Handle, SystemClock};
 use kirby_ocpp_testkit::{Fault, MockCsms, Reply};
 use serde_json::{Value, json};
 
@@ -133,6 +133,78 @@ async fn dynamic_pull_applies_the_csms_answer() {
         .await
         .expect("a dynamic pull");
     assert_eq!(request, json!({"chargingProfileId": 99}));
+    expect_offered(&station, 500.0).await;
+    stop(&station, task).await;
+}
+
+#[tokio::test]
+async fn cleared_dynamic_profile_does_not_send_its_queued_pull() {
+    let csms = v21_csms().await;
+    let dir = tempfile::tempdir().expect("state directory");
+    let (station, task) = boot(&csms, Protocol::V21, dir.path(), Arc::new(SystemClock)).await;
+    start_tx(&station).await;
+    csms.inject(Fault::silence("Heartbeat"));
+    let mark = csms.mark();
+    let blocked = tokio::spawn({
+        let station = station.clone();
+        async move { station.send(Command2::Heartbeat).await }
+    });
+    csms.wait_for_call_after(mark, "Heartbeat", |_| true, STEP)
+        .await
+        .expect("blocking heartbeat");
+    let heartbeat = csms
+        .calls_since(mark)
+        .into_iter()
+        .find(|call| call.action == "Heartbeat")
+        .unwrap();
+
+    let mut raw = dynamic(99, 2000.0);
+    let now = SystemClock.now_utc();
+    raw["dynUpdateTime"] = json!(now);
+    raw["dynUpdateInterval"] = json!(1);
+    // The profile becomes effective just after its first pull is due.
+    raw["validFrom"] = json!(now + Duration::milliseconds(1200));
+    set_profile(&csms, 1, &raw).await;
+    expect_offered(&station, 2000.0).await;
+    assert_eq!(
+        call(
+            &csms,
+            "ClearChargingProfile",
+            json!({"chargingProfileId": 99})
+        )
+        .await["status"],
+        "Accepted"
+    );
+    csms.send_raw(
+        json!([3, heartbeat.message_id, {"currentTime": SystemClock.now_utc()}]).to_string(),
+    )
+    .expect("heartbeat result");
+    tokio::time::timeout(STEP, blocked)
+        .await
+        .expect("blocking heartbeat finished")
+        .unwrap()
+        .expect("heartbeat accepted");
+    tokio::time::timeout(STEP, station.send(Command2::Heartbeat))
+        .await
+        .expect("FIFO barrier finished")
+        .expect("heartbeat accepted");
+    assert_eq!(
+        csms.calls_since(mark)
+            .iter()
+            .filter(|call| call.action == "PullDynamicScheduleUpdate"
+                && call.payload["chargingProfileId"] == 99)
+            .count(),
+        0,
+        "a pull was sent after its profile was cleared"
+    );
+
+    csms.respond("PullDynamicScheduleUpdate", |_| {
+        Reply::Result(json!({"status": "Accepted", "scheduleUpdate": {"limit": 500}}))
+    });
+    let mut replacement = dynamic(99, 1000.0);
+    replacement["dynUpdateTime"] = json!(SystemClock.now_utc() - Duration::seconds(1));
+    replacement["dynUpdateInterval"] = json!(1);
+    set_profile(&csms, 1, &replacement).await;
     expect_offered(&station, 500.0).await;
     stop(&station, task).await;
 }
