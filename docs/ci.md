@@ -199,6 +199,15 @@ The [OCPP 2.0.1 family](scenarios.md#ocpp-201-conformance-family) is a second jo
 
 Run the two families one after the other, each against its own `kirby-csms` (they use the same station id and their scripts are ordered files). The 2.0.1 run takes about eight seconds; the retry scenario waits for the station's own retries, about four seconds of it.
 
+To test your own central system instead, run the [CSMS checks](scenarios.md#csms-checks) against it: a single `suite` step, no script. Pass the tokens your central system knows as variables:
+
+```bash
+kirby-ocpp --url "$CSMS_URL" --id CP-CHECK --protocol ocpp2.0.1 --no-tui \
+  suite conformance/csms/v201 --var valid_token="$VALID_TOKEN" --var blocked_token="$BLOCKED_TOKEN" \
+  --var expired_token="$EXPIRED_TOKEN" --var invalid_token="$INVALID_TOKEN" \
+  --junit csms-checks.xml --github-annotations
+```
+
 ## GitLab CI
 
 ```yaml

@@ -250,6 +250,26 @@ Not in the family:
 - Smart charging (part K): implemented, no scenario yet.
 - Certificates, firmware, monitoring and display messages: the station answers `NotSupported` or does not send the message.
 
+## CSMS checks
+
+The scenarios in `conformance/csms/v201/` test a central system and are named after the CSMS test cases of Part 6; how to run them is in [Scenarios](scenarios.md#csms-checks). Each one follows its test case; the differences:
+
+| Test case | Differences from the test case |
+| --- | --- |
+| `TC_B_01_CSMS` | The station is already booted when the scenario starts; the checked BootNotification is a second one, with reason `Unknown` instead of `PowerUp`. Connector states are reported with `StatusNotification` only (no `NotifyEvent`) |
+| `TC_C_02_CSMS`, `TC_C_06_CSMS`, `TC_C_07_CSMS` | The tokens come from variables; the type is `token_type` |
+| `TC_E_03_CSMS`, `TC_E_04_CSMS` | The station sets `TxStartPoint` itself so that the transaction starts where the reusable states start it; the `Started` event of `TC_E_04_CSMS` has no `evse` (the cable is not plugged in yet) |
+| `TC_E_07_CSMS`, `TC_E_15_CSMS` | The main steps are the same in both test cases; the scenarios differ in `TxStartPoint` and `TxStopPoint`. `<Configured Transaction Duration>` is not waited for |
+| `TC_J_09_CSMS` | The three samples are sent one after another, not at the sampled-data interval; their timestamps are not compared |
+| `TC_J_10_CSMS` | One periodic sample before the cable is unplugged; the intervals between timestamps are not compared |
+| all | Answers to messages the test case does not validate are checked only for being a CALLRESULT valid against the response schema. Scenarios that start a transaction end it again |
+
+Not in the set yet:
+
+- `TC_B_58_CSMS` (subprotocol negotiation): a scenario cannot offer several subprotocols. `kirby-ocpp check --protocol ocpp2.0.1 --ws-subprotocol ocpp0.1` covers the refused offer.
+- Cases that need the CSMS to answer `Pending` or `Rejected` (`TC_B_02_CSMS`, `TC_B_30_CSMS`, `TC_B_31_CSMS`) or to send a command (Reset, GetVariables, RequestStartTransaction and the rest of parts B, F, G and H): they need an operator or an API to trigger the central system.
+- Authorization cache, local list, clock-aligned meter values, signed meter values, cost and the parts that the station does not implement.
+
 ## CSMS side (`kirby-csms`)
 
 A 2.0.1 session is handled by the same listener as 1.6 (see [CSMS](csms.md#connecting-stations)).

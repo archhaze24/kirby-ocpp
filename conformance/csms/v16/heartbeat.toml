@@ -1,0 +1,13 @@
+name = "csms-heartbeat"
+description = "Heartbeat - the CSMS answers with its current time"
+tags = ["csms-check", "ocpp1.6"]
+
+[[steps]]
+name = "Heartbeat"
+action = "heartbeat"
+
+[[steps]]
+name = "the CSMS answers with its current time"
+action = "expect_reply"
+call = "Heartbeat"
+match = { currentTime = { "$datetime" = true } }

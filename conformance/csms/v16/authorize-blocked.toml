@@ -1,0 +1,14 @@
+name = "csms-authorize-blocked"
+description = "Authorize with a blocked idTag is answered Blocked or Invalid"
+tags = ["csms-check", "ocpp1.6"]
+
+# blocked_tag must be an idTag the CSMS holds as blocked.
+[vars]
+blocked_tag = "BADTAG"
+
+[[steps]]
+name = "the CSMS answers Authorize with Blocked or Invalid"
+action = "send_raw"
+call = "Authorize"
+payload = { idTag = "${blocked_tag}" }
+expect = { payload = { idTagInfo = { status = { "$in" = ["Blocked", "Invalid"] } } } }

@@ -1,0 +1,14 @@
+name = "csms-authorize-invalid"
+description = "Authorize with an idTag the CSMS does not know is answered Invalid"
+tags = ["csms-check", "ocpp1.6"]
+
+# invalid_tag must be an idTag the CSMS does not know or holds as invalid.
+[vars]
+invalid_tag = "INVALIDAUTH"
+
+[[steps]]
+name = "the CSMS answers Authorize with Invalid"
+action = "send_raw"
+call = "Authorize"
+payload = { idTag = "${invalid_tag}" }
+expect = { payload = { idTagInfo = { status = "Invalid" } } }

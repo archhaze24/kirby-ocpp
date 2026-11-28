@@ -1,0 +1,69 @@
+name = "TC_J_10_CSMS"
+ocpp_version = "2.0.1"
+description = "Sampled Meter Values - EventType Ended"
+tags = ["csms-check", "ocpp2.0.1"]
+
+# valid_token must be an ISO14443 token the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+# Reusable state EnergyTransferStarted, cable first.
+[[steps]]
+name = "plug in the cable"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "present the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "the CSMS accepts the token in TransactionEventResponse"
+action = "expect_reply"
+call = "TransactionEvent"
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "energy transfer starts"
+action = "wait_for"
+condition = { kind = "charging_state", evse = 1, state = "Charging" }
+
+[[steps]]
+name = "the CSMS answers TransactionEvent ChargingStateChanged"
+action = "expect_reply"
+call = "TransactionEvent"
+
+[[steps]]
+name = "meter sample"
+action = "meter"
+evse = 1
+
+[[steps]]
+name = "the CSMS answers the sample"
+action = "expect_reply"
+call = "TransactionEvent"
+
+# Main: reusable state EVDisconnected ends the transaction with its meter values.
+[[steps]]
+name = "unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "TransactionEvent Ended with meter values was sent"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Ended", triggerReason = "EVCommunicationLost", transactionInfo = { stoppedReason = "EVDisconnected" }, meterValue = { "$type" = "array" } }
+
+[[steps]]
+name = "the CSMS answers TransactionEvent Ended"
+action = "expect_reply"
+call = "TransactionEvent"
+
+[[steps]]
+name = "clean up: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

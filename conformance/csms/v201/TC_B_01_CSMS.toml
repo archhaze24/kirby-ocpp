@@ -1,0 +1,27 @@
+name = "TC_B_01_CSMS"
+ocpp_version = "2.0.1"
+description = "Cold Boot Charging Station - Accepted"
+tags = ["csms-check", "ocpp2.0.1"]
+
+# Reusable state Booted: BootNotification, then the state of the connector.
+
+[[steps]]
+name = "BootNotification"
+action = "boot"
+
+[[steps]]
+name = "the CSMS accepts the boot"
+action = "expect_reply"
+call = "BootNotification"
+match = { status = "Accepted", interval = { "$type" = "integer", "$gte" = 0 }, currentTime = { "$datetime" = true } }
+
+[[steps]]
+name = "StatusNotification of connector 1"
+action = "status_notification"
+evse = 1
+connector = 1
+
+[[steps]]
+name = "the CSMS answers the StatusNotification"
+action = "expect_reply"
+call = "StatusNotification"

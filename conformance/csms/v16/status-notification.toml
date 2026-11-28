@@ -1,0 +1,25 @@
+name = "csms-status-notification"
+description = "StatusNotification for a connector going Unavailable and back to Available is answered"
+tags = ["csms-check", "ocpp1.6"]
+
+[[steps]]
+name = "connector 1 Unavailable"
+action = "status"
+connector = 1
+status = "Unavailable"
+
+[[steps]]
+name = "the CSMS answers StatusNotification Unavailable"
+action = "expect_reply"
+call = "StatusNotification"
+
+[[steps]]
+name = "connector 1 Available"
+action = "status"
+connector = 1
+status = "Available"
+
+[[steps]]
+name = "the CSMS answers StatusNotification Available"
+action = "expect_reply"
+call = "StatusNotification"

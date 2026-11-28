@@ -1,0 +1,16 @@
+name = "TC_C_07_CSMS"
+ocpp_version = "2.0.1"
+description = "Local start transaction - Authorization Expired"
+tags = ["csms-check", "ocpp2.0.1"]
+
+# expired_token must be a token the CSMS holds as expired.
+[vars]
+expired_token = "EXPIREDAUTH"
+token_type = "ISO14443"
+
+[[steps]]
+name = "the CSMS answers Authorize with Expired or Invalid"
+action = "send_raw"
+call = "Authorize"
+payload = { idToken = { idToken = "${expired_token}", type = "${token_type}" } }
+expect = { payload = { idTokenInfo = { status = { "$in" = ["Expired", "Invalid"] } } } }

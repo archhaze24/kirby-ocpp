@@ -1,0 +1,95 @@
+name = "TC_E_04_CSMS"
+ocpp_version = "2.0.1"
+description = "Local start transaction - Authorization first - Success"
+tags = ["csms-check", "ocpp2.0.1"]
+
+# valid_token must be an ISO14443 token the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+# The transaction starts with the authorization, as in the reusable state Authorized.
+[[steps]]
+name = "start transactions on authorization"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStartPoint"
+value = "Authorized"
+
+[[steps]]
+name = "present the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "the CSMS accepts the token in AuthorizeResponse"
+action = "expect_reply"
+call = "Authorize"
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "TransactionEvent Started (Authorized) was sent"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Started", triggerReason = "Authorized" }
+
+[[steps]]
+name = "the CSMS accepts the token in TransactionEventResponse"
+action = "expect_reply"
+call = "TransactionEvent"
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "plug in the cable"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "the CSMS answers StatusNotification Occupied"
+action = "expect_reply"
+call = "StatusNotification"
+
+[[steps]]
+name = "TransactionEvent Updated (CablePluggedIn) was sent"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Updated", triggerReason = "CablePluggedIn", transactionInfo = { chargingState = "EVConnected" } }
+
+[[steps]]
+name = "the CSMS answers TransactionEvent CablePluggedIn"
+action = "expect_reply"
+call = "TransactionEvent"
+
+[[steps]]
+name = "energy transfer starts"
+action = "wait_for"
+condition = { kind = "charging_state", evse = 1, state = "Charging" }
+
+[[steps]]
+name = "TransactionEvent Updated (ChargingStateChanged) was sent"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Updated", triggerReason = "ChargingStateChanged", transactionInfo = { chargingState = "Charging" } }
+
+[[steps]]
+name = "the CSMS answers TransactionEvent ChargingStateChanged"
+action = "expect_reply"
+call = "TransactionEvent"
+
+[[steps]]
+name = "clean up: unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "clean up: the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "clean up: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

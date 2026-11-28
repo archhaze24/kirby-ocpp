@@ -7,7 +7,7 @@ Two TOML formats drive a test run without a human:
 
 Both stop at the first failing step, print a PASS/FAIL/SKIP report, can write a JSON report and a JUnit XML file, and use the same exit codes ([Exit codes](configuration.md#exit-codes)).
 
-Contents: [Emulator scenarios](#emulator-scenarios) · [Running scenarios](#running-scenarios) · [Suite runs](#suite-runs) · [Conformance family](#conformance-family) · [Fleet runs](#fleet-runs) · [CSMS scripts](#csms-scripts) · [Reports](#reports) · [Related pages](#related-pages)
+Contents: [Emulator scenarios](#emulator-scenarios) · [Running scenarios](#running-scenarios) · [Suite runs](#suite-runs) · [Conformance family](#conformance-family) · [CSMS checks](#csms-checks) · [Fleet runs](#fleet-runs) · [CSMS scripts](#csms-scripts) · [Reports](#reports) · [Related pages](#related-pages)
 
 ## Emulator scenarios
 
@@ -671,6 +671,57 @@ The rules for a run are those of the OCPP 1.6 family: station id `CP-CONF`, the 
 | `conformance-v201-local-list-auth` | SendLocalList (a `Blocked`, an `Expired`, an `Accepted` and an `Invalid` token), Reset, GetLocalListVersion, `LocalPreAuthorize` turned on | Version 5 after the reboot; for the `Blocked` and `Expired` entries an `Authorize` and the answer `Blocked` and `Expired`; for the `Invalid` entry of the group an `Authorize`, the answer `Invalid` and no change of the running transaction; an `Accepted` token of the same list group ends a transaction with `StopAuthorized` |
 
 The mapping of the scenarios to the test cases of OCPP 2.0.1 Part 6 is in [OCPP 2.0.1 conformance notes](OCPP_2.0.1_CONFORMANCE.md#conformance-scenarios). A test in the `kirby-csms` crate (`tests/conformance_v201.rs`) runs the whole family against the real `kirby-csms` binary and the script.
+
+## CSMS checks
+
+The conformance family above tests a station. The CSMS checks turn it around: `kirby-ocpp suite` plays a station and checks the answers of the central system under test with [`expect_reply`](#expect_reply) and `expect.payload`. No script and no peer are needed, only a central system that the station can reach and that knows the tokens the checks use. The files are in `conformance/csms/` of the source tree, one set per protocol, tagged `csms-check`:
+
+* `conformance/csms/v201/`: OCPP 2.0.1, tag `ocpp2.0.1`. Each scenario is named after the CSMS test case of OCPP Part 6 it follows (`TC_B_01_CSMS`), with the test case title as its `description`; `csms-v201-heartbeat` has no test case of its own.
+* `conformance/csms/v16/`: OCPP 1.6, tag `ocpp1.6`, names `csms-<topic>`.
+
+```bash
+kirby-ocpp --url wss://csms.example.com/ocpp --id CP-CHECK --protocol ocpp2.0.1 --no-tui \
+  suite conformance/csms/v201 --var valid_token=04A2B3C4D5 --var blocked_token=04BLOCKED \
+  --var expired_token=04EXPIRED --var invalid_token=04UNKNOWN --junit csms-checks.xml
+kirby-ocpp --url ws://127.0.0.1:9000/ocpp --id CP-CHECK --no-tui suite conformance/csms/v16
+```
+
+Every scenario runs on a fresh station, so the checks may run in any order, alone (`--filter 'TC_E_*'`) and in parallel (`--jobs`). Scenarios that start a transaction end it again (unplug) and wait until the central system has taken every transaction message. A `--var` that a scenario does not use prints a `warning:` line for it; the run is not affected.
+
+Variables (the defaults are the tokens [`kirby-csms`](csms.md#connecting-stations) answers that way, so both sets pass against a plain `kirby-csms`):
+
+| Variable | Default | Used by | The central system must |
+| --- | --- | --- | --- |
+| `valid_token` (2.0.1), `valid_tag` (1.6) | `KIRBY-OCPP-TAG` | transactions | accept it (ISO14443 in 2.0.1) |
+| `invalid_token` (2.0.1), `invalid_tag` (1.6) | `INVALIDAUTH` | `TC_C_02_CSMS`, `csms-authorize-invalid` | not know it, or hold it as invalid |
+| `blocked_token`, `blocked_tag` | `BADTAG` | `TC_C_06_CSMS`, `csms-authorize-blocked` | hold it as blocked |
+| `expired_token` | `EXPIREDAUTH` | `TC_C_07_CSMS` | hold it as expired |
+| `token_type` | `ISO14443` | `TC_C_02_CSMS`, `TC_C_06_CSMS`, `TC_C_07_CSMS` | know the tokens with this type |
+| `unknown_vendor_id`, `unknown_message_id` | `org.example.unknown-vendor`, `unknown-message` | `TC_P_02_CSMS`, `csms-data-transfer-unknown-vendor` | have no implementation for the vendor |
+
+| Scenario | The station does | The central system must answer |
+| --- | --- | --- |
+| `TC_B_01_CSMS` | BootNotification, StatusNotification | `Accepted` with an integer `interval` of 0 or more and `currentTime` in RFC 3339 form; the StatusNotification |
+| `TC_C_02_CSMS` | Authorize with `invalid_token` | `idTokenInfo.status` `Invalid` or `Unknown` |
+| `TC_C_06_CSMS` | Authorize with `blocked_token` | `Blocked` or `Invalid` |
+| `TC_C_07_CSMS` | Authorize with `expired_token` | `Expired` or `Invalid` |
+| `TC_E_03_CSMS` | Cable first (`TxStartPoint` `EVConnected,Authorized`, so the cable starts the transaction), then the token, then charging | Every StatusNotification and TransactionEvent; `Accepted` for the token in AuthorizeResponse and in the TransactionEventResponse of the `Authorized` event |
+| `TC_E_04_CSMS` | Token first (`TxStartPoint` `Authorized`), then the cable, then charging | The same |
+| `TC_E_07_CSMS` | A charging transaction with `TxStartPoint` and `TxStopPoint` `PowerPathClosed`, stopped with the token (`Ended`, trigger `StopAuthorized`, reason `Local`) | `Accepted` for the token; every TransactionEvent, the `Ended` event included |
+| `TC_E_15_CSMS` | The same with the default start and stop points | The same |
+| `TC_J_07_CSMS` | The cable starts the transaction; the `Started` event carries a `Transaction.Begin` sample | The TransactionEvent |
+| `TC_J_09_CSMS` | Three periodic samples during charging (`Updated`, trigger `MeterValuePeriodic`) | Each of them |
+| `TC_J_10_CSMS` | The cable is unplugged during charging: `Ended` with trigger `EVCommunicationLost`, reason `EVDisconnected` and the meter values | The `Ended` event |
+| `TC_P_02_CSMS` | DataTransfer with `unknown_vendor_id` and `unknown_message_id` | `UnknownVendorId`, `UnknownMessageId` or `Rejected` |
+| `csms-v201-heartbeat` | Heartbeat | `currentTime` in RFC 3339 form |
+| `csms-boot`, `csms-heartbeat` | As in 2.0.1 | As in 2.0.1 |
+| `csms-status-notification` | Connector 1 `Unavailable`, then `Available` | Both StatusNotifications |
+| `csms-local-start-stop` | Authorize, StartTransaction, MeterValues, StopTransaction | `Accepted` for the idTag; an integer `transactionId`; every message |
+| `csms-authorize-invalid` | Authorize with `invalid_tag` | `Invalid` |
+| `csms-authorize-blocked` | Authorize with `blocked_tag` | `Blocked` or `Invalid` |
+| `csms-data-transfer-unknown-vendor` | As `TC_P_02_CSMS` | As `TC_P_02_CSMS` |
+
+"Every message" means a CALLRESULT that is valid against the response schema; a CALLERROR fails the step. A failing check names the step and the answer the central system gave (`FAIL TC_C_06_CSMS: the CSMS answers Authorize with Blocked or Invalid - send_raw: response {"idTokenInfo":{"status":"Accepted"}} does not contain ...`). How the 2.0.1 set follows the test cases, and what it leaves out, is listed in [OCPP 2.0.1 conformance notes](OCPP_2.0.1_CONFORMANCE.md#csms-checks). A test in the `kirby-csms` crate (`tests/csms_checks.rs`) runs both sets against the real `kirby-csms` binary.
 
 ## Fleet runs
 

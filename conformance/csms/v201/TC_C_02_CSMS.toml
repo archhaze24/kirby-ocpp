@@ -1,0 +1,16 @@
+name = "TC_C_02_CSMS"
+ocpp_version = "2.0.1"
+description = "Local start transaction - Authorization Invalid/Unknown"
+tags = ["csms-check", "ocpp2.0.1"]
+
+# invalid_token must be a token the CSMS does not know or holds as invalid.
+[vars]
+invalid_token = "INVALIDAUTH"
+token_type = "ISO14443"
+
+[[steps]]
+name = "the CSMS answers Authorize with Invalid or Unknown"
+action = "send_raw"
+call = "Authorize"
+payload = { idToken = { idToken = "${invalid_token}", type = "${token_type}" } }
+expect = { payload = { idTokenInfo = { status = { "$in" = ["Invalid", "Unknown"] } } } }

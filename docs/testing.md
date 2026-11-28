@@ -28,7 +28,7 @@ Contents: [Quick commands](#quick-commands) · [Layout](#layout) · [Mock CSMS](
 | `kirby-csms-core` | `tests/it/`: `engine.rs`, `security.rs`, `state.rs`, `redaction.rs`, `observe.rs`, `protocols.rs`, `probe_close.rs`, `automation_sessions.rs`, `v201_engine.rs` (2.0.1 sessions) | `v201_support.rs` |
 | `kirby-ocpp-tui` | `tests/it/`: `model_flow.rs`, `fleet_flow.rs`, `model_flow2.rs` (2.0.1 station) | |
 | `kirby-ocpp` | `tests/it/`: `cli.rs`, `config_file.rs`, `fleet.rs`, `headless.rs`, `hardening.rs` | |
-| `kirby-csms` | `tests/`: `cli.rs`, `api.rs`, `api_tls.rs`, `config_file.rs`, `conformance.rs`, `conformance_v201.rs`, `ctl.rs`, `v201.rs` (one binary each) | |
+| `kirby-csms` | `tests/`: `cli.rs`, `api.rs`, `api_tls.rs`, `config_file.rs`, `conformance.rs`, `conformance_v201.rs`, `csms_checks.rs`, `ctl.rs`, `v201.rs`, `v21.rs` (one binary each) | |
 | `kirby-ocpp-testkit` | `tests/it/` (tests of the mock itself) | |
 
 ## Mock CSMS (`kirby-ocpp-testkit`)

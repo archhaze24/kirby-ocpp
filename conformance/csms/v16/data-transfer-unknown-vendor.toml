@@ -1,0 +1,15 @@
+name = "csms-data-transfer-unknown-vendor"
+description = "DataTransfer of a vendor the CSMS does not implement is answered UnknownVendorId, UnknownMessageId or Rejected"
+tags = ["csms-check", "ocpp1.6"]
+
+# unknown_vendor_id must be a vendor id the CSMS has no implementation for.
+[vars]
+unknown_vendor_id = "org.example.unknown-vendor"
+unknown_message_id = "unknown-message"
+
+[[steps]]
+name = "the CSMS answers DataTransfer with UnknownVendorId, UnknownMessageId or Rejected"
+action = "data_transfer"
+vendor_id = "${unknown_vendor_id}"
+message_id = "${unknown_message_id}"
+expect = { payload = { status = { "$in" = ["UnknownVendorId", "UnknownMessageId", "Rejected"] } } }

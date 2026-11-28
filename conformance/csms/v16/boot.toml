@@ -1,0 +1,13 @@
+name = "csms-boot"
+description = "BootNotification is accepted with a heartbeat interval and the current time"
+tags = ["csms-check", "ocpp1.6"]
+
+[[steps]]
+name = "BootNotification"
+action = "boot"
+
+[[steps]]
+name = "the CSMS accepts the boot"
+action = "expect_reply"
+call = "BootNotification"
+match = { status = "Accepted", interval = { "$type" = "integer", "$gte" = 0 }, currentTime = { "$datetime" = true } }

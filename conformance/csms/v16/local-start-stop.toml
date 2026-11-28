@@ -1,0 +1,66 @@
+name = "csms-local-start-stop"
+description = "A local transaction: Authorize, StartTransaction, MeterValues and StopTransaction are accepted"
+tags = ["csms-check", "ocpp1.6"]
+
+# valid_tag must be an idTag the CSMS accepts.
+[vars]
+valid_tag = "KIRBY-OCPP-TAG"
+
+[[steps]]
+name = "plug in connector 1"
+action = "plug"
+connector = 1
+
+[[steps]]
+name = "Authorize"
+action = "authorize"
+id_tag = "${valid_tag}"
+
+[[steps]]
+name = "the CSMS accepts the idTag in Authorize"
+action = "expect_reply"
+call = "Authorize"
+match = { idTagInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "StartTransaction"
+action = "start_tx"
+connector = 1
+id_tag = "${valid_tag}"
+
+[[steps]]
+name = "the CSMS accepts the transaction and gives it an id"
+action = "expect_reply"
+call = "StartTransaction"
+match = { transactionId = { "$type" = "integer" }, idTagInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "meter sample"
+action = "meter"
+connector = 1
+
+[[steps]]
+name = "the CSMS answers MeterValues"
+action = "expect_reply"
+call = "MeterValues"
+
+[[steps]]
+name = "StopTransaction"
+action = "stop_tx"
+connector = 1
+id_tag = "${valid_tag}"
+
+[[steps]]
+name = "the CSMS answers StopTransaction"
+action = "expect_reply"
+call = "StopTransaction"
+
+[[steps]]
+name = "clean up: unplug connector 1"
+action = "unplug"
+connector = 1
+
+[[steps]]
+name = "clean up: the CSMS took every transaction message"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }
