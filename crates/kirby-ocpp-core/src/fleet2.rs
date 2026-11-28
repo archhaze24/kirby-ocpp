@@ -7,12 +7,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::join_all;
-use tokio::task::JoinHandle;
 
 use crate::clock::Clock;
 use crate::config::StationConfig;
 use crate::error::StationError;
 use crate::fleet::{Fleet, FleetError, FleetEvents, FleetSpec, FleetSummary, StationSummary};
+use crate::platform::task::JoinHandle;
+use crate::platform::time;
 use crate::station2::{Station2, Station2Handle};
 
 /// A running OCPP 2.x fleet. Dropping it without [`Fleet2::shutdown`] leaves the actors running
@@ -97,7 +98,7 @@ impl Fleet2 {
         let mut failed = Vec::new();
         for (index, (id, handle)) in self.stations.iter().enumerate() {
             if index > 0 && !self.stagger.is_zero() {
-                tokio::time::sleep(self.stagger).await;
+                time::sleep(self.stagger).await;
             }
             if let Err(error) = handle.connect().await {
                 failed.push((id.clone(), error));

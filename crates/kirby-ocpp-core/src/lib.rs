@@ -6,6 +6,8 @@
 //! [`station::Snapshot`]s and subscribes to [`station::Event`]s. See the
 //! crate modules for the big picture.
 
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 pub mod clock;
 pub mod config;
 pub mod config_file;
@@ -18,6 +20,7 @@ mod link_driver;
 pub mod link_view;
 pub mod ocpp;
 mod persist_driver;
+pub mod platform;
 pub mod recording;
 pub mod scenario;
 pub mod station;

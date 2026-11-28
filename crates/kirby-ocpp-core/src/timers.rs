@@ -14,7 +14,8 @@
 //!   arithmetic cannot overflow) until the whole delay has elapsed; only an absurd delay
 //!   beyond [`MAX_TOTAL_DELAY`] is capped there.
 //!
-//! Timers use `tokio::time`, never the injected wall [`Clock`](crate::clock::Clock).
+//! Timers use [`crate::platform::time`] (Tokio on native targets), never the injected
+//! wall [`Clock`](crate::clock::Clock).
 //! A zero delay fires on the next poll; callers of *periodic* timers must never pass a
 //! zero period (the heartbeat interval is clamped to >= 1 s before it gets here).
 //!
@@ -25,8 +26,9 @@ use std::hash::Hash;
 use std::time::Duration;
 
 use tokio::sync::mpsc;
-use tokio::task::JoinHandle;
-use tokio::time::sleep;
+
+use crate::platform::task::{JoinHandle, spawn};
+use crate::platform::time::sleep;
 
 /// Longest single sleep of a timer task (24 hours); longer delays are slept in several steps.
 pub const MAX_DELAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -75,7 +77,7 @@ impl<K> TimerWheel<K>
 where
     K: Clone + Eq + Hash + Send + 'static,
 {
-    /// An empty wheel. Must be used inside a tokio runtime (timers are tasks).
+    /// An empty wheel. Arming a timer on native targets requires a Tokio runtime.
     pub fn new() -> Self {
         let (tx, rx) = mpsc::unbounded_channel();
         Self {
@@ -93,7 +95,7 @@ where
         self.next_generation = self.next_generation.wrapping_add(1);
         let tx = self.tx.clone();
         let fired = key.clone();
-        let task = tokio::spawn(async move {
+        let task = spawn(async move {
             let mut remaining = delay.min(MAX_TOTAL_DELAY);
             while remaining > MAX_DELAY {
                 sleep(MAX_DELAY).await;

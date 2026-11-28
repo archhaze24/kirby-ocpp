@@ -99,7 +99,7 @@ RUSTFLAGS='-D warnings' cargo clippy --workspace --all-targets -- -D warnings
 
 A second job, `rust-version 1.88`, runs `cargo +1.88 check --workspace --locked` so the declared `rust-version` keeps building.
 
-A third job, `wasm32 core check`, runs `cargo clippy -p kirby-ocpp-core --target wasm32-unknown-unknown -- -D warnings` so the core keeps compiling for the browser target. Networking, TLS, certificates and file storage are native-only there and return `not supported in the browser build`.
+A third job, `wasm32 core check`, runs `cargo clippy -p kirby-ocpp-core --target wasm32-unknown-unknown -- -D warnings` so the core keeps compiling for the browser target. Networking, TLS, certificates and file storage are native-only there and return `not supported in the browser build`. The same job runs `crates/kirby-ocpp-core/tests/wasm.rs` (timers, task spawn and abort, `TimerWheel` on the wasm32 `platform` backend) in Node with `wasm-bindgen-test-runner`. Locally: `cargo install wasm-bindgen-cli --version <the locked wasm-bindgen version> --locked`, then `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test -p kirby-ocpp-core --target wasm32-unknown-unknown --test wasm`. The file is empty on native targets, and the core's other dev-dependencies are native-only.
 
 `.github/workflows/audit.yml` runs `cargo deny check advisories` (configuration in `deny.toml`) on pushes to `main`, `ci-check/**` and `dev-*`, weekly and manually.
 

@@ -1,6 +1,8 @@
 //! Single integration-test binary for the crate: one link step instead of one per file.
 //! Add a test file as `tests/it/<name>.rs` and declare it here.
 
+#![allow(clippy::disallowed_methods)]
+
 mod fleet;
 mod fleet2;
 mod scenario21;

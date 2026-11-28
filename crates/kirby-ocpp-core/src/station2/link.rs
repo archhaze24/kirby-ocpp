@@ -45,7 +45,6 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use tokio::sync::mpsc;
-use tokio::task::JoinHandle;
 
 use super::actor::{Internal2, Station2Actor, TimerKey2};
 use super::calls::call_failure;
@@ -67,6 +66,7 @@ use crate::ocpp::v2::messages::{
     HeartbeatRequest, RegistrationStatus, ResetKind,
 };
 use crate::ocpp::v2::types::{ChargingStation, WireEnum};
+use crate::platform::task::{self, JoinHandle};
 use crate::station::LogLevel;
 use crate::ws::{
     ConnectError, ConnectOptions, Connection, ConnectionEvent, ConnectionState, SchemaSet,
@@ -342,7 +342,7 @@ impl Station2Actor {
         self.dm.security_profile = self.state.security_profile;
         let internal = self.internal_tx.clone();
         let options = self.connect_options();
-        self.link.connecting = Some(tokio::spawn(async move {
+        self.link.connecting = Some(task::spawn(async move {
             if let Some(events) = closing {
                 wait_for_close(events).await;
             }

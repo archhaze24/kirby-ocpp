@@ -18,13 +18,12 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use tokio::time::Instant;
-
 use super::actor::{Station2Actor, TimerKey2};
 use super::types::TxId2;
 use crate::ocpp::Protocol;
 use crate::ocpp::v2::messages::{BootReason, ResetKind, ResetStatus, TriggerReason};
 use crate::ocpp::v2::types::{ChargingState, StopReason};
+use crate::platform::time;
 use crate::station::LogLevel;
 
 /// How often a reset checks whether its events have left the queue.
@@ -264,10 +263,10 @@ impl Station2Actor {
         let deadline = *self
             .auth
             .reset_deadline
-            .get_or_insert_with(|| Instant::now() + timeout);
+            .get_or_insert_with(|| time::now() + timeout);
         let can_deliver = self.link.conn.is_some() && self.registration_accepted();
         if can_deliver && self.queue_has_messages_for(None) {
-            if Instant::now() < deadline {
+            if time::now() < deadline {
                 self.timers.set(TimerKey2::ResetDelay, DELIVERY_POLL);
                 return;
             }
@@ -296,6 +295,7 @@ mod tests {
     use std::sync::Arc;
 
     use tokio::sync::{broadcast, mpsc, oneshot};
+    use tokio::time::Instant;
 
     use super::*;
     use crate::clock::ManualClock;

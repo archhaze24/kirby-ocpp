@@ -9,6 +9,7 @@ use tokio::sync::mpsc;
 
 use crate::config::{ReconnectConfig, StationConfig};
 use crate::ocpp::frame::FrameRecord;
+use crate::platform::task;
 use crate::ws::{ConnectError, ConnectOptions, Connection, ConnectionEvent};
 
 /// Smallest delay between two boot attempts or heartbeats a station ever schedules.
@@ -110,7 +111,7 @@ pub(crate) fn close_in_background(
     };
     connection.close();
     if let Some(events) = events {
-        tokio::spawn(wait_for_close(events));
+        task::spawn(wait_for_close(events));
     }
 }
 

@@ -15,7 +15,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::time::Instant;
 
 use super::actor::Station2Actor;
 use super::calls::call_failure;
@@ -31,6 +30,7 @@ use crate::ocpp::v2::types::{
     AuthorizationStatus, ChargingState, Component, IdToken, IdTokenInfo, IdTokenType, StopReason,
     Variable, WireEnum,
 };
+use crate::platform::time::Instant;
 use crate::station::LogLevel;
 
 /// Most entries the authorization cache holds.

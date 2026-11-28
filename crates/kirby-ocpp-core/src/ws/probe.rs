@@ -11,14 +11,13 @@
 
 use std::fmt::Write as _;
 use std::net::SocketAddr;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
-use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 use url::{Host, Url};
 
@@ -33,6 +32,7 @@ use crate::ocpp::Protocol;
 use crate::ocpp::messages::{BootNotification, BootNotificationRequest};
 use crate::ocpp::types::RegistrationStatus;
 use crate::ocpp::v2;
+use crate::platform::time::{self, Instant, timeout};
 use crate::scenario::{SCHEMA_VERSION, TOOL_VERSION};
 use crate::text::is_unsafe_char;
 
@@ -173,7 +173,7 @@ impl Recorder<'_> {
     /// The time one more step may take.
     fn cap(&self) -> Duration {
         self.step_timeout
-            .min(self.deadline.saturating_duration_since(Instant::now()))
+            .min(self.deadline.saturating_duration_since(time::now()))
     }
 
     fn push(
@@ -227,7 +227,7 @@ impl Recorder<'_> {
                     || "not run".to_owned(),
                     |failed| format!("skipped: the `{failed}` step failed"),
                 );
-                self.push(name, Instant::now(), StepStatus::Skipped, detail, None);
+                self.push(name, time::now(), StepStatus::Skipped, detail, None);
             }
         }
         let failed = self.steps.iter().any(|s| s.status == StepStatus::Failed);
@@ -247,7 +247,7 @@ pub async fn run(options: &ProbeOptions, on_step: &mut dyn FnMut(&Step)) -> Repo
     let mut recorder = Recorder {
         steps: Vec::new(),
         on_step,
-        deadline: Instant::now() + options.timeout,
+        deadline: time::now() + options.timeout,
         step_timeout: options.step_timeout,
         failed: None,
         ocpp_version: options.protocol.ocpp_version(),
@@ -284,7 +284,7 @@ fn clean(text: &str, max: usize) -> String {
 #[allow(clippy::too_many_lines, reason = "one linear checklist")]
 async fn run_steps(o: &ProbeOptions, rec: &mut Recorder<'_>) -> String {
     // 1. URL
-    let started = Instant::now();
+    let started = time::now();
     let url = match super::charge_point_url(&o.url, &o.charge_point_id) {
         Ok(url) => url,
         Err(error) => {
@@ -310,7 +310,7 @@ async fn run_steps(o: &ProbeOptions, rec: &mut Recorder<'_>) -> String {
     );
 
     // 2. DNS
-    let started = Instant::now();
+    let started = time::now();
     let addrs: Vec<SocketAddr> = match host {
         Host::Ipv4(ip) => {
             rec.pass(
@@ -380,7 +380,7 @@ async fn run_steps(o: &ProbeOptions, rec: &mut Recorder<'_>) -> String {
     };
 
     // 3. TCP
-    let started = Instant::now();
+    let started = time::now();
     let mut errors: Vec<(String, std::io::ErrorKind)> = Vec::new();
     let mut connected = None;
     for addr in &addrs {
@@ -416,7 +416,7 @@ async fn run_steps(o: &ProbeOptions, rec: &mut Recorder<'_>) -> String {
     if !wss {
         rec.push(
             "tls",
-            Instant::now(),
+            time::now(),
             StepStatus::Skipped,
             "not applicable: the URL scheme is ws".to_owned(),
             None,
@@ -424,7 +424,7 @@ async fn run_steps(o: &ProbeOptions, rec: &mut Recorder<'_>) -> String {
         session(tcp, &url, o, rec).await;
         return shown;
     }
-    let started = Instant::now();
+    let started = time::now();
     let config = match tls::client_config(&o.tls).await {
         Ok(config) => config,
         Err(error) => {
@@ -484,7 +484,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     // 5. WebSocket upgrade
-    let started = Instant::now();
+    let started = time::now();
     let mut info = UpgradeInfo::default();
     let upgraded = timeout(
         rec.cap(),
@@ -514,7 +514,7 @@ where
     );
 
     // 6. BootNotification
-    let started = Instant::now();
+    let started = time::now();
     let options = ConnectOptions {
         ping_interval: None,
         call_timeout: o.call_timeout,
@@ -533,7 +533,7 @@ where
     // Nobody answers CSMS calls here: a dropped call gets a CALLERROR. The task only
     // reports when the socket is gone.
     let (closed_tx, closed_rx) = oneshot::channel();
-    tokio::spawn(async move {
+    crate::platform::task::spawn(async move {
         while let Some(event) = events.recv().await {
             if let ConnectionEvent::Closed { code, by_us, .. } = event {
                 let _ = closed_tx.send((code, by_us));
@@ -555,7 +555,7 @@ where
     }
 
     // 7. Close
-    let started = Instant::now();
+    let started = time::now();
     if !connection.is_open() {
         rec.push(
             "close",

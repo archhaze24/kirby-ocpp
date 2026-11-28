@@ -18,7 +18,6 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot};
-use tokio::time::{Instant, Interval, interval_at, sleep_until, timeout};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
@@ -33,6 +32,8 @@ use crate::ocpp::frame::{
     Direction, ErrorCode, Frame, FrameRecord, redact_malformed_text, redact_secrets,
 };
 use crate::ocpp::responder::ReplyHandle;
+use crate::platform::task;
+use crate::platform::time::{self, Instant, Interval, interval_at, sleep_until, timeout};
 
 /// The name of `protocol` in protocol warnings.
 const fn protocol_label(protocol: Protocol) -> &'static str {
@@ -143,7 +144,7 @@ where
         incoming: HashMap::new(),
         awaiting_pong: false,
     };
-    tokio::spawn(task.run(ws, commands_rx, replies_rx));
+    task::spawn(task.run(ws, commands_rx, replies_rx));
     (open, commands_tx, events_rx)
 }
 
@@ -181,7 +182,7 @@ impl Task {
         let mut ping = self
             .ping_interval
             .filter(|period| !period.is_zero())
-            .map(|period| interval_at(Instant::now() + period, period));
+            .map(|period| interval_at(time::now() + period, period));
 
         let stop = loop {
             let deadline = self.next_deadline();
@@ -619,7 +620,7 @@ impl Task {
     where
         W: Sink<Message, Error = WsError> + Unpin,
     {
-        let now = Instant::now();
+        let now = time::now();
         let due: Vec<String> = self
             .pending
             .iter()
@@ -740,7 +741,7 @@ const FAR_FUTURE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// `now + timeout`, clamped instead of panicking for absurd timeouts.
 fn deadline_after(timeout: Duration) -> Instant {
-    let now = Instant::now();
+    let now = time::now();
     now.checked_add(timeout).unwrap_or(now + FAR_FUTURE)
 }
 

@@ -41,6 +41,7 @@ use super::command::Outcome;
 use crate::error::{CallError, StationError};
 use crate::ocpp::action::OutboundAction;
 use crate::ocpp::types::RegistrationStatus;
+use crate::platform::time;
 use crate::station::event::LogLevel;
 use crate::ws::{Connection, PendingReply};
 
@@ -139,7 +140,7 @@ impl Attempts {
                             delay.as_secs()
                         ),
                     ));
-                    tokio::time::sleep(delay).await;
+                    time::sleep(delay).await;
                     attempt += 1;
                     let enqueue =
                         || connection.enqueue(name, payload.clone(), Some(timeout), validate);

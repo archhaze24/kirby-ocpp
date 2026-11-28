@@ -64,7 +64,7 @@ use thiserror::Error;
 use tokio::sync::oneshot;
 use url::Url;
 #[cfg(not(target_arch = "wasm32"))]
-use {tokio::net::TcpStream, tokio::sync::mpsc, tokio::time::timeout, tokio_rustls::TlsConnector};
+use {tokio::net::TcpStream, tokio::sync::mpsc, tokio_rustls::TlsConnector};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::config::TlsConfig;
@@ -73,6 +73,8 @@ use crate::ocpp::action::OutboundAction;
 use crate::ocpp::frame::FrameRecord;
 use crate::ocpp::responder::ReplyHandle;
 use crate::ocpp::{ErrorCode, Protocol, SchemaError, SchemaRegistry, SchemaViolation};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::platform::time::timeout;
 
 /// Bounded capacity of the event channel.
 #[cfg(not(target_arch = "wasm32"))]

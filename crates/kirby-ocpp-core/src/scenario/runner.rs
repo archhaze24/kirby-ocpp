@@ -7,18 +7,18 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::{broadcast, mpsc};
-use tokio::time::{sleep, sleep_until, timeout};
 
 use super::model::{Action, Expect, ReplyError, Step};
 use super::vars::{self, Vars};
 use super::{CancelToken, Scenario, ScenarioError};
 use crate::error::StationError;
 use crate::ocpp::Protocol;
+use crate::platform::time::{self, sleep, sleep_until, timeout};
 use crate::station::ResponseRule;
 use crate::station::response_rules::canonical_action;
 use crate::station::scripted_reply::{ScriptedAnswer, ScriptedReply};
@@ -323,7 +323,7 @@ async fn run_inner<T: ScenarioTarget>(
     events: broadcast::Receiver<Event>,
     vars: Vars,
 ) -> ScenarioReport {
-    let started = Instant::now();
+    let started = time::now();
     let started_at = super::now_rfc3339();
     let mut ctx = Ctx {
         evidence: Evidence::default(),
@@ -370,7 +370,7 @@ async fn run_inner<T: ScenarioTarget>(
                 name: name.clone(),
             });
         }
-        let step_started = Instant::now();
+        let step_started = time::now();
         ctx.evidence = Evidence::default();
         ctx.index = index as u64;
         for (counter, iteration) in &flat_step.counters {
@@ -711,7 +711,7 @@ impl<T: ScenarioTarget> Ctx<'_, T> {
         matches: Option<&Value>,
         timeout_ms: u64,
     ) -> Result<Value, String> {
-        let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
+        let deadline = time::now() + Duration::from_millis(timeout_ms);
         loop {
             self.pump();
             let found = self.frames.iter().position(|(record, _)| {

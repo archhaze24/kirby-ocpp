@@ -32,6 +32,7 @@ use crate::clock::Clock;
 use crate::config::StationConfig;
 use crate::error::CallError;
 use crate::ocpp::Protocol;
+use crate::platform::time;
 use crate::recording::RecordSink;
 use crate::station::scripted_reply::ReplyList;
 use crate::station::{Event, FrameRecord, LogLevel, LogRecord};
@@ -303,7 +304,7 @@ impl Station2Actor {
             connection.close();
             if let Some(mut events) = events {
                 let mut frames = Vec::new();
-                let _ = tokio::time::timeout(CLOSE_GRACE, async {
+                let _ = time::timeout(CLOSE_GRACE, async {
                     while let Some(event) = events.recv().await {
                         match event {
                             ConnectionEvent::Frame(record) => frames.push(record),

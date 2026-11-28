@@ -6,8 +6,8 @@
 //! touching the OS clock.
 //!
 //! Timers (heartbeat, reconnect backoff, call timeouts, retry delays) are
-//! **not** part of this trait: they use `tokio::time` directly. Tests of pure
-//! scheduling logic (backoff, debounce, periodic meter values) may use
+//! **not** part of this trait: they use [`crate::platform::time`] (Tokio on native
+//! targets). Tests of pure scheduling logic (backoff, debounce, periodic meter values) may use
 //! `tokio::time::pause()`/`advance()`; tests that involve real sockets must use
 //! real, short timeouts instead, because paused time and socket I/O do not mix.
 

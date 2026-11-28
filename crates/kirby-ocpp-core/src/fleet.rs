@@ -17,11 +17,12 @@ use futures_util::future::join_all;
 use serde::Serialize;
 use thiserror::Error;
 use tokio::sync::{broadcast, mpsc, watch};
-use tokio::task::JoinHandle;
 
 use crate::clock::Clock;
 use crate::config::{ConfigError, StationConfig};
 use crate::error::StationError;
+use crate::platform::task::{self, JoinHandle};
+use crate::platform::time;
 use crate::station::{ConnectionState, Event, Station, StationHandle, TransactionState};
 
 /// Most stations one fleet may hold.
@@ -241,7 +242,7 @@ impl FleetEvents {
         let (tx, rx) = mpsc::channel(EVENT_QUEUE);
         let (stop, stop_rx) = watch::channel(false);
         for (id, events) in stations {
-            tokio::spawn(forward(id, events, tx.clone(), stop_rx.clone()));
+            task::spawn(forward(id, events, tx.clone(), stop_rx.clone()));
         }
         Self { rx, stop }
     }
@@ -447,7 +448,7 @@ impl Fleet {
         let mut failed = Vec::new();
         for (index, (id, handle)) in self.stations.iter().enumerate() {
             if index > 0 && !self.stagger.is_zero() {
-                tokio::time::sleep(self.stagger).await;
+                time::sleep(self.stagger).await;
             }
             if let Err(error) = handle.connect().await {
                 failed.push((id.clone(), error));

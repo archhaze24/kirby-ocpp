@@ -9,7 +9,6 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
-use tokio::time::timeout;
 
 use super::model::{Action, Expect, Step};
 use super::model2::{Action2, Condition2};
@@ -20,6 +19,7 @@ use crate::ocpp::Protocol;
 use crate::ocpp::schema::SchemaRegistry;
 use crate::ocpp::v2::registry::actions_for;
 use crate::ocpp::v2::types::{Component, Evse};
+use crate::platform::time::timeout;
 use crate::station::Event;
 use crate::station2::{Command2, Outcome2, Snapshot2, Station2Handle};
 use crate::ws::ConnectionState;

@@ -48,7 +48,6 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Number;
-use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::actor::{Station2Actor, TimerKey2};
@@ -67,6 +66,7 @@ use crate::ocpp::v2::types::{
     ChargingState, Evse as WireEvse, IdToken, Measurand, MeterValue, ReadingContext, SampledValue,
     StopReason, Transaction, UnitOfMeasure,
 };
+use crate::platform::time::{self, Instant};
 use crate::station::LogLevel;
 use crate::station::metering::{PowerModel, clock_aligned_delay};
 
@@ -473,7 +473,7 @@ impl Station2Actor {
     /// Adds the energy of the time that passed to every running meter.
     pub(super) fn settle_tx_meters(&mut self) {
         let v21 = self.protocol() == Protocol::V21;
-        let now = Instant::now();
+        let now = time::now();
         let now_utc = self.clock.now_utc();
         let ids: Vec<u32> = self.evses.iter().map(|e| e.id).collect();
         for id in ids {

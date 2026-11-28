@@ -23,6 +23,7 @@ use tokio::sync::mpsc;
 
 use crate::ocpp::action::Action;
 use crate::ocpp::frame::{ErrorCode, Frame};
+use crate::platform::{task, time};
 
 /// Reply could not be handed to the connection.
 #[derive(Debug, Error)]
@@ -102,14 +103,14 @@ impl ReplyHandle {
             return self;
         };
         let (proxy, mut frames) = mpsc::unbounded_channel();
-        let due = tokio::time::Instant::now() + delay;
-        tokio::spawn(async move {
+        let due = time::now() + delay;
+        task::spawn(async move {
             // A closed connection ends the task at once instead of after the whole delay.
             tokio::select! {
                 () = sink.closed() => {}
                 frame = frames.recv() => if let Some(frame) = frame {
                     tokio::select! {
-                        () = tokio::time::sleep_until(due) => {
+                        () = time::sleep_until(due) => {
                             let _ = sink.send(frame);
                         }
                         () = sink.closed() => {}

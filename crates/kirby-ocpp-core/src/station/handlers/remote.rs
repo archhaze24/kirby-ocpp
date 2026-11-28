@@ -26,6 +26,7 @@ use crate::ocpp::messages::{
 };
 use crate::ocpp::responder::Responder;
 use crate::ocpp::types::{ChargingProfilePurposeType, ResetType, StopReason};
+use crate::platform::time;
 use crate::station::actor::{StationActor, TimerKey};
 use crate::station::authorization::known_parent;
 use crate::station::command::Outcome;
@@ -259,7 +260,7 @@ impl StationActor {
 
     /// Arms the reconnect that runs once the reply and the CALLs in flight are done.
     pub(in crate::station) fn schedule_reconnect_after_reply(&mut self) {
-        self.hard_reset_deadline = Some(tokio::time::Instant::now() + HARD_RESET_WAIT);
+        self.hard_reset_deadline = Some(time::now() + HARD_RESET_WAIT);
         self.timers.set(TimerKey::HardReset, HARD_RESET_FIRST_CHECK);
     }
 
@@ -273,7 +274,7 @@ impl StationActor {
             self.hard_reset_deadline = None;
             return;
         }
-        if !self.calls.is_empty() && tokio::time::Instant::now() < deadline {
+        if !self.calls.is_empty() && time::now() < deadline {
             self.timers.set(TimerKey::HardReset, HARD_RESET_POLL);
             return;
         }

@@ -17,7 +17,6 @@
 //!   does not touch the snapshot, so an idle wake-up never produces a state change.
 
 use chrono::{DateTime, Utc};
-use tokio::time::Instant;
 
 use super::actor::StationActor;
 use super::metering::{MeterReading, PowerModel};
@@ -25,6 +24,7 @@ use super::smart_charging::{PowerRequest, energy_wh, limit_w_at};
 use super::transaction::TransactionState;
 use crate::ids::{ConnectorId, TxId};
 use crate::ocpp::types::ConnectorStatus;
+use crate::platform::time::{self, Instant};
 
 /// Per-connector integration state.
 #[derive(Debug, Clone)]
@@ -79,7 +79,7 @@ impl StationActor {
 
     /// Integrates the energy of every connector up to now (see the module docs).
     pub(super) fn settle_meters(&mut self) {
-        let now = Instant::now();
+        let now = time::now();
         let now_utc = self.clock.now_utc();
         let ids: Vec<(ConnectorId, bool)> = self
             .state

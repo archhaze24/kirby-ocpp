@@ -24,7 +24,6 @@ use futures_util::future::BoxFuture;
 use futures_util::stream::FuturesUnordered;
 use serde_json::Value;
 use tokio::sync::{broadcast, mpsc, watch};
-use tokio::task::JoinHandle;
 
 use super::calls::PendingCall;
 use super::command::{Command, Outcome};
@@ -38,6 +37,8 @@ use crate::clock::Clock;
 use crate::config::StationConfig;
 use crate::error::{CallError, StationError};
 use crate::ids::ConnectorId;
+use crate::platform::task::JoinHandle;
+use crate::platform::time::{self, Instant};
 use crate::recording::RecordSink;
 use crate::station::authorization::AuthorizationCache;
 use crate::station::certificates::CertificateStore;
@@ -228,7 +229,7 @@ pub(crate) struct StationActor {
     /// Boot attempts left after a `Reset` (`ResetRetries`).
     pub(super) reset_retries: Option<u32>,
     /// A hard `Reset` reconnects at the latest at this instant (see `handlers/remote.rs`).
-    pub(super) hard_reset_deadline: Option<tokio::time::Instant>,
+    pub(super) hard_reset_deadline: Option<Instant>,
     /// Simulated diagnostics/firmware steps still to report.
     pub(super) diagnostics_plan: VecDeque<(Duration, super::maintenance::Step)>,
     pub(super) firmware_plan: VecDeque<(Duration, super::maintenance::Step)>,
@@ -501,7 +502,7 @@ impl StationActor {
             connection.close();
             if let Some(mut events) = events {
                 let mut frames = Vec::new();
-                let _ = tokio::time::timeout(CLOSE_GRACE, async {
+                let _ = time::timeout(CLOSE_GRACE, async {
                     while let Some(event) = events.recv().await {
                         match event {
                             ConnectionEvent::Frame(record) => frames.push(record),

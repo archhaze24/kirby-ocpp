@@ -31,7 +31,7 @@ The web UI reaches the binary through files: `trunk build --release` in `crates/
 
 ### `kirby-ocpp-core` modules (`crates/kirby-ocpp-core/src`)
 
-The core compiles for `wasm32-unknown-unknown` in CI, with networking, TLS, certificates and file storage currently available only on native targets.
+The core compiles for `wasm32-unknown-unknown` in CI, with networking, TLS, certificates and file storage currently available only on native targets. Timers, `Instant` and task spawning go through `platform` (Tokio on native targets, browser timers and `spawn_local` on wasm32); `crates/kirby-ocpp-core/clippy.toml` rejects direct `tokio::time`, `tokio::spawn` and `Instant::now` calls outside tests.
 
 | Module | Content |
 | --- | --- |
@@ -48,6 +48,7 @@ The core compiles for `wasm32-unknown-unknown` in CI, with networking, TLS, cert
 | `fleet2.rs` | `Fleet2`: the same over OCPP 2.x stations, reusing the spec, events and summary types of `fleet.rs` |
 | `store.rs` | `StationStore`: atomic versioned JSON state; `inspect` (read-only load) and `remove` back `kirby-ocpp state show` and `state reset` |
 | `timers.rs`, `fs_util.rs` | Version-neutral plumbing: `TimerWheel` (also reachable as `station::timers`) and `write_atomic`, the durable replace-by-rename used by the store |
+| `platform/` | `platform::time` (`now`, `Instant`, `sleep`, `sleep_until`, `timeout`, `interval`) and `platform::task` (`spawn`, `JoinHandle`): Tokio re-exports on native targets, `wasmtimer` and `wasm_bindgen_futures::spawn_local` on wasm32 |
 | `config_file.rs` | Generic TOML configuration file loader: schema of tables and keys, unknown-key rejection, profiles, relative path resolution, secret-key refusal, rendering (no clap; the binaries supply their schema) |
 | `config.rs`, `ids.rs`, `clock.rs`, `error.rs` | `StationConfig` + validation, id newtypes, `Clock` (`SystemClock`, `ManualClock`), error types |
 
@@ -96,7 +97,7 @@ The station does not connect by itself: the caller sends `Command::Connect`.
         <--oneshot Outcome--         publish() after every change <--mpsc--      ConnectionEvent: Frame / Call / Closed
  handle.snapshot()    <--watch--
  handle.subscribe()   <--broadcast-- Event(Frame | Log | StateChanged)
- timers (tokio::time) -> internal event channel: heartbeat, reconnect, boot retry, status debounce, persist flush, meter sampling, reservation expiry, maintenance, log upload, signed firmware
+ timers (platform::time) -> internal event channel: heartbeat, reconnect, boot retry, status debounce, persist flush, meter sampling, reservation expiry, maintenance, log upload, signed firmware
 ```
 
 * The loop is a `select!` over the command queue, the current connection's events, one internal channel and the timer wheel (`TimerWheel<TimerKey>`: keyed, re-armable, cancellable, clamped to 24 h). The snapshot is published once per iteration if it differs from the last one.
@@ -179,7 +180,7 @@ The station does not connect by itself: the caller sends `Command::Connect`.
 
 ## Tests
 
-* Pure logic: unit tests next to the code. Time goes through `Clock`; timers use `tokio::time`. Never `tokio::time::pause` together with real sockets; socket tests use short real timeouts.
+* Pure logic: unit tests next to the code. Time goes through `Clock`; timers use `platform::time` (Tokio on native targets, so `tokio::time::pause` and `advance` work in tests). Never `tokio::time::pause` together with real sockets; socket tests use short real timeouts.
 * Integration tests: **one binary per crate**, `crates/<crate>/tests/it/main.rs` (target `it`) with one `mod <name>;` per file `tests/it/<name>.rs` plus shared helper modules (`station_support/`, `ws_support/`, `common/`) used as `crate::station_support::...`. To add a test file: create it and add `mod <name>;` to `main.rs`. `kirby-csms` is the exception: it keeps one test binary per file in `crates/kirby-csms/tests/` (`cli.rs`, `api.rs`, `api_tls.rs`, `config_file.rs`, `conformance.rs`, `conformance_v201.rs`, `ctl.rs`, `v201.rs`, `v21.rs`).
 * Each scenario owns its station, mock CSMS (`kirby-ocpp-testkit`) and `tempfile` dir. No fixed sleeps: wait on snapshots, events or `wait_for_call`. Tests share one process under `cargo test`: no globals, cwd or env changes (env vars cannot be set in edition 2024; CLI tests spawn the binary with `CARGO_BIN_EXE_*`).
 * TUI: `ratatui::backend::TestBackend` snapshot tests and pure `update` tests.

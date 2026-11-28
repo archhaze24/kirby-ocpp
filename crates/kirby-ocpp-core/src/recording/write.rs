@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -26,6 +26,7 @@ use super::{
     DEFAULT_MAX_FILE_BYTES, MAX_FRAME_BYTES, QUEUE_LINES, RecordError, Role, SCHEMA, frame_parts,
 };
 use crate::ocpp::frame::{Direction, FrameRecord};
+use crate::platform::time::{self, Instant};
 
 /// How long the writer waits for a line before it flushes and checks for the end.
 const IDLE_FLUSH: Duration = Duration::from_millis(50);
@@ -215,7 +216,7 @@ pub fn start(
 fn new_shared(queue_lines: usize) -> (Arc<Shared>, Receiver<Line>) {
     let (queue, lines) = sync_channel(queue_lines.max(1));
     let shared = Arc::new(Shared {
-        start: Instant::now(),
+        start: time::now(),
         producer: Mutex::new(Producer { seq: 0, queue }),
         failure: Mutex::new(None),
         announced: AtomicBool::new(false),

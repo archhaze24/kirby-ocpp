@@ -1,0 +1,10 @@
+disallowed-methods = [
+    { path = "tokio::task::spawn", reason = "use crate::platform (works on wasm32)" },
+    { path = "tokio::time::sleep", reason = "use crate::platform (works on wasm32)" },
+    { path = "tokio::time::sleep_until", reason = "use crate::platform (works on wasm32)" },
+    { path = "tokio::time::timeout", reason = "use crate::platform (works on wasm32)" },
+    { path = "tokio::time::interval", reason = "use crate::platform (works on wasm32)" },
+    { path = "tokio::time::interval_at", reason = "use crate::platform (works on wasm32)" },
+    { path = "tokio::time::Instant::now", reason = "use crate::platform (works on wasm32)" },
+    { path = "std::time::Instant::now", reason = "use crate::platform (works on wasm32)" },
+]

@@ -68,7 +68,6 @@ pub mod transaction;
 use std::sync::Arc;
 
 use tokio::sync::{broadcast, mpsc};
-use tokio::task::JoinHandle;
 
 pub use self::authorization::{AuthSource, AuthorizationDecision, IdTagInfo};
 pub use self::command::{Command, Outcome};
@@ -88,6 +87,7 @@ pub use crate::ws::ConnectionState;
 use self::actor::StationActor;
 use crate::clock::Clock;
 use crate::config::StationConfig;
+use crate::platform::task::{self, JoinHandle};
 use crate::recording::RecordSink;
 
 /// Capacity of the command queue (back-pressure for senders).
@@ -131,7 +131,7 @@ impl Station {
             recording,
         );
         let handle = StationHandle::new(Arc::new(config), command_tx, snapshot_rx, event_tx);
-        (handle, tokio::spawn(actor.run()))
+        (handle, task::spawn(actor.run()))
     }
 }
 

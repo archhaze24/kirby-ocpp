@@ -49,6 +49,7 @@ use crate::ocpp::messages::{
     HeartbeatRequest,
 };
 use crate::ocpp::types::RegistrationStatus;
+use crate::platform::task;
 use crate::ws::{ConnectError, ConnectOptions, Connection, ConnectionEvent, ConnectionState};
 
 impl StationActor {
@@ -126,7 +127,7 @@ impl StationActor {
             Err(error) => {
                 // No request is made; the failure follows the normal retry path.
                 self.connect_identity = super::secure::StoredIdentity::None;
-                self.link.connecting = Some(tokio::spawn(async move {
+                self.link.connecting = Some(task::spawn(async move {
                     let _ = internal.send(Internal::Connected {
                         generation,
                         result: Err(error),
@@ -136,7 +137,7 @@ impl StationActor {
             }
         }
         let options = self.connect_options();
-        self.link.connecting = Some(tokio::spawn(async move {
+        self.link.connecting = Some(task::spawn(async move {
             let result = open_connection(&config, options).await;
             let _ = internal.send(Internal::Connected { generation, result });
         }));

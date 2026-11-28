@@ -51,7 +51,6 @@ use std::time::Duration;
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::time::Instant;
 
 use super::actor::{Station2Actor, TimerKey2};
 use super::calls::call_failure;
@@ -88,6 +87,7 @@ use crate::ocpp::v2::messages::{
 };
 use crate::ocpp::v2::types::{ChargingState, StatusInfo, WireEnum};
 use crate::ocpp::{Protocol, SchemaRegistry};
+use crate::platform::time::{self, Instant};
 use crate::station::LogLevel;
 use crate::station::charging_profiles::StoredProfile as LegacyStored;
 use crate::station::metering::{PowerModel, energy_wh_for};
@@ -1700,7 +1700,7 @@ impl Station2Actor {
             return None;
         }
         if let Some(retry_at) = dynamic.retry_at {
-            return Some(retry_at.saturating_duration_since(Instant::now()));
+            return Some(retry_at.saturating_duration_since(time::now()));
         }
         let due = entry
             .typed
@@ -1800,7 +1800,7 @@ impl Station2Actor {
         };
         let retry_at = self.charging.entries[index]
             .pull_interval()
-            .and_then(|interval| Instant::now().checked_add(interval.to_std().ok()?));
+            .and_then(|interval| time::now().checked_add(interval.to_std().ok()?));
         if let Some(response) = accepted {
             match self.dynamic_update(id, response.schedule_update.as_ref()) {
                 Ok(()) => return,
