@@ -3,13 +3,17 @@
 .input {
   width: 100%;
   min-width: 0;
-  padding: 6px 9px;
+  height: 34px;
+  padding: 0 9px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   background: var(--surface);
 }
 
+/* One height for every single-line control, so a row of fields lines up. */
 textarea.input {
+  height: auto;
+  padding: 6px 9px;
   resize: vertical;
   line-height: 1.4;
 }
@@ -24,11 +28,63 @@ select.input {
 }
 
 .button {
-  padding: 6px 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   background: var(--surface);
   white-space: nowrap;
+}
+
+.button .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.button.small {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12.5px;
+}
+
+.button.small .icon {
+  width: 14px;
+  height: 14px;
+}
+
+/* A button that waits for its second click. */
+.button.armed,
+.button.primary.armed {
+  border-color: var(--bad);
+  background: var(--bad);
+  color: var(--on-bad);
+  font-weight: 600;
+}
+
+.button.armed:hover:not(:disabled),
+.button.primary.armed:hover:not(:disabled) {
+  background: var(--bad);
+  filter: brightness(1.08);
+}
+
+.button.copy.done {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.long-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.long-id .copy {
+  height: 24px;
+  padding: 0 6px;
 }
 
 .button:hover:not(:disabled) {
@@ -64,6 +120,28 @@ select.input {
   color: var(--accent);
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+/* The direction of a frame: sent by the station (in) or by the CSMS (out). */
+.dir {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+}
+
+.dir-in {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.dir-out {
+  background: var(--info-soft);
+  color: var(--info);
 }
 
 .empty {
@@ -180,11 +258,18 @@ select.input {
   margin-bottom: 8px;
 }
 
-.section-head h3 {
+.section-head {
+  min-height: 28px;
+}
+
+.section-head h3,
+.section-head h4 {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.section-head h4 {
   font-size: 13px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--muted);
 }
 
 .section-actions {
@@ -243,6 +328,73 @@ pre.json {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: 60vh;
+}
+
+/* Payloads keep their lines and scroll sideways instead of breaking a token in two. */
+pre.json.scroll {
+  white-space: pre;
+  overflow-wrap: normal;
+  tab-size: 2;
+}
+
+/* On narrow screens a table turns into cards: every cell names its column. */
+@media (max-width: 720px) {
+  .table.stack,
+  .table.stack tbody {
+    display: block;
+  }
+
+  .table.stack thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .table.stack tr {
+    display: block;
+    margin-bottom: 8px;
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+
+  .table.stack tbody tr:hover {
+    background: var(--surface);
+  }
+
+  .table.stack td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 4px 0;
+    border: 0;
+    text-align: right;
+    white-space: normal;
+  }
+
+  .table.stack td::before {
+    flex: 0 0 auto;
+    color: var(--muted);
+    content: attr(data-label);
+    font-size: 12px;
+    text-align: left;
+  }
+
+  .table.stack td.actions {
+    justify-content: flex-end;
+  }
+
+  .table.stack td.actions::before {
+    content: none;
+  }
+
+  .table-wrap {
+    overflow-x: visible;
+  }
 }
 
 /* Toolbars and form fields */
@@ -309,6 +461,25 @@ pre.json {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 6px;
+}
+
+.offline-note {
+  align-self: center;
+  color: var(--busy);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.table .actions {
+  width: 1%;
+  text-align: right;
+}
+
+/* Focus stays visible inside boxes that clip their content. */
+.table-wrap :focus-visible,
+.log-list :focus-visible,
+.tabs :focus-visible {
+  outline-offset: -2px;
 }
 
 /* Token dialog */

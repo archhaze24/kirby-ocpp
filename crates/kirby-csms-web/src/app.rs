@@ -4,10 +4,13 @@ use leptos::ev;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
-use crate::stations::{Sidebar, StationPage};
-use crate::store::{Link, Store, View, use_store};
+use crate::fleet::FleetView;
+use crate::route::Route;
+use crate::stations::{Sidebar, StationRoute};
+use crate::store::{Link, Store, use_store};
 use crate::transactions::TransactionsView;
-use crate::util;
+use crate::ui::{Glyph, Icon};
+use crate::util::{self, clean};
 
 const THEME_KEY: &str = "kirby-csms-theme";
 
@@ -29,11 +32,37 @@ fn system_prefers_dark() -> bool {
         .is_some_and(|query| query.matches())
 }
 
+/// The tab title of a route.
+fn page_title(route: &Route) -> String {
+    match route {
+        Route::Fleet => "kirby-csms".to_owned(),
+        Route::Transactions => "Transactions · kirby-csms".to_owned(),
+        Route::Station { id, .. } => format!("{} · kirby-csms", clean(id)),
+    }
+}
+
 #[component]
 pub fn App() -> impl IntoView {
     let store = Store::new();
     provide_context(store);
     store.start();
+
+    // Back and forward, and links to a hash, change the screen.
+    window_event_listener(ev::hashchange, move |_| store.follow_hash());
+    // A new screen starts at its top, and the tab title names it.
+    Effect::new(move |previous: Option<()>| {
+        let route = store.route.get();
+        if let Some(document) = web_sys::window().and_then(|w| w.document()) {
+            document.set_title(&page_title(&route));
+            if previous.is_some() {
+                request_animation_frame(move || {
+                    if let Ok(Some(main)) = document.query_selector(".main") {
+                        main.set_scroll_top(0);
+                    }
+                });
+            }
+        }
+    });
 
     // `/` focuses the station filter, `Escape` closes the drawer. Typing in a field is left alone.
     window_event_listener(ev::keydown, move |event| {
@@ -48,7 +77,9 @@ pub fn App() -> impl IntoView {
                 .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
             {
                 event.prevent_default();
-                store.view.set(View::Stations);
+                if store.on_transactions.get_untracked() {
+                    store.navigate(&Route::Fleet);
+                }
                 store.drawer.set(true);
                 // The list may be hidden until this change is drawn.
                 request_animation_frame(move || {
@@ -65,7 +96,7 @@ pub fn App() -> impl IntoView {
         <div
             class="layout"
             class:drawer-open=move || store.drawer.get()
-            class:wide=move || store.view.get() == View::Transactions
+            class:wide=move || store.on_transactions.get()
         >
             <Sidebar/>
             <button
@@ -75,44 +106,19 @@ pub fn App() -> impl IntoView {
                 on:click=move |_| store.drawer.set(false)
             ></button>
             <main class="main">
-                {move || match store.view.get() {
-                    View::Transactions => view! { <TransactionsView/> }.into_any(),
-                    View::Stations => match store.selected.get() {
-                        Some(id) => view! { <StationPage id=id/> }.into_any(),
-                        None => view! { <Welcome/> }.into_any(),
-                    },
+                {move || {
+                    if store.on_transactions.get() {
+                        view! { <TransactionsView/> }.into_any()
+                    } else {
+                        match store.station_id.get() {
+                            Some(id) => view! { <StationRoute id=id/> }.into_any(),
+                            None => view! { <FleetView/> }.into_any(),
+                        }
+                    }
                 }}
             </main>
         </div>
         <TokenPrompt/>
-    }
-}
-
-#[component]
-fn Welcome() -> impl IntoView {
-    let store = use_store();
-    view! {
-        <div class="welcome">
-            <h2>"Select a station"</h2>
-            <p class="muted">
-                {move || {
-                    if store.stations.with(Vec::is_empty) {
-                        "No station has connected yet. Point a charge point or the emulator at this server and it shows up here."
-                    } else {
-                        "Pick a station in the list to see its state, frames and commands."
-                    }
-                }}
-            </p>
-            // Narrow screens hide the list in a drawer: open it from here too.
-            {move || {
-                (!store.stations.with(Vec::is_empty)).then(|| view! {
-                    <button
-                        class="button primary welcome-list"
-                        on:click=move |_| store.drawer.set(true)
-                    >"Show stations"</button>
-                })
-            }}
-        </div>
     }
 }
 
@@ -151,23 +157,25 @@ fn Header() -> impl IntoView {
                 class="icon-button menu-button"
                 aria-label="Station list"
                 on:click=move |_| store.drawer.update(|open| *open = !*open)
-            >"☰"</button>
-            <h1 class="brand">"kirby-csms"</h1>
+            ><Icon glyph=Glyph::Menu/></button>
+            <a class="brand" href=Route::Fleet.hash()>"kirby-csms"</a>
             <span class="version">{move || {
                 let version = store.version.get();
                 if version.is_empty() { String::new() } else { format!("v{version}") }
             }}</span>
             <nav class="views" aria-label="Views">
-                <button
+                <a
                     class="view-button"
-                    class:active=move || store.view.get() == View::Stations
-                    on:click=move |_| store.view.set(View::Stations)
-                >"Stations"</button>
-                <button
+                    href=Route::Fleet.hash()
+                    class:active=move || !store.on_transactions.get()
+                    aria-current=move || (!store.on_transactions.get()).then_some("page")
+                >"Stations"</a>
+                <a
                     class="view-button"
-                    class:active=move || store.view.get() == View::Transactions
-                    on:click=move |_| store.view.set(View::Transactions)
-                >"Transactions"</button>
+                    href=Route::Transactions.hash()
+                    class:active=move || store.on_transactions.get()
+                    aria-current=move || store.on_transactions.get().then_some("page")
+                >"Transactions"</a>
             </nav>
             <span class="spacer"></span>
             <span class="count">
@@ -181,8 +189,17 @@ fn Header() -> impl IntoView {
                 <span class="live-dot" aria-hidden="true"></span>
                 {move || live().1}
             </span>
-            <button class="icon-button" aria-label="Switch light and dark theme" on:click=toggle>
-                {move || if dark.get() { "☀" } else { "☾" }}
+            <button
+                class="icon-button"
+                aria-label=move || if dark.get() { "Switch to the light theme" } else { "Switch to the dark theme" }
+                title=move || if dark.get() { "Light theme" } else { "Dark theme" }
+                on:click=toggle
+            >
+                {move || if dark.get() {
+                    view! { <Icon glyph=Glyph::Sun/> }.into_any()
+                } else {
+                    view! { <Icon glyph=Glyph::Moon/> }.into_any()
+                }}
             </button>
         </header>
     }

@@ -24,11 +24,10 @@
 }
 
 .action-group {
-  margin: 8px 4px 2px;
+  margin: 10px 4px 2px;
   color: var(--muted);
-  font-size: 11.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  font-size: 12.5px;
+  font-weight: 650;
 }
 
 .action {
@@ -95,7 +94,15 @@
 }
 
 .outcome {
-  margin-bottom: 10px;
+  display: grid;
+  gap: 6px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+
+.outcomes .section-head + .outcome,
+.outcomes .empty + .outcome {
+  border-top: 0;
 }
 
 .outcome header {
@@ -103,11 +110,20 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-bottom: 4px;
+}
+
+.outcome-line {
+  overflow-wrap: anywhere;
 }
 
 .outcome pre.json {
   max-height: 34vh;
+}
+
+.outcome [aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 @media (max-width: 860px) {

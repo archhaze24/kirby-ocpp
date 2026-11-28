@@ -1,6 +1,7 @@
 //! The Rules and faults tab: fixed answers to the station's CALLs and injected faults, through
 //! the `/v1/rules`, `/v1/stations/{id}/rules` and `/v1/faults` endpoints.
 
+use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::Value;
@@ -8,7 +9,7 @@ use serde_json::Value;
 use crate::api::{FaultList, NewFault, encode};
 use crate::commands::json_object;
 use crate::store::use_store;
-use crate::ui::{Empty, ErrorLine, Section};
+use crate::ui::{ConfirmButton, Empty, ErrorLine, Glyph, Icon, Section};
 use crate::util::clean;
 
 const PROTOCOLS: [&str; 3] = ["ocpp1.6", "ocpp2.0.1", "ocpp2.1"];
@@ -25,6 +26,24 @@ pub fn RulesTab(id: String) -> impl IntoView {
             <RuleSection station=None/>
             <FaultSection station=id/>
         </div>
+    }
+}
+
+/// The button that opens the form of a section; hidden while the form is open (the form has its
+/// own `Cancel`).
+#[component]
+fn AddToggle(open: RwSignal<bool>, label: &'static str) -> impl IntoView {
+    view! {
+        <button
+            class="button small"
+            type="button"
+            aria-expanded=move || open.get().to_string()
+            hidden=move || open.get()
+            on:click=move |_| open.set(true)
+        >
+            <Icon glyph=Glyph::Plus/>
+            {label}
+        </button>
     }
 }
 
@@ -57,6 +76,7 @@ fn RuleSection(station: Option<String>) -> impl IntoView {
     let protocol = RwSignal::new(String::new());
     let payload = RwSignal::new("{}".to_owned());
     let error = RwSignal::new(None::<String>);
+    let open = RwSignal::new(false);
 
     let rule_path = {
         let scope = scope.clone();
@@ -77,10 +97,18 @@ fn RuleSection(station: Option<String>) -> impl IntoView {
             spawn_local(async move {
                 match store.send(method, &path, body.as_deref()).await {
                     Ok(_) => {
-                        error.set(None);
+                        error.try_set(None);
                         rules.reload();
+                        // A rule that was set closes the form and empties it.
+                        if method == "PUT" {
+                            open.try_set(false);
+                            action.try_set(String::new());
+                            payload.try_set("{}".to_owned());
+                        }
                     }
-                    Err(e) => error.set(Some(e.to_string())),
+                    Err(e) => {
+                        error.try_set(Some(e.to_string()));
+                    }
                 }
             });
         },
@@ -111,8 +139,18 @@ fn RuleSection(station: Option<String>) -> impl IntoView {
         "Global rules"
     };
     let global = station.is_none();
+    let action_ref = NodeRef::<html::Input>::new();
+    Effect::new(move |_| {
+        if open.get() {
+            request_animation_frame(move || {
+                if let Some(input) = action_ref.get() {
+                    let _ = input.focus();
+                }
+            });
+        }
+    });
     view! {
-        <Section title=title>
+        <Section title=title actions=move || view! { <AddToggle open=open label="Add rule"/> }>
             <ErrorLine text=rules.error/>
             <Show when=move || rows.with(Vec::is_empty)>
                 <Empty>"No rules."</Empty>
@@ -123,25 +161,33 @@ fn RuleSection(station: Option<String>) -> impl IntoView {
                     view! {
                         <li class="row">
                             <span class="mono">{clean(&row.action)}</span>
-                            <span class="badge">{if row.protocol.is_empty() { "any protocol".to_owned() } else { row.protocol.clone() }}</span>
+                            <span class="badge">{if row.protocol.is_empty() { "Any protocol".to_owned() } else { row.protocol.clone() }}</span>
                             <code class="row-body">{row.payload.map(|p| clean(&p.to_string()))}</code>
                             <button class="button" on:click=move |_| mutate.run(("DELETE", clear_path.clone(), None))>"Clear"</button>
                         </li>
                     }
                 }/>
             </ul>
-            <form class="inline-form" on:submit=move |e| { e.prevent_default(); set(); }>
-                <label class="field"><span class="field-label">"Action"</span>
-                    <input class="input" type="text" placeholder="e.g. Heartbeat" autocomplete="off"
-                        prop:value=move || action.get() on:input=move |e| action.set(event_target_value(&e))/>
-                </label>
-                <label class="field"><span class="field-label">"Protocol"</span>{protocol_select(protocol, "any")}</label>
-                <label class="field wide"><span class="field-label">"Answer payload (JSON object)"</span>
-                    <textarea class="input mono" rows="3" spellcheck="false"
-                        prop:value=move || payload.get() on:input=move |e| payload.set(event_target_value(&e))></textarea>
-                </label>
-                <div class="form-actions"><button class="button primary" type="submit">"Set rule"</button></div>
-            </form>
+            <Show when=move || open.get()>
+                <form class="inline-form" on:submit={
+                    let set = set.clone();
+                    move |e| { e.prevent_default(); set(); }
+                }>
+                    <label class="field"><span class="field-label">"Action"</span>
+                        <input class="input" type="text" placeholder="e.g. Heartbeat" autocomplete="off" node_ref=action_ref
+                            prop:value=move || action.get() on:input=move |e| action.set(event_target_value(&e))/>
+                    </label>
+                    <label class="field"><span class="field-label">"Protocol"</span>{protocol_select(protocol, "Any")}</label>
+                    <label class="field wide"><span class="field-label">"Answer payload (JSON object)"</span>
+                        <textarea class="input mono" rows="3" spellcheck="false"
+                            prop:value=move || payload.get() on:input=move |e| payload.set(event_target_value(&e))></textarea>
+                    </label>
+                    <div class="form-actions">
+                        <button class="button primary" type="submit">"Set rule"</button>
+                        <button class="button" type="button" on:click=move |_| open.set(false)>"Cancel"</button>
+                    </div>
+                </form>
+            </Show>
             <ErrorLine text=error/>
             {global.then(|| view! { <p class="hint">"A global rule applies to every station that has no rule of its own for the action."</p> })}
         </Section>
@@ -168,15 +214,33 @@ fn FaultSection(station: String) -> impl IntoView {
     let protocol = RwSignal::new(String::new());
     let payload = RwSignal::new("{}".to_owned());
     let error = RwSignal::new(None::<String>);
+    let open = RwSignal::new(false);
+    let action_ref = NodeRef::<html::Input>::new();
+    Effect::new(move |_| {
+        if open.get() {
+            request_animation_frame(move || {
+                if let Some(input) = action_ref.get() {
+                    let _ = input.focus();
+                }
+            });
+        }
+    });
     let mutate = Callback::new(
         move |(method, path, body): (&'static str, String, Option<String>)| {
             spawn_local(async move {
                 match store.send(method, &path, body.as_deref()).await {
                     Ok(_) => {
-                        error.set(None);
+                        error.try_set(None);
                         faults.reload();
+                        // A fault that was injected closes the form and empties it.
+                        if method == "POST" {
+                            open.try_set(false);
+                            action.try_set(String::new());
+                        }
                     }
-                    Err(e) => error.set(Some(e.to_string())),
+                    Err(e) => {
+                        error.try_set(Some(e.to_string()));
+                    }
                 }
             });
         },
@@ -226,7 +290,7 @@ fn FaultSection(station: String) -> impl IntoView {
     });
     let mine = station.clone();
     view! {
-        <Section title="Faults">
+        <Section title="Faults" actions=move || view! { <AddToggle open=open label="Add fault"/> }>
             <ErrorLine text=faults.error/>
             <Show when=move || rows.with(Vec::is_empty)>
                 <Empty>"No fault is waiting."</Empty>
@@ -251,9 +315,13 @@ fn FaultSection(station: String) -> impl IntoView {
                     }
                 }/>
             </ul>
-            <form class="inline-form" on:submit=move |e| { e.prevent_default(); inject(); }>
+            <Show when=move || open.get()>
+            <form class="inline-form" on:submit={
+                let inject = inject.clone();
+                move |e| { e.prevent_default(); inject(); }
+            }>
                 <label class="field"><span class="field-label">"Action"</span>
-                    <input class="input" type="text" placeholder="e.g. Heartbeat" autocomplete="off"
+                    <input class="input" type="text" placeholder="e.g. Heartbeat" autocomplete="off" node_ref=action_ref
                         prop:value=move || action.get() on:input=move |e| action.set(event_target_value(&e))/>
                 </label>
                 <label class="field"><span class="field-label">"Kind"</span>
@@ -272,7 +340,7 @@ fn FaultSection(station: String) -> impl IntoView {
                         <option value="all" selected=move || !this_station.get()>"all stations"</option>
                     </select>
                 </label>
-                <label class="field"><span class="field-label">"Protocol"</span>{protocol_select(protocol, "any")}</label>
+                <label class="field"><span class="field-label">"Protocol"</span>{protocol_select(protocol, "Any")}</label>
                 <Show when=move || kind.get() == "invalid_payload">
                     <label class="field wide"><span class="field-label">"Payload sent as the answer (JSON object)"</span>
                         <textarea class="input mono" rows="3" spellcheck="false"
@@ -281,10 +349,20 @@ fn FaultSection(station: String) -> impl IntoView {
                 </Show>
                 <div class="form-actions">
                     <button class="button primary" type="submit">"Inject fault"</button>
-                    <button class="button danger" type="button"
-                        on:click=move |_| mutate.run(("DELETE", "/v1/faults".to_owned(), None))>"Clear all faults"</button>
+                    <button class="button" type="button" on:click=move |_| open.set(false)>"Cancel"</button>
                 </div>
             </form>
+            </Show>
+            <Show when=move || !rows.with(Vec::is_empty)>
+                <div class="form-actions">
+                    <ConfirmButton
+                        label="Clear all faults"
+                        confirm_label="Confirm clear"
+                        class="danger"
+                        on_confirm=Callback::new(move |()| mutate.run(("DELETE", "/v1/faults".to_owned(), None)))
+                    />
+                </div>
+            </Show>
             <ErrorLine text=error/>
         </Section>
     }

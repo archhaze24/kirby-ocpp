@@ -9,3 +9,10 @@
   border-radius: var(--radius);
   background: var(--surface);
 }
+
+@media (max-width: 720px) {
+  .transactions .table-wrap {
+    border: 0;
+    background: transparent;
+  }
+}

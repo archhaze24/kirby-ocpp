@@ -1,4 +1,6 @@
-//! The Log tab: live frames of one station with filters, pause, follow and a JSON detail.
+//! The Log tab: live frames of one station with filters, pause, follow and a frame detail.
+
+mod detail;
 
 use std::collections::HashMap;
 
@@ -9,8 +11,9 @@ use leptos::task::spawn_local;
 
 use crate::api::{Frame, History, encode};
 use crate::store::{LogFrame, use_store};
-use crate::ui::{Empty, ErrorLine};
-use crate::util::{clean, clock_time, pretty};
+use crate::ui::{Empty, ErrorLine, PreciseTime, count_noun};
+use crate::util::clean;
+use detail::{Detail, FrameDetail, direction_title, kind_label};
 
 /// Rows drawn at most; older frames stay in memory and in the filter's reach.
 const ROW_CAP: usize = 500;
@@ -40,6 +43,11 @@ fn summary(frame: &Frame) -> String {
     clean(&text)
 }
 
+/// Whether a frame is a CALLERROR (or its 2.1 counterpart): such rows are marked red.
+fn is_failure(kind: &str) -> bool {
+    matches!(kind, "error" | "result_error")
+}
+
 #[component]
 pub fn LogTab(id: String) -> impl IntoView {
     let store = use_store();
@@ -51,7 +59,9 @@ pub fn LogTab(id: String) -> impl IntoView {
             let path = format!("/v1/stations/{}/history?limit=300", encode(&id));
             match store.get::<History>(&path).await {
                 Ok(history) => store.merge_history(&id, history.frames),
-                Err(e) => error.set(Some(e.to_string())),
+                Err(e) => {
+                    error.try_set(Some(e.to_string()));
+                }
             }
         });
     }
@@ -106,14 +116,12 @@ pub fn LogTab(id: String) -> impl IntoView {
             all[skip..].to_vec()
         })
     });
+    let station_for_detail = id.clone();
     let detail = Memo::new(move |_| {
         let seq = selected.get()?;
-        store.frames.with(|frames| {
-            frames
-                .iter()
-                .find(|f| f.seq == seq)
-                .map(|f| pretty(&serde_json::to_value(&f.frame).unwrap_or_default()))
-        })
+        store
+            .frames
+            .with(|frames| Detail::find(frames, &station_for_detail, seq))
     });
 
     // Follow: keep the newest row in view after the list changed.
@@ -158,21 +166,20 @@ pub fn LogTab(id: String) -> impl IntoView {
                     <span>"Direction"</span>
                     <select class="input" prop:value=move || direction.get()
                         on:change=move |e| direction.set(event_target_value(&e))>
-                        <option value="">"all"</option>
-                        <option value="in">"from station"</option>
-                        <option value="out">"to station"</option>
+                        <option value="">"All"</option>
+                        <option value="in">{direction_title("in")}</option>
+                        <option value="out">{direction_title("out")}</option>
                     </select>
                 </label>
                 <label class="field-inline">
                     <span>"Kind"</span>
                     <select class="input" prop:value=move || kind.get()
                         on:change=move |e| kind.set(event_target_value(&e))>
-                        <option value="">"all"</option>
-                        <option value="call">"call"</option>
-                        <option value="result">"result"</option>
-                        <option value="error">"error"</option>
-                        <option value="send">"send"</option>
-                        <option value="result_error">"result_error"</option>
+                        <option value="">"All"</option>
+                        {["call", "result", "error", "send", "result_error"]
+                            .into_iter()
+                            .map(|k| view! { <option value=k>{kind_label(k)}</option> })
+                            .collect_view()}
                     </select>
                 </label>
                 <label class="field-inline grow">
@@ -192,7 +199,11 @@ pub fn LogTab(id: String) -> impl IntoView {
                 <button class="button" on:click=clear>"Clear"</button>
                 <span class="muted count-note">{move || {
                     let total = matching.with(Vec::len);
-                    if total > ROW_CAP { format!("last {ROW_CAP} of {total}") } else { format!("{total} frames") }
+                    if total > ROW_CAP {
+                        format!("Last {ROW_CAP} of {total}")
+                    } else {
+                        count_noun(total, "frame", "frames")
+                    }
                 }}</span>
             </div>
             <ErrorLine text=error/>
@@ -203,18 +214,24 @@ pub fn LogTab(id: String) -> impl IntoView {
                     </Show>
                     <For each=move || rows.get() key=|row| row.seq children=move |row| {
                         let seq = row.seq;
-                        let direction_mark = if row.frame.direction == "in" { "←" } else { "→" };
-                        let direction_title = if row.frame.direction == "in" { "from the station" } else { "to the station" };
+                        let incoming = row.frame.direction == "in";
+                        let class = format!(
+                            "frame{}",
+                            if is_failure(&row.frame.kind) { " frame-failure" } else { "" }
+                        );
                         let kind_class = format!("kind kind-{}", row.frame.kind);
                         view! {
                             <button
-                                class="frame"
+                                class=class
                                 class:selected=move || selected.get() == Some(seq)
                                 on:click=move |_| selected.set(Some(seq))
                             >
-                                <span class="frame-time">{clock_time(&row.frame.ts)}</span>
-                                <span class="frame-dir" title=direction_title>{direction_mark}</span>
-                                <span class=kind_class>{row.frame.kind.clone()}</span>
+                                <span class="frame-time"><PreciseTime ts=row.frame.ts.clone()/></span>
+                                <span
+                                    class=if incoming { "dir dir-in" } else { "dir dir-out" }
+                                    title=direction_title(&row.frame.direction)
+                                >{if incoming { "in" } else { "out" }}</span>
+                                <span class=kind_class>{kind_label(&row.frame.kind)}</span>
                                 <span class="frame-action">{clean(row.frame.action.as_deref().unwrap_or(""))}</span>
                                 <span class="frame-summary">{summary(&row.frame)}</span>
                             </button>
@@ -222,13 +239,7 @@ pub fn LogTab(id: String) -> impl IntoView {
                     }/>
                 </div>
                 <Show when=move || detail.get().is_some()>
-                    <aside class="log-detail" aria-label="Frame detail">
-                        <header class="section-head">
-                            <h3>"Frame"</h3>
-                            <button class="button" on:click=move |_| selected.set(None)>"Close"</button>
-                        </header>
-                        <pre class="json">{move || detail.get().unwrap_or_default()}</pre>
-                    </aside>
+                    <FrameDetail detail=detail selected=selected/>
                 </Show>
             </div>
         </div>

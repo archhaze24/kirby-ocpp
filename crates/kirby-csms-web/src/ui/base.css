@@ -21,6 +21,7 @@
   --info-soft: #dce7fd;
   --bad: #b91c1c;
   --bad-soft: #fde0e0;
+  --on-bad: #ffffff;
   --off: #8a93a3;
   --off-soft: #e6e9ee;
   --focus: #2563eb;
@@ -53,6 +54,7 @@
     --info-soft: #172545;
     --bad: #f87171;
     --bad-soft: #3b1717;
+    --on-bad: #2b0b0b;
     --off: #7b8497;
     --off-soft: #262b36;
     --focus: #6ea0ff;
@@ -80,6 +82,7 @@
   --info-soft: #172545;
   --bad: #f87171;
   --bad-soft: #3b1717;
+  --on-bad: #2b0b0b;
   --off: #7b8497;
   --off-soft: #262b36;
   --focus: #6ea0ff;
@@ -90,6 +93,11 @@
 *::before,
 *::after {
   box-sizing: border-box;
+}
+
+/* `hidden` wins over component display rules such as `.button { display: inline-flex }`. */
+[hidden] {
+  display: none !important;
 }
 
 html,
@@ -105,6 +113,7 @@ body {
   background: var(--bg);
   color: var(--text);
   font: 14px/1.45 var(--font);
+  font-variant-numeric: tabular-nums;
   -webkit-text-size-adjust: 100%;
 }
 
@@ -144,6 +153,34 @@ code,
   color: var(--muted);
 }
 
+a {
+  color: var(--accent);
+}
+
+.icon {
+  display: block;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The off-screen field the copy fallback selects from. */
+.copy-source {
+  position: fixed;
+  top: 0;
+  left: -9999px;
+  opacity: 0;
+}
+
 .spacer {
   flex: 1 1 auto;
 }
@@ -162,9 +199,12 @@ code,
 }
 
 .brand {
+  border-radius: var(--radius);
+  color: var(--text);
   font-size: 15px;
   font-weight: 650;
   letter-spacing: 0.01em;
+  text-decoration: none;
 }
 
 .version {
@@ -184,6 +224,7 @@ code,
   border-radius: var(--radius);
   background: transparent;
   color: var(--muted);
+  text-decoration: none;
 }
 
 .view-button:hover {
@@ -256,8 +297,12 @@ code,
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
-  font-size: 16px;
+  color: var(--muted);
   line-height: 1;
+}
+
+.icon-button:hover {
+  color: var(--text);
 }
 
 .icon-button:hover {
@@ -300,31 +345,9 @@ code,
   display: none;
 }
 
-.welcome {
-  display: grid;
-  gap: 6px;
-  max-width: 46ch;
-  margin: 12vh auto 0;
-  text-align: center;
-}
-
-.welcome h2 {
-  font-size: 18px;
-}
-
-.welcome-list {
-  display: none;
-}
-
 @media (max-width: 860px) {
   .menu-button {
     display: inline-grid;
-  }
-
-  .welcome-list {
-    display: inline-block;
-    justify-self: center;
-    margin-top: 8px;
   }
 
   .count,

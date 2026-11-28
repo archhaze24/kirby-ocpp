@@ -1,7 +1,16 @@
 //! Components and helpers shared by the screens. Everything that comes from a station is shown as
 //! text.
 
+mod icons;
+mod text;
+pub mod time;
+mod widgets;
+
 use leptos::prelude::*;
+
+pub use icons::{Glyph, Icon};
+pub use text::{count_noun, place, sentence_case, short_id};
+pub use widgets::{ConfirmButton, CopyButton, Flash, LongId, PreciseTime, Time};
 
 /// `ocpp2.1` as `2.1`; other values unchanged, `none` for a station without a subprotocol.
 pub fn protocol_label(protocol: Option<&str>) -> String {
@@ -9,6 +18,17 @@ pub fn protocol_label(protocol: Option<&str>) -> String {
         || "none".to_owned(),
         |p| p.strip_prefix("ocpp").unwrap_or(p).to_owned(),
     )
+}
+
+/// The line under a station id: vendor and model, or what is known about the connection.
+pub fn station_subtitle(station: &crate::api::Station) -> String {
+    use crate::util::clean;
+    match (&station.vendor, &station.model) {
+        (Some(vendor), Some(model)) => clean(&format!("{vendor} {model}")),
+        (Some(only), None) | (None, Some(only)) => clean(only),
+        (None, None) if station.connected => "Booting".to_owned(),
+        (None, None) => "Offline".to_owned(),
+    }
 }
 
 /// The CSS class of a connector status: the part of the status name that decides the color.
@@ -63,14 +83,14 @@ pub fn ErrorLine(#[prop(into)] text: Signal<Option<String>>) -> impl IntoView {
 #[component]
 pub fn Section(
     #[prop(into)] title: String,
-    #[prop(optional)] actions: Option<ChildrenFn>,
+    #[prop(optional, into)] actions: Option<ViewFn>,
     children: Children,
 ) -> impl IntoView {
     view! {
         <section class="section">
             <header class="section-head">
                 <h3>{title}</h3>
-                <div class="section-actions">{actions.map(|actions| actions())}</div>
+                <div class="section-actions">{actions.map(|actions| actions.run())}</div>
             </header>
             {children()}
         </section>

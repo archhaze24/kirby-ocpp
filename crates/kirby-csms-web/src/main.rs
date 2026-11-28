@@ -4,7 +4,9 @@
 mod api;
 mod app;
 mod commands;
+mod fleet;
 mod log;
+mod route;
 mod rules;
 mod stations;
 mod store;

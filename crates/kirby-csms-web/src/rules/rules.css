@@ -28,11 +28,18 @@
   white-space: nowrap;
 }
 
+/* The form opens under the rows; its controls share one height and one baseline. */
 .inline-form {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
   gap: 0 var(--gap);
   align-items: end;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.rows + .form-actions {
+  margin-top: 0;
 }
 
 .inline-form .field.wide,

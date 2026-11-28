@@ -1,8 +1,11 @@
-/* Log tab. */
+/* Log tab: the list fills the height that is left; the detail sits beside it, or over the
+   screen on a phone. */
 
 .log {
   display: flex;
+  flex: 1 1 0;
   flex-direction: column;
+  min-height: 0;
   min-width: 0;
 }
 
@@ -13,18 +16,19 @@
 
 .log-body {
   display: grid;
+  flex: 1 1 0;
   grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: var(--gap);
   min-height: 0;
 }
 
 .log-body.with-detail {
-  grid-template-columns: minmax(0, 1fr) minmax(280px, 40%);
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 42%);
 }
 
 .log-list {
-  height: min(62vh, 640px);
-  min-height: 220px;
+  min-height: 0;
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -33,13 +37,14 @@
 
 .frame {
   display: grid;
-  grid-template-columns: 92px 18px 92px minmax(0, 190px) minmax(0, 1fr);
-  align-items: baseline;
+  grid-template-columns: 124px 34px 92px minmax(0, 180px) minmax(0, 1fr);
+  align-items: center;
   gap: 8px;
   width: 100%;
   padding: 3px 10px;
   border: 0;
   border-bottom: 1px solid var(--border);
+  border-left: 3px solid transparent;
   background: transparent;
   text-align: left;
   font-family: var(--mono);
@@ -54,13 +59,24 @@
   background: var(--accent-soft);
 }
 
-.frame-time {
-  color: var(--muted);
+/* A CALLERROR stands out in red. */
+.frame-failure {
+  border-left-color: var(--bad);
+  background: var(--bad-soft);
 }
 
-.frame-dir {
+.frame-failure:hover {
+  background: var(--bad-soft);
+  filter: brightness(0.97);
+}
+
+.frame-failure.selected {
+  box-shadow: inset 0 0 0 1px var(--bad);
+}
+
+.frame-time {
   color: var(--muted);
-  text-align: center;
+  white-space: nowrap;
 }
 
 .kind {
@@ -95,28 +111,109 @@
   white-space: nowrap;
 }
 
+/* Frame detail */
+
 .log-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
   min-width: 0;
-  padding: 10px 12px;
+  padding: 12px 14px;
+  overflow: auto;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
 }
 
+.detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.detail-title {
+  min-width: 0;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+.detail-facts {
+  grid-template-columns: max-content minmax(0, 1fr);
+}
+
+.payload .section-head {
+  margin-bottom: 4px;
+}
+
+.paired {
+  display: grid;
+  gap: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.paired > .section-head {
+  justify-content: flex-start;
+  margin-bottom: 0;
+}
+
+.paired-time {
+  font-size: 12.5px;
+}
+
 .log-detail pre.json {
-  max-height: min(62vh, 640px);
+  max-height: 40vh;
 }
 
 @media (max-width: 860px) {
+  .tab-body.fill {
+    min-height: 480px;
+  }
+
   .log-body.with-detail {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  /* The detail is a sheet over the page; Close or Escape returns to the list. */
+  .log-detail {
+    position: fixed;
+    inset: var(--topbar) 0 0;
+    z-index: 35;
+    border: 0;
+    border-radius: 0;
+    padding: 14px 12px 24px;
+  }
+
+  .log-detail pre.json {
+    max-height: none;
+  }
+
+  /* Two lines per frame: time, direction, action and kind; then the summary. */
   .frame {
-    grid-template-columns: 82px 14px 70px minmax(0, 1fr);
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    row-gap: 2px;
+    padding: 6px 10px;
+  }
+
+  .frame-time {
+    grid-area: 1 / 1;
+  }
+
+  .frame .dir {
+    grid-area: 1 / 2;
+  }
+
+  .frame-action {
+    grid-area: 1 / 3;
+  }
+
+  .frame .kind {
+    grid-area: 1 / 4;
   }
 
   .frame-summary {
-    grid-column: 1 / -1;
+    grid-area: 2 / 1 / 3 / -1;
   }
 }

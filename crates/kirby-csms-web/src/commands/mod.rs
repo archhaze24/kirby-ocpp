@@ -1,25 +1,33 @@
 //! The Commands tab: the action list of the station's protocol, generated forms and the
 //! answers of the calls sent from them. The form rules mirror the terminal UI (see `form`).
 
+mod answers;
 mod form;
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{Value, json};
 
-use crate::api::{ActionList, ActionSpec, ActiveTx, FieldSpec, encode};
-use crate::store::use_store;
-use crate::ui::{Empty, ErrorLine};
-use crate::util::{clean, clock_time, now_rfc3339, pretty};
+use crate::api::{ActionSpec, ActiveTx, ApiError, FieldSpec, TransactionList, encode};
+use crate::store::{use_store, use_tx_fetch};
+use crate::ui::{Empty, ErrorLine, Flash, Time, sentence_case};
+use crate::util::{clean, focus_form, now_rfc3339, pretty};
+use answers::{AnswerView, from_envelope, from_refusal, status_chip};
 pub use form::json_object;
-use form::{ANY, build_payload, field_value};
+use form::{ANY, build_payload, field_value, transaction_label};
 
 /// The key of the "custom call" entry of the list.
 const CUSTOM: &str = "\u{0}custom";
 /// Answers kept in the panel.
 const OUTCOME_CAP: usize = 20;
+/// Actions whose Send asks for a second click, and the label of that click.
+const CONFIRMED: [(&str, &str); 1] = [("Reset", "Confirm reset")];
+/// Why Send is off for a station that is not connected.
+const OFFLINE: &str = "The station is offline.";
 
 static REQUEST_ID: AtomicU32 = AtomicU32::new(0);
 
@@ -73,10 +81,9 @@ fn initial_value(spec: &FieldSpec) -> String {
 struct Outcome {
     seq: u64,
     action: String,
+    /// When the answer came, as a timestamp.
     at: String,
-    /// `result`, `call_error`, `timeout` or `refused` (the API did not deliver the call).
-    kind: String,
-    body: String,
+    answer: AnswerView,
 }
 
 #[component]
@@ -86,30 +93,42 @@ pub fn CommandsTab(id: String) -> impl IntoView {
         let id = id.clone();
         Memo::new(move |_| store.station(&id))
     };
+    let online = Signal::derive(move || station.get().is_some_and(|s| s.connected));
     let protocol = Memo::new(move |_| {
         station
             .get()
             .and_then(|s| s.protocol)
             .unwrap_or_else(|| "ocpp1.6".to_owned())
     });
-    let table = RwSignal::new(None::<ActionList>);
+    // The action table is shared with the overview: read once per protocol.
+    let table = Memo::new(move |_| {
+        store
+            .actions
+            .with(|tables| tables.get(&protocol.get()).cloned())
+    });
     let table_error = RwSignal::new(None::<String>);
     Effect::new(move |_| {
         let protocol = protocol.get();
+        store.need_token.track();
         spawn_local(async move {
-            let path = format!("/v1/actions?protocol={}", encode(&protocol));
-            match store.get::<ActionList>(&path).await {
-                Ok(list) => {
-                    table.set(Some(list));
-                    table_error.set(None);
-                }
-                Err(e) => table_error.set(Some(e.to_string())),
-            }
+            let result = store.ensure_actions(&protocol).await;
+            table_error.try_set(result.err().map(|e| e.to_string()));
         });
     });
 
+    // A shortcut of the overview leaves its command here: take it once.
+    let prefill = store.prefill.get_untracked().filter(|p| p.station == id);
+    if prefill.is_some() {
+        store.prefill.set(None);
+    }
+    let preset = RwSignal::new(prefill.as_ref().map_or_else(Vec::new, |p| p.values.clone()));
+    let selected = RwSignal::new(prefill.map(|p| p.action));
+    let pick = move |name: String| {
+        preset.set(Vec::new());
+        selected.set(Some(name));
+    };
+
     let search = RwSignal::new(String::new());
-    let selected = RwSignal::new(None::<String>);
     let outcomes = RwSignal::new(Vec::<Outcome>::new());
     let seq = StoredValue::new(0_u64);
 
@@ -144,25 +163,25 @@ pub fn CommandsTab(id: String) -> impl IntoView {
             let body = json!({"action": action, "payload": payload}).to_string();
             spawn_local(async move {
                 let result = store.send("POST", &path, Some(&body)).await;
-                let (kind, text) = match result {
-                    Ok(text) => {
-                        let answer: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-                        let kind = answer["outcome"].as_str().unwrap_or("result").to_owned();
-                        (kind, pretty(&answer))
-                    }
-                    Err(e) => ("refused".to_owned(), e.to_string()),
+                let answer = match result {
+                    Ok(text) => from_envelope(&text),
+                    Err(ApiError::Http { code, message, .. }) => from_refusal(&code, &message),
+                    Err(e) => from_refusal("", &e.to_string()),
                 };
-                let n = seq.get_value();
-                seq.set_value(n + 1);
-                outcomes.update(|list| {
+                let Some(n) = seq.try_update_value(|n| {
+                    *n += 1;
+                    *n - 1
+                }) else {
+                    return;
+                };
+                outcomes.try_update(|list| {
                     list.insert(
                         0,
                         Outcome {
                             seq: n,
                             action,
-                            at: clock_time(&now_rfc3339()),
-                            kind,
-                            body: text,
+                            at: now_rfc3339(),
+                            answer,
                         },
                     );
                     list.truncate(OUTCOME_CAP);
@@ -179,12 +198,28 @@ pub fn CommandsTab(id: String) -> impl IntoView {
                 <input class="input" type="search" placeholder="Search actions" aria-label="Search actions"
                     autocomplete="off"
                     prop:value=move || search.get()
-                    on:input=move |e| search.set(event_target_value(&e))/>
+                    on:input=move |e| search.set(event_target_value(&e))
+                    on:keydown=move |e| {
+                        // Enter takes the only action that is left.
+                        if e.key() == "Enter" {
+                            let only = groups.with(|groups| {
+                                let mut all = groups.iter().flat_map(|(_, items)| items);
+                                match (all.next(), all.next()) {
+                                    (Some(one), None) => Some(one.name.clone()),
+                                    _ => None,
+                                }
+                            });
+                            if let Some(name) = only {
+                                e.prevent_default();
+                                pick(name);
+                            }
+                        }
+                    }/>
                 <div class="action-scroll">
                     <button
                         class="action"
                         class:selected=move || selected.get().as_deref() == Some(CUSTOM)
-                        on:click=move |_| selected.set(Some(CUSTOM.to_owned()))
+                        on:click=move |_| pick(CUSTOM.to_owned())
                     >
                         <span class="action-title">"Custom call"</span>
                         <span class="action-summary">"Any action name with a JSON payload"</span>
@@ -194,17 +229,17 @@ pub fn CommandsTab(id: String) -> impl IntoView {
                     </Show>
                     <For each=move || groups.get() key=|(group, items)| (group.clone(), items.len()) children=move |(group, items)| {
                         view! {
-                            <h4 class="action-group">{if group == "security" { "Security".to_owned() } else { "Core".to_owned() }}</h4>
+                            <h4 class="action-group">{if group == "security" { "Security" } else { "Core" }}</h4>
                             {items.into_iter().map(|action| {
                                 let name = action.name.clone();
-                                let pick = action.name.clone();
+                                let choice = action.name.clone();
                                 view! {
                                     <button
                                         class="action"
                                         class:selected=move || selected.get().as_deref() == Some(name.as_str())
-                                        on:click=move |_| selected.set(Some(pick.clone()))
+                                        on:click=move |_| pick(choice.clone())
                                     >
-                                        <span class="action-title">{action.title.clone()}</span>
+                                        <span class="action-title">{sentence_case(&action.title)}</span>
                                         {(!same_words(&action.title, &action.name)).then(|| view! {
                                             <span class="action-name">{action.name.clone()}</span>
                                         })}
@@ -223,17 +258,17 @@ pub fn CommandsTab(id: String) -> impl IntoView {
                             <Empty>"Pick an action to build a request."</Empty>
                         }.into_any(),
                         Some(name) if name == CUSTOM => view! {
-                            <CustomForm send=send/>
+                            <CustomForm send=send online=online/>
                         }.into_any(),
-                        Some(name) => {
-                            let spec = table.with(|t| t.as_ref().and_then(|t| t.actions.iter().find(|a| a.name == name).cloned()));
-                            match spec {
+                        Some(name) => match table.get() {
+                            None => view! { <Empty>"Loading actions…"</Empty> }.into_any(),
+                            Some(list) => match list.actions.into_iter().find(|a| a.name == name) {
                                 Some(spec) => view! {
-                                    <ActionForm station=station_id spec=spec send=send/>
+                                    <ActionForm station=station_id spec=spec send=send online=online preset=preset.get_untracked()/>
                                 }.into_any(),
                                 None => view! { <Empty>"This action is not in the table of the station's protocol."</Empty> }.into_any(),
-                            }
-                        }
+                            },
+                        },
                     }
                 }}
                 <Outcomes outcomes=outcomes/>
@@ -248,30 +283,51 @@ fn Outcomes(outcomes: RwSignal<Vec<Outcome>>) -> impl IntoView {
         <section class="outcomes" aria-live="polite">
             <header class="section-head">
                 <h3>"Answers"</h3>
-                <button class="button" on:click=move |_| outcomes.set(Vec::new())
+                <button class="button small" on:click=move |_| outcomes.set(Vec::new())
                     disabled=move || outcomes.with(Vec::is_empty)>"Clear"</button>
             </header>
             <Show when=move || outcomes.with(Vec::is_empty)>
                 <Empty>"The answer of each call appears here."</Empty>
             </Show>
-            <For each=move || outcomes.get() key=|o| o.seq children=move |o| {
-                let chip = match o.kind.as_str() {
-                    "result" => "chip chip-ok",
-                    "refused" | "call_error" => "chip chip-bad",
-                    _ => "chip chip-info",
-                };
-                view! {
-                    <article class="outcome">
-                        <header>
-                            <span class=chip>{o.kind.clone()}</span>
-                            <strong>{clean(&o.action)}</strong>
-                            <span class="muted">{o.at.clone()}</span>
-                        </header>
-                        <pre class="json">{o.body.clone()}</pre>
-                    </article>
-                }
-            }/>
+            <For each=move || outcomes.get() key=|o| o.seq children=move |o| view! { <OutcomeItem outcome=o/> }/>
         </section>
+    }
+}
+
+#[component]
+fn OutcomeItem(outcome: Outcome) -> impl IntoView {
+    let raw = RwSignal::new(false);
+    let Outcome {
+        action, at, answer, ..
+    } = outcome;
+    let AnswerView {
+        kind,
+        status,
+        headline,
+        payload,
+        raw: envelope,
+    } = answer;
+    let friendly = move || {
+        view! {
+            {headline.clone().map(|h| view! { <p class="outcome-line">{clean(&h)}</p> })}
+            {payload.clone().map(|p| view! { <pre class="json scroll">{p}</pre> })}
+        }
+    };
+    let raw_view = move || view! { <pre class="json scroll">{envelope.clone()}</pre> };
+    view! {
+        <article class="outcome">
+            <header>
+                <span class=format!("chip {}", kind.chip())>{kind.label()}</span>
+                {status.map(|s| view! { <span class=format!("chip {}", status_chip(&s))>{clean(&s)}</span> })}
+                <strong>{clean(&action)}</strong>
+                <span class="muted"><Time ts=at/></span>
+                <span class="spacer"></span>
+                <button class="button small" type="button"
+                    aria-pressed=move || raw.get().to_string()
+                    on:click=move |_| raw.update(|on| *on = !*on)>"Raw"</button>
+            </header>
+            {move || if raw.get() { raw_view().into_any() } else { friendly().into_any() }}
+        </article>
     }
 }
 
@@ -283,12 +339,47 @@ fn submit_on_ctrl_enter(event: &leptos::ev::KeyboardEvent, submit: impl Fn()) {
     }
 }
 
+/// The Send button of a form: off while the station is offline, with the reason next to it.
 #[component]
-fn CustomForm(send: Callback<(String, Value)>) -> impl IntoView {
+fn SendRow(
+    online: Signal<bool>,
+    /// What else keeps Send off.
+    #[prop(into)]
+    blocked: Signal<bool>,
+    #[prop(into)] label: Signal<String>,
+    #[prop(into)] armed: Signal<bool>,
+) -> impl IntoView {
+    view! {
+        <div class="form-actions">
+            <button
+                class="button primary"
+                class:armed=move || armed.get()
+                type="submit"
+                title=move || if online.get() { "" } else { OFFLINE }
+                disabled=move || !online.get() || blocked.get()
+            >{move || label.get()}</button>
+            <Show when=move || !online.get()>
+                <span class="hint offline-note" role="status">{OFFLINE}</span>
+            </Show>
+        </div>
+    }
+}
+
+#[component]
+fn CustomForm(send: Callback<(String, Value)>, online: Signal<bool>) -> impl IntoView {
     let action = RwSignal::new(String::new());
     let payload = RwSignal::new("{}".to_owned());
     let error = RwSignal::new(None::<String>);
+    let form_ref = NodeRef::<html::Form>::new();
+    Effect::new(move |_| {
+        if let Some(form) = form_ref.get() {
+            request_animation_frame(move || focus_form(&form));
+        }
+    });
     let submit = move || {
+        if !online.get_untracked() {
+            return;
+        }
         let name = action.get_untracked();
         let name = name.trim();
         if name.is_empty() {
@@ -304,7 +395,7 @@ fn CustomForm(send: Callback<(String, Value)>) -> impl IntoView {
         }
     };
     view! {
-        <form class="action-form" on:submit=move |e| { e.prevent_default(); submit(); }>
+        <form class="action-form" node_ref=form_ref on:submit=move |e| { e.prevent_default(); submit(); }>
             <h3>"Custom call"</h3>
             <p class="muted">"Sends any action with the payload as written. The station answers with a CALLERROR when it does not know the action."</p>
             <label class="field">
@@ -322,7 +413,7 @@ fn CustomForm(send: Callback<(String, Value)>) -> impl IntoView {
                 <span class="hint">"Empty sends {}. Ctrl+Enter sends."</span>
             </label>
             <ErrorLine text=error/>
-            <div class="form-actions"><button class="button primary" type="submit">"Send"</button></div>
+            <SendRow online=online blocked=false label="Send".to_owned() armed=false/>
         </form>
     }
 }
@@ -346,20 +437,46 @@ fn same_words(title: &str, name: &str) -> bool {
     letters(title) == letters(name)
 }
 
-fn short_tx(tx: &ActiveTx) -> String {
-    let id: String = clean(&tx.id).chars().take(12).collect();
-    let part = |n: Option<u32>| n.map_or_else(|| "-".to_owned(), |n| n.to_string());
-    format!("{id}  {}/{}", part(tx.evse), part(tx.connector))
-}
-
 #[component]
-fn ActionForm(station: String, spec: ActionSpec, send: Callback<(String, Value)>) -> impl IntoView {
+fn ActionForm(
+    station: String,
+    spec: ActionSpec,
+    send: Callback<(String, Value)>,
+    online: Signal<bool>,
+    preset: Vec<(String, String)>,
+) -> impl IntoView {
     let store = use_store();
-    let txs = Memo::new(move |_| {
-        store
-            .station(&station)
-            .map_or_default(|s| s.active_transactions)
-    });
+    let txs = {
+        let station = station.clone();
+        Memo::new(move |_| {
+            store
+                .station(&station)
+                .map_or_default(|s| s.active_transactions)
+        })
+    };
+    // The picker of running transactions also shows each one's token, which the station object
+    // does not carry.
+    let wants_transactions = spec.fields.iter().any(|f| f.ty == "transaction");
+    let tokens = {
+        let listed = wants_transactions.then(|| {
+            let station = station.clone();
+            use_tx_fetch::<TransactionList>(move || {
+                format!("/v1/transactions?station={}&state=active", encode(&station))
+            })
+        });
+        Memo::new(move |_| -> HashMap<String, String> {
+            listed.map_or_default(|fetched| {
+                fetched.data.with(|d| {
+                    d.as_ref().map_or_default(|list| {
+                        list.transactions
+                            .iter()
+                            .filter_map(|t| Some((t.id.clone(), t.id_tag.clone()?)))
+                            .collect()
+                    })
+                })
+            })
+        })
+    };
     let raw = spec.input == "raw";
     let template = if raw {
         spec.template
@@ -374,17 +491,36 @@ fn ActionForm(station: String, spec: ActionSpec, send: Callback<(String, Value)>
         .iter()
         .map(|field| FieldState {
             spec: field.clone(),
-            value: RwSignal::new(initial_value(field)),
+            value: RwSignal::new(
+                preset
+                    .iter()
+                    .find(|(name, _)| *name == field.name)
+                    .map_or_else(|| initial_value(field), |(_, value)| value.clone()),
+            ),
             touched: RwSignal::new(false),
         })
         .collect();
     let form_error = RwSignal::new(None::<String>);
     let name = spec.name.clone();
+    let confirm_label = CONFIRMED
+        .iter()
+        .find(|(action, _)| *action == name)
+        .map(|(_, label)| *label);
+    let armed = Flash::new();
+    let form_ref = NodeRef::<html::Form>::new();
+    Effect::new(move |_| {
+        if let Some(form) = form_ref.get() {
+            request_animation_frame(move || focus_form(&form));
+        }
+    });
 
     let submit = {
         let fields = fields.clone();
         let name = name.clone();
         move || {
+            if !online.get_untracked() {
+                return;
+            }
             let payload = if raw {
                 json_object(&raw_text.get_untracked())
             } else {
@@ -400,17 +536,41 @@ fn ActionForm(station: String, spec: ActionSpec, send: Callback<(String, Value)>
             match payload {
                 Ok(payload) => {
                     form_error.set(None);
+                    // A form that needs it sends on the second press.
+                    if confirm_label.is_some() && !armed.is_on() {
+                        armed.trigger(4000);
+                        return;
+                    }
+                    armed.off();
                     send.run((name.clone(), payload));
                 }
-                Err(e) => form_error.set(Some(e)),
+                Err(e) => {
+                    armed.off();
+                    form_error.set(Some(e));
+                }
             }
         }
     };
     let submit_key = submit.clone();
+    let blocked = {
+        let fields = fields.clone();
+        Signal::derive(move || {
+            fields
+                .iter()
+                .any(|f| f.spec.ty == "transaction" && f.spec.required && txs.with(Vec::is_empty))
+        })
+    };
+    let label = Signal::derive(move || {
+        match (armed.is_on(), confirm_label) {
+            (true, Some(confirm)) => confirm,
+            _ => "Send",
+        }
+        .to_owned()
+    });
     view! {
-        <form class="action-form" on:submit=move |e| { e.prevent_default(); submit(); }>
-            <h3>{spec.title.clone()}</h3>
-            <p class="muted">{spec.summary.clone()}</p>
+        <form class="action-form" node_ref=form_ref on:submit=move |e| { e.prevent_default(); submit(); }>
+            <h3>{sentence_case(&spec.title)}</h3>
+            <p class="muted">{sentence_case(&spec.summary)}</p>
             {(!same_words(&spec.title, &spec.name)).then(|| view! {
                 <p class="mono action-code">{clean(&spec.name)}</p>
             })}
@@ -428,21 +588,20 @@ fn ActionForm(station: String, spec: ActionSpec, send: Callback<(String, Value)>
                     </label>
                 }.into_any()
             } else {
-                fields.iter().cloned().map(|field| view! { <FieldInput field=field txs=txs/> }).collect_view().into_any()
+                fields.iter().cloned().map(|field| view! { <FieldInput field=field txs=txs tokens=tokens/> }).collect_view().into_any()
             }}
             <ErrorLine text=form_error/>
-            <div class="form-actions">
-                <button class="button primary" type="submit"
-                    disabled=move || fields.iter().any(|f| f.spec.ty == "transaction" && f.spec.required && txs.with(Vec::is_empty))>
-                    "Send"
-                </button>
-            </div>
+            <SendRow online=online blocked=blocked label=label armed=Signal::derive(move || armed.is_on())/>
         </form>
     }
 }
 
 #[component]
-fn FieldInput(field: FieldState, txs: Memo<Vec<ActiveTx>>) -> impl IntoView {
+fn FieldInput(
+    field: FieldState,
+    txs: Memo<Vec<ActiveTx>>,
+    tokens: Memo<HashMap<String, String>>,
+) -> impl IntoView {
     let FieldState {
         spec,
         value,
@@ -502,11 +661,13 @@ fn FieldInput(field: FieldState, txs: Memo<Vec<ActiveTx>>) -> impl IntoView {
                 {move || {
                     let list = txs.get();
                     if list.is_empty() {
-                        view! { <option value="">"no active transaction"</option> }.into_any()
+                        view! { <option value="">"No active transaction"</option> }.into_any()
                     } else {
+                        let tokens = tokens.get();
                         list.into_iter().map(|tx| {
                             let id = tx.id.clone();
-                            view! { <option value=tx.id.clone() selected=move || value.get() == id>{short_tx(&tx)}</option> }
+                            let text = transaction_label(&tx.id, tx.evse, tx.connector, tokens.get(&tx.id).map(String::as_str));
+                            view! { <option value=tx.id.clone() selected=move || value.get() == id>{text}</option> }
                         }).collect_view().into_any()
                     }
                 }}
@@ -530,11 +691,11 @@ fn FieldInput(field: FieldState, txs: Memo<Vec<ActiveTx>>) -> impl IntoView {
     view! {
         <label class="field">
             <span class="field-label">
-                {spec.label.clone()}
+                {sentence_case(&spec.label)}
                 {spec.required.then(|| view! { <span class="req" title="required">" *"</span> })}
             </span>
             {control}
-            {(!spec.hint.is_empty()).then(|| view! { <span class="hint">{spec.hint.clone()}</span> })}
+            {(!spec.hint.is_empty()).then(|| view! { <span class="hint">{sentence_case(&spec.hint)}</span> })}
             <span class="field-error" role="alert">{move || problem.get().unwrap_or_default()}</span>
         </label>
     }

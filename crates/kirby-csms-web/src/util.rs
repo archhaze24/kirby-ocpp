@@ -3,6 +3,8 @@
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
+use crate::ui::time::{self, Parts};
+
 fn storage(session: bool) -> Option<web_sys::Storage> {
     let window = web_sys::window()?;
     if session {
@@ -53,36 +55,59 @@ fn parse_date(ts: &str) -> Option<js_sys::Date> {
     (!date.get_time().is_nan()).then_some(date)
 }
 
-/// Local `HH:MM:SS.mmm` of a timestamp; the text itself when it is not a date.
-pub fn clock_time(ts: &str) -> String {
+fn parts_of(date: &js_sys::Date) -> Parts {
+    Parts {
+        year: i32::try_from(date.get_full_year()).unwrap_or_default(),
+        month: date.get_month() + 1,
+        day: date.get_date(),
+        hour: date.get_hours(),
+        minute: date.get_minutes(),
+        second: date.get_seconds(),
+    }
+}
+
+/// A timestamp by the time rule of the UI (`ui::time`): `HH:MM:SS` for today, `YYYY-MM-DD HH:MM`
+/// for other days; the text itself when it is not a date.
+pub fn when(ts: &str) -> String {
+    parse_date(ts).map_or_else(
+        || ts.to_owned(),
+        |d| time::short(&parts_of(&d), &parts_of(&js_sys::Date::new_0())),
+    )
+}
+
+/// The time rule with milliseconds for today (`HH:MM:SS.mmm`), for log rows where several frames
+/// share a second; other days as [`when`].
+pub fn when_precise(ts: &str) -> String {
     parse_date(ts).map_or_else(
         || ts.to_owned(),
         |d| {
-            format!(
-                "{:02}:{:02}:{:02}.{:03}",
-                d.get_hours(),
-                d.get_minutes(),
-                d.get_seconds(),
-                d.get_milliseconds()
-            )
+            let now = js_sys::Date::new_0();
+            let short = time::short(&parts_of(&d), &parts_of(&now));
+            let today = d.get_full_year() == now.get_full_year()
+                && d.get_month() == now.get_month()
+                && d.get_date() == now.get_date();
+            if today {
+                format!("{short}.{:03}", d.get_milliseconds())
+            } else {
+                short
+            }
         },
     )
 }
 
-/// Local `YYYY-MM-DD HH:MM:SS` of a timestamp; the text itself when it is not a date.
-pub fn date_time(ts: &str) -> String {
+/// Local `YYYY-MM-DD HH:MM:SS` of a timestamp (tooltips); the text itself when it is not a date.
+pub fn when_full(ts: &str) -> String {
+    parse_date(ts).map_or_else(|| ts.to_owned(), |d| time::full(&parts_of(&d)))
+}
+
+/// Local `YYYY-MM-DD HH:MM:SS.mmm` of a timestamp, for the frame detail; the text itself when it
+/// is not a date.
+pub fn precise(ts: &str) -> String {
     parse_date(ts).map_or_else(
         || ts.to_owned(),
         |d| {
-            format!(
-                "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-                d.get_full_year(),
-                d.get_month() + 1,
-                d.get_date(),
-                d.get_hours(),
-                d.get_minutes(),
-                d.get_seconds()
-            )
+            let millis = d.get_milliseconds();
+            format!("{}.{millis:03}", time::full(&parts_of(&d)))
         },
     )
 }
@@ -107,6 +132,97 @@ pub fn download(name: &str, mime: &str, text: &str) {
         anchor.click();
     }
     let _ = web_sys::Url::revoke_object_url(&url);
+}
+
+/// Whether the screen is as narrow as a phone (the layout where the lists stack).
+pub fn is_narrow() -> bool {
+    web_sys::window()
+        .and_then(|w| w.match_media("(max-width: 860px)").ok().flatten())
+        .is_some_and(|query| query.matches())
+}
+
+/// Brings `form` into view on a narrow screen and puts the cursor in its first empty field (or
+/// on its submit button when every field has a value).
+pub fn focus_form(form: &web_sys::Element) {
+    if is_narrow() {
+        form.scroll_into_view();
+    }
+    if let Ok(fields) = form.query_selector_all("input, select, textarea") {
+        for index in 0..fields.length() {
+            let Some(field) = fields
+                .item(index)
+                .and_then(|node| node.dyn_into::<web_sys::HtmlElement>().ok())
+            else {
+                continue;
+            };
+            let empty = js_sys::Reflect::get(&field, &JsValue::from_str("value"))
+                .ok()
+                .and_then(|v| v.as_string())
+                .is_some_and(|v| v.is_empty());
+            let disabled = field.has_attribute("disabled");
+            if empty && !disabled {
+                let _ = field.focus();
+                return;
+            }
+        }
+    }
+    if let Ok(Some(button)) = form.query_selector("button[type=submit]:not([disabled])")
+        && let Ok(button) = button.dyn_into::<web_sys::HtmlElement>()
+    {
+        let _ = button.focus();
+    }
+}
+
+/// Calls `target.method(arg)` by name; the web-sys bindings for the clipboard are unstable APIs.
+fn call_method(target: &JsValue, method: &str, arg: &JsValue) -> Option<JsValue> {
+    let function = js_sys::Reflect::get(target, &JsValue::from_str(method))
+        .ok()?
+        .dyn_into::<js_sys::Function>()
+        .ok()?;
+    function.call1(target, arg).ok()
+}
+
+/// The old way to copy, for pages the browser does not give the clipboard API (plain HTTP).
+fn copy_with_selection(text: &str) -> bool {
+    let Some(document) = web_sys::window().and_then(|w| w.document()) else {
+        return false;
+    };
+    let Some(body) = document.body() else {
+        return false;
+    };
+    let Ok(element) = document.create_element("textarea") else {
+        return false;
+    };
+    let Ok(area) = element.dyn_into::<web_sys::HtmlTextAreaElement>() else {
+        return false;
+    };
+    area.set_value(text);
+    let _ = area.set_attribute("class", "copy-source");
+    let _ = area.set_attribute("aria-hidden", "true");
+    if body.append_child(&area).is_err() {
+        return false;
+    }
+    area.select();
+    let done = call_method(document.as_ref(), "execCommand", &JsValue::from_str("copy"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    area.remove();
+    done
+}
+
+/// Puts `text` on the clipboard; `false` when the browser refused.
+pub async fn copy_text(text: &str) -> bool {
+    if let Some(window) = web_sys::window()
+        && let Ok(navigator) = js_sys::Reflect::get(&window, &JsValue::from_str("navigator"))
+        && let Ok(clipboard) = js_sys::Reflect::get(&navigator, &JsValue::from_str("clipboard"))
+        && !clipboard.is_undefined()
+        && let Some(promise) = call_method(&clipboard, "writeText", &JsValue::from_str(text))
+        && let Ok(promise) = promise.dyn_into::<js_sys::Promise>()
+        && JsFuture::from(promise).await.is_ok()
+    {
+        return true;
+    }
+    copy_with_selection(text)
 }
 
 /// Pretty JSON text of a value.

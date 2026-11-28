@@ -134,6 +134,26 @@ pub fn insert_path(object: &mut Map<String, Value>, path: &str, value: Value) {
     }
 }
 
+/// One entry of the picker of running transactions: `977a07ed…90ab · EVSE 1 / connector 1 ·
+/// TAG1`; the token is left out when it is not known.
+pub fn transaction_label(
+    id: &str,
+    evse: Option<u32>,
+    connector: Option<u32>,
+    token: Option<&str>,
+) -> String {
+    let mut label = format!(
+        "{} · {}",
+        crate::ui::short_id(&crate::util::clean(id)),
+        crate::ui::place(evse, connector)
+    );
+    if let Some(token) = token.filter(|t| !t.is_empty()) {
+        label.push_str(" · ");
+        label.push_str(&crate::util::clean(token));
+    }
+    label
+}
+
 /// The payload of a form: one entry per field value, nested by dotted names.
 pub fn build_payload(
     entries: &[(FieldSpec, String)],
@@ -227,6 +247,24 @@ mod tests {
             Ok(Some(json!("hello")))
         );
         assert!(field_value(&spec("a", "pem", false), "nope", &same).is_err());
+    }
+
+    #[test]
+    fn the_transaction_picker_names_place_and_token() {
+        assert_eq!(
+            transaction_label(
+                "977a07ed-709c-4c9b-9a01-1234567890ab",
+                Some(1),
+                Some(1),
+                Some("TAG1")
+            ),
+            "977a07ed…90ab · EVSE 1 / connector 1 · TAG1"
+        );
+        assert_eq!(
+            transaction_label("42", None, Some(2), None),
+            "42 · Connector 2"
+        );
+        assert_eq!(transaction_label("42", None, None, Some("")), "42 · -");
     }
 
     #[test]

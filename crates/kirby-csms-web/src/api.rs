@@ -117,7 +117,7 @@ pub struct History {
     pub frames: Vec<Frame>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct ActionList {
     pub protocol: String,

@@ -1,12 +1,15 @@
 //! The Transactions view: the transactions of every station, with filters and a CSV download
 //! built in the browser.
 
+mod table;
+
 use leptos::prelude::*;
 
 use crate::api::{Transaction, TransactionList};
-use crate::store::{View, use_fetch, use_store};
-use crate::ui::{Empty, ErrorLine, delivered_wh, energy, money, power};
-use crate::util::{clean, date_time, download, now_rfc3339};
+use crate::store::use_tx_fetch;
+use crate::ui::{Empty, ErrorLine, count_noun, delivered_wh};
+use crate::util::{download, now_rfc3339};
+pub use table::{Columns, StopAction, TxTable};
 
 /// Columns of the CSV file: the ones of `GET /v1/transactions?format=csv`, then the energy
 /// delivered and the cost.
@@ -91,10 +94,10 @@ fn csv_document(rows: &[Transaction]) -> String {
 
 #[component]
 pub fn TransactionsView() -> impl IntoView {
-    let store = use_store();
     let state = RwSignal::new(String::new());
     let station_filter = RwSignal::new(String::new());
-    let fetched = use_fetch::<TransactionList>(move || {
+    // Loads again by itself when a station reports a transaction event.
+    let fetched = use_tx_fetch::<TransactionList>(move || {
         let state = state.get();
         if state.is_empty() {
             "/v1/transactions".to_owned()
@@ -132,9 +135,8 @@ pub fn TransactionsView() -> impl IntoView {
         <div class="transactions">
             <header class="page-head">
                 <h2 class="page-title">"Transactions"</h2>
-                <span class="muted">{move || format!("{} shown", rows.with(Vec::len))}</span>
+                <span class="muted">{move || format!("{} shown", count_noun(rows.with(Vec::len), "transaction", "transactions"))}</span>
                 <span class="spacer"></span>
-                <button class="button" on:click=move |_| fetched.reload()>"Refresh"</button>
                 <button class="button primary" on:click=save disabled=move || rows.with(Vec::is_empty)>"Download CSV"</button>
             </header>
             <div class="toolbar">
@@ -142,9 +144,9 @@ pub fn TransactionsView() -> impl IntoView {
                     <span>"State"</span>
                     <select class="input" prop:value=move || state.get()
                         on:change=move |e| state.set(event_target_value(&e))>
-                        <option value="" selected=move || state.get().is_empty()>"all"</option>
-                        <option value="active" selected=move || state.get() == "active">"active"</option>
-                        <option value="stopped" selected=move || state.get() == "stopped">"stopped"</option>
+                        <option value="" selected=move || state.get().is_empty()>"All"</option>
+                        <option value="active" selected=move || state.get() == "active">"Active"</option>
+                        <option value="stopped" selected=move || state.get() == "stopped">"Stopped"</option>
                     </select>
                 </label>
                 <label class="field-inline grow">
@@ -161,49 +163,9 @@ pub fn TransactionsView() -> impl IntoView {
             <Show when=move || rows.with(Vec::is_empty)>
                 <Empty>"No transactions."</Empty>
             </Show>
-            <div class="table-wrap">
-                <table class="table">
-                    <thead>
-                        <tr>
-                            <th>"Station"</th><th>"Id"</th><th>"Where"</th><th>"Token"</th><th>"Started"</th><th>"Stopped"</th>
-                            <th class="num">"Energy"</th><th class="num">"Power"</th><th class="num">"Cost"</th><th>"Status"</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <For each=move || rows.get() key=|tx| format!("{}|{}|{}", tx.station, tx.id, tx.started_at.clone().unwrap_or_default()) children=move |tx| {
-                            let station = tx.station.clone();
-                            let place = match (tx.evse, tx.connector) {
-                                (Some(evse), Some(connector)) => format!("EVSE {evse} / {connector}"),
-                                (None, Some(connector)) => format!("connector {connector}"),
-                                (Some(evse), None) => format!("EVSE {evse}"),
-                                (None, None) => "-".to_owned(),
-                            };
-                            view! {
-                                <tr>
-                                    <td>
-                                        <button class="link" on:click=move |_| {
-                                            store.selected.set(Some(station.clone()));
-                                            store.view.set(View::Stations);
-                                        }>{clean(&tx.station)}</button>
-                                    </td>
-                                    <td class="mono">{clean(&tx.id)}</td>
-                                    <td>{place}</td>
-                                    <td class="mono">{clean(tx.id_tag.as_deref().unwrap_or("-"))}</td>
-                                    <td>{tx.started_at.as_deref().map_or_else(|| "-".to_owned(), date_time)}</td>
-                                    <td>{tx.stopped_at.as_deref().map_or_else(|| "-".to_owned(), date_time)}</td>
-                                    <td class="num">{delivered_wh(&tx).map_or_else(|| "-".to_owned(), energy)}</td>
-                                    <td class="num">{tx.power_w.map_or_else(|| "-".to_owned(), power)}</td>
-                                    <td class="num">{tx.cost.as_ref().and_then(|c| c.total_incl_tax.map(|v| money(v, &c.currency))).unwrap_or_else(|| "-".to_owned())}</td>
-                                    <td>{match tx.stop_reason.as_deref() {
-                                        Some(reason) if tx.status != "active" => format!("{} ({})", tx.status, clean(reason)),
-                                        _ => tx.status.clone(),
-                                    }}</td>
-                                </tr>
-                            }
-                        }/>
-                    </tbody>
-                </table>
-            </div>
+            <Show when=move || !rows.with(Vec::is_empty)>
+                <TxTable rows=rows columns=Columns { station: true, stopped: true, status: true }/>
+            </Show>
         </div>
     }
 }

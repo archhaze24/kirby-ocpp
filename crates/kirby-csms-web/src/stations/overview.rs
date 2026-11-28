@@ -3,10 +3,15 @@
 use leptos::prelude::*;
 use serde_json::Value;
 
+use super::quick::{self, QuickButton};
 use crate::api::{StationDetail, Transaction, TransactionList, encode};
-use crate::store::use_fetch;
-use crate::ui::{Empty, ErrorLine, Section, delivered_wh, energy, money, power, status_class};
-use crate::util::{clean, date_time};
+use crate::route::{Route, Tab};
+use crate::store::{Prefill, use_fetch, use_store, use_tx_fetch};
+use crate::transactions::{Columns, StopAction, TxTable};
+use crate::ui::{Empty, ErrorLine, Glyph, Section, Time, energy, place, power, status_class};
+use crate::util::{clean, when};
+
+const OFFLINE: &str = "The station is offline.";
 
 /// One connector tile.
 #[derive(Debug, Clone, PartialEq)]
@@ -16,6 +21,9 @@ struct Tile {
     detail: Option<String>,
     at: Option<String>,
     meter: Option<String>,
+    evse: Option<u32>,
+    /// `None` for the entry of the station itself (connector 0), which has no quick actions.
+    connector: Option<u32>,
 }
 
 fn text(value: &Value) -> Option<String> {
@@ -45,12 +53,16 @@ fn tiles(detail: &StationDetail) -> Vec<Tile> {
             };
             if let Some(connectors) = body["connectors"].as_object() {
                 for (connector, one) in connectors {
+                    let evse_no = evse.parse::<u32>().ok();
+                    let connector_no = connector.parse::<u32>().ok();
                     tiles.push(Tile {
-                        label: format!("EVSE {evse} · connector {connector}"),
+                        label: place(evse_no, connector_no),
                         status: one["status"].as_str().unwrap_or("Unknown").to_owned(),
                         detail: None,
                         at: one["timestamp"].as_str().map(str::to_owned),
                         meter: meter.clone(),
+                        evse: evse_no,
+                        connector: connector_no,
                     });
                 }
             }
@@ -59,34 +71,46 @@ fn tiles(detail: &StationDetail) -> Vec<Tile> {
         for (connector, one) in connectors {
             let error = one["error_code"].as_str().filter(|code| *code != "NoError");
             let info = one["info"].as_str();
-            tiles.push(Tile {
-                label: if connector == "0" {
-                    "Station (connector 0)".to_owned()
-                } else {
-                    format!("Connector {connector}")
-                },
-                status: one["status"].as_str().unwrap_or("Unknown").to_owned(),
-                detail: match (error, info) {
+            tiles.push(connector_tile(
+                connector,
+                one["status"].as_str().unwrap_or("Unknown"),
+                match (error, info) {
                     (Some(error), Some(info)) => Some(format!("{error}: {info}")),
                     (Some(only), None) | (None, Some(only)) => Some(only.to_owned()),
                     (None, None) => None,
                 },
-                at: one["timestamp"].as_str().map(str::to_owned),
-                meter: None,
-            });
+                one["timestamp"].as_str().map(str::to_owned),
+            ));
         }
     } else {
         for (connector, status) in &detail.station.connectors {
-            tiles.push(Tile {
-                label: format!("Connector {connector}"),
-                status: status.clone(),
-                detail: None,
-                at: None,
-                meter: None,
-            });
+            tiles.push(connector_tile(connector, status, None, None));
         }
     }
     tiles
+}
+
+/// A tile of a 1.6 connector; connector `0` is the station as a whole.
+fn connector_tile(
+    connector: &str,
+    status: &str,
+    detail: Option<String>,
+    at: Option<String>,
+) -> Tile {
+    let number = connector.parse::<u32>().ok().filter(|n| *n > 0);
+    Tile {
+        label: if connector == "0" {
+            "Station".to_owned()
+        } else {
+            place(None, connector.parse::<u32>().ok())
+        },
+        status: status.to_owned(),
+        detail,
+        at,
+        meter: None,
+        evse: None,
+        connector: number,
+    }
 }
 
 /// Boot data as label and value, in reading order; unknown values are left out.
@@ -113,7 +137,7 @@ fn boot_rows(detail: &StationDetail) -> Vec<(&'static str, String)> {
     .filter_map(|(label, key)| {
         let value = text(&boot[key])?;
         let value = if key == "booted_at" {
-            date_time(&value)
+            when(&value)
         } else if key == "interval" {
             format!("{value} s")
         } else {
@@ -126,14 +150,63 @@ fn boot_rows(detail: &StationDetail) -> Vec<(&'static str, String)> {
 
 #[component]
 pub fn OverviewTab(id: String) -> impl IntoView {
+    let store = use_store();
     let detail = {
         let id = id.clone();
         use_fetch::<StationDetail>(move || format!("/v1/stations/{}", encode(&id)))
     };
     let transactions = {
         let id = id.clone();
-        use_fetch::<TransactionList>(move || format!("/v1/transactions?station={}", encode(&id)))
+        use_tx_fetch::<TransactionList>(move || format!("/v1/transactions?station={}", encode(&id)))
     };
+    let station = {
+        let id = id.clone();
+        Memo::new(move |_| store.station(&id).unwrap_or_default())
+    };
+    let protocol = Memo::new(move |_| {
+        station
+            .get()
+            .protocol
+            .unwrap_or_else(|| "ocpp1.6".to_owned())
+    });
+    // The quick actions need the action table: a button whose action the table lacks is hidden.
+    Effect::new(move |_| {
+        let protocol = protocol.get();
+        leptos::task::spawn_local(async move {
+            let _ = store.ensure_actions(&protocol).await;
+        });
+    });
+    let has_action = move |name: &str| {
+        store.actions.with(|tables| {
+            tables
+                .get(&protocol.get())
+                .is_some_and(|table| table.actions.iter().any(|a| a.name == name))
+        })
+    };
+    let blocked = Signal::derive(move || (!station.get().connected).then_some(OFFLINE));
+    let open = {
+        let id = id.clone();
+        move |action: String, values: Vec<(String, String)>| {
+            store.prefill.set(Some(Prefill {
+                station: id.clone(),
+                action,
+                values,
+            }));
+            store.navigate(&Route::station(&id, Tab::Commands));
+        }
+    };
+    let open_stop = open.clone();
+    let stop = StopAction {
+        blocked,
+        on_stop: Callback::new(move |transaction: String| {
+            open_stop(
+                quick::names(&protocol.get_untracked()).1.to_owned(),
+                vec![("transactionId".to_owned(), transaction)],
+            );
+        }),
+    };
+    let can_stop = Memo::new(move |_| has_action(quick::names(&protocol.get()).1));
+
     let tile_list = Memo::new(move |_| detail.data.with(|d| d.as_ref().map_or_default(tiles)));
     let boot = Memo::new(move |_| detail.data.with(|d| d.as_ref().map_or_default(boot_rows)));
     let active = Memo::new(move |_| {
@@ -168,28 +241,37 @@ pub fn OverviewTab(id: String) -> impl IntoView {
                 let heartbeat = d
                     .state
                     .as_ref()
-                    .and_then(|s| s["last_heartbeat_at"].as_str())
-                    .map_or_else(|| "none yet".to_owned(), date_time);
+                    .and_then(|s| s["last_heartbeat_at"].as_str().map(str::to_owned));
                 vec![
                     (
                         "Connection",
                         if d.station.connected {
-                            "connected"
+                            "Connected"
                         } else {
-                            "disconnected"
+                            "Disconnected"
                         }
                         .to_owned(),
+                        None,
                     ),
                     (
-                        "Remote address",
+                        if d.station.connected {
+                            "Remote address"
+                        } else {
+                            "Last address"
+                        },
                         d.station
                             .remote_addr
                             .clone()
                             .unwrap_or_else(|| "-".to_owned()),
+                        None,
                     ),
-                    ("CALLs received", d.station.received_calls.to_string()),
-                    ("Last heartbeat answered", heartbeat),
-                    ("Security events", d.station.security_events.to_string()),
+                    ("CALLs received", d.station.received_calls.to_string(), None),
+                    ("Last heartbeat answered", String::new(), Some(heartbeat)),
+                    (
+                        "Security events",
+                        d.station.security_events.to_string(),
+                        None,
+                    ),
                 ]
             })
         })
@@ -200,8 +282,13 @@ pub fn OverviewTab(id: String) -> impl IntoView {
             <div class="cards">
                 <Section title="Connection">
                     <dl class="facts">
-                        <For each=move || facts.get() key=|(label, _)| *label children=move |(label, value)| view! {
-                            <dt>{label}</dt><dd>{value}</dd>
+                        <For each=move || facts.get() key=|(label, _, _)| *label children=move |(label, value, time)| view! {
+                            <dt>{label}</dt>
+                            <dd>{match time {
+                                Some(Some(ts)) => view! { <Time ts=ts/> }.into_any(),
+                                Some(None) => "None yet".into_any(),
+                                None => value.into_any(),
+                            }}</dd>
                         }/>
                     </dl>
                 </Section>
@@ -222,14 +309,60 @@ pub fn OverviewTab(id: String) -> impl IntoView {
                 </Show>
                 <div class="tiles">
                     <For each=move || tile_list.get() key=|tile| tile.label.clone() children=move |tile| {
-                        let label = tile.label.clone();
+                        let class = format!("tile tile-{}", status_class(&tile.status));
+                        let start_open = open.clone();
+                        let unlock_open = open.clone();
+                        let (evse, connector) = (tile.evse, tile.connector);
+                        let actions = connector.map(|_| view! {
+                            <div class="tile-actions">
+                                <Show when=move || has_action(quick::names(&protocol.get()).0)>
+                                    <QuickButton
+                                        glyph=Glyph::Play
+                                        label="Start"
+                                        title="Open the start command for this connector"
+                                        blocked=blocked
+                                        on_click=Callback::new({
+                                            let start_open = start_open.clone();
+                                            move |()| {
+                                                let protocol = protocol.get_untracked();
+                                                start_open(
+                                                    quick::names(&protocol).0.to_owned(),
+                                                    quick::start_values(&protocol, evse, connector),
+                                                );
+                                            }
+                                        })
+                                    />
+                                </Show>
+                                <Show when=move || has_action(quick::UNLOCK)>
+                                    <QuickButton
+                                        glyph=Glyph::Unlock
+                                        label="Unlock"
+                                        title="Open the unlock command for this connector"
+                                        blocked=blocked
+                                        on_click=Callback::new({
+                                            let unlock_open = unlock_open.clone();
+                                            move |()| {
+                                                let protocol = protocol.get_untracked();
+                                                unlock_open(
+                                                    quick::UNLOCK.to_owned(),
+                                                    quick::unlock_values(&protocol, evse, connector),
+                                                );
+                                            }
+                                        })
+                                    />
+                                </Show>
+                            </div>
+                        });
                         view! {
-                            <div class="tile">
-                                <div class="tile-label">{label.clone()}</div>
-                                <div class=format!("chip chip-{}", status_class(&tile.status))>{tile.status.clone()}</div>
+                            <div class=class>
+                                <div class="tile-head">
+                                    <span class="tile-label">{tile.label.clone()}</span>
+                                    <span class=format!("chip chip-{}", status_class(&tile.status))>{tile.status.clone()}</span>
+                                </div>
+                                {tile.at.clone().map(|at| view! { <div class="tile-time">"Since " <Time ts=at/></div> })}
                                 {tile.detail.clone().map(|d| view! { <div class="tile-note">{clean(&d)}</div> })}
                                 {tile.meter.clone().map(|m| view! { <div class="tile-note">{m}</div> })}
-                                {tile.at.clone().map(|at| view! { <div class="tile-time">{date_time(&at)}</div> })}
+                                {actions}
                             </div>
                         }
                     }/>
@@ -240,55 +373,21 @@ pub fn OverviewTab(id: String) -> impl IntoView {
                     <Empty>"No transaction is running."</Empty>
                 </Show>
                 <Show when=move || !active.with(Vec::is_empty)>
-                    <TransactionTable rows=active/>
+                    {move || {
+                        let columns = Columns { station: false, stopped: false, status: false };
+                        if can_stop.get() {
+                            view! { <TxTable rows=active columns=columns stop=stop/> }.into_any()
+                        } else {
+                            view! { <TxTable rows=active columns=columns/> }.into_any()
+                        }
+                    }}
                 </Show>
             </Section>
             <Show when=move || !recent.with(Vec::is_empty)>
                 <Section title="Recent transactions">
-                    <TransactionTable rows=recent/>
+                    <TxTable rows=recent columns=Columns { station: false, stopped: true, status: true }/>
                 </Section>
             </Show>
-        </div>
-    }
-}
-
-#[component]
-fn TransactionTable(#[prop(into)] rows: Signal<Vec<Transaction>>) -> impl IntoView {
-    view! {
-        <div class="table-wrap">
-            <table class="table">
-                <thead>
-                    <tr>
-                        <th>"Id"</th><th>"Where"</th><th>"Token"</th><th>"Started"</th>
-                        <th class="num">"Energy"</th><th class="num">"Power"</th><th class="num">"Cost"</th><th>"Status"</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <For each=move || rows.get() key=|tx| format!("{}|{}", tx.id, tx.started_at.clone().unwrap_or_default()) children=move |tx| {
-                        let place = match (tx.evse, tx.connector) {
-                            (Some(evse), Some(connector)) => format!("EVSE {evse} / {connector}"),
-                            (None, Some(connector)) => format!("connector {connector}"),
-                            (Some(evse), None) => format!("EVSE {evse}"),
-                            (None, None) => "-".to_owned(),
-                        };
-                        view! {
-                            <tr>
-                                <td class="mono">{clean(&tx.id)}</td>
-                                <td>{place}</td>
-                                <td class="mono">{clean(tx.id_tag.as_deref().unwrap_or("-"))}</td>
-                                <td>{tx.started_at.as_deref().map_or_else(|| "-".to_owned(), date_time)}</td>
-                                <td class="num">{delivered_wh(&tx).map_or_else(|| "-".to_owned(), energy)}</td>
-                                <td class="num">{tx.power_w.map_or_else(|| "-".to_owned(), power)}</td>
-                                <td class="num">{tx.cost.as_ref().and_then(|c| c.total_incl_tax.map(|v| money(v, &c.currency))).unwrap_or_else(|| "-".to_owned())}</td>
-                                <td>{match tx.stop_reason.as_deref() {
-                                    Some(reason) if tx.status != "active" => format!("{} ({})", tx.status, clean(reason)),
-                                    _ => tx.status.clone(),
-                                }}</td>
-                            </tr>
-                        }
-                    }/>
-                </tbody>
-            </table>
         </div>
     }
 }

@@ -21,16 +21,20 @@
   overflow-y: auto;
 }
 
+/* Every row has the same height: the id and its line, the badges on one line. */
 .station-item {
   display: flex;
   align-items: center;
   gap: 9px;
   width: 100%;
-  padding: 7px 8px;
+  height: 50px;
+  padding: 0 8px;
   border: 1px solid transparent;
   border-radius: var(--radius);
   background: transparent;
+  color: var(--text);
   text-align: left;
+  text-decoration: none;
 }
 
 .station-item:hover {
@@ -64,9 +68,14 @@
 }
 
 .station-meta {
-  display: grid;
-  justify-items: end;
-  gap: 3px;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+}
+
+.station-list li + li {
+  margin-top: 2px;
 }
 
 @media (max-width: 860px) {
@@ -98,15 +107,35 @@
 .station-page {
   display: flex;
   flex-direction: column;
+  height: 100%;
   min-width: 0;
 }
 
+/* The header keeps one height, with or without the Forget button. */
 .page-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+  min-height: 34px;
   margin-bottom: 10px;
+}
+
+/* The page is as tall as the window, so only the tab body may shrink. */
+.station-page > * {
+  flex-shrink: 0;
+}
+
+.head-slot {
+  display: inline-flex;
+}
+
+.head-slot.vacant {
+  visibility: hidden;
+}
+
+.status-line time {
+  color: var(--text);
 }
 
 .page-title {
@@ -131,6 +160,7 @@
   border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--muted);
+  text-decoration: none;
   white-space: nowrap;
 }
 
@@ -146,6 +176,30 @@
 
 .tab-body {
   min-width: 0;
+}
+
+/* The log fills what is left of the window. */
+.station-page > .tab-body.fill {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 420px;
+}
+
+/* On a phone the connection text takes its own line under the title and the Forget slot. */
+@media (max-width: 860px) {
+  .page-head .status-line {
+    order: 3;
+    flex-basis: 100%;
+  }
+
+  .page-head .spacer {
+    order: 1;
+  }
+
+  .page-head .head-slot {
+    order: 2;
+  }
 }
 
 @media (max-width: 480px) {
@@ -185,18 +239,50 @@
   gap: 10px;
 }
 
+/* A tile has the card background and a left edge in the color of its status. */
 .tile {
   display: grid;
-  gap: 5px;
-  justify-items: start;
+  align-content: start;
+  gap: 6px;
   padding: 10px 12px;
   border: 1px solid var(--border);
+  border-left: 4px solid var(--off);
   border-radius: var(--radius);
-  background: var(--surface-2);
+  background: var(--surface);
+}
+
+.tile-ok {
+  border-left-color: var(--ok);
+}
+
+.tile-busy {
+  border-left-color: var(--busy);
+}
+
+.tile-info {
+  border-left-color: var(--info);
+}
+
+.tile-bad {
+  border-left-color: var(--bad);
+}
+
+.tile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .tile-label {
   font-weight: 600;
+}
+
+.tile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
 }
 
 .tile-note {

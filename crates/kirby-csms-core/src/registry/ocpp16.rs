@@ -163,7 +163,7 @@ const CSMS_ACTIONS: &[ActionSpec] = &[
         "Reset",
         CORE,
         "Reset",
-        "soft or hard reset of the station (asks first)",
+        "soft or hard reset of the station",
         &[with_default(
             choice("type", "type", &["Hard", "Soft"], true),
             "Soft",
