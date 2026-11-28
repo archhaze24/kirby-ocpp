@@ -116,6 +116,45 @@ pub struct Cli {
     #[arg(long, env = "KIRBY_CSMS_TLS_CLIENT_CA", value_name = "FILE", value_parser = non_empty_path, requires = "tls_cert")]
     pub tls_client_ca: Option<PathBuf>,
 
+    /// Relay every station to this CSMS (ws:// or wss://, the station id is appended as the last
+    /// path segment); response rules, faults and own commands still apply. Not with --replay
+    // Parsed by `parse_upstream` rather than by clap, so that a rejected value (which may hold a
+    // password) is never echoed in an error message.
+    #[arg(
+        id = "upstream",
+        long = "upstream",
+        env = "KIRBY_CSMS_UPSTREAM",
+        value_name = "URL",
+        hide_env_values = true,
+        conflicts_with = "replay"
+    )]
+    upstream_raw: Option<String>,
+
+    /// The parsed `--upstream`.
+    #[arg(skip)]
+    pub upstream: Option<url::Url>,
+
+    /// Trusted CA certificate(s) (PEM) for a wss:// upstream; replaces the system roots
+    #[arg(
+        long, env = "KIRBY_CSMS_UPSTREAM_CA", value_name = "FILE", value_parser = non_empty_path,
+        requires = "upstream"
+    )]
+    pub upstream_ca: Option<PathBuf>,
+
+    /// Client certificate chain (PEM) presented to a wss:// upstream; needs --upstream-key
+    #[arg(
+        long, env = "KIRBY_CSMS_UPSTREAM_CERT", value_name = "FILE",
+        value_parser = non_empty_path, requires = "upstream_key", requires = "upstream"
+    )]
+    pub upstream_cert: Option<PathBuf>,
+
+    /// Private key (PEM) of --upstream-cert
+    #[arg(
+        long, env = "KIRBY_CSMS_UPSTREAM_KEY", value_name = "FILE", value_parser = non_empty_path,
+        requires = "upstream_cert"
+    )]
+    pub upstream_key: Option<PathBuf>,
+
     /// Security Whitepaper profile: 0 none, 1 Basic Auth, 2 Basic Auth + TLS, 3 TLS with client
     /// certificates (the certificate's CN must equal the station id)
     #[arg(
@@ -448,6 +487,10 @@ const HEADINGS: &[(&str, &[&str])] = &[
     ),
     ("TLS", &["tls_cert", "tls_key", "tls_client_ca"]),
     (
+        "Relay",
+        &["upstream", "upstream_ca", "upstream_cert", "upstream_key"],
+    ),
+    (
         "Security",
         &[
             "security_profile",
@@ -736,8 +779,32 @@ impl Cli {
         Ok(())
     }
 
-    /// Checks the combination of the security flags (the engine checks TLS itself).
+    /// Parses `--upstream` into [`Cli::upstream`]. Errors name the source, never the value.
+    pub fn parse_upstream(&mut self) -> Result<(), String> {
+        let Some(raw) = self.upstream_raw.as_deref() else {
+            return Ok(());
+        };
+        let url = upstream_url(raw)
+            .map_err(|e| format!("{}: {e}", self.source_name("relay.upstream", "--upstream")))?;
+        self.upstream = Some(url);
+        Ok(())
+    }
+
+    /// Checks the combination of the security and upstream TLS flags (the engine checks TLS
+    /// itself).
     pub fn validate_security(&self) -> Result<(), String> {
+        let upstream_tls = self.upstream_ca.is_some() || self.upstream_cert.is_some();
+        if upstream_tls
+            && self
+                .upstream
+                .as_ref()
+                .is_some_and(|url| url.scheme() != "wss")
+        {
+            return Err(
+                "--upstream-ca, --upstream-cert and --upstream-key need a wss:// --upstream"
+                    .to_owned(),
+            );
+        }
         if self.ping_interval != 0 && self.ping_interval < self.pong_timeout {
             return Err(format!(
                 "--ping-interval {} must not be less than --pong-timeout {} (or 0 to disable)",
@@ -888,6 +955,33 @@ fn parse_transaction_ids(value: &str) -> Result<TransactionIds, String> {
         "incrementing" => Ok(TransactionIds::Incrementing(number)),
         _ => Err(bad()),
     }
+}
+
+/// Parses `--upstream`: a ws:// or wss:// URL with a host and no credentials (each station's
+/// own `Authorization` header is passed on instead).
+fn upstream_url(value: &str) -> Result<url::Url, String> {
+    let url = url::Url::parse(value).map_err(|e| format!("not a valid URL ({e})"))?;
+    if !matches!(url.scheme(), "ws" | "wss") {
+        return Err("must start with ws:// or wss://".to_owned());
+    }
+    if url.host_str().is_none_or(str::is_empty) {
+        return Err("has no host".to_owned());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(
+            "must not contain a user name or password: each station's own Authorization header \
+             is passed on"
+                .to_owned(),
+        );
+    }
+    Ok(url)
+}
+
+/// The URL a station is relayed to, for display: `--upstream` with `<station id>` appended.
+pub fn upstream_example(url: &url::Url) -> String {
+    let base = &url[..url::Position::AfterPath];
+    let rest = &url[url::Position::AfterPath..];
+    format!("{}/<station id>{rest}", base.trim_end_matches('/'))
 }
 
 fn non_empty_path(value: &str) -> Result<PathBuf, String> {

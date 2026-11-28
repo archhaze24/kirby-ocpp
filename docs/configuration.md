@@ -385,6 +385,17 @@ Rules can also be changed at run time from the TUI and from scenarios (`set_rule
 | `--subprotocol <POLICY>` | `KIRBY_CSMS_SUBPROTOCOL` | `require:ocpp1.6,ocpp2.0.1,ocpp2.1` | `require:NAME` (refuse clients that do not offer it), `require:A,B` (select the first name the client offers, in the client's order, that is on the list; refuse if it offers none), `select:NAME` (always select it), `omit` (select nothing), `reject` (refuse every upgrade). Every name must be an RFC 6455 token (no spaces, commas, quotes or non-ASCII characters); anything else is a usage error (exit 2). Names in a list are trimmed and must not be empty; a list of one name is `require:NAME`. With the default, a station that offers `ocpp2.1, ocpp2.0.1, ocpp1.6` gets OCPP 2.1 and one that offers `ocpp2.0.1, ocpp1.6` gets OCPP 2.0.1; use `require:ocpp1.6` to serve OCPP 1.6 only |
 | `--show-secrets` | `KIRBY_CSMS_SHOW_SECRETS` | off | Keep `AuthorizationKey` values in frame logs and history; by default replaced by `***` |
 
+### Relay
+
+See [Relay to an upstream CSMS](csms.md#relay-to-an-upstream-csms).
+
+| Flag | Env | Default | Meaning |
+| --- | --- | --- | --- |
+| `--upstream <URL>` | `KIRBY_CSMS_UPSTREAM` | off | Relay every station to this CSMS: `ws://` or `wss://` with a host; the station id is appended as the last path segment. A URL with a user name or password is refused (each station's own `Authorization` header is passed on); errors never repeat the value. Not with `--replay` |
+| `--upstream-ca <FILE>` | `KIRBY_CSMS_UPSTREAM_CA` | system roots | Trusted CA certificate(s) (PEM) for a `wss://` upstream; replaces the system roots. Needs a `wss://` `--upstream` |
+| `--upstream-cert <FILE>` | `KIRBY_CSMS_UPSTREAM_CERT` | none | Client certificate chain (PEM) presented to a `wss://` upstream; needs `--upstream-key` and a `wss://` `--upstream` |
+| `--upstream-key <FILE>` | `KIRBY_CSMS_UPSTREAM_KEY` | none | Private key (PEM) of `--upstream-cert`; needs `--upstream-cert` |
+
 ### Behavior
 
 | Flag | Env | Default | Meaning |
@@ -453,6 +464,7 @@ For every setting: command-line flag, then environment variable, then the select
 | `[listener]` | `listen`, `subprotocol` |
 | `[api]` | `api_listen`, `web`, `api_token_file`, `api_tls_cert`, `api_tls_key`, `api_tls_client_ca` |
 | `[tls]` | `tls_cert`, `tls_key`, `tls_client_ca` |
+| `[relay]` | `upstream`, `upstream_ca`, `upstream_cert`, `upstream_key` |
 | `[security]` | `security_profile`, `auth_keys_file`, `default_auth_key_file`, `show_secrets` |
 | `[behavior]` | `transaction_ids`, `heartbeat_interval`, `validate_inbound`, `ping_interval`, `pong_timeout`, `call_timeout`, `history_cap`, `transaction_history_cap` |
 | `[output]` | `json`, `log_file`, `stdin`, `no_tui`, `color`, `time` |

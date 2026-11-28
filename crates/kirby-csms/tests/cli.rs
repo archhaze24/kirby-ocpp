@@ -41,6 +41,10 @@ const ENV_VARS: &[&str] = &[
     "KIRBY_CSMS_AUTH_KEYS_FILE",
     "KIRBY_CSMS_DEFAULT_AUTH_KEY",
     "KIRBY_CSMS_TLS_CLIENT_CA",
+    "KIRBY_CSMS_UPSTREAM",
+    "KIRBY_CSMS_UPSTREAM_CA",
+    "KIRBY_CSMS_UPSTREAM_CERT",
+    "KIRBY_CSMS_UPSTREAM_KEY",
 ];
 
 fn command(args: &[&str]) -> Command {
@@ -2451,4 +2455,121 @@ fn api_token_file_is_bounded_and_must_be_text() {
         assert!(stderr.contains(needle), "{stderr}");
         assert!(stderr.contains("--api-token-file"), "{stderr}");
     }
+}
+
+// ---- relay -----------------------------------------------------------------------------------
+
+#[test]
+fn bad_upstream_settings_are_usage_errors_and_never_echo_the_url() {
+    let dir = tempfile::tempdir().unwrap();
+    let junk = write(dir.path(), "junk.pem", "not a pem");
+    for (args, needle) in [
+        (
+            vec!["--upstream", "http://example.com/ocpp"],
+            "ws:// or wss://",
+        ),
+        (vec!["--upstream", "ws://"], "--upstream"),
+        (
+            vec!["--upstream", "ws://user:hunter2@example.com/ocpp"],
+            "user name or password",
+        ),
+        (vec!["--upstream-ca", "ca.pem"], "--upstream"),
+        (
+            vec![
+                "--upstream",
+                "wss://example.com/ocpp",
+                "--upstream-cert",
+                "c.pem",
+            ],
+            "--upstream-key",
+        ),
+        (
+            vec![
+                "--upstream",
+                "ws://example.com/ocpp",
+                "--upstream-ca",
+                junk.as_str(),
+            ],
+            "need a wss:// --upstream",
+        ),
+        (
+            vec![
+                "--upstream",
+                "wss://example.com/ocpp",
+                "--upstream-ca",
+                junk.as_str(),
+            ],
+            "junk.pem",
+        ),
+        (
+            vec!["--upstream", "ws://example.com/ocpp", "--replay", "x.jsonl"],
+            "--replay",
+        ),
+    ] {
+        let (code, _, stderr) = run_to_end(&args);
+        assert_eq!(code, 2, "{args:?}: {stderr}");
+        assert!(stderr.contains(needle), "{args:?}: {stderr}");
+        assert!(!stderr.contains("hunter2"), "{stderr}");
+    }
+
+    let (code, stdout, stderr) =
+        run_to_end(&["--upstream", "ws://example.com/ocpp", "--print-config=toml"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stdout.contains("[relay]"), "{stdout}");
+    assert!(
+        stdout.contains("upstream = \"ws://example.com/ocpp\""),
+        "{stdout}"
+    );
+}
+
+/// A CA and a server certificate for 127.0.0.1 signed by it, as PEM.
+fn upstream_pki() -> (String, String, String) {
+    use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
+    let ca_key = KeyPair::generate().unwrap();
+    let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
+    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let ca_cert = ca_params.self_signed(&ca_key).unwrap();
+    let issuer = rcgen::Issuer::new(ca_params, ca_key);
+    let key = KeyPair::generate().unwrap();
+    let cert = CertificateParams::new(vec!["127.0.0.1".to_owned()])
+        .unwrap()
+        .signed_by(&key, &issuer)
+        .unwrap();
+    (ca_cert.pem(), cert.pem(), key.serialize_pem())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn relays_a_station_to_a_wss_upstream_and_reports_its_loss() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ca, cert, key) = upstream_pki();
+    let ca = write(dir.path(), "ca.pem", &ca);
+    let cert = write(dir.path(), "cert.pem", &cert);
+    let key = write(dir.path(), "key.pem", &key);
+    let mut upstream = Csms::start(&["--tls-cert", &cert, "--tls-key", &key]);
+    let base = format!("wss://{}/ocpp", upstream.addr);
+    let mut relay = Csms::start(&["--upstream", &base, "--upstream-ca", &ca]);
+    let note = relay.wait(|v| v["type"] == "note");
+    assert_eq!(
+        note["text"],
+        format!("stations are relayed to {base}/<station id>")
+    );
+
+    // The boot answer comes from the upstream: the station boots only through it.
+    let station = station(&relay.addr.clone(), "CP-RELAY", false).await;
+    upstream.wait(|v| v["type"] == "connected" && v["station"] == "CP-RELAY");
+    upstream.wait(|v| {
+        v["type"] == "frame" && v["station"] == "CP-RELAY" && v["action"] == "BootNotification"
+    });
+
+    drop(upstream);
+    let failed = relay.wait(|v| v["type"] == "upstream_failed");
+    assert_eq!(failed["station"], "CP-RELAY");
+    assert_eq!(failed["url"], format!("{base}/CP-RELAY"));
+    assert!(failed["ts"].is_string(), "{failed}");
+    relay.wait(|v| {
+        v["type"] == "disconnected"
+            && v["station"] == "CP-RELAY"
+            && v["reason"] == "upstream_closed"
+    });
+    let _ = station.shutdown().await;
 }

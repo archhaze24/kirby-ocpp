@@ -652,6 +652,14 @@ fn redact(url: &Url) -> String {
     shown.to_string()
 }
 
+/// Builds a rustls client configuration from `tls`, reading its PEM files now, with the same
+/// trust, wildcard and client-certificate rules as the station's own `wss://` connections.
+/// For other WebSocket clients, such as a relay to an upstream CSMS.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn tls_client_config(tls: &TlsConfig) -> Result<Arc<rustls::ClientConfig>, ConnectError> {
+    tls::client_config(tls).await
+}
+
 /// Builds the WebSocket URL for a charge point: `<base>/<percent-encoded id>`.
 ///
 /// Trailing slashes of the base path are dropped; a query string and fragment of the

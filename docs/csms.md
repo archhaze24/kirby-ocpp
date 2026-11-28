@@ -2,7 +2,7 @@
 
 `kirby-csms` is a terminal OCPP 1.6J, 2.0.1 and 2.1 central system (CSMS) for charge point firmware development and load tests. It accepts any number of stations, answers their CALLs with canned replies, prints everything that happens and sends commands to stations. On an interactive terminal it opens a terminal UI; otherwise it runs headless.
 
-Contents: [Quick start](#quick-start) · [Connecting stations](#connecting-stations) · [Output](#output) · [Terminal UI](#terminal-ui) · [Commands on stdin](#commands-on-stdin) · [HTTP API](#http-api) · [Response rules and fault injection](#response-rules-and-fault-injection) · [Headless behavior](#headless-behavior) · [Exit codes](#exit-codes) · [Use as a library](#use-as-a-library) · [Related pages](#related-pages)
+Contents: [Quick start](#quick-start) · [Connecting stations](#connecting-stations) · [Output](#output) · [Terminal UI](#terminal-ui) · [Commands on stdin](#commands-on-stdin) · [HTTP API](#http-api) · [Response rules and fault injection](#response-rules-and-fault-injection) · [Relay to an upstream CSMS](#relay-to-an-upstream-csms) · [Headless behavior](#headless-behavior) · [Exit codes](#exit-codes) · [Use as a library](#use-as-a-library) · [Related pages](#related-pages)
 
 ## Quick start
 
@@ -54,7 +54,7 @@ listening on ws://127.0.0.1:41234
 
 Under the TUI the `listening on ...` line goes to stderr before the screen opens.
 
-After it come up to two more lines. With security profile 0 on a non-loopback listen address: `warning: security profile 0 on a non-loopback address: any peer can connect and take over a station id; see docs/security.md` (with `--json`: `{"type":"warning","text":"security profile 0 on a non-loopback address: ..."}`). Without `--json`: `note: stations connect to ws://<host>:<port>/<prefix>/<station id>`, where an unspecified listen host (`0.0.0.0`, `::`) is shown as `<this-host>`.
+After it come up to three more lines. With security profile 0 on a non-loopback listen address: `warning: security profile 0 on a non-loopback address: any peer can connect and take over a station id; see docs/security.md` (with `--json`: `{"type":"warning","text":"security profile 0 on a non-loopback address: ..."}`). Without `--json`: `note: stations connect to ws://<host>:<port>/<prefix>/<station id>`, where an unspecified listen host (`0.0.0.0`, `::`) is shown as `<this-host>`. With `--upstream` (also with `--json`): `note: stations are relayed to wss://csms.example.com/ocpp/<station id>`.
 
 In headless runs (`--no-tui`, `--script`, a pipe) all of these lines go to stdout, through the same ordered queue as the events, so each line is whole and `listening on ...` is always first, also when stderr is redirected into the same file (`kirby-csms ... > csms.log 2>&1`). Under the TUI they go to stderr, before the screen opens. Errors always go to stderr.
 
@@ -63,11 +63,12 @@ Then one line per event:
 | Event (`"type"`) | Text line | Notes |
 | --- | --- | --- |
 | `connected` | `HH:MM:SS.mmm CP-1 connected from 10.0.0.5:4242 (ocpp1.6, profile 2)` | JSON adds `remote_addr` and `protocol` (the negotiated WebSocket subprotocol, `null` when none was selected); the text shows `no subprotocol` then, and the security profile number |
-| `disconnected` | `... CP-1 disconnected (reason)` | `reason` field in JSON, for example `ping_timeout` |
+| `disconnected` | `... CP-1 disconnected (reason)` | `reason` field in JSON, for example `ping_timeout`, or `upstream_closed` when the relay connection failed or ended |
 | `frame` | `... CP-1 <- [2,"id","Heartbeat",{}]` | `<-` from the station, `->` to it; JSON has `direction` `in` / `out` |
 | `state` | `... CP-1 state: connectors [1=Available] active transactions [123]` | only when connector statuses or active transactions changed |
 | `malformed` | `... CP-1 sent malformed text: ...` | |
 | `forgotten` | `... CP-1 forgotten` | |
+| `upstream_failed` | `... CP-1 upstream failed: closed by upstream (4000)` | relay mode only, see [Relay to an upstream CSMS](#relay-to-an-upstream-csms); JSON: `{"type":"upstream_failed","ts":..,"station":..,"url":..,"reason":..}`, `url` without user name or password |
 | `auth_failed` | `... CP-1 refused (reason) from ADDR` | JSON: `{"type":"auth_failed","station":..,"remote_addr":..,"reason":..}`; `station` is `null` when the TLS handshake failed or the URL holds no valid station id |
 | `listening`, `api_listening` | `listening on URL`, `api listening on URL` | startup lines, see above; JSON has `addr` and `url` |
 | `web_ui` | `web UI on URL` | after `api_listening` when `--web` is on; JSON has `url` |
@@ -267,6 +268,25 @@ Rules and faults can also be installed at start from `[[rule]]` blocks of a [con
 
 In scripts the same exist as the `respond`, `clear_respond` and `inject_fault` steps (with optional `station` and `protocol`), plus `remove_fault`, `faults` and `rules`, see [scenarios.md](scenarios.md#steps). The emulator has the mirror feature for CSMS commands ([emulator.md](emulator.md)).
 
+## Relay to an upstream CSMS
+
+With `--upstream URL` the server sits between the stations and another CSMS: every station that connects is relayed to `URL/<station id>` (the id is appended as one path segment, like the emulator's `--url`). Watch and record the traffic of a real backend, answer chosen CALLs locally, break answers on purpose and still send own commands.
+
+```sh
+kirby-csms --upstream wss://csms.example.com/ocpp                 # system roots
+kirby-csms --upstream wss://10.0.0.7/ocpp --upstream-ca ca.pem    # private CA
+```
+
+- The station's handshake is checked here first (station id, `--security-profile`, `--subprotocol`). Then the upstream connection opens, offering exactly the negotiated subprotocol and passing the station's `Authorization` header unchanged (also at profile 0, where it is not checked here). The upstream must select the same subprotocol. A URL with a user name or password is refused.
+- Station CALLs: a matching fault, then a matching rule of the station, then a global rule is applied here as described above, and the CALL never reaches the upstream. Every other CALL goes to the upstream unchanged and its answer comes back unchanged. The canned replies, `--validate-inbound`, `--heartbeat-interval` and `--transaction-ids` do not apply: the upstream answers. Tracked state (boot data, connectors, transactions) follows the relayed answers as if this server had sent them.
+- Upstream CALLs reach the station unchanged, and the station's answers go back unchanged. OCPP 2.1 SEND and CALLRESULTERROR frames and malformed text pass in both directions (malformed station text is still reported as `malformed`, without a local error reply); binary frames are dropped. The frame size limit applies to both connections.
+- Own commands (terminal UI, web UI, API, stdin, scripts, scheduled commands) still go to the station; their answers stay here. One CALL at a time is outstanding towards a station: an own command waits for the station's answer to an upstream CALL and the other way around. Up to 64 upstream CALLs wait in line (and up to 64 station CALLs wait for upstream answers); beyond that both connections are closed with code 1011 and an `upstream_failed` event with the reason `relay queue full`. A command that timed out keeps its place until its late answer or the disconnect.
+- History, events, recording and redaction cover the station's connection as without relay; the upstream connection is not recorded separately.
+- The upstream connection gets 10 seconds for TCP, TLS and the WebSocket handshake. When it fails (unreachable, TLS error, HTTP refusal, another subprotocol), the station is closed with code 1011 and the reason `upstream unavailable`. When the upstream closes later, the station is closed with the upstream's code (1000, 1001 or 3000 to 4999; otherwise 1011 `upstream closed`). Both print an `upstream_failed` event (`CP-1 upstream failed: closed by upstream (4000)`, 1006 when the connection broke without a close frame) and end with the disconnect reason `upstream_closed`. A station that closes takes its upstream connection down with its own close code (1000 when the code is not 1000, 1001 or 3000 to 4999), as do a replacement, `forget`, an injected disconnect and shutdown. The upstream gets a WebSocket ping every 30 seconds and is dropped when no pong arrives by the next one.
+- TLS: a `wss://` upstream is checked against the system roots, or against `--upstream-ca`, which replaces them; wildcard server certificates are accepted. `--upstream-cert` and `--upstream-key` present one client certificate for every relayed station, so an upstream at Security Profile 3 (which wants the station id as the certificate's CN) accepts only the station that certificate names.
+- The terminal UI names the upstream in the header and the empty details pane, counts failures in the header (`2 upstream failures`) and shows a notice (at most one per second); the web UI shows the latest failure on the station page until the station connects again.
+- Not with `--replay`: replayed answers would be compared against the upstream's.
+
 ## Scheduled commands and connection hooks
 
 Use `[[command]]` blocks in a configuration file to send a call after a delay (`after`),
@@ -327,7 +347,8 @@ Exit codes: 0 when every CALL was answered as recorded (a CALLRESULT where the r
 | Item | Purpose |
 | --- | --- |
 | `CsmsHandle::call` / `call_timeout` / `call_typed` and command helpers (`reset`, `remote_start_transaction`, ...) | send a CALL to a station and await the answer; typed ones are schema-checked |
-| `subscribe()` | `broadcast::Receiver<CsmsEvent>` (`Connected`, `Disconnected`, `Frame`, `StateChanged`, `Malformed`, `Forgotten`, `AuthFailed`) |
+| `subscribe()` | `broadcast::Receiver<CsmsEvent>` (`Connected`, `Disconnected`, `Frame`, `StateChanged`, `Malformed`, `Forgotten`, `AuthFailed`, `UpstreamFailed`) |
+| `CsmsConfig::upstream` | `Some(UpstreamConfig)` turns on relay mode (`UpstreamConfig::new(url)`, optional rustls `tls`, `connect_timeout`); see [Relay to an upstream CSMS](#relay-to-an-upstream-csms) |
 | `stations()`, `station(id)`, `history(id)`, `state(id)` | read model (`StationInfo`, `FrameEntry`, `StationState`) |
 | `respond(action, closure)`, `clear_responder`, `inject(Fault)`, `clear_faults`, `faults_remaining` | response rules and faults |
 | `forget(id)`, `shutdown()`, `url()`, `local_addr()` | housekeeping |

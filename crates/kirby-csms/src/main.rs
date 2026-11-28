@@ -107,8 +107,12 @@ async fn async_main() -> ExitCode {
         Ok(replay) => replay,
         Err(error) => return usage_error(&error),
     };
-    let config = match build_config(&mut cli) {
+    let mut config = match build_config(&mut cli) {
         Ok(config) => config,
+        Err(error) => return usage_error(&error),
+    };
+    config.upstream = match upstream_config(&cli).await {
+        Ok(upstream) => upstream,
         Err(error) => return usage_error(&error),
     };
     if cli.check_config {
@@ -161,7 +165,7 @@ async fn run_server(
     ) {
         eprintln!("listening on {}", handle.url());
         api_plan.iter().for_each(ApiPlan::print_urls);
-        startup_notes(&handle, cli.json, None);
+        startup_notes(&handle, &cli, None);
         match kirby_csms_tui::Session::enter() {
             Ok(session) => Some(session),
             Err(error) => {
@@ -185,7 +189,7 @@ async fn run_server(
     if let Some(plan) = &api_plan {
         headless::announce_api(&out, plan.addr, plan.tls.is_some(), plan.web);
     }
-    startup_notes(&handle, cli.json, Some(&out));
+    startup_notes(&handle, &cli, Some(&out));
     let limits = commands::new_limits();
     let web_url = api_plan.as_ref().and_then(ApiPlan::web_url);
     let api = api_plan.map(|plan| plan.spawn(&handle, &limits, api_events));
@@ -277,6 +281,7 @@ fn print_config(cli: &mut Cli) -> ExitCode {
     use std::io::Write as _;
     let checked = cli
         .apply_env_auth_keys(std::env::var("KIRBY_CSMS_AUTH_KEY").ok().as_deref())
+        .and_then(|()| cli.parse_upstream())
         .and_then(|()| cli.validate_security());
     if let Err(error) = checked {
         return usage_error(&error);
@@ -362,6 +367,7 @@ fn merge_station_keys(
 /// Applies the security flags and builds the engine configuration.
 fn build_config(cli: &mut Cli) -> Result<CsmsConfig, String> {
     cli.apply_env_auth_keys(std::env::var("KIRBY_CSMS_AUTH_KEY").ok().as_deref())?;
+    cli.parse_upstream()?;
     cli.validate_security()?;
     cli.load_default_key_file()?;
     let mut config = cli.csms_config();
@@ -374,6 +380,31 @@ fn build_config(cli: &mut Cli) -> Result<CsmsConfig, String> {
         load_tls(&mut config, cert, key, cli.tls_client_ca.as_deref())?;
     }
     Ok(config)
+}
+
+/// The relay target of `--upstream`, with the TLS client configuration of `--upstream-ca`,
+/// `--upstream-cert` and `--upstream-key` read now (without them a wss:// upstream is checked
+/// against the system roots). Wildcard server certificates are accepted: refusing them is a
+/// rule for charge points, not for a relay.
+async fn upstream_config(cli: &Cli) -> Result<Option<kirby_csms_core::UpstreamConfig>, String> {
+    let Some(url) = &cli.upstream else {
+        return Ok(None);
+    };
+    let mut upstream = kirby_csms_core::UpstreamConfig::new(url.clone());
+    if cli.upstream_ca.is_some() || cli.upstream_cert.is_some() {
+        let tls = kirby_ocpp_core::config::TlsConfig {
+            ca_file: cli.upstream_ca.clone(),
+            cert_file: cli.upstream_cert.clone(),
+            key_file: cli.upstream_key.clone(),
+            allow_wildcard_certificates: true,
+            ..kirby_ocpp_core::config::TlsConfig::default()
+        };
+        let client = kirby_ocpp_core::ws::tls_client_config(&tls)
+            .await
+            .map_err(|e| format!("upstream: {e}"))?;
+        upstream.tls = Some(client);
+    }
+    Ok(Some(upstream))
 }
 
 /// The bound API listener with its address and token.
@@ -493,22 +524,31 @@ fn tui_options(cli: &cli::Cli, web_url: Option<String>) -> kirby_csms_tui::TuiOp
         monochrome: cli.color.monochrome(no_color),
         time: cli.time.mode(),
         web_url,
+        upstream: cli.upstream.as_ref().map(cli::upstream_example),
         ..kirby_csms_tui::TuiOptions::default()
     }
 }
 
 /// Extra startup lines on stderr, after the `listening` line: a warning for an open profile 0
-/// listener on a non-loopback address, and how stations connect (omitted with `--json`).
+/// listener on a non-loopback address, how stations connect (omitted with `--json`) and where
+/// they are relayed with `--upstream`.
 /// Printed once, whichever path reaches it first (the TUI path prints before the screen opens).
-fn startup_notes(handle: &kirby_csms_core::CsmsHandle, json: bool, out: Option<&Output>) {
+fn startup_notes(handle: &kirby_csms_core::CsmsHandle, cli: &Cli, out: Option<&Output>) {
     static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| print_startup_notes(handle, json, out));
+    ONCE.call_once(|| print_startup_notes(handle, cli, out));
 }
 
 /// Headless runs print the notes through `out` (the same ordered queue as the `listening`
 /// line, so the lines are whole and in order on one stream); the terminal UI path prints them
 /// on stderr before the screen opens. Each line goes out in one write.
-fn print_startup_notes(handle: &kirby_csms_core::CsmsHandle, json: bool, out: Option<&Output>) {
+fn print_startup_notes(handle: &kirby_csms_core::CsmsHandle, cli: &Cli, out: Option<&Output>) {
+    let note = |text: &str| match out {
+        Some(out) => out.event(
+            &serde_json::json!({"type": "note", "text": text}),
+            &format!("note: {text}"),
+        ),
+        None => stderr_line(&format!("note: {text}")),
+    };
     let addr = handle.local_addr();
     if handle.security_profile().number() == 0 && !addr.ip().is_loopback() {
         let text = "security profile 0 on a non-loopback address: any peer can connect and take over a station id; see docs/security.md";
@@ -520,18 +560,17 @@ fn print_startup_notes(handle: &kirby_csms_core::CsmsHandle, json: bool, out: Op
             None => stderr_line(&format!("warning: {text}")),
         }
     }
-    if !json {
-        let text = format!(
+    if !cli.json {
+        note(&format!(
             "stations connect to {}",
             kirby_csms_tui::ui::station_url_example(&handle.url(), true)
-        );
-        match out {
-            Some(out) => out.event(
-                &serde_json::json!({"type": "note", "text": text}),
-                &format!("note: {text}"),
-            ),
-            None => stderr_line(&format!("note: {text}")),
-        }
+        ));
+    }
+    if let Some(url) = &cli.upstream {
+        note(&format!(
+            "stations are relayed to {}",
+            cli::upstream_example(url)
+        ));
     }
 }
 

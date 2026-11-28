@@ -64,6 +64,15 @@ pub const SCHEMA: Schema = Schema {
             ],
         },
         Section {
+            path: &["relay"],
+            keys: &[
+                KeySpec::new("upstream", Kind::Text),
+                KeySpec::new("upstream_ca", Kind::Path),
+                KeySpec::new("upstream_cert", Kind::Path),
+                KeySpec::new("upstream_key", Kind::Path),
+            ],
+        },
+        Section {
             path: &["security"],
             keys: &[
                 KeySpec::new("security_profile", Kind::Integer),
@@ -633,6 +642,18 @@ impl Cli {
             ("tls_cert", &self.tls_cert),
             ("tls_key", &self.tls_key),
             ("tls_client_ca", &self.tls_client_ca),
+        ] {
+            if let Some(file) = file {
+                values.push((key, path(file)));
+            }
+        }
+        if let Some(url) = &self.upstream {
+            values.push(("upstream", text(url.as_str())));
+        }
+        for (key, file) in [
+            ("upstream_ca", &self.upstream_ca),
+            ("upstream_cert", &self.upstream_cert),
+            ("upstream_key", &self.upstream_key),
         ] {
             if let Some(file) = file {
                 values.push((key, path(file)));
