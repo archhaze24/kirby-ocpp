@@ -56,6 +56,7 @@ tag as the GitHub release notes.
 
 ### 🐛 Fixed
 
+- OCPP 2.x emulator: with `TxStopPoint` `EnergyTransfer`, a stop token or `RequestStopTransaction` ends a transaction that is `SuspendedEVSE` (or `SuspendedEV`) instead of leaving it open without authorization.
 - CSMS web UI: a frame no longer shows twice in the log when its live event and its history entry were stamped a millisecond apart.
 - OCPP 2.x emulator: a `GetReport`, `GetBaseReport` or `GetChargingProfiles` that arrives right after the CSMS answered the last part of the previous report is served instead of being refused as busy.
 - OCPP 2.1 emulator: a `Reset` `ImmediateAndResume` survives a crash or exit during the reset: after the restart the suspended transactions resume after the accepted boot with their id, `seqNo` and previous charging state (B13), instead of resuming as `SuspendedEVSE` or ending once `TxResumptionTimeout` passed.

@@ -13,23 +13,33 @@ use crate::station::{Direction, FrameRecord};
 
 #[derive(Default)]
 pub(super) struct Replies {
-    wanted: HashMap<String, bool>,
+    wanted: HashMap<String, Wanted>,
     pending: VecDeque<Sent>,
+    pending_bytes: usize,
     answers: VecDeque<(Answer, usize)>,
     bytes: usize,
     loss_at: Option<usize>,
     lost: u64,
 }
 
+#[derive(Default)]
+struct Wanted {
+    request: bool,
+    result: bool,
+}
+
 struct Sent {
     id: String,
     call: String,
     at: DateTime<Utc>,
+    request: Option<Value>,
+    request_bytes: usize,
 }
 
 struct Answer {
     call: String,
     elapsed: Duration,
+    request: Option<Value>,
     body: Body,
 }
 
@@ -50,8 +60,16 @@ impl Replies {
     pub(super) fn new(scenario: &Scenario) -> Self {
         let mut replies = Self::default();
         for flat in scenario.expanded_steps() {
-            if let Action::ExpectReply { call, matches, .. } = &flat.step.action {
-                *replies.wanted.entry(call.clone()).or_default() |= matches.is_some();
+            if let Action::ExpectReply {
+                call,
+                request,
+                matches,
+                ..
+            } = &flat.step.action
+            {
+                let wanted = replies.wanted.entry(call.clone()).or_default();
+                wanted.request |= request.is_some();
+                wanted.result |= matches.is_some();
             }
         }
         replies
@@ -68,15 +86,28 @@ impl Replies {
         match (frame.direction, kind) {
             (Direction::Out, Some(2)) => {
                 if let Some(call) = frame.frame.get(2).and_then(Value::as_str)
-                    && self.wanted.contains_key(call)
+                    && let Some(wanted) = self.wanted.get(call)
                 {
+                    let request = if wanted.request {
+                        frame.frame.get(3).cloned()
+                    } else {
+                        None
+                    };
+                    let request_bytes = request.as_ref().map_or(0, |p| p.to_string().len());
+                    self.pending_bytes += request_bytes;
                     self.pending.push_back(Sent {
                         id: id.to_owned(),
                         call: call.to_owned(),
                         at: frame.ts,
+                        request,
+                        request_bytes,
                     });
-                    if self.pending.len() > super::runner::FRAME_CAP {
-                        self.pending.pop_front();
+                    while self.pending.len() > 1
+                        && (self.pending.len() > super::runner::FRAME_CAP
+                            || self.pending_bytes > super::runner::FRAME_BYTES)
+                        && let Some(dropped) = self.pending.pop_front()
+                    {
+                        self.pending_bytes -= dropped.request_bytes;
                         self.note_lost(1);
                     }
                 }
@@ -95,6 +126,7 @@ impl Replies {
         let Some(sent) = self.pending.remove(index) else {
             return;
         };
+        self.pending_bytes -= sent.request_bytes;
         let body = if result {
             let Some(payload) = frame.frame.get(2) else {
                 return;
@@ -116,8 +148,7 @@ impl Replies {
                 payload: self
                     .wanted
                     .get(&sent.call)
-                    .copied()
-                    .unwrap_or(false)
+                    .is_some_and(|wanted| wanted.result)
                     .then(|| payload.clone()),
                 summary,
                 actual,
@@ -140,9 +171,10 @@ impl Replies {
         let answer = Answer {
             call: sent.call,
             elapsed: (frame.ts - sent.at).to_std().unwrap_or_default(),
+            request: sent.request,
             body,
         };
-        let bytes = answer.size();
+        let bytes = answer.size() + sent.request_bytes;
         self.bytes += bytes;
         self.answers.push_back((answer, bytes));
         while self.answers.len() > 1
@@ -167,6 +199,21 @@ impl Replies {
         self.loss_at = self.loss_at.map(|at| at.saturating_sub(count));
     }
 
+    fn consume_matching_requests(&mut self, through: usize, call: &str, request: &Value) {
+        let mut index = 0;
+        let mut consumed = 0;
+        self.answers.retain(|(answer, bytes)| {
+            let remove = index <= through && answer.call == call && answer.matches_request(request);
+            index += 1;
+            if remove {
+                self.bytes -= bytes;
+                consumed += 1;
+            }
+            !remove
+        });
+        self.loss_at = self.loss_at.map(|at| at.saturating_sub(consumed));
+    }
+
     /// Returns a verdict when the first match, a gap in observations, or the deadline
     /// determines the result. Evidence is collected only for a failure.
     pub(super) fn verdict(
@@ -177,6 +224,7 @@ impl Replies {
     ) -> Option<Result<(), String>> {
         let Action::ExpectReply {
             call,
+            request,
             matches,
             error,
             error_code,
@@ -188,6 +236,9 @@ impl Replies {
         };
         let found = self.answers.iter().position(|(answer, _)| {
             answer.call == *call
+                && request
+                    .as_ref()
+                    .is_none_or(|request| answer.matches_request(request))
                 && answer.body.matches(
                     matches.as_ref(),
                     *error == Some(true),
@@ -207,7 +258,11 @@ impl Replies {
                 if let Some(reason) = failure {
                     (reason, last)
                 } else {
-                    self.consume(index + 1);
+                    if let Some(request) = request {
+                        self.consume_matching_requests(index, call, request);
+                    } else {
+                        self.consume(index + 1);
+                    }
                     return Some(Ok(()));
                 }
             } else if self.loss_at.take().is_some() {
@@ -235,6 +290,9 @@ impl Replies {
         if let Some(pattern) = matches {
             expected.insert("match".to_owned(), redacted(pattern));
         }
+        if let Some(pattern) = request {
+            expected.insert("request".to_owned(), redacted(pattern));
+        }
         if let Some(error) = error {
             expected.insert("error".to_owned(), Value::Bool(*error));
         }
@@ -252,6 +310,12 @@ impl Replies {
 }
 
 impl Answer {
+    fn matches_request(&self, pattern: &Value) -> bool {
+        self.request
+            .as_ref()
+            .is_some_and(|request| json_subset(pattern, request))
+    }
+
     fn failure(&self, within_ms: Option<u64>) -> Option<String> {
         let call = &self.call;
         if let Some(ms) = within_ms

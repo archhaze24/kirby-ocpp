@@ -39,6 +39,8 @@ pub(crate) struct MeterRuntime {
     pending_wh: f64,
     /// Sub-Wh remainder carried between flushes (below 1).
     carry_wh: f64,
+    /// Fractional offset from the wire register at the start of the EV session.
+    ev_start_offset_wh: f64,
     /// Register (Wh) at the previous sample: base of the interval measurand.
     sample_base_wh: f64,
 }
@@ -98,7 +100,7 @@ impl StationActor {
         let extra_wh = self
             .meters
             .get(&id)
-            .map_or(0.0, |m| m.carry_wh + m.pending_wh);
+            .map_or(0.0, |m| m.carry_wh + m.pending_wh - m.ev_start_offset_wh);
         let delivered_wh = wh_f64(connector.meter_wh.saturating_sub(start_wh)) + extra_wh;
         Some(EvCharge::new(
             config,
@@ -107,12 +109,12 @@ impl StationActor {
         ))
     }
 
-    /// The start register on the wire is a whole Wh. Start the EV at that register.
-    pub(super) fn reset_ev_meter_fraction(&mut self, id: ConnectorId) {
+    /// Use the unrounded meter reading as the EV session's energy baseline.
+    pub(super) fn mark_ev_meter_start(&mut self, id: ConnectorId) {
         if self.config.ev.is_some()
             && let Some(runtime) = self.meters.get_mut(&id)
         {
-            runtime.carry_wh = 0.0;
+            runtime.ev_start_offset_wh = runtime.carry_wh + runtime.pending_wh;
         }
     }
 
@@ -185,6 +187,7 @@ impl StationActor {
                         charging,
                         pending_wh: 0.0,
                         carry_wh: 0.0,
+                        ev_start_offset_wh: 0.0,
                         sample_base_wh: register,
                     },
                 );
@@ -306,7 +309,7 @@ fn flush_energy(register: &mut u64, runtime: &mut MeterRuntime, at_target: bool)
         total.floor()
     };
     runtime.pending_wh = 0.0;
-    runtime.carry_wh = if at_target { 0.0 } else { total - whole };
+    runtime.carry_wh = total - whole;
     *register = register.saturating_add(floor_u64(whole));
     whole >= 1.0
 }

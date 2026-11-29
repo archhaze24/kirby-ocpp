@@ -658,8 +658,20 @@ const NETWORK_SECRET_PATHS: [&str; 4] = [
     "/vpn/key",
 ];
 
-/// `true` when `fields` has a `component` and a `variable` naming a secret variable.
+/// `true` when `fields` names or could match a secret device-model variable.
 pub(crate) fn names_secret_variable(fields: &serde_json::Map<String, Value>) -> bool {
+    let is_pattern = |value: &Value| {
+        value
+            .as_object()
+            .is_some_and(|fields| fields.keys().any(|key| key.starts_with('$')))
+    };
+    if ["component", "variable"]
+        .into_iter()
+        .filter_map(|key| fields.get(key))
+        .any(|part| is_pattern(part) || part.get("name").is_some_and(is_pattern))
+    {
+        return true;
+    }
     let name = |key: &str| {
         fields
             .get(key)
@@ -717,8 +729,8 @@ pub(crate) fn carries_device_model_secret(payload: &Value) -> bool {
 }
 
 /// Replaces secret values anywhere in a JSON payload with [`REDACTED`]: the `value`
-/// beside a case-insensitive `"key": "AuthorizationKey"` (1.6), and secret device-model
-/// and network profile values (2.0.1). These are found by shape without an action name.
+/// beside a case-insensitive `"key": "AuthorizationKey"` or a key pattern (1.6), and
+/// secret device-model and network profile values (2.0.1). These are found by shape.
 pub fn redact_payload(payload: &mut Value) {
     match payload {
         Value::Object(fields) => {
@@ -730,11 +742,12 @@ pub fn redact_payload(payload: &mut Value) {
                     }
                 }
             }
-            if fields
-                .get("key")
-                .and_then(Value::as_str)
-                .is_some_and(|key| key.eq_ignore_ascii_case("AuthorizationKey"))
-                && let Some(value) = fields.get_mut("value")
+            if fields.get("key").is_some_and(|key| {
+                key.is_object()
+                    || key
+                        .as_str()
+                        .is_some_and(|key| key.eq_ignore_ascii_case("AuthorizationKey"))
+            }) && let Some(value) = fields.get_mut("value")
             {
                 *value = Value::from(REDACTED);
             }

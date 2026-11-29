@@ -1220,7 +1220,7 @@ fn check(
     })
 }
 
-/// Applies the variables to the step's strings: the JSON of `payload` / `match` (typed
+/// Applies the variables to the step's strings: the JSON of `payload` / `match` / `request` (typed
 /// substitution), the other string fields (text), and `expect`. Fields with another type
 /// (`connector`, `reason`, `wh_delta`, `ms`, `timeout_ms`, ...) are never substituted.
 fn substitute_step(step: &Step, vars: &Vars) -> Result<Step, String> {
@@ -1231,8 +1231,8 @@ fn substitute_step(step: &Step, vars: &Vars) -> Result<Step, String> {
     {
         // `data` is free-form JSON in 2.0.1 (a string in 1.6).
         let typed: &[&str] = match step.action.grammar() {
-            Protocol::V201 => &["payload", "match", "result", "error", "data"],
-            _ => &["payload", "match", "result", "error"],
+            Protocol::V201 => &["payload", "match", "request", "result", "error", "data"],
+            _ => &["payload", "match", "request", "result", "error"],
         };
         for (key, value) in fields.iter_mut() {
             if typed.contains(&key.as_str()) {
@@ -1249,9 +1249,7 @@ fn substitute_step(step: &Step, vars: &Vars) -> Result<Step, String> {
                 .map_err(|e| format!("{} after substituting variables: {e}", step.action.name()))?;
         }
     }
-    if !matches!(step.action, Action::ExpectReply { .. })
-        && let Some(expect) = &mut out.expect
-    {
+    if let Some(expect) = &mut out.expect {
         if let Some(status) = &mut expect.status {
             *status =
                 vars::substitute_str(status, vars).map_err(|e| format!("expect.status: {e}"))?;
@@ -1261,6 +1259,7 @@ fn substitute_step(step: &Step, vars: &Vars) -> Result<Step, String> {
                 vars::substitute(payload, vars).map_err(|e| format!("expect.payload: {e}"))?;
         }
     }
+    super::matcher::validate_patterns(&out.action, out.expect.as_ref(), false)?;
     Ok(out)
 }
 
@@ -1284,6 +1283,46 @@ mod tests {
             &json!([1, {"x": 1, "y": 2}])
         ));
         assert!(!json_subset(&json!([1]), &json!([1, 2])));
+    }
+
+    #[test]
+    fn array_and_type_operands_keep_their_types_after_substitution() {
+        let scenario = Scenario::from_toml(
+            r#"
+name = "typed"
+[[steps]]
+action = "expect_call"
+call = "BootNotification"
+match = { model = { "$in" = "${models}" }, vendor = { "$type" = "${kind}" } }
+"#,
+        )
+        .unwrap();
+        let mut vars = Vars::new();
+        vars.insert("models", json!(["one", "two"])).unwrap();
+        vars.insert("kind", json!("string")).unwrap();
+        let step = substitute_step(&scenario.steps[0], &vars).unwrap();
+        let Action::ExpectCall {
+            matches: Some(pattern),
+            ..
+        } = step.action
+        else {
+            panic!("expected a match pattern");
+        };
+        assert!(json_subset(
+            &pattern,
+            &json!({"model": "one", "vendor": "test"})
+        ));
+        vars.insert("kind", json!(20)).unwrap();
+        assert!(
+            substitute_step(&scenario.steps[0], &vars)
+                .unwrap_err()
+                .starts_with("`$type` needs a string")
+        );
+        vars.insert("models", json!("one")).unwrap();
+        assert_eq!(
+            substitute_step(&scenario.steps[0], &vars).unwrap_err(),
+            "`$in` needs an array"
+        );
     }
 
     #[test]

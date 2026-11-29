@@ -121,14 +121,16 @@ impl ActiveTx {
             .is_some_and(|max| max <= 0 || (now - self.started_at).num_seconds() >= max)
     }
 
+    pub(super) fn energy_limit_reached(&self) -> bool {
+        self.limit
+            .max_energy_wh
+            .is_some_and(|max| max <= 0.0 || self.energy_wh >= max)
+    }
+
     fn reached_limit(&self, now: DateTime<Utc>) -> Option<LimitKind> {
         if self.time_limit_reached(now) {
             Some(LimitKind::Time)
-        } else if self
-            .limit
-            .max_energy_wh
-            .is_some_and(|max| max <= 0.0 || self.energy_wh >= max)
-        {
+        } else if self.energy_limit_reached() {
             Some(LimitKind::Energy)
         } else if self
             .limit
@@ -283,7 +285,8 @@ impl Station2Actor {
         } else {
             None
         };
-        self.tx_event(
+        // The limit must be reported before meter settling can detect that it was reached.
+        self.emit_tx_event(
             evse,
             TransactionEventKind::Updated,
             TriggerReason::LimitSet,
@@ -326,13 +329,12 @@ impl Station2Actor {
     }
 
     pub(in crate::station2) fn check_tx_limits(&mut self, evse: u32) {
+        self.settle_tx_meters();
         self.evaluate_tx_limits(evse, false, false);
     }
 
+    /// Evaluates the limits using the settled meters.
     pub(super) fn evaluate_tx_limits(&mut self, evse: u32, limit_changed: bool, quiet: bool) {
-        if !quiet {
-            self.settle_tx_meters();
-        }
         let now = self.clock.now_utc();
         let Some(tx) = self.tx.active.get_mut(&evse) else {
             return;
@@ -387,7 +389,7 @@ impl Station2Actor {
                     self.queue_enqueue(event);
                 }
             } else {
-                self.tx_event(evse, kind, trigger, extra);
+                self.emit_tx_event(evse, kind, trigger, extra);
             }
         }
     }

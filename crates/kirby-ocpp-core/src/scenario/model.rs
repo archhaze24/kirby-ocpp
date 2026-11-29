@@ -213,6 +213,9 @@ pub enum Action {
     /// Wait for the CSMS answer to a station CALL.
     ExpectReply {
         call: String,
+        /// Subset the outbound CALL payload must contain.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<Value>,
         #[serde(default, rename = "match", skip_serializing_if = "Option::is_none")]
         matches: Option<Value>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1021,6 +1024,7 @@ fn validate_expect_reply(action: &Action, protocol: Protocol) -> Result<(), Stri
         error_code,
         timeout_ms,
         within_ms,
+        ..
     } = action
     else {
         return Ok(());
@@ -1366,6 +1370,14 @@ fn parse_step(mut table: toml::Table, open_loops: usize, mode: Protocol) -> Resu
         }
         return parse_repeat(table, name, open_loops, mode);
     }
+    if table.contains_key("expect")
+        && table.get("action").and_then(toml::Value::as_str) == Some("expect_reply")
+    {
+        return Err(
+            "`expect` does not apply to expect_reply; use `match` for the answer and `request` for the CALL"
+                .to_owned(),
+        );
+    }
     let expect = match table.remove("expect") {
         None => None,
         Some(value) => Some(
@@ -1402,20 +1414,7 @@ fn parse_step(mut table: toml::Table, open_loops: usize, mode: Protocol) -> Resu
             })?
     };
     validate_expect_reply(&action, mode)?;
-    match &action {
-        Action::ExpectCall {
-            matches: Some(pattern),
-            ..
-        }
-        | Action::ExpectReply {
-            matches: Some(pattern),
-            ..
-        } => super::matcher::validate(pattern)?,
-        _ => {}
-    }
-    if let Some(pattern) = expect.as_ref().and_then(|expect| expect.payload.as_ref()) {
-        super::matcher::validate(pattern)?;
-    }
+    super::matcher::validate_patterns(&action, expect.as_ref(), true)?;
     if !capture.is_empty() && !action.accepts_capture() {
         return Err(if v2 {
             format!(

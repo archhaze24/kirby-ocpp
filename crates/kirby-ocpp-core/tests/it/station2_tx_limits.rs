@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use chrono::DateTime;
+use kirby_ocpp_core::config::EvConfig;
 use kirby_ocpp_core::ocpp::Protocol;
 use kirby_ocpp_core::ocpp::frame::Frame;
 use kirby_ocpp_core::ocpp::v2::types::{ChargingState, IdTokenType, StopReason};
@@ -24,6 +25,10 @@ struct Session {
 
 impl Session {
     async fn new(protocol: Protocol) -> Self {
+        Self::configured(protocol, |_| {}).await
+    }
+
+    async fn configured(protocol: Protocol, configure: impl FnOnce(&mut StationConfig)) -> Self {
         let csms = MockCsms::start(CsmsOptions {
             subprotocol: SubprotocolPolicy::Require(protocol.token().to_owned()),
             heartbeat_interval: 3600,
@@ -39,6 +44,7 @@ impl Session {
         protocol.token().clone_into(&mut config.ws_subprotocol);
         config.protocol = protocol;
         config.nominal_power_w = 7200;
+        configure(&mut config);
         let (station, task) = Station2::spawn(config, Arc::new(SystemClock));
         timeout(STEP, station.connect()).await.unwrap().unwrap();
         wait_booted(&station).await;
@@ -157,6 +163,96 @@ impl Session {
                 call.action == "TransactionEvent" && call.payload["triggerReason"] == "LimitSet"
             })
             .count()
+    }
+}
+
+fn fast_ev(config: &mut StationConfig) {
+    config.ev = Some(EvConfig {
+        battery_wh: 1000,
+        initial_soc: 20,
+        target_soc: 21,
+        max_power_w: None,
+    });
+    config.nominal_power_w = 72_000;
+}
+
+async fn deauthorize_suspended_ev(remote: bool) {
+    let s = Session::configured(Protocol::V201, fast_ev).await;
+    s.set_variable("TxCtrlr", "TxStopPoint", "EnergyTransfer")
+        .await;
+    let started = s.start().await;
+    let suspended = s
+        .event(0, |p| {
+            p["triggerReason"] == "ChargingStateChanged"
+                && p["transactionInfo"]["chargingState"] == "SuspendedEV"
+        })
+        .await;
+    assert_eq!(suspended["eventType"], "Updated");
+    let mark = s.csms.mark();
+    let (trigger, reason) = if remote {
+        let reply = s
+            .call(
+                "RequestStopTransaction",
+                json!({"transactionId": started["transactionInfo"]["transactionId"]}),
+            )
+            .await;
+        assert_eq!(reply["status"], "Accepted");
+        ("RemoteStop", "Remote")
+    } else {
+        s.send(Command2::PresentToken {
+            evse: Some(1),
+            id_token: "TAG".to_owned(),
+            token_type: IdTokenType::Central,
+        })
+        .await;
+        ("StopAuthorized", "Local")
+    };
+    let ended = s.trigger(mark, trigger).await;
+    assert_eq!(ended["eventType"], "Ended");
+    assert_eq!(ended["transactionInfo"]["stoppedReason"], reason);
+    wait_snapshot(&s.station, "idle EVSE", |snapshot| {
+        snapshot
+            .evse(1)
+            .is_some_and(|evse| evse.transaction.is_none())
+    })
+    .await;
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn ev_energy_stop_point_ends_suspended_transaction_on_stop_token() {
+    deauthorize_suspended_ev(false).await;
+}
+
+#[tokio::test]
+async fn ev_energy_stop_point_ends_suspended_transaction_on_remote_stop() {
+    deauthorize_suspended_ev(true).await;
+}
+
+#[tokio::test]
+async fn tx_limit_energy_precedes_ev_target_on_the_same_tick() {
+    for (stop_point, event_type) in [("PowerPathClosed", "Updated"), ("EnergyTransfer", "Ended")] {
+        let s = Session::configured(Protocol::V21, fast_ev).await;
+        s.set_variable("TxCtrlr", "TxStopPoint", stop_point).await;
+        // The Started reply sets the limit after the EV meter timer was armed.
+        s.started_answer(json!({"transactionLimit": {"maxEnergy": 10.0}}));
+        s.start().await;
+        s.trigger(0, "LimitSet").await;
+        let event = s
+            .event(0, |p| {
+                p["triggerReason"] == ENERGY_LIMIT
+                    || (p["triggerReason"] == "ChargingStateChanged"
+                        && p["transactionInfo"]["chargingState"] == "SuspendedEV")
+            })
+            .await;
+        assert_eq!(event["triggerReason"], ENERGY_LIMIT);
+        assert_eq!(event["eventType"], event_type);
+        if event_type == "Ended" {
+            assert_eq!(event["transactionInfo"]["stoppedReason"], ENERGY_LIMIT);
+        } else {
+            assert_eq!(event["transactionInfo"]["chargingState"], "SuspendedEV");
+        }
+        s.stop().await;
     }
 }
 

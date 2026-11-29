@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use kirby_ocpp_core::ocpp::frame::ErrorCode;
 use kirby_ocpp_core::scenario::{
     CancelToken, RunStatus, Scenario, ScenarioReport, ScenarioTarget, StepStatus, run_scenario,
     run_scenario_with_events,
@@ -105,6 +106,7 @@ fn invalid_patterns_and_reply_steps_are_load_errors() {
                 "error = true\nmatch = {}",
                 "`match` cannot be combined with `error = true`",
             ),
+            (r#"request = { "$gt" = "1" }"#, "`$gt` needs a number"),
             ("timeout_ms = 0", "`timeout_ms` must be positive"),
             (
                 "timeout_ms = 86400001",
@@ -137,6 +139,30 @@ fn invalid_patterns_and_reply_steps_are_load_errors() {
             error.contains(&format!(
                 "`{call}` is not a message the station sends in OCPP {version}"
             )),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn expect_is_rejected_on_expect_reply() {
+    for version in ["1.6", "2.0.1", "2.1"] {
+        let error = Scenario::from_toml(&format!(
+            r#"
+name = "invalid"
+ocpp_version = "{version}"
+[[steps]]
+action = "expect_reply"
+call = "Heartbeat"
+expect = {{ error = true }}
+"#,
+        ))
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains(
+                "step 1: `expect` does not apply to expect_reply; use `match` for the answer and `request` for the CALL"
+            ),
             "{error}"
         );
     }
@@ -248,9 +274,7 @@ timeout_ms = 150
     let report = run(
         &rig.station,
         "1.6",
-        &format!(
-            "{steps}\nerror = true\nerror_code = \"InternalError\"\nexpect = {{ error = true }}"
-        ),
+        &format!("{steps}\nerror = true\nerror_code = \"InternalError\""),
     )
     .await;
     assert_eq!(report.status, RunStatus::Passed, "{report:#?}");
@@ -429,4 +453,158 @@ match = { vendorId = { "$type" = "string" }, data = { "$exists" = false } }
     )
     .await;
     assert_eq!(report.status, RunStatus::Passed, "{report:#?}");
+}
+
+async fn status_reply_requests(
+    station: &impl ScenarioTarget,
+    version: &str,
+    fields: &str,
+    status_key: &str,
+) {
+    let vars = "[vars]\nexpected_status = \"Unavailable\"\n";
+    let available = format!(
+        r#"
+[[steps]]
+action = "send_raw"
+call = "StatusNotification"
+payload = {{ {fields}, {status_key} = "Available" }}
+expect = {{ error = true }}
+"#,
+    );
+    let filter = format!(
+        r#"
+[[steps]]
+action = "expect_reply"
+call = "StatusNotification"
+request = {{ {status_key} = "${{expected_status}}" }}
+timeout_ms = 100
+"#,
+    );
+    let timeout_steps = format!("{vars}{available}{filter}error = true\n");
+    let report = run(station, version, &timeout_steps).await;
+    assert_eq!(report.steps[0].status, StepStatus::Passed, "{report:#?}");
+    assert_eq!(report.status, RunStatus::Failed, "{report:#?}");
+    assert!(failure(&report).contains("within 100 ms"), "{report:#?}");
+    assert_eq!(
+        report.steps[1].detail.expected,
+        Some(json!({"request": {(status_key): "Unavailable"}, "error": true}))
+    );
+    let steps = format!(
+        r#"{vars}{available}
+[[steps]]
+action = "send_raw"
+call = "StatusNotification"
+payload = {{ {fields}, {status_key} = "Unavailable" }}
+{filter}
+[[steps]]
+action = "expect_reply"
+call = "StatusNotification"
+error = true
+error_code = "InternalError"
+timeout_ms = 100
+"#,
+    );
+    let report = run(station, version, &steps).await;
+    assert_eq!(report.status, RunStatus::Passed, "{report:#?}");
+}
+
+#[tokio::test]
+async fn reply_request_pattern_selects_status_notification_v16() {
+    let mut rig = Rig::start().await;
+    rig.csms.respond("StatusNotification", |p| {
+        if p["status"] == "Available" && p["info"] == "scenario request" {
+            Reply::Error(ErrorCode::InternalError, "available".into())
+        } else {
+            Reply::Result(json!({}))
+        }
+    });
+    rig.connect_booted().await;
+    status_reply_requests(
+        &rig.station,
+        "1.6",
+        r#"connectorId = 1, errorCode = "NoError", info = "scenario request""#,
+        "status",
+    )
+    .await;
+    rig.shutdown().await;
+}
+
+#[tokio::test]
+async fn reply_request_pattern_selects_status_notification_v201() {
+    let csms = crate::station2_support::v201_csms().await;
+    csms.respond("StatusNotification", |p| {
+        if p["connectorStatus"] == "Available" && p["timestamp"] == "2026-11-29T00:00:00Z" {
+            Reply::Error(ErrorCode::InternalError, "available".into())
+        } else {
+            Reply::Result(json!({}))
+        }
+    });
+    let mut config = StationConfig::new(csms.url()).without_persistence();
+    config.protocol = Protocol::V201;
+    config.ws_subprotocol = "ocpp2.0.1".to_owned();
+    let (station, task) = Station2::spawn(config, Arc::new(ManualClock::new(chrono::Utc::now())));
+    station.connect().await.unwrap();
+    crate::station2_support::wait_booted(&station).await;
+    status_reply_requests(
+        &station,
+        "2.0.1",
+        r#"timestamp = "2026-11-29T00:00:00Z", evseId = 1, connectorId = 1"#,
+        "connectorStatus",
+    )
+    .await;
+    station.shutdown().await.unwrap();
+    timeout(Duration::from_secs(5), task)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn reply_numeric_operand_placeholders_are_validated_after_substitution() {
+    let mut rig = Rig::start().await;
+    rig.connect_booted().await;
+    for (interval, operand, reason) in [
+        (6, "5", None),
+        (
+            5,
+            "5",
+            Some("no answer to BootNotification matched within 100 ms"),
+        ),
+        (6, r#""5""#, Some("`$gt` needs a number")),
+        (6, r#""${other}""#, Some("`$gt` needs a number")),
+    ] {
+        rig.csms.respond("BootNotification", move |_| {
+            Reply::Result(json!({
+                "status": "Accepted", "interval": interval, "currentTime": "2026-11-29T00:00:00Z"
+            }))
+        });
+        let report = run(
+            &rig.station,
+            "1.6",
+            &format!(
+                r#"
+[vars]
+min_interval = {operand}
+[[steps]]
+action = "boot"
+[[steps]]
+action = "expect_reply"
+call = "BootNotification"
+match = {{ interval = {{ "$gt" = "${{min_interval}}" }} }}
+timeout_ms = 100
+"#,
+            ),
+        )
+        .await;
+        if let Some(reason) = reason {
+            if reason.starts_with('`') {
+                assert_eq!(failure(&report), reason);
+            } else {
+                assert!(failure(&report).starts_with(reason), "{report:#?}");
+            }
+        } else {
+            assert_eq!(report.status, RunStatus::Passed, "{report:#?}");
+        }
+    }
+    rig.shutdown().await;
 }

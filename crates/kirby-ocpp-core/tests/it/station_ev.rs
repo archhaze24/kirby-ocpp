@@ -27,17 +27,53 @@ const EV: EvConfig = EvConfig {
 };
 
 async fn v16_rig(ev: EvConfig) -> Rig {
+    v16_rig_with_power(ev, 7200).await
+}
+
+async fn v16_rig_with_power(ev: EvConfig, nominal_power_w: u32) -> Rig {
     let opts = CsmsOptions {
         heartbeat_interval: 60,
         ..incrementing()
     };
     let mut rig = Rig::with(opts, |mut config| {
         config.ev = Some(ev);
+        config.nominal_power_w = nominal_power_w;
         config
     })
     .await;
     rig.connect_booted().await;
     rig
+}
+
+#[tokio::test]
+async fn v16_fractional_ev_targets_keep_the_register_within_one_wh() {
+    let rig = v16_rig_with_power(
+        EvConfig {
+            battery_wh: 1001,
+            ..EV
+        },
+        72_000,
+    )
+    .await;
+    rig.cfg("MeterValueSampleInterval", "0").await;
+    let initial = rig.station.snapshot().connector(C1).unwrap().meter_wh;
+    for _ in 0..5 {
+        let mark = rig.csms.mark();
+        rig.begin(1, "TAG1").await;
+        rig.wait_status(mark, 1, "SuspendedEV").await;
+        let mark = rig.csms.mark();
+        rig.stop(1, kirby_ocpp_core::ocpp::types::StopReason::Local)
+            .await;
+        rig.csms
+            .wait_for_call_after(mark, "StopTransaction", |_| true, STEP)
+            .await
+            .unwrap();
+        rig.send(Command::Unplug { connector: C1 }).await;
+    }
+    let register = rig.station.snapshot().connector(C1).unwrap().meter_wh;
+    let gain = u32::try_from(register - initial).unwrap();
+    assert!((f64::from(gain) - 5.0 * 10.01).abs() <= 1.0, "{gain} Wh");
+    rig.shutdown().await;
 }
 
 async fn sample16(rig: &Rig) -> Value {

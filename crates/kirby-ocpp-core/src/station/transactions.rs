@@ -319,7 +319,7 @@ impl StationActor {
         };
         let reservation_id = own_reservation.or(zero);
         let meter_start_wh = connector.meter_wh;
-        self.reset_ev_meter_fraction(id);
+        self.mark_ev_meter_start(id);
         let pending = PendingStart {
             tx_id: local,
             id_tag: id_tag.clone(),

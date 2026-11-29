@@ -14,6 +14,7 @@ use kirby_ocpp_core::scenario::{
     Action, Action2, CancelToken, Expect, JunitSuite, RunStatus, Scenario, ScenarioReport, Step,
     StepStatus, Vars, junit_xml, run_scenario, run_scenario_subscribed,
 };
+use kirby_ocpp_testkit::Reply;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::time::timeout;
@@ -21,7 +22,7 @@ use tokio::time::timeout;
 use super::station2_remote::Rig;
 
 /// Steps that read and write like their OCPP 1.6 form; every other name is a 2.0.1 step.
-const NEUTRAL: [&str; 9] = [
+const NEUTRAL: [&str; 10] = [
     "connect",
     "disconnect",
     "reconnect",
@@ -29,6 +30,7 @@ const NEUTRAL: [&str; 9] = [
     "heartbeat",
     "sleep",
     "expect_call",
+    "expect_reply",
     "send_raw",
     "reply",
 ];
@@ -820,6 +822,52 @@ async fn failure_evidence_hides_secrets_in_reports_and_junit() {
     assert!(second.expected.is_some() && second.actual.is_some());
     let third = &all[2].steps[1].detail;
     assert!(third.actual.as_deref().is_some_and(|a| a.contains("***")));
+    rig.stop().await;
+}
+
+#[tokio::test]
+async fn operator_patterns_hide_secrets_in_failure_evidence() {
+    let rig = Rig::new().await;
+    let data = json!([
+        {"key": {"$in": ["AuthorizationKey"]}, "value": SENTINEL},
+        {"component": {"$type": "object"}, "variable": {"name": "BasicAuthPassword"},
+         "attributeValue": SENTINEL},
+        {"component": {"name": "SecurityCtrlr"}, "variable": {"$type": "object"},
+         "attributeValue": SENTINEL},
+        {"component": {"name": {"$in": ["SecurityCtrlr"]}}, "variable": {"name": "BasicAuthPassword"},
+         "attributeValue": SENTINEL},
+    ]);
+    let reply = data.clone();
+    rig.csms.respond("DataTransfer", move |_| {
+        Reply::Result(json!({"status": "Accepted", "data": reply}))
+    });
+    let report = run(
+        &rig,
+        json!([{"action": "send_raw", "call": "DataTransfer",
+                "payload": {"vendorId": "v", "data": data},
+                "expect": {"payload": {"status": "Rejected", "data": data}}}]),
+    )
+    .await;
+    assert!(!report.passed, "{report:#?}");
+    let detail = &report.steps[0].detail;
+    assert!(detail.params.is_some() && detail.expected.is_some() && detail.actual.is_some());
+    let text = serde_json::to_string(&report).unwrap();
+    assert!(!text.contains(SENTINEL), "{text}");
+
+    let report = run(
+        &rig,
+        json!([
+            {"action": "data_transfer", "vendor_id": "v"},
+            {"action": "expect_reply", "call": "DataTransfer", "timeout_ms": 100,
+             "request": {"data": data}},
+        ]),
+    )
+    .await;
+    let detail = &report.steps[1].detail;
+    let expected = detail.expected.as_ref().unwrap();
+    assert_eq!(expected["request"]["data"][0]["value"], "***");
+    let text = serde_json::to_string(&report).unwrap();
+    assert!(!text.contains(SENTINEL), "{text}");
     rig.stop().await;
 }
 

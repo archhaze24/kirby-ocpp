@@ -236,7 +236,7 @@ pub fn check_reserved_keys(table: &toml::Table) -> Result<(), String> {
 /// Replaces secret values in step parameters with the redaction marker: the `AuthorizationKey`
 /// value and the values of secret device-model variables (the same rule
 /// [`crate::ocpp::redact_secrets`] applies to frames). Works on the shape of every payload
-/// key (`payload`, `match`, `payload_contains`, `result`, `expect.payload`), whatever the
+/// key (`payload`, `match`, `request`, `payload_contains`, `result`, `expect.payload`), whatever the
 /// call is named, and on the `value` of a 2.0.1 `set_variable` step.
 pub fn redact_params(params: &mut serde_json::Value) {
     use serde_json::Value;
@@ -252,6 +252,7 @@ pub fn redact_params(params: &mut serde_json::Value) {
         "expect_payload",
         "payload",
         "match",
+        "request",
         "payload_contains",
         "result",
     ] {

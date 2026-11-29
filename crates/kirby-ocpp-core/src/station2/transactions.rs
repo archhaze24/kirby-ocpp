@@ -295,11 +295,14 @@ fn start_reached(
 }
 
 /// Whether ending the authorization ends the transaction: `Authorized` and `PowerPathClosed`
-/// stop on it, `EnergyTransfer` when energy flows.
-fn authorization_stops(points: &[StartStopPoint], charging: bool) -> bool {
+/// stop on it, as does `EnergyTransfer` while charging or suspended.
+fn authorization_stops(points: &[StartStopPoint], state: ChargingState) -> bool {
     points.iter().any(|point| match point {
         StartStopPoint::Authorized | StartStopPoint::PowerPathClosed => true,
-        StartStopPoint::EnergyTransfer => charging,
+        StartStopPoint::EnergyTransfer => matches!(
+            state,
+            ChargingState::Charging | ChargingState::SuspendedEv | ChargingState::SuspendedEvse
+        ),
         StartStopPoint::EvConnected => false,
     })
 }
@@ -536,6 +539,13 @@ impl Station2Actor {
             }
         }
         for evse in reached {
+            if v21
+                && self
+                    .active_tx(evse)
+                    .is_some_and(|tx| tx.limit_reached.is_none() && tx.energy_limit_reached())
+            {
+                self.evaluate_tx_limits(evse, false, false);
+            }
             self.apply_charging_state(
                 evse,
                 ChargingState::SuspendedEv,
@@ -1596,11 +1606,10 @@ impl Station2Actor {
         if !tx.authorized {
             return;
         }
-        let charging = tx.charging_state == ChargingState::Charging;
         let stop_token = (trigger == TriggerReason::StopAuthorized)
             .then(|| presented.or_else(|| tx.token.clone()))
             .flatten();
-        if authorization_stops(&self.tx_stop_points(), charging) {
+        if authorization_stops(&self.tx_stop_points(), tx.charging_state) {
             self.finish(evse, reason, trigger, stop_token);
         } else {
             self.stop_energy(evse, trigger, stop_token);
@@ -1615,8 +1624,7 @@ impl Station2Actor {
         let Some(tx) = self.tx.active.get(&evse) else {
             return;
         };
-        let charging = tx.charging_state == ChargingState::Charging;
-        if authorization_stops(&self.tx_stop_points(), charging) {
+        if authorization_stops(&self.tx_stop_points(), tx.charging_state) {
             self.finish(evse, StopReason::Remote, TriggerReason::RemoteStop, None);
         } else {
             self.stop_energy(evse, TriggerReason::RemoteStop, None);
@@ -1683,7 +1691,7 @@ impl Station2Actor {
         self.end_with(evse, reason, trigger, None)
     }
 
-    /// `end_transaction` for the paths that cannot report an error to a caller.
+    /// Ends the transaction after settling the meters, logging any error.
     fn finish(
         &mut self,
         evse: u32,
@@ -1691,14 +1699,27 @@ impl Station2Actor {
         trigger: TriggerReason,
         token: Option<IdTokenRef>,
     ) {
-        if let Err(error) = self.end_with(evse, reason, trigger, token) {
+        if let Err(error) = self.end_with_settled_meters(evse, reason, trigger, token) {
             self.log(LogLevel::Warn, format!("transaction not ended: {error}"));
         }
     }
 
-    /// Ends the transaction and then runs the hooks that react to it: scheduled availability
-    /// (`on_transaction_ended`) and a reset that waited for idle.
     fn end_with(
+        &mut self,
+        evse: u32,
+        reason: StopReason,
+        trigger: TriggerReason,
+        token: Option<IdTokenRef>,
+    ) -> Result<(), StationError> {
+        if !self.tx.active.contains_key(&evse) {
+            return Err(no_transaction(evse));
+        }
+        self.settle_tx_meters();
+        self.end_with_settled_meters(evse, reason, trigger, token)
+    }
+
+    /// Ends the transaction and applies availability changes and resets waiting for idle.
+    fn end_with_settled_meters(
         &mut self,
         evse: u32,
         reason: StopReason,
@@ -1740,9 +1761,6 @@ impl Station2Actor {
     ) -> Result<(), StationError> {
         if !self.tx.active.contains_key(&evse) {
             return Err(no_transaction(evse));
-        }
-        if !quiet {
-            self.settle_tx_meters();
         }
         let now = self.clock.now_utc();
         let mut meter = self.ended_samples(evse);
@@ -2280,11 +2298,23 @@ mod tests {
             start_reached(&[EnergyTransfer], true, true, true),
             Some(Reached::Energy)
         );
-        assert!(authorization_stops(&[Authorized], false));
-        assert!(authorization_stops(&[EvConnected, PowerPathClosed], false));
-        assert!(!authorization_stops(&[EvConnected], true));
-        assert!(!authorization_stops(&[EnergyTransfer], false));
-        assert!(authorization_stops(&[EnergyTransfer], true));
+        assert!(authorization_stops(&[Authorized], ChargingState::Idle));
+        assert!(authorization_stops(
+            &[EvConnected, PowerPathClosed],
+            ChargingState::EvConnected
+        ));
+        assert!(!authorization_stops(
+            &[EvConnected],
+            ChargingState::Charging
+        ));
+        assert!(!authorization_stops(&[EnergyTransfer], ChargingState::Idle));
+        for state in [
+            ChargingState::Charging,
+            ChargingState::SuspendedEv,
+            ChargingState::SuspendedEvse,
+        ] {
+            assert!(authorization_stops(&[EnergyTransfer], state));
+        }
         assert!(disconnect_stops(&[Authorized], true, false));
         assert!(!disconnect_stops(&[Authorized], false, false));
         assert!(disconnect_stops(&[EvConnected], false, false));

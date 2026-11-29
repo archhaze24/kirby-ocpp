@@ -256,7 +256,7 @@ fn substitute_in(value: &Value, vars: &Vars, budget: &mut usize) -> Result<Value
 }
 
 /// `name` when `text` is exactly `${name}` with a valid name.
-fn exact_reference(text: &str) -> Option<&str> {
+pub(super) fn exact_reference(text: &str) -> Option<&str> {
     let inner = text.strip_prefix("${")?.strip_suffix('}')?;
     is_valid_name(inner).then_some(inner)
 }

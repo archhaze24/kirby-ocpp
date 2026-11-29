@@ -2,21 +2,43 @@ use std::cmp::Ordering;
 
 use serde_json::{Number, Value};
 
+use super::model::{Action, Expect};
+use super::vars::exact_reference;
+
 const TYPES: &str = "string, integer, number, boolean, object, array, null";
 
-pub(super) fn validate(pattern: &Value) -> Result<(), String> {
-    validate_at(pattern, false)
+pub(super) fn validate_patterns(
+    action: &Action,
+    expect: Option<&Expect>,
+    allow_references: bool,
+) -> Result<(), String> {
+    let (matches, request) = match action {
+        Action::ExpectCall { matches, .. } => (matches.as_ref(), None),
+        Action::ExpectReply {
+            request, matches, ..
+        } => (matches.as_ref(), request.as_ref()),
+        _ => (None, None),
+    };
+    [matches, request, expect.and_then(|e| e.payload.as_ref())]
+        .into_iter()
+        .flatten()
+        .try_for_each(|pattern| validate_at(pattern, false, allow_references))
 }
 
-fn validate_at(pattern: &Value, object_value: bool) -> Result<(), String> {
+fn validate_at(pattern: &Value, object_value: bool, allow_references: bool) -> Result<(), String> {
     match pattern {
-        Value::Array(items) => items.iter().try_for_each(|item| validate_at(item, false)),
+        Value::Array(items) => items
+            .iter()
+            .try_for_each(|item| validate_at(item, false, allow_references)),
         Value::Object(fields) if fields.keys().any(|key| key.starts_with('$')) => {
             if fields.keys().any(|key| !key.starts_with('$')) {
                 return Err("a match object cannot mix operators ($...) and plain keys".to_owned());
             }
             for (op, arg) in fields {
                 match op.as_str() {
+                    "$gt" | "$gte" | "$lt" | "$lte" | "$in" | "$type"
+                        if allow_references && arg.as_str().and_then(exact_reference).is_some() => {
+                    }
                     "$exists" if !object_value => {
                         return Err(
                             "`$exists` is only allowed as the value of an object key".to_owned()
@@ -52,7 +74,9 @@ fn validate_at(pattern: &Value, object_value: bool) -> Result<(), String> {
             }
             Ok(())
         }
-        Value::Object(fields) => fields.values().try_for_each(|item| validate_at(item, true)),
+        Value::Object(fields) => fields
+            .values()
+            .try_for_each(|item| validate_at(item, true, allow_references)),
         _ => Ok(()),
     }
 }
