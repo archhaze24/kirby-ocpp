@@ -107,6 +107,25 @@ pub struct UpstreamFailure {
     pub reason: String,
 }
 
+/// Keeps the last relay failure of each station: a new connection clears it, and a
+/// forgotten station drops its entry, so the map never outgrows the known stations.
+fn note_upstream(
+    map: &mut HashMap<String, UpstreamFailure>,
+    event: &str,
+    station: &str,
+    failure: Option<UpstreamFailure>,
+) {
+    match (event, failure) {
+        ("upstream_failed", Some(failure)) => {
+            map.insert(station.to_owned(), failure);
+        }
+        ("connected" | "forgotten", _) => {
+            map.remove(station);
+        }
+        _ => {}
+    }
+}
+
 fn current_hash() -> String {
     web_sys::window()
         .and_then(|w| w.location().hash().ok())
@@ -461,12 +480,9 @@ impl Store {
                 {
                     self.note_activity(id, ts);
                 }
-                if event.event == "connected"
-                    && let Some(id) = &named.station
-                {
-                    self.upstream_failures.update(|map| {
-                        map.remove(id);
-                    });
+                if let Some(id) = &named.station {
+                    self.upstream_failures
+                        .update(|map| note_upstream(map, &event.event, id, None));
                 }
                 // A station that is gone must not stay open.
                 if event.event == "forgotten"
@@ -481,9 +497,8 @@ impl Store {
                 if let Ok(failure) = serde_json::from_str::<UpstreamFailure>(&event.data)
                     && let Some(id) = failure.station.clone()
                 {
-                    self.upstream_failures.update(|map| {
-                        map.insert(id, failure);
-                    });
+                    self.upstream_failures
+                        .update(|map| note_upstream(map, &event.event, &id, Some(failure)));
                 }
             }
             _ => {}
@@ -586,4 +601,34 @@ where
         });
     });
     fetched
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn failure(station: &str) -> UpstreamFailure {
+        UpstreamFailure {
+            station: Some(station.to_owned()),
+            ts: None,
+            reason: "upstream unavailable".to_owned(),
+        }
+    }
+
+    #[test]
+    fn forgotten_and_reconnected_stations_drop_their_relay_failure() {
+        let mut map = HashMap::new();
+        for n in 0..50 {
+            let id = format!("CP-{n}");
+            note_upstream(&mut map, "upstream_failed", &id, Some(failure(&id)));
+            note_upstream(&mut map, "forgotten", &id, None);
+        }
+        assert!(map.is_empty());
+
+        note_upstream(&mut map, "upstream_failed", "CP-1", Some(failure("CP-1")));
+        note_upstream(&mut map, "disconnected", "CP-1", None);
+        assert_eq!(map.get("CP-1"), Some(&failure("CP-1")));
+        note_upstream(&mut map, "connected", "CP-1", None);
+        assert!(map.is_empty());
+    }
 }
