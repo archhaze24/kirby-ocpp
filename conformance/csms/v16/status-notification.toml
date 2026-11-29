@@ -2,6 +2,14 @@ name = "csms-status-notification"
 description = "StatusNotification for a connector going Unavailable and back to Available is answered"
 tags = ["csms-check", "ocpp1.6"]
 
+# The station reports connector 1 once at boot; take that answer first so the
+# steps below see only the answers to their own notifications.
+[[steps]]
+name = "the CSMS answered the boot-time StatusNotification of connector 1"
+action = "expect_reply"
+call = "StatusNotification"
+request = { connectorId = 1 }
+
 [[steps]]
 name = "connector 1 Unavailable"
 action = "status"
@@ -12,6 +20,7 @@ status = "Unavailable"
 name = "the CSMS answers StatusNotification Unavailable"
 action = "expect_reply"
 call = "StatusNotification"
+request = { connectorId = 1, status = "Unavailable" }
 
 [[steps]]
 name = "connector 1 Available"
@@ -23,3 +32,4 @@ status = "Available"
 name = "the CSMS answers StatusNotification Available"
 action = "expect_reply"
 call = "StatusNotification"
+request = { connectorId = 1, status = "Available" }

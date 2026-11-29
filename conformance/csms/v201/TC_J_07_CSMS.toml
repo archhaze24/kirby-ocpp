@@ -21,6 +21,7 @@ evse = 1
 name = "the CSMS answers StatusNotification Occupied"
 action = "expect_reply"
 call = "StatusNotification"
+request = { connectorStatus = "Occupied" }
 
 [[steps]]
 name = "TransactionEvent Started with a Transaction.Begin sample was sent"
@@ -33,6 +34,7 @@ match = { eventType = "Started", triggerReason = "CablePluggedIn", evse = { id =
 name = "the CSMS answers TransactionEvent Started"
 action = "expect_reply"
 call = "TransactionEvent"
+request = { eventType = "Started" }
 
 [[steps]]
 name = "clean up: unplug the cable"

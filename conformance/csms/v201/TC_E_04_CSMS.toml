@@ -38,6 +38,7 @@ match = { eventType = "Started", triggerReason = "Authorized" }
 name = "the CSMS accepts the token in TransactionEventResponse"
 action = "expect_reply"
 call = "TransactionEvent"
+request = { eventType = "Started" }
 match = { idTokenInfo = { status = "Accepted" } }
 
 [[steps]]
@@ -49,6 +50,7 @@ evse = 1
 name = "the CSMS answers StatusNotification Occupied"
 action = "expect_reply"
 call = "StatusNotification"
+request = { connectorStatus = "Occupied" }
 
 [[steps]]
 name = "TransactionEvent Updated (CablePluggedIn) was sent"
@@ -61,6 +63,7 @@ match = { eventType = "Updated", triggerReason = "CablePluggedIn", transactionIn
 name = "the CSMS answers TransactionEvent CablePluggedIn"
 action = "expect_reply"
 call = "TransactionEvent"
+request = { triggerReason = "CablePluggedIn" }
 
 [[steps]]
 name = "energy transfer starts"
@@ -78,6 +81,7 @@ match = { eventType = "Updated", triggerReason = "ChargingStateChanged", transac
 name = "the CSMS answers TransactionEvent ChargingStateChanged"
 action = "expect_reply"
 call = "TransactionEvent"
+request = { triggerReason = "ChargingStateChanged", transactionInfo = { chargingState = "Charging" } }
 
 [[steps]]
 name = "clean up: unplug the cable"

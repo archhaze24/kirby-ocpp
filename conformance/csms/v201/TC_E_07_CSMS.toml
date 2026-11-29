@@ -33,6 +33,7 @@ evse = 1
 name = "the CSMS answers StatusNotification Occupied"
 action = "expect_reply"
 call = "StatusNotification"
+request = { connectorStatus = "Occupied" }
 
 [[steps]]
 name = "present the token"
@@ -50,6 +51,7 @@ match = { idTokenInfo = { status = "Accepted" } }
 name = "the CSMS accepts the token in TransactionEventResponse"
 action = "expect_reply"
 call = "TransactionEvent"
+request = { idToken = { "$exists" = true } }
 match = { idTokenInfo = { status = "Accepted" } }
 
 [[steps]]
@@ -61,6 +63,7 @@ condition = { kind = "charging_state", evse = 1, state = "Charging" }
 name = "the CSMS answers TransactionEvent ChargingStateChanged"
 action = "expect_reply"
 call = "TransactionEvent"
+request = { transactionInfo = { chargingState = "Charging" } }
 
 # Main: the driver presents the token again and stops the transaction.
 [[steps]]
@@ -80,6 +83,7 @@ match = { eventType = "Ended", triggerReason = "StopAuthorized", transactionInfo
 name = "the CSMS answers TransactionEvent Ended"
 action = "expect_reply"
 call = "TransactionEvent"
+request = { eventType = "Ended" }
 
 [[steps]]
 name = "clean up: unplug the cable"

@@ -185,7 +185,7 @@ Every step has `action` plus the fields of that action, and may add `name` (show
 | `sleep` | `ms` (at most 86400000) | Wait |
 | `wait_for` | `condition`, `timeout_ms` (default 5000) | Wait until the station snapshot satisfies the condition |
 | `expect_call` | `call`, optional `direction` (`in`/`out`) and `match`, `timeout_ms` (default 5000) | Wait for a CALL frame, see [expect_call](#expect_call) |
-| `expect_reply` | `call`, optional `match`, `error`, `error_code`, `within_ms`, `timeout_ms` (default 5000) | Wait for the CSMS answer to a CALL the station sent, see [expect_reply](#expect_reply) |
+| `expect_reply` | `call`, optional `request`, `match`, `error`, `error_code`, `within_ms`, `timeout_ms` (default 5000) | Wait for the CSMS answer to a CALL the station sent, see [expect_reply](#expect_reply) |
 | `send_raw` | `call`, `payload` (default `{}`), `validate` (default `true`) | Send any CALL; `validate = false` skips the schema check so malformed requests can be tested |
 | `data_transfer` | `vendor_id`, optional `message_id`, `data` | Send DataTransfer |
 | `set_rule` | `rule` | Add a [response rule](emulator.md#response-rules), for example `"Reset=reject*2"` |
@@ -330,13 +330,16 @@ within_ms = 2000
 | Field | Meaning |
 | --- | --- |
 | `call` | An action the station sends in the file's protocol (`Reset` in a 1.6 file is a load error) |
+| `request` | Only answers to a CALL whose payload contains this subset count, with [match operators](#match-operators): `{ connectorStatus = "Occupied" }` picks the answer to that one `StatusNotification` |
 | `match` | The CALLRESULT payload must contain this subset, with [match operators](#match-operators) |
 | `error` | `true`: the answer must be a CALLERROR. Not with `match` |
 | `error_code` | With `error = true`: the CALLERROR code must be this one |
 | `within_ms` | The answer must arrive at most this long after the station sent the CALL (1 to 86400000) |
 | `timeout_ms` | How long to wait, 1 to 86400000, default 5000 |
 
-The answers it considers are those that arrived since the previous matched `expect_reply` (or the scenario start), oldest first, so an answer that came before the step still counts. An answer of the wrong kind or with a payload that does not match is skipped, not a failure; the step waits for a later one until `timeout_ms`. A match consumes every answer up to it; `expect_reply` keeps its own place, independent of `expect_call`. The matching answer also has to be valid against the response schema of the session's protocol.
+The answers it considers are those that arrived since the previous matched `expect_reply` (or the scenario start), oldest first, so an answer that came before the step still counts. An answer of the wrong kind or with a payload that does not match is skipped, not a failure; the step waits for a later one until `timeout_ms`. A match consumes every answer up to it; with `request` it consumes only the answers to that action whose CALL matches, so the other answers stay for later steps. `expect_reply` keeps its own place, independent of `expect_call`. The matching answer also has to be valid against the response schema of the session's protocol. `expect` does not apply to this step (a load error): `match` checks the answer and `request` the CALL.
+
+The station sends some CALLs by itself, such as a `StatusNotification` per connector at boot, and their answers count too. Use `request` whenever the same action is sent more than once, or a step can take the answer to an earlier CALL.
 
 Failures read `no answer to Heartbeat within 5000 ms`, `no answer to BootNotification matched within 5000 ms; last answer: CALLRESULT {...}` (the payload cut at 200 characters, or `CALLERROR <code>: <description>`), `answer to StartTransaction took 2350 ms (expected within 2000 ms)` and `the answer to BootNotification violates its response schema: ...`. The report evidence names the action, the expected fields of the step and the last answer. The runner keeps answers only for actions some `expect_reply` names, at most 10 000 (about 16 MiB); if it fell behind, the step fails with "the scenario runner fell behind", like `expect_call`.
 
@@ -353,7 +356,7 @@ Failures read `no answer to Heartbeat within 5000 ms`, `no answer to BootNotific
 | `{ "$ne" = "Rejected" }` | A present value that differs from the operand |
 | `{ "$datetime" = true }` | A string in RFC 3339 form (`2026-11-29T10:00:00Z`) |
 
-Combine them: `interval = { "$type" = "integer", "$gte" = 10 }`. An unknown operator, an operand of the wrong kind or an object that mixes `$` keys and plain keys fails when the file loads, so `scenarios validate` finds it.
+Combine them: `interval = { "$type" = "integer", "$gte" = 10 }`. An unknown operator, an operand of the wrong kind or an object that mixes `$` keys and plain keys fails when the file loads, so `scenarios validate` finds it. An operand of `$gt`, `$gte`, `$lt`, `$lte`, `$in` or `$type` can be a variable written as exactly `"${name}"`: it takes the variable's JSON value (`interval = { "$gte" = "${min_interval}" }` with `--var min_interval=10`), and an operand of the wrong kind then fails the step.
 
 ### reply
 
