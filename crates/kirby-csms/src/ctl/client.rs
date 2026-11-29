@@ -327,13 +327,17 @@ impl Client {
             let body = body.collect(MAX_BODY).await?;
             Ok(Reply { head, body })
         };
-        tokio::time::timeout(deadline, work).await.map_err(|_| {
-            format!(
-                "no complete answer from {} within {} s (raise --timeout)",
-                self.endpoint.display,
-                deadline.as_secs()
-            )
-        })?
+        tokio::time::timeout(deadline, work)
+            .await
+            .map_err(|_| self.timeout_error(deadline))?
+    }
+
+    pub(super) fn timeout_error(&self, deadline: Duration) -> String {
+        format!(
+            "no complete answer from {} within {} s (raise --timeout)",
+            self.endpoint.display,
+            deadline.as_secs()
+        )
     }
 }
 

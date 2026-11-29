@@ -1,6 +1,6 @@
 //! Model Context Protocol over line-delimited JSON-RPC.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead};
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,11 +13,12 @@ use super::client::{Client, Request};
 use super::requests::{self, FaultInput, HistoryFilter, Kind, Spec, TransactionFilter};
 use super::{Fail, call_deadline, events, fetch, out};
 
-const PROTOCOLS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
+const PROTOCOLS: &[&str] = &["2025-06-18", "2024-11-05"];
 const INSTRUCTIONS: &str = "Tools of a running kirby-csms, an OCPP 1.6J, 2.0.1 and 2.1 central system for testing charge points. Station ids are charge point ids. Use list_actions before send_call to learn the payload fields of an action for the station's protocol.";
 const MAX_LINE: usize = 16 * 1024 * 1024;
 // The control API allows 16 streams. Leave room for API errors and in-flight handshakes.
 const MAX_PENDING_WAITS: usize = 32;
+const MAX_PENDING_CALLS: usize = 32;
 const DEFAULT_WAIT_MS: u32 = 30_000;
 const OCPP_PROTOCOLS: &[&str] = &["ocpp1.6", "ocpp2.0.1", "ocpp2.1"];
 const EVENT_TYPES: &[&str] = &[
@@ -534,58 +535,55 @@ impl EventWait {
             body: None,
             headers: &[],
         };
-        let deadline = self.timeout + Duration::from_secs(10);
-        let work = async {
-            let (head, mut body) = client.open(&request).await.map_err(Fail::Transport)?;
-            if head.status != 200 {
-                let bytes = body.collect(1024 * 1024).await.map_err(Fail::Transport)?;
-                return Err(Fail::Api(head.status, bytes));
-            }
-            if !head.header("content-type").is_some_and(|value| {
-                value
-                    .trim()
-                    .to_ascii_lowercase()
-                    .starts_with("text/event-stream")
-            }) {
-                return Err(Fail::Transport(
-                    "the answer is not an event stream; is --url the control API?".to_owned(),
-                ));
-            }
-            let mut parser = events::Parser::default();
-            let read = async {
-                while let Some(piece) = body.next().await.map_err(Fail::Transport)? {
-                    for event in parser.feed(&piece).map_err(Fail::Transport)? {
-                        if let Some(name) = event
-                            .name
-                            .as_deref()
-                            .filter(|name| self.types.contains(name))
-                        {
-                            let data: Value = serde_json::from_str(&event.data).map_err(|_| {
-                                Fail::Transport(
-                                    "an event holds no JSON; is --url the control API?".to_owned(),
-                                )
-                            })?;
-                            let mut answer = json!({"event": name});
-                            answer["data"] = data;
-                            return Ok(answer);
-                        }
+        let (head, mut body) = tokio::time::timeout(client.timeout, client.open(&request))
+            .await
+            .map_err(|_| Fail::Transport(client.timeout_error(client.timeout)))?
+            .map_err(Fail::Transport)?;
+        if head.status != 200 {
+            let deadline = self.timeout + Duration::from_secs(10);
+            let bytes = tokio::time::timeout(deadline, body.collect(1024 * 1024))
+                .await
+                .map_err(|_| Fail::Transport(client.timeout_error(deadline)))?
+                .map_err(Fail::Transport)?;
+            return Err(Fail::Api(head.status, bytes));
+        }
+        if !head.header("content-type").is_some_and(|value| {
+            value
+                .trim()
+                .to_ascii_lowercase()
+                .starts_with("text/event-stream")
+        }) {
+            return Err(Fail::Transport(
+                "the answer is not an event stream; is --url the control API?".to_owned(),
+            ));
+        }
+        let mut parser = events::Parser::default();
+        let read = async {
+            while let Some(piece) = body.next().await.map_err(Fail::Transport)? {
+                for event in parser.feed(&piece).map_err(Fail::Transport)? {
+                    if let Some(name) = event
+                        .name
+                        .as_deref()
+                        .filter(|name| self.types.contains(name))
+                    {
+                        let data: Value = serde_json::from_str(&event.data).map_err(|_| {
+                            Fail::Transport(
+                                "an event holds no JSON; is --url the control API?".to_owned(),
+                            )
+                        })?;
+                        let mut answer = json!({"event": name});
+                        answer["data"] = data;
+                        return Ok(answer);
                     }
                 }
-                Err(Fail::Transport(
-                    "the event stream ended without an event".to_owned(),
-                ))
-            };
-            tokio::time::timeout(self.timeout, read)
-                .await
-                .unwrap_or_else(|_| Ok(json!({"timed_out": true})))
-        };
-        tokio::time::timeout(deadline, work).await.map_err(|_| {
-            Fail::Transport(format!(
-                "no complete answer from {} within {} s (raise --timeout)",
-                client.endpoint().display(),
-                deadline.as_secs()
+            }
+            Err(Fail::Transport(
+                "the event stream ended without an event".to_owned(),
             ))
-        })?
+        };
+        tokio::time::timeout(self.timeout, read)
+            .await
+            .unwrap_or_else(|_| Ok(json!({"timed_out": true})))
     }
 }
 
@@ -805,6 +803,7 @@ struct Session {
     tasks: JoinSet<Result<Value, Fail>>,
     active: HashMap<Id, InFlight>,
     serial: Option<Id>,
+    queued: VecDeque<(Value, Operation)>,
 }
 
 impl Session {
@@ -860,29 +859,56 @@ impl Session {
     }
 
     fn start(&mut self, id: Value, operation: Operation) -> Option<Value> {
-        let waits = matches!(operation, Operation::Wait(_));
-        if waits && self.tasks.len() >= MAX_PENDING_WAITS {
-            return Some(error(id, -32603, "too many pending event waits"));
+        if matches!(operation, Operation::Wait(_)) {
+            let waits = self.tasks.len() - usize::from(self.serial.is_some());
+            if waits >= MAX_PENDING_WAITS {
+                return Some(error(id, -32603, "too many pending event waits"));
+            }
+        } else if self.serial.is_some() {
+            if self.queued.len() >= MAX_PENDING_CALLS {
+                return Some(error(id, -32603, "too many pending tool calls"));
+            }
+            self.queued.push_back((id, operation));
+            return None;
         }
+        self.spawn(id, operation);
+        None
+    }
+
+    fn spawn(&mut self, id: Value, operation: Operation) {
+        let serial = matches!(operation, Operation::Fetch(..));
         let client = Arc::clone(&self.client);
         let abort = self
             .tasks
             .spawn(async move { execute(&client, operation).await });
         let task = abort.id();
-        if !waits {
+        if serial {
             self.serial = Some(task);
         }
         self.active.insert(task, InFlight { id, abort });
-        None
     }
 
     fn cancel(&mut self, id: &Value) {
-        let task = self.active.iter().find_map(|(&task, flight)| {
-            (Some(task) != self.serial && flight.id == *id).then_some(task)
-        });
+        let task = self
+            .active
+            .iter()
+            .find_map(|(&task, flight)| (flight.id == *id).then_some(task));
         if let Some(flight) = task.and_then(|task| self.active.remove(&task)) {
             flight.abort.abort();
+        } else if let Some(index) = self.queued.iter().position(|(queued, _)| queued == id) {
+            self.queued.remove(index);
         }
+    }
+
+    fn abort_waits(&mut self) {
+        self.active.retain(|&task, flight| {
+            if self.serial == Some(task) {
+                true
+            } else {
+                flight.abort.abort();
+                false
+            }
+        });
     }
 
     fn finish(
@@ -894,10 +920,15 @@ impl Session {
             Ok((task, _)) => *task,
             Err(error) => error.id(),
         };
+        let flight = self.active.remove(&task);
+        // A cancelled call still owns the serial slot until its task has stopped.
         if self.serial == Some(task) {
             self.serial = None;
+            if let Some((id, operation)) = self.queued.pop_front() {
+                self.spawn(id, operation);
+            }
         }
-        let id = self.active.remove(&task)?.id;
+        let id = flight?.id;
         Some(match done {
             Ok((_, answer)) => success(id, tool_result(answer, token)),
             Err(_) => error(id, -32603, "internal error"),
@@ -912,15 +943,17 @@ pub async fn serve(client: Client, token: Option<&str>) -> Result<u8, Fail> {
         tasks: JoinSet::new(),
         active: HashMap::new(),
         serial: None,
+        queued: VecDeque::new(),
     };
     let mut eof = false;
     while !eof || !session.tasks.is_empty() {
         let response = tokio::select! {
-            line = messages.recv(), if !eof && session.serial.is_none() => {
+            line = messages.recv(), if !eof => {
                 if let Some(line) = line {
                     session.message(line.map_err(|error| Fail::Transport(error.to_string()))?)
                 } else {
                     eof = true;
+                    session.abort_waits();
                     None
                 }
             }
@@ -934,9 +967,6 @@ pub async fn serve(client: Client, token: Option<&str>) -> Result<u8, Fail> {
                 // Redact reflected request data, such as method names in errors, too.
                 if let Some(error) = response.get_mut("error") {
                     redact(error, token);
-                }
-                if let Some(id) = response.get_mut("id") {
-                    redact(id, token);
                 }
             }
             let mut line = out::escape_json_text(&response.to_string());

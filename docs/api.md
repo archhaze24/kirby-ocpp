@@ -488,7 +488,7 @@ Commands: `health`, `index`, `stations`, `station`, `forget`, `call`, `bulk`, `h
 
 ### MCP server
 
-`kirby-csms ctl mcp` lets an LLM agent drive a running `kirby-csms`: it serves the API as [Model Context Protocol](https://modelcontextprotocol.io) tools over stdin/stdout (JSON-RPC, protocol versions `2025-06-18`, `2025-03-26` and `2024-11-05`). It takes the connection options of `ctl` (`--url`, the token variables or `--token-file`, `--ca-file`, client certificate, `--timeout`). Register it in the agent as a stdio server, for example:
+`kirby-csms ctl mcp` lets an LLM agent drive a running `kirby-csms`: it serves the API as [Model Context Protocol](https://modelcontextprotocol.io) tools over stdin/stdout (JSON-RPC, protocol versions `2025-06-18` and `2024-11-05`; batches are not accepted). It takes the connection options of `ctl` (`--url`, the token variables or `--token-file`, `--ca-file`, client certificate, `--timeout`). Register it in the agent as a stdio server, for example:
 
 ```json
 {"mcpServers": {"csms": {"command": "kirby-csms", "args": ["ctl", "mcp", "--url", "http://127.0.0.1:9100"]}}}
@@ -505,7 +505,7 @@ Commands: `health`, `index`, `stations`, `station`, `forget`, `call`, `bulk`, `h
 | `list_faults`, `add_fault`, `remove_fault`, `clear_faults` | the fault routes |
 | `wait_for_event` | `GET /v1/events`: the next event of the given `types` (and `station_id`) within `timeout_ms` (default 30000, at most 300000), or `{"timed_out": true}` |
 
-A tool returns the API's JSON answer as text and as structured content; an API error or a failed request comes back as a tool error with the API's `{"error":{...}}` body (`{"error":{"code":"transport",...}}` when the API could not be reached). Arguments are checked against each tool's input schema first. `ping` is answered while a `wait_for_event` waits (at most 32 waits at a time), and `notifications/cancelled` ends a wait. stdout carries only protocol messages; the token never appears in any output. End of input ends the server with exit code 0.
+A tool returns the API's JSON answer as text and as structured content; an API error or a failed request comes back as a tool error with the API's `{"error":{...}}` body (`{"error":{"code":"transport",...}}` when the API could not be reached). Arguments are checked against each tool's input schema first. Other tool calls run one at a time in arrival order (at most 32 wait in line), while `wait_for_event` calls run beside them (at most 32 at a time); `ping` is answered at once, and `notifications/cancelled` ends a wait, the running call or a queued one without an answer. `--timeout` covers the start of the event stream, then `timeout_ms` applies. stdout carries only protocol messages; the token never appears in any output except in request ids, which are echoed unchanged. End of input ends pending waits; the server answers the running and queued calls and exits with code 0.
 
 ## Errors and limits
 

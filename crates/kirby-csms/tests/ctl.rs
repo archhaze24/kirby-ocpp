@@ -9,12 +9,13 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use kirby_ocpp_core::station::Snapshot;
 use kirby_ocpp_core::{Station, StationConfig, StationHandle, SystemClock};
 use rcgen::{BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, KeyPair};
 use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 
 const WAIT: Duration = Duration::from_secs(30);
 
@@ -1001,7 +1002,12 @@ struct Mcp {
 
 impl Mcp {
     fn start(url: &str, token: Option<&str>) -> Self {
+        Self::start_with_args(url, token, &[])
+    }
+
+    fn start_with_args(url: &str, token: Option<&str>, args: &[&str]) -> Self {
         let mut command = csms_command(&["ctl", "mcp", "--url", url, "--pretty"]);
+        command.args(args);
         if let Some(token) = token {
             command.env("KIRBY_CSMS_API_TOKEN", token);
         }
@@ -1045,7 +1051,11 @@ impl Mcp {
     }
 
     fn receive(&self) -> Value {
-        serde_json::from_str(&self.lines.recv_timeout(WAIT).expect("MCP reply")).unwrap()
+        self.receive_with_timeout(WAIT)
+    }
+
+    fn receive_with_timeout(&self, timeout: Duration) -> Value {
+        serde_json::from_str(&self.lines.recv_timeout(timeout).expect("MCP reply")).unwrap()
     }
 
     fn request(&mut self, method: &str, params: &Value) -> Value {
@@ -1060,6 +1070,12 @@ impl Mcp {
         self.send(&json!({
             "jsonrpc": "2.0", "id": id, "method": "tools/call",
             "params": {"name": name, "arguments": arguments}
+        }));
+    }
+
+    fn cancel(&mut self, id: u32) {
+        self.send(&json!({
+            "jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": id}
         }));
     }
 
@@ -1081,23 +1097,51 @@ impl Mcp {
         drop(self.guard.0.stdin.take());
     }
 
-    fn finish(mut self) -> String {
+    fn finish(self) -> String {
+        self.finish_with_timeout(WAIT)
+    }
+
+    fn finish_with_timeout(mut self, timeout: Duration) -> String {
+        let deadline = Instant::now() + timeout;
         self.close_stdin();
         assert_eq!(
-            self.lines.recv_timeout(WAIT),
+            self.lines.recv_timeout(timeout),
             Err(mpsc::RecvTimeoutError::Disconnected)
         );
-        let stderr = self.stderr.recv_timeout(WAIT).expect("MCP stderr EOF");
-        let deadline = std::time::Instant::now() + WAIT;
+        let stderr = self
+            .stderr
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .expect("MCP stderr EOF");
         loop {
             if let Some(status) = self.guard.0.try_wait().unwrap() {
                 assert_eq!(status.code(), Some(0), "{stderr}");
                 return stderr;
             }
-            assert!(std::time::Instant::now() < deadline, "MCP did not exit");
+            assert!(Instant::now() < deadline, "MCP did not exit");
             thread::yield_now();
         }
     }
+}
+
+#[test]
+fn mcp_falls_back_from_batch_protocol() {
+    let mut mcp = Mcp::start("http://127.0.0.1:1", None);
+    let reply = mcp.request("initialize", &json!({"protocolVersion": "2025-03-26"}));
+    assert_eq!(reply["result"]["protocolVersion"], "2025-06-18");
+    mcp.finish();
+}
+
+#[test]
+fn mcp_preserves_request_id_containing_token() {
+    let token = "test-token";
+    let mut mcp = Mcp::start("http://127.0.0.1:1", Some(token));
+    let id = format!("ping-{token}");
+    mcp.send(&json!({"jsonrpc": "2.0", "id": id, "method": "ping"}));
+    assert_eq!(
+        mcp.receive(),
+        json!({"jsonrpc": "2.0", "id": id, "result": {}})
+    );
+    mcp.finish();
 }
 
 #[test]
@@ -1333,22 +1377,142 @@ async fn mcp_waits_for_live_events_without_blocking_ping() {
         &json!({"types": ["connected"], "timeout_ms": 20_000}),
     );
     wait_for_streams(&csms, 1);
-    mcp.send(&json!({
-        "jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 3}
-    }));
+    mcp.cancel(3);
     wait_for_streams(&csms, 0);
     assert_eq!(
         mcp.tool("wait_for_event", &json!({"timeout_ms": 50})),
         json!({"timed_out": true})
     );
 
-    mcp.send_tool(4, "wait_for_event", &json!({"timeout_ms": 50}));
-    mcp.close_stdin();
-    let reply = mcp.receive();
-    assert_eq!(reply["id"], 4);
+    mcp.finish();
+}
+
+async fn mcp_api_request(listener: &tokio::net::TcpListener, path: &str) -> tokio::net::TcpStream {
+    tokio::time::timeout(WAIT, async {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut socket = tokio::io::BufReader::new(socket);
+        let mut line = String::new();
+        socket.read_line(&mut line).await.unwrap();
+        assert_eq!(line, format!("GET {path} HTTP/1.1\r\n"));
+        loop {
+            line.clear();
+            assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+            if line == "\r\n" {
+                return socket.into_inner();
+            }
+        }
+    })
+    .await
+    .expect("MCP API request")
+}
+
+async fn mcp_api_write(socket: &mut tokio::net::TcpStream, answer: &[u8]) {
+    tokio::time::timeout(WAIT, socket.write_all(answer))
+        .await
+        .expect("MCP API response")
+        .unwrap();
+}
+
+async fn mcp_api_disconnected(socket: &mut tokio::net::TcpStream) {
+    let read = tokio::time::timeout(Duration::from_secs(2), socket.read(&mut [0; 1]))
+        .await
+        .expect("MCP did not close the API connection");
+    match read {
+        Ok(bytes) => assert_eq!(bytes, 0),
+        // A client that closes before reading the response head can reset the socket.
+        Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset),
+    }
+}
+
+const MCP_SSE_HEAD: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
+const MCP_JSON_ANSWER: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}";
+
+#[tokio::test]
+async fn mcp_slow_call_allows_ping_and_wait_cancellation() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut mcp = Mcp::start(&format!("http://{}", listener.local_addr().unwrap()), None);
+    mcp.send_tool(2, "wait_for_event", &json!({"timeout_ms": 300_000}));
+    let mut events = mcp_api_request(&listener, "/v1/events").await;
+    mcp_api_write(&mut events, MCP_SSE_HEAD).await;
+
+    mcp.send_tool(3, "list_stations", &json!({}));
+    let mut stations = mcp_api_request(&listener, "/v1/stations").await;
+    mcp.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}));
+    mcp.cancel(2);
     assert_eq!(
-        reply["result"]["structuredContent"],
-        json!({"timed_out": true})
+        mcp.receive_with_timeout(Duration::from_secs(2)),
+        json!({"jsonrpc": "2.0", "id": 1, "result": {}})
+    );
+    mcp_api_disconnected(&mut events).await;
+
+    mcp_api_write(&mut stations, MCP_JSON_ANSWER).await;
+    let reply = mcp.receive();
+    assert_eq!(reply["id"], 3);
+    assert_eq!(reply["result"]["structuredContent"], json!({}));
+    mcp.finish();
+}
+
+#[tokio::test]
+async fn mcp_call_queue_is_bounded_fifo_and_cancellable() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut mcp = Mcp::start(&format!("http://{}", listener.local_addr().unwrap()), None);
+    mcp.send_tool(2, "list_stations", &json!({}));
+    let mut running = mcp_api_request(&listener, "/v1/stations").await;
+    for id in 3..=35 {
+        mcp.send_tool(id, "get_station", &json!({"station_id": id.to_string()}));
+    }
+    assert_eq!(
+        mcp.receive_with_timeout(Duration::from_secs(2)),
+        json!({
+            "jsonrpc": "2.0", "id": 35,
+            "error": {"code": -32603, "message": "too many pending tool calls"}
+        })
+    );
+
+    for id in 4..34 {
+        mcp.cancel(id);
+    }
+    mcp.cancel(2);
+    mcp.close_stdin();
+    mcp_api_disconnected(&mut running).await;
+    for id in [3, 34] {
+        let mut station = mcp_api_request(&listener, &format!("/v1/stations/{id}")).await;
+        mcp_api_write(&mut station, MCP_JSON_ANSWER).await;
+        let reply = mcp.receive();
+        assert_eq!(reply["id"], id);
+        assert_eq!(reply["result"]["structuredContent"], json!({}));
+    }
+    mcp.finish();
+}
+
+#[tokio::test]
+async fn mcp_eof_aborts_pending_event_wait() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut mcp = Mcp::start(&format!("http://{}", listener.local_addr().unwrap()), None);
+    mcp.send_tool(2, "wait_for_event", &json!({"timeout_ms": 300_000}));
+    let mut events = mcp_api_request(&listener, "/v1/events").await;
+    mcp_api_write(&mut events, MCP_SSE_HEAD).await;
+    mcp.finish_with_timeout(Duration::from_secs(2));
+}
+
+#[tokio::test]
+async fn mcp_wait_for_event_uses_request_timeout_for_head() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let mut mcp = Mcp::start_with_args(&url, None, &["--timeout", "1"]);
+    mcp.send_tool(2, "wait_for_event", &json!({"timeout_ms": 300_000}));
+    let _events = mcp_api_request(&listener, "/v1/events").await;
+    let reply = mcp.receive_with_timeout(Duration::from_secs(5));
+    assert_eq!(reply["id"], 2);
+    assert_eq!(reply["result"]["isError"], true);
+    let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+    let error: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(
+        error,
+        json!({"error": {
+            "code": "transport",
+            "message": format!("no complete answer from {url} within 1 s (raise --timeout)")
+        }})
     );
     mcp.finish();
 }
