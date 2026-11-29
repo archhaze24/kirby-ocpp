@@ -30,6 +30,7 @@ The station connects at startup in every mode (`--print-config`, `version`, `com
 | `version`, `completions SHELL` | Build details and shell completion scripts, no network |
 | `--count N` (above 1) | [Fleet](#fleet-mode) of N stations, with any of the above |
 | `--api-listen ADDR` | A local HTTP API beside the UI, headless or fleet run: station state, any scenario step, events, see [Emulator HTTP API](emulator-api.md) |
+| `--web` | The same API with a [web UI](emulator-api.md#web-ui) on it (`http://127.0.0.1:9200/` unless `--api-listen` says otherwise): connector cards with quick actions, a step runner, the live log and the state |
 
 `--json` is for machines: it never opens the UI. If the terminal cannot be set up (no usable TTY), the emulator prints `note: ...; running headless` and continues headless. `--log-file PATH` appends every event to a file (also under the UI, where stdout stays free for the screen).
 

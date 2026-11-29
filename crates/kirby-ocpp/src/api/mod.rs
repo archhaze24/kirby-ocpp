@@ -40,6 +40,8 @@ use tokio::task::{JoinHandle, JoinSet};
 
 use crate::{cli::Cli, headless, usage_error};
 
+mod web;
+
 const API_VERSION: u32 = 1;
 const ROUTES: Routes = &[
     ("/v1", &["GET"]),
@@ -56,17 +58,26 @@ pub struct Plan {
     addr: SocketAddr,
     token: Option<String>,
     tls: Option<Arc<TlsConfig>>,
+    /// Whether the listener also serves the web UI.
+    web: bool,
 }
 
 impl Plan {
     pub async fn prepare(cli: &Cli) -> Result<Option<Self>, ExitCode> {
         let token = cli.api_token().map_err(|error| usage_error(&error))?;
-        let Some(addr) = cli.api_listen else {
+        let Some(addr) = cli.api_addr() else {
             return Ok(None);
         };
         let tls = load_tls(cli).map_err(|error| usage_error(&error))?;
         let listener = TcpListener::bind(addr).await.map_err(|error| {
-            eprintln!("error: cannot bind the API listener (--api-listen {addr}): {error}");
+            if cli.api_listen.is_some() {
+                eprintln!("error: cannot bind the API listener (--api-listen {addr}): {error}");
+            } else {
+                eprintln!(
+                    "error: cannot bind the API listener {addr}: {error} (the default of --web); \
+                     pass --api-listen ADDR to use another address"
+                );
+            }
             ExitCode::FAILURE
         })?;
         let addr = listener.local_addr().unwrap_or(addr);
@@ -75,13 +86,20 @@ impl Plan {
             addr,
             token,
             tls,
+            web: cli.web,
         }))
     }
 
     pub fn spawn<H: Into<Handle>>(self, handles: impl IntoIterator<Item = H>, json: bool) -> Api {
         let (stop, stopped) = watch::channel(false);
         let limits = Limits::DEFAULT;
-        let http = HttpCore::new(self.addr.ip(), self.token, None, self.tls.is_some(), limits);
+        let http = HttpCore::new(
+            self.addr.ip(),
+            self.token,
+            self.web.then_some(web::ASSETS),
+            self.tls.is_some(),
+            limits,
+        );
         let log = http.event_log();
         let mut pumps = JoinSet::new();
         let stations = handles
@@ -117,8 +135,15 @@ impl Plan {
         let server = Server::spawn(self.listener, app, limits, self.tls, stop);
         if json {
             headless::stdout_line(&json!({"type":"api_listening","url":url}).to_string(), true);
+            if self.web {
+                let url = format!("{url}/");
+                headless::stdout_line(&json!({"type":"web_ui","url":url}).to_string(), true);
+            }
         } else {
             eprintln!("api listening on {url}");
+            if self.web {
+                eprintln!("web UI on {url}/");
+            }
         }
         Api { server, pump }
     }
@@ -273,8 +298,9 @@ impl ApiState {
 }
 
 fn router(state: ApiState) -> Router {
-    let table = RouteTable::new(ROUTES, None);
-    let routes = Router::new()
+    let web = state.http.web_assets();
+    let table = RouteTable::new(ROUTES, web);
+    let mut routes = Router::new()
         .route(
             "/v1",
             get(move || async move { table.index(API_VERSION, env!("CARGO_PKG_VERSION")) }),
@@ -284,7 +310,18 @@ fn router(state: ApiState) -> Router {
         .route("/v1/stations/{id}", get(get_station))
         .route("/v1/stations/{id}/steps", post(run_step))
         .route("/v1/stations/{id}/log", get(station_log))
-        .route("/v1/events", get(events))
+        .route("/v1/events", get(events));
+    // The web UI is not part of `/v1`: its pages are not in the route table or the OpenAPI
+    // document. Without `--web` these paths stay unknown (`404`).
+    if let Some(web) = web {
+        for path in web.paths() {
+            routes = routes.route(
+                path,
+                get(move |request: Request| async move { web.serve(request.uri().path()) }),
+            );
+        }
+    }
+    let routes = routes
         .fallback(|| async { error(StatusCode::NOT_FOUND, "not_found", "not found") })
         .method_not_allowed_fallback(|| async { method_not_allowed() })
         .layer(middleware::from_fn_with_state(table, options))

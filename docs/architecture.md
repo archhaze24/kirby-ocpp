@@ -13,6 +13,7 @@ kirby-csms (bin)   ---> kirby-csms-tui ---> kirby-csms-core ---> kirby-ocpp-core
 kirby-csms (bin), kirby-ocpp (bin) ---> kirby-ocpp-http ---> kirby-ocpp-core (HTTP API plumbing)
 kirby-ocpp-testkit (dev only, publish = false) ---> kirby-csms-core, kirby-ocpp-core
 kirby-csms-web (wasm, separate workspace, publish = false) --- trunk ---> kirby-csms/web/dist/ --- build.rs ---> kirby-csms (bin)
+kirby-ocpp-web (wasm, separate workspace, publish = false) --- trunk ---> kirby-ocpp/web/dist/ --- build.rs ---> kirby-ocpp (bin)
 ```
 
 Dependency rule: UI crates depend on core crates, never the reverse. `kirby-csms-core` reuses the OCPP types, schemas and WebSocket framing of `kirby-ocpp-core`.
@@ -28,8 +29,9 @@ Dependency rule: UI crates depend on core crates, never the reverse. `kirby-csms
 | `kirby-csms` | CSMS binary: TUI on a TTY, otherwise headless (JSON lines, stdin commands, TOML scripts) | yes |
 | `kirby-ocpp-testkit` | Scripted mock CSMS for integration tests (plain and TLS); reuses canned replies and faults from `kirby-csms-core` | no |
 | `kirby-csms-web` | Browser UI of `kirby-csms --web`: Leptos (client-side rendered) compiled to WebAssembly with `trunk`. It talks to the `/v1` API only and shares no Rust code with the other crates. Its own cargo workspace and lock file (listed under `exclude` in the root `Cargo.toml`), so the host gate and the MSRV job never build it. Output: `crates/kirby-csms/web/dist/` | no |
+| `kirby-ocpp-web` | Browser UI of `kirby-ocpp --web`: the same stack and look as `kirby-csms-web` (design tokens and small widgets are copied, not shared), for one station or a fleet. It talks to the emulator's `/v1` API only: a static step table per protocol drives the quick actions and the step runner, and the live log reads the event stream. Its own cargo workspace and lock file (under `exclude` in the root `Cargo.toml`). Output: `crates/kirby-ocpp/web/dist/` | no |
 
-The web UI reaches the binary through files: `trunk build --release` in `crates/kirby-csms-web` writes `crates/kirby-csms/web/dist/` (git-ignored); `crates/kirby-csms/build.rs` lists that directory into a table of served path and bytes (`include_bytes!`, no runtime dependency), and `api/web.rs` serves the table. Without a built `dist/` the table is empty and `/` answers with a built-in "Web UI not built" page. `kirby-csms` packages `web/dist/**` for crates.io (`include` in its `Cargo.toml`); release builds produce `dist/` once and every binary build downloads it. See [development.md](development.md#web-ui).
+The web UIs reach the binaries through files: `trunk build --release` in `crates/kirby-csms-web` writes `crates/kirby-csms/web/dist/` and the same command in `crates/kirby-ocpp-web` writes `crates/kirby-ocpp/web/dist/` (both git-ignored); the `build.rs` of the binary crate lists that directory into a table of served path and bytes (`include_bytes!`, no runtime dependency), and `api/web.rs` serves the table (through `kirby-ocpp-http`'s `WebAssets` in the emulator). Without a built `dist/` the table is empty and `/` answers with a built-in "Web UI not built" page. `kirby-csms` and `kirby-ocpp` package `web/dist/**` for crates.io (`include` in their `Cargo.toml`); release builds produce both `dist/` directories once and every binary build downloads them. See [development.md](development.md#web-ui).
 
 ### `kirby-ocpp-core` modules (`crates/kirby-ocpp-core/src`)
 

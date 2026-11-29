@@ -92,8 +92,8 @@ jobs:
             docs/kirby-ocpp-openapi.json
           if-no-files-found: error
 
-  # The web UI is built once (wasm32, trunk); every binary embeds the same files, so archives,
-  # npm, Homebrew, Scoop and the container image carry it.
+  # The web UIs of kirby-csms and kirby-ocpp are built once (wasm32, trunk); every binary build
+  # embeds both, so archives, npm, Homebrew, Scoop and the container image carry them.
   web:
     name: web UI
     needs: version
@@ -111,14 +111,22 @@ jobs:
         with:
           tool: trunk
 
-      - name: Build
+      - name: Build kirby-csms-web
         working-directory: crates/kirby-csms-web
         run: trunk build --release --locked
 
+      - name: Build kirby-ocpp-web
+        working-directory: crates/kirby-ocpp-web
+        run: trunk build --release --locked
+
+      # Both directories in one artifact, kept under their paths relative to `crates/`. The name
+      # has no dash on purpose: the `publish` job takes every artifact with a dash as a target.
       - uses: actions/upload-artifact@v7
         with:
-          name: web-dist
-          path: crates/kirby-csms/web/dist
+          name: webdist
+          path: |
+            crates/kirby-csms/web/dist
+            crates/kirby-ocpp/web/dist
           if-no-files-found: error
 
   build:
@@ -162,11 +170,12 @@ jobs:
           name: openapi
           path: openapi
 
-      # `kirby-csms` embeds this directory at compile time (crates/kirby-csms/build.rs).
+      # `kirby-csms` and `kirby-ocpp` embed their `web/dist/` at compile time (each crate's
+      # build.rs); the artifact holds both, laid out as under `crates/`.
       - uses: actions/download-artifact@v8
         with:
-          name: web-dist
-          path: crates/kirby-csms/web/dist
+          name: webdist
+          path: crates
 
       - name: Build
         shell: bash

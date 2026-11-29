@@ -32,6 +32,9 @@ jobs:
       - name: Advisories
         run: cargo deny check advisories
 
-      # The web UI is a separate workspace with its own lock file.
+      # The web UIs are separate workspaces with their own lock files.
       - name: Advisories (web UI)
         run: cargo deny --manifest-path crates/kirby-csms-web/Cargo.toml check advisories
+
+      - name: Advisories (emulator web UI)
+        run: cargo deny --manifest-path crates/kirby-ocpp-web/Cargo.toml check advisories

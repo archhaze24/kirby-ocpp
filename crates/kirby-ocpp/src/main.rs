@@ -134,7 +134,12 @@ async fn real_main() -> ExitCode {
     if let Some(subcommand) = offline_api
         && cli.has_api_settings()
     {
-        return usage_error(&format!("--api-listen is not available with {subcommand}"));
+        let flag = if cli.api_listen.is_none() && cli.web {
+            "--web"
+        } else {
+            "--api-listen"
+        };
+        return usage_error(&format!("{flag} is not available with {subcommand}"));
     }
     match &command {
         Some(Cmd::Version) => return print_version(cli.json),

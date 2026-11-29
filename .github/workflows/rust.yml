@@ -119,15 +119,21 @@ jobs:
           CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
         run: cargo test -p kirby-ocpp-core --target wasm32-unknown-unknown --test wasm
 
-  # The web UI is a separate workspace (crates/kirby-csms-web, own lockfile) that builds for
-  # wasm32 only; the jobs above never compile it.
+  # The web UIs are separate workspaces (crates/kirby-csms-web and crates/kirby-ocpp-web, own
+  # lockfiles) that build for wasm32 only; the jobs above never compile them.
   web:
-    name: web UI
+    name: web UI (${{ matrix.crate }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { crate: kirby-csms-web, binary: kirby-csms }
+          - { crate: kirby-ocpp-web, binary: kirby-ocpp }
     defaults:
       run:
-        working-directory: crates/kirby-csms-web
+        working-directory: crates/${{ matrix.crate }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -142,7 +148,7 @@ jobs:
       - name: Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: crates/kirby-csms-web
+          workspaces: crates/${{ matrix.crate }}
 
       - name: Install trunk
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
@@ -163,8 +169,11 @@ jobs:
 
       # Everything the binary embeds comes from this directory.
       - name: Check the output
+        env:
+          DIST: ../${{ matrix.binary }}/web/dist
+          CRATE: ${{ matrix.crate }}
         run: |
-          ls -l ../kirby-csms/web/dist
-          test -f ../kirby-csms/web/dist/index.html
-          test -f ../kirby-csms/web/dist/kirby-csms-web_bg.wasm
-          ! grep -q '<script[^>]*>[^<]' ../kirby-csms/web/dist/index.html
+          ls -l "$DIST"
+          test -f "$DIST/index.html"
+          test -f "$DIST/${CRATE}_bg.wasm"
+          ! grep -q '<script[^>]*>[^<]' "$DIST/index.html"

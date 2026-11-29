@@ -1,0 +1,907 @@
+//! The steps the runner offers, per protocol: name, fields, types, defaults and hints. The
+//! table follows `docs/scenarios.md` (the 1.6 actions and the OCPP 2.x steps). It leaves out the
+//! steps that only make sense inside a scenario (`expect_call`, `expect_reply`, `repeat`): the
+//! API answers them with `unsupported_step`.
+
+/// The protocol of a station, as far as the steps differ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Proto {
+    V16,
+    V201,
+    V21,
+}
+
+impl Proto {
+    /// The protocol of a station object's `protocol` (`ocpp1.6`, `ocpp2.0.1`, `ocpp2.1`);
+    /// anything else reads as 1.6, the grammar of a file without `ocpp_version`.
+    pub fn parse(protocol: &str) -> Proto {
+        match protocol {
+            "ocpp2.0.1" => Proto::V201,
+            "ocpp2.1" => Proto::V21,
+            _ => Proto::V16,
+        }
+    }
+
+    /// OCPP 2.x names things by EVSE and by `id_token`.
+    pub fn is_v2(self) -> bool {
+        self != Proto::V16
+    }
+
+    /// `1.6`, `2.0.1`, `2.1`.
+    pub fn label(self) -> &'static str {
+        match self {
+            Proto::V16 => "1.6",
+            Proto::V201 => "2.0.1",
+            Proto::V21 => "2.1",
+        }
+    }
+
+    /// The word for a unit of charging: a connector (1.6) or an EVSE (2.x).
+    pub fn unit_word(self) -> &'static str {
+        if self.is_v2() { "EVSE" } else { "connector" }
+    }
+
+    /// The step key that names the unit.
+    pub fn unit_key(self) -> &'static str {
+        if self.is_v2() { "evse" } else { "connector" }
+    }
+}
+
+/// How a field is typed and checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Free text.
+    Text,
+    /// A whole number of at least `min`.
+    Integer { min: u64 },
+    /// One of the listed values.
+    Choice(&'static [&'static str]),
+    /// A JSON value; text that is not JSON and does not start like an object, an array or a
+    /// string is taken as plain text.
+    Value,
+    /// A JSON object.
+    Object,
+    /// `true` or `false`.
+    Bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Field {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub kind: Kind,
+    pub required: bool,
+    /// What the field starts with (empty: nothing).
+    pub default: &'static str,
+    pub hint: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Step {
+    pub name: &'static str,
+    pub title: &'static str,
+    pub group: &'static str,
+    pub summary: &'static str,
+    pub fields: &'static [Field],
+}
+
+const fn text(
+    name: &'static str,
+    label: &'static str,
+    required: bool,
+    hint: &'static str,
+) -> Field {
+    Field {
+        name,
+        label,
+        kind: Kind::Text,
+        required,
+        default: "",
+        hint,
+    }
+}
+
+const fn number(
+    name: &'static str,
+    label: &'static str,
+    min: u64,
+    default: &'static str,
+    required: bool,
+    hint: &'static str,
+) -> Field {
+    Field {
+        name,
+        label,
+        kind: Kind::Integer { min },
+        required,
+        default,
+        hint,
+    }
+}
+
+const fn choice(
+    name: &'static str,
+    label: &'static str,
+    values: &'static [&'static str],
+    default: &'static str,
+    required: bool,
+) -> Field {
+    Field {
+        name,
+        label,
+        kind: Kind::Choice(values),
+        required,
+        default,
+        hint: "",
+    }
+}
+
+const fn step(
+    name: &'static str,
+    title: &'static str,
+    group: &'static str,
+    summary: &'static str,
+    fields: &'static [Field],
+) -> Step {
+    Step {
+        name,
+        title,
+        group,
+        summary,
+        fields,
+    }
+}
+
+// ---- value sets -------------------------------------------------------------------------------
+
+pub const CONNECTOR_STATUSES: &[&str] = &[
+    "Available",
+    "Preparing",
+    "Charging",
+    "SuspendedEVSE",
+    "SuspendedEV",
+    "Finishing",
+    "Reserved",
+    "Unavailable",
+    "Faulted",
+];
+
+pub const ERROR_CODES: &[&str] = &[
+    "ConnectorLockFailure",
+    "EVCommunicationError",
+    "GroundFailure",
+    "HighTemperature",
+    "InternalError",
+    "LocalListConflict",
+    "NoError",
+    "OtherError",
+    "OverCurrentFailure",
+    "PowerMeterFailure",
+    "PowerSwitchFailure",
+    "ReaderFailure",
+    "ResetFailure",
+    "UnderVoltage",
+    "OverVoltage",
+    "WeakSignal",
+];
+
+pub const REASONS_V16: &[&str] = &[
+    "EmergencyStop",
+    "EVDisconnected",
+    "HardReset",
+    "Local",
+    "Other",
+    "PowerLoss",
+    "Reboot",
+    "Remote",
+    "SoftReset",
+    "UnlockCommand",
+    "DeAuthorized",
+];
+
+pub const REASONS_V201: &[&str] = &[
+    "DeAuthorized",
+    "EmergencyStop",
+    "EnergyLimitReached",
+    "EVDisconnected",
+    "GroundFault",
+    "ImmediateReset",
+    "Local",
+    "LocalOutOfCredit",
+    "MasterPass",
+    "Other",
+    "OvercurrentFault",
+    "PowerLoss",
+    "PowerQuality",
+    "Reboot",
+    "Remote",
+    "SOCLimitReached",
+    "StoppedByEV",
+    "TimeLimitReached",
+    "Timeout",
+];
+
+pub const REASONS_V21: &[&str] = &[
+    "DeAuthorized",
+    "EmergencyStop",
+    "EnergyLimitReached",
+    "EVDisconnected",
+    "GroundFault",
+    "ImmediateReset",
+    "Local",
+    "LocalOutOfCredit",
+    "MasterPass",
+    "Other",
+    "OvercurrentFault",
+    "PowerLoss",
+    "PowerQuality",
+    "Reboot",
+    "Remote",
+    "ReqEnergyTransferRejected",
+    "SOCLimitReached",
+    "StoppedByEV",
+    "TimeLimitReached",
+    "Timeout",
+];
+
+pub const TOKEN_TYPES: &[&str] = &[
+    "Central",
+    "eMAID",
+    "ISO14443",
+    "ISO15693",
+    "KeyCode",
+    "Local",
+    "MacAddress",
+    "NoAuthorization",
+];
+
+pub const CHARGING_STATES: &[&str] = &[
+    "Charging",
+    "EVConnected",
+    "SuspendedEV",
+    "SuspendedEVSE",
+    "Idle",
+];
+
+/// The token type a form starts with.
+pub const DEFAULT_TOKEN_TYPE: &str = "ISO14443";
+
+// ---- fields -----------------------------------------------------------------------------------
+
+const CONNECTOR: Field = number("connector", "Connector", 1, "1", true, "");
+const EVSE: Field = number("evse", "EVSE", 1, "1", true, "");
+const ID_TAG: Field = text("id_tag", "Token (idTag)", true, "");
+const ID_TOKEN: Field = text("id_token", "Token (idToken)", true, "");
+const TOKEN_TYPE: Field = choice("type", "Token type", TOKEN_TYPES, DEFAULT_TOKEN_TYPE, true);
+const WH_DELTA: Field = number(
+    "wh_delta",
+    "Energy to add (Wh)",
+    0,
+    "1000",
+    false,
+    "Advances the meter by this much and sends a sample",
+);
+const SEND_RAW: [Field; 3] = [
+    text(
+        "call",
+        "Call",
+        true,
+        "The action to send, for example Heartbeat",
+    ),
+    Field {
+        name: "payload",
+        label: "Payload",
+        kind: Kind::Object,
+        required: false,
+        default: "{}",
+        hint: "A JSON object; empty sends {}",
+    },
+    Field {
+        name: "validate",
+        label: "Check the payload against the schema",
+        kind: Kind::Bool,
+        required: false,
+        default: "true",
+        hint: "Switch off to send a malformed request on purpose",
+    },
+];
+const SLEEP: [Field; 1] = [number(
+    "ms",
+    "Wait (ms)",
+    0,
+    "1000",
+    true,
+    "At most 86400000",
+)];
+const WAIT_FOR: [Field; 2] = [
+    Field {
+        name: "condition",
+        label: "Condition",
+        kind: Kind::Object,
+        required: true,
+        default: "{\"kind\": \"connected\"}",
+        hint: "For example {\"kind\": \"tx_active\", \"connector\": 1}; kinds are listed in the scenario reference",
+    },
+    number(
+        "timeout_ms",
+        "Give up after (ms)",
+        1,
+        "5000",
+        false,
+        "Default 5000",
+    ),
+];
+const REPLY: [Field; 6] = [
+    text(
+        "call",
+        "Command to answer",
+        true,
+        "A command the CSMS sends, for example Reset",
+    ),
+    Field {
+        name: "result",
+        label: "Answer (CALLRESULT payload)",
+        kind: Kind::Object,
+        required: false,
+        default: "",
+        hint: "Fill in this or the error, not both",
+    },
+    Field {
+        name: "error",
+        label: "Error (CALLERROR)",
+        kind: Kind::Object,
+        required: false,
+        default: "",
+        hint: "For example {\"code\": \"NotSupported\", \"description\": \"no lock\"}",
+    },
+    number("times", "Answer this many commands", 1, "1", false, ""),
+    number("delay_ms", "Hold each answer back (ms)", 0, "0", false, ""),
+    Field {
+        name: "must_fire",
+        label: "Fail the step when the answer is not used",
+        kind: Kind::Bool,
+        required: false,
+        default: "false",
+        hint: "",
+    },
+];
+
+// ---- steps shared by every protocol -----------------------------------------------------------
+
+const CONNECTION: &str = "Connection";
+const UNITS: &str = "Charging";
+const MESSAGES: &str = "Messages";
+const WAITING: &str = "Waiting";
+const SCRIPTED: &str = "Scripted answers";
+
+const SHARED_HEAD: [Step; 5] = [
+    step(
+        "connect",
+        "Connect",
+        CONNECTION,
+        "Open the WebSocket to the CSMS",
+        &[],
+    ),
+    step(
+        "disconnect",
+        "Disconnect",
+        CONNECTION,
+        "Close the WebSocket",
+        &[],
+    ),
+    step(
+        "reconnect",
+        "Reconnect",
+        CONNECTION,
+        "Close the WebSocket and open it again",
+        &[],
+    ),
+    step("boot", "Boot", CONNECTION, "Send BootNotification", &[]),
+    step("heartbeat", "Heartbeat", CONNECTION, "Send Heartbeat", &[]),
+];
+
+const SEND_RAW_STEP: Step = step(
+    "send_raw",
+    "Send any call",
+    MESSAGES,
+    "Send any CALL with a payload as written",
+    &SEND_RAW,
+);
+const SLEEP_STEP: Step = step("sleep", "Wait", WAITING, "Wait a fixed time", &SLEEP);
+const WAIT_FOR_STEP: Step = step(
+    "wait_for",
+    "Wait for a condition",
+    WAITING,
+    "Wait until the station state satisfies a condition",
+    &WAIT_FOR,
+);
+const REPLY_STEP: Step = step(
+    "reply",
+    "Script an answer",
+    SCRIPTED,
+    "Answer the next CSMS command with a CALLRESULT or CALLERROR of your own",
+    &REPLY,
+);
+
+// ---- OCPP 1.6 ---------------------------------------------------------------------------------
+
+const V16_CONNECTOR: [Field; 1] = [CONNECTOR];
+const V16_AUTHORIZE: [Field; 1] = [ID_TAG];
+const V16_START: [Field; 2] = [CONNECTOR, ID_TAG];
+const V16_STOP: [Field; 3] = [
+    CONNECTOR,
+    choice("reason", "Reason", REASONS_V16, "Local", false),
+    text(
+        "id_tag",
+        "Token (idTag)",
+        false,
+        "Leave empty to stop with the starting token",
+    ),
+];
+const V16_METER: [Field; 2] = [CONNECTOR, WH_DELTA];
+const V16_STATUS: [Field; 2] = [
+    CONNECTOR,
+    choice("status", "Status", CONNECTOR_STATUSES, "Available", true),
+];
+const V16_FAULT: [Field; 3] = [
+    CONNECTOR,
+    choice("error_code", "Error code", ERROR_CODES, "OtherError", true),
+    text("info", "Info", false, ""),
+];
+const V16_DATA_TRANSFER: [Field; 3] = [
+    text("vendor_id", "Vendor id", true, ""),
+    text("message_id", "Message id", false, ""),
+    text("data", "Data", false, "Text"),
+];
+const V16_SECURITY_EVENT: [Field; 2] = [
+    text(
+        "event_type",
+        "Event type",
+        true,
+        "One of the 21 names of the security whitepaper, for example FirmwareUpdated",
+    ),
+    text("tech_info", "Technical info", false, ""),
+];
+const V16_RULE: [Field; 1] = [text(
+    "rule",
+    "Rule",
+    true,
+    "ACTION=BEHAVIOR[*COUNT], for example Reset=reject*2",
+)];
+const V16_CLEAR_RULES: [Field; 1] = [text(
+    "call",
+    "Command",
+    false,
+    "Leave empty to remove every rule",
+)];
+
+const V16_STEPS: [Step; 23] = [
+    SHARED_HEAD[0],
+    SHARED_HEAD[1],
+    SHARED_HEAD[2],
+    SHARED_HEAD[3],
+    SHARED_HEAD[4],
+    step("plug", "Plug in", UNITS, "The EV plugs in", &V16_CONNECTOR),
+    step(
+        "unplug",
+        "Unplug",
+        UNITS,
+        "The EV plugs out",
+        &V16_CONNECTOR,
+    ),
+    step(
+        "authorize",
+        "Authorize",
+        UNITS,
+        "Send Authorize; the token must be accepted",
+        &V16_AUTHORIZE,
+    ),
+    step(
+        "start_tx",
+        "Start transaction",
+        UNITS,
+        "Send StartTransaction; the token must be accepted",
+        &V16_START,
+    ),
+    step(
+        "stop_tx",
+        "Stop transaction",
+        UNITS,
+        "Send StopTransaction",
+        &V16_STOP,
+    ),
+    step(
+        "meter",
+        "Meter sample",
+        UNITS,
+        "Advance the meter and send MeterValues",
+        &V16_METER,
+    ),
+    step(
+        "status",
+        "Set status",
+        UNITS,
+        "Set the connector status",
+        &V16_STATUS,
+    ),
+    step(
+        "fault",
+        "Inject fault",
+        UNITS,
+        "The connector goes Faulted",
+        &V16_FAULT,
+    ),
+    step(
+        "clear_fault",
+        "Clear fault",
+        UNITS,
+        "Clear the fault of the connector",
+        &V16_CONNECTOR,
+    ),
+    SEND_RAW_STEP,
+    step(
+        "data_transfer",
+        "Data transfer",
+        MESSAGES,
+        "Send DataTransfer",
+        &V16_DATA_TRANSFER,
+    ),
+    step(
+        "security_event",
+        "Security event",
+        MESSAGES,
+        "Send SecurityEventNotification",
+        &V16_SECURITY_EVENT,
+    ),
+    step(
+        "request_certificate",
+        "Request certificate",
+        MESSAGES,
+        "Make a key pair and a CSR and send SignCertificate",
+        &[],
+    ),
+    SLEEP_STEP,
+    WAIT_FOR_STEP,
+    step(
+        "set_rule",
+        "Add a response rule",
+        SCRIPTED,
+        "Make the station misbehave when the CSMS sends a command",
+        &V16_RULE,
+    ),
+    step(
+        "clear_rules",
+        "Remove response rules",
+        SCRIPTED,
+        "Remove the rule of one command, or all rules",
+        &V16_CLEAR_RULES,
+    ),
+    REPLY_STEP,
+];
+
+// ---- OCPP 2.x ---------------------------------------------------------------------------------
+
+const V2_EVSE: [Field; 1] = [EVSE];
+const V2_AUTHORIZE: [Field; 2] = [ID_TOKEN, TOKEN_TYPE];
+const V2_START: [Field; 3] = [EVSE, ID_TOKEN, TOKEN_TYPE];
+const V2_PRESENT: [Field; 3] = [
+    Field {
+        required: false,
+        hint: "Leave empty to present the token on the station",
+        ..EVSE
+    },
+    ID_TOKEN,
+    TOKEN_TYPE,
+];
+const V201_STOP: [Field; 2] = [
+    EVSE,
+    choice("reason", "Reason", REASONS_V201, "Local", false),
+];
+const V21_STOP: [Field; 2] = [
+    EVSE,
+    choice("reason", "Reason", REASONS_V21, "Local", false),
+];
+const V2_METER: [Field; 2] = [EVSE, WH_DELTA];
+const V2_CHARGING_STATE: [Field; 2] = [
+    EVSE,
+    choice("state", "Charging state", CHARGING_STATES, "Charging", true),
+];
+const V2_FAULT: [Field; 2] = [
+    EVSE,
+    number(
+        "connector",
+        "Connector",
+        1,
+        "",
+        false,
+        "Leave empty for the whole EVSE",
+    ),
+];
+const V2_STATUS_NOTIFICATION: [Field; 2] =
+    [EVSE, number("connector", "Connector", 1, "1", true, "")];
+const V2_SET_VARIABLE: [Field; 3] = [
+    Field {
+        name: "component",
+        label: "Component",
+        kind: Kind::Value,
+        required: true,
+        default: "",
+        hint: "A name, or an object like {\"name\": \"EVSE\", \"evse\": 1}",
+    },
+    text("variable", "Variable", true, ""),
+    text(
+        "value",
+        "Value",
+        true,
+        "Numbers and booleans are sent as text",
+    ),
+];
+const V2_SECURITY_EVENT: [Field; 2] = [
+    text(
+        "event_type",
+        "Event type",
+        true,
+        "1 to 50 characters; use a name of the OCPP security event list when one fits",
+    ),
+    text("tech_info", "Technical info", false, ""),
+];
+const V2_DATA_TRANSFER: [Field; 3] = [
+    text("vendor_id", "Vendor id", true, ""),
+    text("message_id", "Message id", false, ""),
+    Field {
+        name: "data",
+        label: "Data",
+        kind: Kind::Value,
+        required: false,
+        default: "",
+        hint: "Any JSON value; text that is not JSON is sent as a string",
+    },
+];
+
+const fn v2_steps(stop_fields: &'static [Field]) -> [Step; 23] {
+    [
+        SHARED_HEAD[0],
+        SHARED_HEAD[1],
+        SHARED_HEAD[2],
+        SHARED_HEAD[3],
+        SHARED_HEAD[4],
+        step("plug", "Plug in", UNITS, "The EV plugs in", &V2_EVSE),
+        step("unplug", "Unplug", UNITS, "The EV plugs out", &V2_EVSE),
+        step(
+            "authorize",
+            "Authorize",
+            UNITS,
+            "Send Authorize; the token must be accepted",
+            &V2_AUTHORIZE,
+        ),
+        step(
+            "start_tx",
+            "Start transaction",
+            UNITS,
+            "Present the token on the EVSE and start a transaction",
+            &V2_START,
+        ),
+        step(
+            "present_token",
+            "Present token",
+            UNITS,
+            "Present a token with no expected outcome; it may also stop a transaction",
+            &V2_PRESENT,
+        ),
+        step(
+            "stop_tx",
+            "Stop transaction",
+            UNITS,
+            "Stop the transaction of the EVSE",
+            stop_fields,
+        ),
+        step(
+            "meter",
+            "Meter sample",
+            UNITS,
+            "Advance the meter and send a sample",
+            &V2_METER,
+        ),
+        step(
+            "charging_state",
+            "Set charging state",
+            UNITS,
+            "Set the charging state of the transaction",
+            &V2_CHARGING_STATE,
+        ),
+        step(
+            "fault",
+            "Inject fault",
+            UNITS,
+            "Fault an EVSE or one connector",
+            &V2_FAULT,
+        ),
+        step(
+            "clear_fault",
+            "Clear fault",
+            UNITS,
+            "Clear the fault of an EVSE or one connector",
+            &V2_FAULT,
+        ),
+        step(
+            "status_notification",
+            "Send status again",
+            UNITS,
+            "Send the StatusNotification of a connector again",
+            &V2_STATUS_NOTIFICATION,
+        ),
+        step(
+            "set_variable",
+            "Set device-model variable",
+            UNITS,
+            "Change a device-model variable locally",
+            &V2_SET_VARIABLE,
+        ),
+        SEND_RAW_STEP,
+        step(
+            "data_transfer",
+            "Data transfer",
+            MESSAGES,
+            "Send DataTransfer",
+            &V2_DATA_TRANSFER,
+        ),
+        step(
+            "security_event",
+            "Security event",
+            MESSAGES,
+            "Send SecurityEventNotification",
+            &V2_SECURITY_EVENT,
+        ),
+        SLEEP_STEP,
+        WAIT_FOR_STEP,
+        REPLY_STEP,
+    ]
+}
+
+const V201_STEPS: [Step; 23] = v2_steps(&V201_STOP);
+const V21_STEPS: [Step; 23] = v2_steps(&V21_STOP);
+
+/// The steps of a protocol, in the order the picker shows them.
+pub fn table(proto: Proto) -> &'static [Step] {
+    match proto {
+        Proto::V16 => &V16_STEPS,
+        Proto::V201 => &V201_STEPS,
+        Proto::V21 => &V21_STEPS,
+    }
+}
+
+/// One step of a protocol by name.
+pub fn find(proto: Proto, name: &str) -> Option<&'static Step> {
+    table(proto).iter().find(|step| step.name == name)
+}
+
+/// The groups of a table in order of first appearance.
+pub fn groups(proto: Proto) -> Vec<&'static str> {
+    let mut groups: Vec<&'static str> = Vec::new();
+    for step in table(proto) {
+        if !groups.contains(&step.group) {
+            groups.push(step.group);
+        }
+    }
+    groups
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PROTOS: [Proto; 3] = [Proto::V16, Proto::V201, Proto::V21];
+
+    #[test]
+    fn protocols_are_read_from_the_station_object() {
+        assert_eq!(Proto::parse("ocpp1.6"), Proto::V16);
+        assert_eq!(Proto::parse("ocpp2.0.1"), Proto::V201);
+        assert_eq!(Proto::parse("ocpp2.1"), Proto::V21);
+        assert_eq!(Proto::parse(""), Proto::V16);
+        assert!(Proto::V21.is_v2() && !Proto::V16.is_v2());
+        assert_eq!(Proto::V201.unit_key(), "evse");
+        assert_eq!(Proto::V16.unit_key(), "connector");
+    }
+
+    #[test]
+    fn steps_that_need_a_scenario_are_not_offered() {
+        for proto in PROTOS {
+            for gone in ["expect_call", "expect_reply", "repeat"] {
+                assert!(find(proto, gone).is_none(), "{gone}");
+            }
+        }
+    }
+
+    #[test]
+    fn names_are_unique_and_fields_have_unique_names() {
+        for proto in PROTOS {
+            let mut seen = std::collections::HashSet::new();
+            for step in table(proto) {
+                assert!(seen.insert(step.name), "{} twice", step.name);
+                let mut fields = std::collections::HashSet::new();
+                for field in step.fields {
+                    assert!(fields.insert(field.name), "{}.{}", step.name, field.name);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn grammar_differences_follow_the_scenario_reference() {
+        let names = |proto| table(proto).iter().map(|s| s.name).collect::<Vec<_>>();
+        let v16 = names(Proto::V16);
+        let v2 = names(Proto::V201);
+        // 1.6 only.
+        for step in ["status", "set_rule", "clear_rules", "request_certificate"] {
+            assert!(v16.contains(&step), "{step}");
+            assert!(!v2.contains(&step), "{step}");
+        }
+        // 2.x only.
+        for step in [
+            "present_token",
+            "charging_state",
+            "status_notification",
+            "set_variable",
+        ] {
+            assert!(v2.contains(&step), "{step}");
+            assert!(!v16.contains(&step), "{step}");
+        }
+        let unit_key = |proto| find(proto, "plug").unwrap().fields[0].name;
+        assert_eq!(unit_key(Proto::V16), "connector");
+        assert_eq!(unit_key(Proto::V201), "evse");
+        // 2.x token steps name the token `id_token` and carry its type.
+        let start = find(Proto::V201, "start_tx").unwrap();
+        assert_eq!(
+            start.fields.iter().map(|f| f.name).collect::<Vec<_>>(),
+            ["evse", "id_token", "type"]
+        );
+        let start16 = find(Proto::V16, "start_tx").unwrap();
+        assert_eq!(
+            start16.fields.iter().map(|f| f.name).collect::<Vec<_>>(),
+            ["connector", "id_tag"]
+        );
+    }
+
+    #[test]
+    fn only_the_2_1_stop_reasons_include_the_rejected_transfer() {
+        let reasons = |proto| match find(proto, "stop_tx").unwrap().fields[1].kind {
+            Kind::Choice(values) => values,
+            _ => panic!("reason is a choice"),
+        };
+        assert!(!reasons(Proto::V201).contains(&"ReqEnergyTransferRejected"));
+        assert!(reasons(Proto::V21).contains(&"ReqEnergyTransferRejected"));
+        assert!(reasons(Proto::V16).contains(&"UnlockCommand"));
+    }
+
+    #[test]
+    fn choice_defaults_are_members_of_their_set() {
+        for proto in PROTOS {
+            for step in table(proto) {
+                for field in step.fields {
+                    if let Kind::Choice(values) = field.kind {
+                        assert!(
+                            field.default.is_empty() || values.contains(&field.default),
+                            "{}.{}",
+                            step.name,
+                            field.name
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn groups_keep_the_order_of_first_appearance() {
+        assert_eq!(
+            groups(Proto::V16),
+            [
+                "Connection",
+                "Charging",
+                "Messages",
+                "Waiting",
+                "Scripted answers"
+            ]
+        );
+    }
+}

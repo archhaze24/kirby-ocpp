@@ -1,0 +1,339 @@
+/* Station page: header, actions, tabs and the connector or EVSE cards. */
+
+.station-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+}
+
+/* The page is as tall as the window, so only the tab body may shrink. */
+.station-page > * {
+  flex-shrink: 0;
+}
+
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  margin-bottom: 10px;
+}
+
+.page-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+
+.status-line {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.back {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.back:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.badge.ok {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.badge.busy {
+  border-color: var(--busy);
+  background: var(--busy-soft);
+  color: var(--busy);
+}
+
+.badge.bad {
+  border-color: var(--bad);
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+/* Station actions: each button has the line of its reason under it. */
+
+.header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px 8px;
+  margin-bottom: 4px;
+}
+
+.action-cell {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* Two lines are kept free for the reason, so a button that turns on or off moves nothing. */
+.gate {
+  min-height: 2.9em;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.header-actions .action-cell {
+  width: 140px;
+}
+
+/* The reasons of the station actions are one short line. */
+.header-actions .gate {
+  min-height: 1.45em;
+}
+
+.header-actions .button,
+.actions-grid .button {
+  width: 100%;
+}
+
+.queue-note {
+  align-self: center;
+  flex: 1 1 200px;
+  font-size: 12.5px;
+}
+
+/* The result of the latest step. It keeps its height with or without a result. */
+.last-result {
+  display: flex;
+  align-items: center;
+  min-height: 2.9em;
+  margin: 0 0 12px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.last-result.ok {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.last-result.bad {
+  border-color: var(--bad);
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+.tabs {
+  display: flex;
+  gap: 2px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+}
+
+.tab {
+  padding: 8px 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.tab:hover {
+  color: var(--text);
+}
+
+.tab.active {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.tab-body {
+  min-width: 0;
+}
+
+/* The log fills what is left of the window. */
+.station-page > .tab-body.fill {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 420px;
+}
+
+@media (max-width: 480px) {
+  .tab {
+    padding: 8px 9px;
+    font-size: 13px;
+  }
+
+  .header-actions .action-cell {
+    width: calc(50% - 4px);
+  }
+}
+
+/* Cards */
+
+.units {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
+  gap: var(--gap);
+  margin-bottom: 18px;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 14px;
+  margin: 0;
+}
+
+.facts dt {
+  color: var(--muted);
+}
+
+.facts dd {
+  margin: 0;
+  min-height: 1.45em;
+  overflow-wrap: anywhere;
+}
+
+/* A card has the surface background and a left edge in the color of its status. */
+.tile {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--off);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.tile-ok {
+  border-left-color: var(--ok);
+}
+
+.tile-busy {
+  border-left-color: var(--busy);
+}
+
+.tile-info {
+  border-left-color: var(--info);
+}
+
+.tile-bad {
+  border-left-color: var(--bad);
+}
+
+.unit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.unit-title {
+  font-size: 15px;
+}
+
+/* The facts of a card: a label over its value, as many to a row as fit. */
+.unit-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 8px 14px;
+  margin: 0;
+}
+
+.fact {
+  display: grid;
+  align-content: start;
+  gap: 1px;
+  min-width: 0;
+}
+
+.fact dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.fact dd {
+  margin: 0;
+  min-height: 1.45em;
+  overflow-wrap: anywhere;
+}
+
+.bad-text {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.token-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.field-inline.wh {
+  flex: 0 1 150px;
+}
+
+.actions-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 4px 8px;
+}
+
+.unit-more summary {
+  width: max-content;
+  padding: 2px 0;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.unit-more summary:hover {
+  color: var(--text);
+}
+
+.more-body {
+  display: grid;
+  gap: 10px;
+  padding-top: 8px;
+}
+
+.pair {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.pair > .field-inline {
+  align-self: flex-start;
+}
+
+.pair > .action-cell {
+  width: 140px;
+}
+
+.pair > .button {
+  align-self: flex-end;
+}
+
+.state-note {
+  margin-bottom: 8px;
+}

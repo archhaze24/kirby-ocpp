@@ -2,7 +2,7 @@
 
 Drive a running `kirby-ocpp` from scripts, CI or another program: list stations, read their live state, run any scenario step, follow events. JSON over plain HTTP or HTTPS, off by default.
 
-Contents: [Start](#start) · [Contract and auth](#contract-and-auth) · [Endpoints](#endpoints) · [Steps](#steps) · [Log and events](#log-and-events) · [Errors](#errors) · [Related pages](#related-pages)
+Contents: [Start](#start) · [Contract and auth](#contract-and-auth) · [Endpoints](#endpoints) · [Steps](#steps) · [Log and events](#log-and-events) · [Errors](#errors) · [Web UI](#web-ui) · [Related pages](#related-pages)
 
 ## Start
 
@@ -105,6 +105,29 @@ Every event of every station goes into one memory ring (1024 events, 8 MiB of te
 | 503 | `too_many_streams` | Already 16 event streams open |
 
 The request limits, the shared rules on bodies, heads and connections, and the answers produced before routing are those of [api.md](api.md#errors-and-limits).
+
+## Web UI
+
+`--web` (env `OCPP_WEB`, key `web` in `[api]`) serves a browser UI on the API listener. Without `--api-listen` it listens on `127.0.0.1:9200`; with `--api-listen` it uses that address.
+
+```text
+kirby-ocpp --url ws://127.0.0.1:9000/ocpp --id CP-1 --web
+api listening on http://127.0.0.1:9200
+web UI on http://127.0.0.1:9200/
+```
+
+With `--json` the second line is the event `{"type":"web_ui","url":"http://127.0.0.1:9200/"}`. `run`, `replay`, `suite`, `check` and `state` refuse `--web` like the other API flags (exit 2).
+
+The page drives the station through the endpoints above, nothing else:
+
+- **Stations.** With one station the page opens it; with a fleet (`--count`) it lists them with connection, registration and running transactions.
+- **Station header.** Connection and registration, the CSMS URL, and one-click Connect, Disconnect, Reconnect, Boot and Heartbeat.
+- **Connector or EVSE cards.** Status, transaction (id, token, energy), meter and battery, with quick actions: Plug in, Unplug, Present token, Stop transaction, Meter sample, and under "Status and faults" a status, a fault and Clear fault. Every action is one scenario step; a button that cannot work now is off and says why under it.
+- **Step runner.** Every step of the station's protocol ([1.6](scenarios.md#actions), [2.x](scenarios.md#ocpp-201-scenarios)) from a form, or as raw JSON. The report of each step (status, message, duration, evidence of a failure) shows inline. `expect_call`, `expect_reply` and `repeat` are not offered: they need a scenario.
+- **Log.** Frames and log lines live, with a CALL beside its answer, filters, pause and a copy button. The page resumes from the last event id when the stream drops and reads the log again after a `resync`.
+- **State.** The `state` object as a tree that folds, with a copy button.
+
+Light and dark theme, and a layout down to phone width. Auth is the same as for the [`kirby-csms` UI](api.md#web-ui): without a token the API only accepts requests from loopback, and the page's own requests (same origin) are accepted; with `--api-token` the page asks for the token and keeps it for the browser tab. Release binaries include the UI; a build from source includes it after `trunk build --release` in `crates/kirby-ocpp-web` ([development.md](development.md#web-ui)), otherwise `/` shows how to build it.
 
 ## Related pages
 

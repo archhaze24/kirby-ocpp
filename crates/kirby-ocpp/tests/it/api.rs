@@ -30,6 +30,7 @@ fn command() -> Command {
         "KIRBY_OCPP_CONFIG",
         "KIRBY_OCPP_PROFILE",
         "OCPP_API_LISTEN",
+        "OCPP_WEB",
         "OCPP_API_TOKEN",
         "OCPP_API_TOKEN_FILE",
         "OCPP_API_TLS_CERT",
@@ -153,6 +154,20 @@ async fn get(addr: SocketAddr, path: &str, status: u16) -> Value {
     json_response(request(addr, "GET", path, &[], None).await, status).await
 }
 
+/// Reads `path` until `ready` accepts the answer, failing at the deadline.
+async fn settled(addr: SocketAddr, path: &str, ready: impl Fn(&Value) -> bool) -> Value {
+    timeout(DEADLINE, async {
+        loop {
+            let value = get(addr, path, 200).await;
+            if ready(&value) {
+                break value;
+            }
+        }
+    })
+    .await
+    .expect("snapshot deadline")
+}
+
 async fn step(addr: SocketAddr, path: &str, body: Value, status: u16) -> Value {
     json_response(
         request(addr, "POST", path, &[], Some(body.to_string())).await,
@@ -184,7 +199,11 @@ async fn station_shapes_and_steps_keep_the_live_connection_and_transaction() {
     let health = get(addr, "/v1/health", 200).await;
     assert_keys(&health, &["ok", "api_version", "version", "stations"]);
     assert_eq!(health["stations"], 1);
-    let list = get(addr, "/v1/stations", 200).await;
+    // The snapshot follows the CSMS answer a moment behind: wait for the registration.
+    let list = settled(addr, "/v1/stations", |list| {
+        list["stations"][0]["registration"] == "Accepted"
+    })
+    .await;
     let summary = &list["stations"][0];
     let keys = [
         "id",
@@ -219,7 +238,7 @@ async fn station_shapes_and_steps_keep_the_live_connection_and_transaction() {
     )
     .await;
     assert_eq!(result["ok"], true, "{result}");
-    let before = get(addr, STATION, 200).await;
+    let before = settled(addr, STATION, |station| station["active_transactions"] == 1).await;
     assert_eq!(before["connected"], true);
     assert_eq!(before["active_transactions"], 1);
     let rejected = step(
@@ -689,6 +708,198 @@ fn api_flags_are_refused_with_noninteractive_subcommands() {
             );
         }
     }
+}
+
+#[test]
+fn web_is_refused_with_noninteractive_subcommands() {
+    for args in [
+        &["run", "--scenario", "charge-session"][..],
+        &["replay", "session.jsonl"],
+        &["suite", "--all-builtins"],
+        &["check"],
+        &["state", "path"],
+    ] {
+        let mut cli = command();
+        cli.arg("--web").args(args);
+        let run = output(cli);
+        assert_eq!(run.status.code(), Some(2));
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert!(
+            stderr.contains(&format!("--web is not available with {}", args[0])),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn web_alone_listens_on_the_default_address() {
+    // Hold the default address: the error names it whether this test or another process does.
+    let _held = std::net::TcpListener::bind("127.0.0.1:9200");
+    let mut web = command();
+    web.args(["--url", "ws://127.0.0.1:1/ocpp", "--web"]);
+    let run = output(web);
+    assert_eq!(run.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        stderr.contains("cannot bind the API listener 127.0.0.1:9200")
+            && stderr.contains("(the default of --web); pass --api-listen ADDR"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn web_gives_a_token_and_a_certificate_a_listener_to_belong_to() {
+    let mut token = command();
+    token.args(["--url", "ws://127.0.0.1:1/ocpp", "--api-token", "token-x"]);
+    let run = output(token);
+    assert_eq!(run.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&run.stderr).contains("need --api-listen or --web"),);
+    let mut with_web = command();
+    with_web.args([
+        "--url",
+        "ws://127.0.0.1:1/ocpp",
+        "--web",
+        "--api-token",
+        "token-x",
+        "--print-config=toml",
+    ]);
+    let run = output(with_web);
+    assert!(run.status.success());
+    let printed = String::from_utf8(run.stdout).unwrap();
+    assert!(printed.contains("web = true"), "{printed}");
+    assert!(!printed.contains("token-x"));
+}
+
+#[test]
+fn web_key_of_the_api_table_turns_the_ui_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("station.toml");
+    std::fs::write(
+        &config,
+        "[connection]\nurl = \"ws://127.0.0.1:1/ocpp\"\n[api]\nweb = true\n",
+    )
+    .unwrap();
+    let mut cli = command();
+    cli.args(["--print-config=toml", "--config"]).arg(&config);
+    let run = output(cli);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let printed = String::from_utf8(run.stdout).unwrap();
+    assert!(printed.contains("[api]\nweb = true"), "{printed}");
+    assert!(!printed.contains("api_listen"), "{printed}");
+
+    // The environment variable is the same setting.
+    let mut cli = command();
+    cli.env("OCPP_WEB", "yes")
+        .args(["--url", "ws://127.0.0.1:1/ocpp", "--print-config=toml"]);
+    let printed = String::from_utf8(output(cli).stdout).unwrap();
+    assert!(printed.contains("web = true"), "{printed}");
+}
+
+/// Reads the first `count` JSON lines of the child's output, failing after the deadline. The
+/// rest of the output is still drained, so the child never writes into a closed pipe.
+async fn first_lines(child: &mut ChildGuard, count: usize) -> Vec<Value> {
+    let stdout = child.take_stdout();
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            let _ = send.send(line);
+        }
+    });
+    tokio::task::spawn_blocking(move || {
+        (0..count)
+            .map(|_| {
+                let line = receive
+                    .recv_timeout(DEADLINE)
+                    .expect("startup line deadline");
+                serde_json::from_str(&line).unwrap()
+            })
+            .collect()
+    })
+    .await
+    .unwrap()
+}
+
+async fn stations_from(addr: SocketAddr, origin: &str) -> Response<Incoming> {
+    request(addr, "GET", "/v1/stations", &[("Origin", origin)], None).await
+}
+
+#[tokio::test]
+async fn web_serves_the_start_page_and_accepts_only_its_own_page() {
+    let csms = mock("ocpp1.6").await;
+    let mut child = ChildGuard::spawn(
+        command()
+            .args([
+                "--url",
+                csms.url(),
+                "--id",
+                "CP-1",
+                "--web",
+                "--api-listen",
+                "127.0.0.1:0",
+                "--json",
+            ])
+            .stdout(Stdio::piped()),
+    );
+    // The `web UI on` event follows the `api listening` one.
+    let lines = first_lines(&mut child, 2).await;
+    assert_eq!(lines[0]["type"], "api_listening");
+    assert_eq!(lines[1]["type"], "web_ui");
+    assert_keys(&lines[1], &["type", "url"]);
+    let api_url = lines[0]["url"].as_str().unwrap();
+    assert_eq!(lines[1]["url"], format!("{api_url}/"));
+    let addr: SocketAddr = api_url.strip_prefix("http://").unwrap().parse().unwrap();
+
+    // `/` is the built page, or the page that says how to build it.
+    for path in ["/", "/index.html"] {
+        let response = request(addr, "GET", path, &[], None).await;
+        assert_eq!(response.status(), 200, "{path}");
+        assert_eq!(
+            response.headers()["content-type"],
+            "text/html; charset=utf-8"
+        );
+        assert!(
+            response.headers()["content-security-policy"]
+                .to_str()
+                .unwrap()
+                .contains("default-src 'none'")
+        );
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let text = String::from_utf8_lossy(&body);
+        assert!(
+            text.contains("Web UI not built") || text.contains("kirby-ocpp"),
+            "{text}"
+        );
+    }
+
+    // The page's own requests carry its origin; any other origin is a browser of another site.
+    let own = format!("http://{addr}");
+    assert_eq!(stations_from(addr, &own).await.status(), 200);
+    let foreign = stations_from(addr, "http://other.example").await;
+    assert_eq!(
+        json_response(foreign, 403).await["error"]["code"],
+        "forbidden"
+    );
+}
+
+#[tokio::test]
+async fn without_web_there_is_no_page_and_no_origin_is_trusted() {
+    let csms = mock("ocpp1.6").await;
+    let (_child, addr) = start(&csms, &[]).await;
+    assert_eq!(
+        json_response(request(addr, "GET", "/", &[], None).await, 404).await["error"]["code"],
+        "not_found"
+    );
+    let own = format!("http://{addr}");
+    let response = stations_from(addr, &own).await;
+    assert_eq!(
+        json_response(response, 403).await["error"]["code"],
+        "forbidden"
+    );
 }
 
 #[test]

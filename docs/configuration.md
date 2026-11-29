@@ -102,14 +102,15 @@ Profiles and certificates are explained in [Security](security.md).
 
 ### API
 
-The local HTTP control API of the emulator, off by default: [Emulator HTTP API](emulator-api.md). Works with the terminal UI, headless and fleet runs; with `run`, `replay`, `suite`, `check` or `state` these settings (also from the environment or a configuration file) exit 2 with `--api-listen is not available with <subcommand>`. Give the flags before a subcommand name; `run --help` and the other subcommand helps do not list them.
+The local HTTP control API of the emulator, off by default: [Emulator HTTP API](emulator-api.md), and with `--web` the [web UI](emulator-api.md#web-ui) on the same listener. Works with the terminal UI, headless and fleet runs; with `run`, `replay`, `suite`, `check` or `state` these settings (also from the environment or a configuration file) exit 2 with `--api-listen is not available with <subcommand>` (`--web is not available with <subcommand>` when `--web` is given without `--api-listen`). Give the flags before a subcommand name; `run --help` and the other subcommand helps do not list them.
 
 | Flag | Env | Default | Meaning |
 | --- | --- | --- | --- |
 | `--api-listen <ADDR>` | `OCPP_API_LISTEN` | off | Address of the API; port `0` picks a free port. Bound before the station starts: a busy address exits 1 naming `--api-listen`. Prints `api listening on URL` (with `--json` the event `{"type":"api_listening","url":"..."}`). A non-loopback address needs a token and `--api-tls-cert` (exit 2 otherwise) |
-| `--api-token <TOKEN>` | `OCPP_API_TOKEN` | none | Bearer token the API requires (visible in `ps`: prefer the environment variable or `--api-token-file`); needs `--api-listen`, excludes `--api-token-file`; visible ASCII without spaces |
-| `--api-token-file <FILE>` | `OCPP_API_TOKEN_FILE` | none | File holding the token (read once, trailing newline dropped, must not be empty, valid UTF-8, at most 64 KiB; a warning on unix when group/world readable); needs `--api-listen` |
-| `--api-tls-cert <FILE>` | `OCPP_API_TLS_CERT` | none | Server certificate chain (PEM) that makes the API serve HTTPS; needs `--api-tls-key` and `--api-listen` |
+| `--web` | `OCPP_WEB` | off | Serve the web UI on the API listener (key `web` in `[api]`). Without `--api-listen` the API listens on `127.0.0.1:9200`; a busy address is a startup error (exit 1) that names `--api-listen`. Prints `web UI on URL` after the `api listening` line (with `--json` the event `{"type":"web_ui","url":"..."}`). See [emulator-api.md](emulator-api.md#web-ui) |
+| `--api-token <TOKEN>` | `OCPP_API_TOKEN` | none | Bearer token the API requires (visible in `ps`: prefer the environment variable or `--api-token-file`); needs `--api-listen` or `--web`, excludes `--api-token-file`; visible ASCII without spaces |
+| `--api-token-file <FILE>` | `OCPP_API_TOKEN_FILE` | none | File holding the token (read once, trailing newline dropped, must not be empty, valid UTF-8, at most 64 KiB; a warning on unix when group/world readable); needs `--api-listen` or `--web` |
+| `--api-tls-cert <FILE>` | `OCPP_API_TLS_CERT` | none | Server certificate chain (PEM) that makes the API serve HTTPS; needs `--api-tls-key` and `--api-listen` or `--web` |
 | `--api-tls-key <FILE>` | `OCPP_API_TLS_KEY` | none | Server private key (PEM) of the API certificate; needs `--api-tls-cert` |
 | `--api-tls-client-ca <FILE>` | `OCPP_API_TLS_CLIENT_CA` | none | Trusted CA(s) for API client certificates; every client must present one (mutual TLS); needs `--api-tls-cert` |
 
@@ -270,7 +271,7 @@ For every setting: command-line flag, then environment variable, then the select
 | `[fleet]` | `count`, `id_template`, `first_index`, `stagger_ms` |
 | `[faults]` | `rule` (array of `ACTION=BEHAVIOR[*COUNT]` strings, see [Response rules](#response-rules---rule)) |
 | `[output]` | `show_secrets`, `no_tui`, `json`, `log_file`, `verbose`, `quiet`, `color`, `time` |
-| `[api]` | `api_listen`, `api_token_file`, `api_tls_cert`, `api_tls_key`, `api_tls_client_ca` |
+| `[api]` | `api_listen`, `web`, `api_token_file`, `api_tls_cert`, `api_tls_key`, `api_tls_client_ca` |
 
 The meaning, default and range of each key are those of the flag with the same name in the tables above. Pure switches (`tls_skip_verify`, `no_persist`, `show_secrets`, ...) take `true` or `false`; `false` leaves the switch off.
 

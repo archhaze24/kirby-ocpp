@@ -8,7 +8,7 @@ Contents: [Toolchain](#toolchain) · [Build and test](#build-and-test) · [Web U
 
 * Rust edition 2024. MSRV: `rust-version = "1.88"` in `Cargo.toml`; do not use newer language or std features without raising it.
 * `rust-toolchain.toml` pins `stable` with `clippy` and `rustfmt`.
-* Workspace: 7 crates under `crates/` (see [Architecture](architecture.md#crate-map)); `kirby-ocpp-testkit` is not in `default-members` and is not published. The web UI crate `kirby-csms-web` is outside this workspace, see [Web UI](#web-ui).
+* Workspace: 7 crates under `crates/` (see [Architecture](architecture.md#crate-map)); `kirby-ocpp-testkit` is not in `default-members` and is not published. The web UI crates `kirby-csms-web` and `kirby-ocpp-web` are outside this workspace, see [Web UI](#web-ui).
 * Dependency updates: Dependabot (`.github/dependabot.yml`) opens weekly pull requests for Cargo crates, GitHub Actions and the Docker base images; minor and patch updates are grouped per ecosystem. Check that a crate update keeps the MSRV before merging it.
 
 ## Build and test
@@ -28,7 +28,7 @@ cargo test --workspace                                          # what CI runs
 
 ## Web UI
 
-The browser UI of `kirby-csms --web` is the crate `crates/kirby-csms-web`: Leptos (client-side rendered, Rust compiled to WebAssembly). It is a separate cargo workspace with its own `Cargo.lock`, excluded from the main one, so `cargo build`, `cargo clippy --workspace` and the MSRV job never see it and a plain build needs no wasm tools. Without a built UI `kirby-csms --web` serves a "Web UI not built" page at `/`; the `/v1` API is unaffected.
+The browser UI of `kirby-csms --web` is the crate `crates/kirby-csms-web`, and the one of `kirby-ocpp --web` is `crates/kirby-ocpp-web`: Leptos (client-side rendered, Rust compiled to WebAssembly). Each is a separate cargo workspace with its own `Cargo.lock`, excluded from the main one, so `cargo build`, `cargo clippy --workspace` and the MSRV job never see them and a plain build needs no wasm tools. Without a built UI `--web` serves a "Web UI not built" page at `/`; the `/v1` API is unaffected. The two UIs share the design tokens and the small widgets by copy, not by a crate.
 
 One-time setup: `rustup target add wasm32-unknown-unknown` and `cargo install --locked trunk` (or `brew install trunk`; trunk downloads `wasm-bindgen` and `wasm-opt` itself).
 
@@ -37,10 +37,16 @@ cd crates/kirby-csms-web
 trunk build --release                  # writes crates/kirby-csms/web/dist/ (git-ignored)
 cargo build -p kirby-csms              # build.rs embeds dist/ into the binary
 cargo run -p kirby-csms -- --web       # http://127.0.0.1:9100/
+
+cd ../kirby-ocpp-web
+trunk build --release                  # writes crates/kirby-ocpp/web/dist/ (git-ignored)
+cargo build -p kirby-ocpp
+cargo run -p kirby-ocpp -- --url ws://127.0.0.1:9000/ocpp --web    # http://127.0.0.1:9200/
 ```
 
-* The binary embeds `dist/` at compile time. After a UI change run `trunk build` (a debug build without `--release` is faster and bigger), then `cargo build -p kirby-csms`, restart the server and reload the page. `trunk serve` is not set up: the API only accepts the page from the origin that served it.
-* Checks for the web crate, run in `crates/kirby-csms-web`: `cargo fmt --check`, `cargo clippy --target wasm32-unknown-unknown -- -D warnings`, `cargo test` (the pure logic runs on the host) and `trunk build --release`. CI runs them in the `web UI` job.
+* The binary embeds `dist/` at compile time. After a UI change run `trunk build` (a debug build without `--release` is faster and bigger), then `cargo build -p kirby-csms` (or `-p kirby-ocpp`), restart the program and reload the page. `trunk serve` is not set up: the API only accepts the page from the origin that served it.
+* Checks for a web crate, run in its directory: `cargo fmt --check`, `cargo clippy --target wasm32-unknown-unknown -- -D warnings`, `cargo test` (the pure logic runs on the host) and `trunk build --release`. CI runs them for both crates in the `web UI` job.
+* `kirby-ocpp-web` layout: `fleet/` (station list), `station/` (page, header actions, connector and EVSE cards in `cards.rs`, the quick actions as scenario steps in `quick.rs`, the state reader in `model.rs`), `steps/` (the static step table of each protocol in `table.rs`, form-to-JSON rules in `form.rs`, the runner and its results in `runner.rs`), `log/` (live frames and lines, `model.rs` reads events and pairs a CALL with its answer), `tree/` (the state tree), `api.rs`, `store.rs` (stations, log rings, token, the event stream with resume), `route.rs` and `ui/`. A new step or field of the scenario grammar goes into `steps/table.rs`; its test compares the table with the grammar differences of 1.6 and 2.x.
 * Layout: one module per screen (`fleet/`, `stations/`, `log/`, `commands/`, `rules/`, `transactions/`), `api.rs` (the `/v1` shapes, fetch helpers and the event stream over `fetch`), `store.rs` (state shared by the screens: stations, frame ring, token, reconnecting stream, quick-action prefill), `route.rs` (the `#/...` addresses) and `ui/` (shared components, icons, text and time formatting). Styles sit next to the screens and are listed in `index.html`; trunk copies each into `dist/`.
 * The page is served with a strict CSP (`script-src 'self' 'wasm-unsafe-eval'`, `style-src 'self'`): no inline script, no `style` attribute, no external resource. `Trunk.toml` turns script injection off and `boot.js` loads the module. Use CSS classes, never `style=` attributes; show everything that comes from a station as text.
 * The forms of the Commands tab are generated from `GET /v1/actions` and follow the rules of the terminal UI forms (`commands/form.rs`): a dotted field name is a nested key, an empty optional field is left out, timestamps go out as UTC whole seconds. A new field type in the action table needs a branch in `field_value` and in the field component.

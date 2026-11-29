@@ -1,10 +1,18 @@
-//! Embeds the git commit, the build date and the target triple for `kirby-ocpp version`.
+//! Embeds the git commit, the build date and the target triple for `kirby-ocpp version`, and the
+//! built web UI. Every file under `web/dist/` (the output of `trunk build --release` in
+//! `crates/kirby-ocpp-web`) goes into a table of served path and bytes that `src/api/web.rs`
+//! includes. Without a built `dist/` the table is empty and the binary serves a short page
+//! that names the build command, so a plain `cargo build` needs no wasm tools.
 
-use std::path::Path;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
+use std::{fs, io};
 
-fn main() {
+fn main() -> io::Result<()> {
+    // A `web/dist/` that cannot be read fails the build: a release must not ship without the UI.
+    embed_web()?;
     let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
     // Only a checkout of this workspace counts: `git` walks up, so a copy under `~/.cargo`
     // or `target/package` inside some other repository must not report that repository's commit.
@@ -58,6 +66,7 @@ fn main() {
             println!("cargo:rerun-if-changed={}", path.display());
         }
     }
+    Ok(())
 }
 
 /// Trimmed stdout of a successful `git` run in `dir`.
@@ -85,4 +94,60 @@ fn utc_date(seconds: u64) -> String {
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
     format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// Writes `web_assets.rs`: the files of `web/dist/` as `(served path, include_bytes!)` pairs.
+fn embed_web() -> io::Result<()> {
+    let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default());
+    let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default());
+    let web = manifest.join("web");
+    let dist = web.join("dist");
+
+    // A missing path counts as changed on every build, so watch `web/` (it always exists in a
+    // checkout: it holds the ignore file for `dist/`).
+    if web.is_dir() {
+        println!("cargo:rerun-if-changed=web");
+    }
+
+    let mut files = Vec::new();
+    if dist.is_dir() {
+        collect(&dist, &dist, &mut files)?;
+    }
+    files.sort();
+
+    let mut table = String::from("&[\n");
+    for (served, file) in &files {
+        println!("cargo:rerun-if-changed={}", file.display());
+        let file = file.display().to_string();
+        writeln!(table, "    ({served:?}, include_bytes!({file:?})),").map_err(io::Error::other)?;
+    }
+    table.push_str("]\n");
+    fs::write(out_dir.join("web_assets.rs"), table)
+}
+
+/// Adds every file below `dir` as (`/relative/path`, absolute path). Paths under `/v1` would
+/// shadow the API and are skipped.
+fn collect(root: &Path, dir: &Path, files: &mut Vec<(String, PathBuf)>) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        // Trunk leaves a lock file and a staging directory behind.
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            collect(root, &path, files)?;
+            continue;
+        }
+        let Ok(relative) = path.strip_prefix(root) else {
+            continue;
+        };
+        let parts: Vec<_> = relative.iter().map(|part| part.to_string_lossy()).collect();
+        let served = format!("/{}", parts.join("/"));
+        if served == "/v1" || served.starts_with("/v1/") {
+            continue;
+        }
+        files.push((served, path));
+    }
+    Ok(())
 }

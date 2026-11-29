@@ -1,0 +1,82 @@
+/* State tree: nested <details>, monospace, colored by JSON type. */
+
+.tree-box {
+  display: grid;
+  gap: 8px;
+}
+
+.tree-box .toolbar {
+  margin-bottom: 0;
+  align-items: center;
+}
+
+.tree {
+  max-height: 70vh;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.tnode > summary {
+  cursor: pointer;
+}
+
+.tnode > summary:hover {
+  background: var(--surface);
+}
+
+.tchildren {
+  margin-left: 6px;
+  padding-left: 14px;
+  border-left: 1px solid var(--border-strong);
+}
+
+.tleaf {
+  display: flex;
+  gap: 6px;
+  padding-left: 17px;
+  overflow-wrap: anywhere;
+}
+
+.tk {
+  font-weight: 600;
+}
+
+.tk::after {
+  content: ":";
+  color: var(--muted);
+}
+
+.tmeta {
+  margin-left: 8px;
+  color: var(--muted);
+}
+
+.tv-string {
+  color: var(--ok);
+}
+
+.tv-number {
+  color: var(--info);
+}
+
+.tv-bool {
+  color: var(--busy);
+}
+
+.tv-null {
+  color: var(--muted);
+}
+
+.tmore {
+  padding-left: 17px;
+}
+
+.tree :focus-visible {
+  outline-offset: -2px;
+}

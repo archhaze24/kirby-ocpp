@@ -94,6 +94,7 @@ pub const SCHEMA: Schema = Schema {
             path: &["api"],
             keys: &[
                 KeySpec::new("api_listen", Kind::Text),
+                KeySpec::new("web", Kind::Switch),
                 KeySpec::new(
                     "api_token",
                     Kind::Secret {

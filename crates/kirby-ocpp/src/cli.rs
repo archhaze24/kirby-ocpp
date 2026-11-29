@@ -339,15 +339,25 @@ pub struct Cli {
     )]
     pub api_listen: Option<SocketAddr>,
 
-    /// Bearer token the API requires (visible in ps: prefer the environment variable or --api-token-file); needs --api-listen
+    /// Serve the web UI on the API listener (127.0.0.1:9200 unless --api-listen is given)
+    #[arg(
+        help_heading = "API",
+        long,
+        env = "OCPP_WEB",
+        action = ArgAction::SetTrue,
+        value_parser = BoolishValueParser::new()
+    )]
+    pub web: bool,
+
+    /// Bearer token the API requires (visible in ps: prefer the environment variable or --api-token-file); needs --api-listen or --web
     #[arg(help_heading = "API", long, env = "OCPP_API_TOKEN", value_name = "TOKEN", hide_env_values = true, value_parser = non_empty)]
     pub api_token: Option<String>,
 
-    /// File holding the API bearer token (read once; a trailing newline is dropped); needs --api-listen
+    /// File holding the API bearer token (read once; a trailing newline is dropped); needs --api-listen or --web
     #[arg(help_heading = "API", long, env = "OCPP_API_TOKEN_FILE", value_name = "FILE", value_parser = non_empty_path)]
     pub api_token_file: Option<PathBuf>,
 
-    /// Server certificate chain (PEM) that makes the API serve HTTPS; needs --api-tls-key and --api-listen. A non-loopback --api-listen needs it
+    /// Server certificate chain (PEM) that makes the API serve HTTPS; needs --api-tls-key and --api-listen or --web. A non-loopback --api-listen needs it
     #[arg(help_heading = "API", long, env = "OCPP_API_TLS_CERT", value_name = "FILE", value_parser = non_empty_path)]
     pub api_tls_cert: Option<PathBuf>,
 
@@ -490,6 +500,10 @@ must not contain `;`. Examples: --rule Reset=reject --rule GetConfiguration=dela
 }
 
 /// Flags that exist for OCPP 1.6 only, with their argument ids.
+/// Where the API listens with `--web` and no `--api-listen`.
+pub const DEFAULT_WEB_LISTEN: SocketAddr =
+    SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 9200);
+
 const V16_ONLY_FLAGS: &[(&str, &str)] = &[
     ("rule", "--rule"),
     ("authorization_key_encoding", "--authorization-key-encoding"),
@@ -1054,6 +1068,7 @@ impl Cli {
     /// Whether any API setting was given on the command line, in the environment or in a file.
     pub fn has_api_settings(&self) -> bool {
         self.api_listen.is_some()
+            || self.web
             || self.api_token.is_some()
             || self.api_token_file.is_some()
             || self.api_tls_cert.is_some()
@@ -1061,11 +1076,18 @@ impl Cli {
             || self.api_tls_client_ca.is_some()
     }
 
+    /// The address of the API listener: `--api-listen`, else [`DEFAULT_WEB_LISTEN`] with
+    /// `--web`, else none (the API is off).
+    pub fn api_addr(&self) -> Option<SocketAddr> {
+        self.api_listen.or(self.web.then_some(DEFAULT_WEB_LISTEN))
+    }
+
     /// Checks dependencies between API flags without opening files.
     pub fn validate_api_flags(&self) -> Result<(), String> {
-        if self.api_listen.is_none() && self.has_api_settings() {
+        if self.api_addr().is_none() && self.has_api_settings() {
             return Err(
-                "--api-token, --api-token-file and --api-tls-cert need --api-listen".to_owned(),
+                "--api-token, --api-token-file and --api-tls-cert need --api-listen or --web"
+                    .to_owned(),
             );
         }
         if self.api_token.is_some() && self.api_token_file.is_some() {
@@ -1196,6 +1218,9 @@ impl Cli {
         values.push(("tls_skip_verify", Value::Bool(self.tls_skip_verify)));
         if let Some(addr) = self.api_listen {
             values.push(("api_listen", text(&addr.to_string())));
+        }
+        if self.web {
+            values.push(("web", Value::Bool(true)));
         }
         for (key, file) in [
             ("api_token_file", &self.api_token_file),
