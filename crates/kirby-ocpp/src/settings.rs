@@ -91,6 +91,22 @@ pub const SCHEMA: Schema = Schema {
             ],
         },
         Section {
+            path: &["api"],
+            keys: &[
+                KeySpec::new("api_listen", Kind::Text),
+                KeySpec::new(
+                    "api_token",
+                    Kind::Secret {
+                        hint: "set `api_token_file` to a file holding the token, or use the OCPP_API_TOKEN environment variable",
+                    },
+                ),
+                KeySpec::new("api_token_file", Kind::Path),
+                KeySpec::new("api_tls_cert", Kind::Path),
+                KeySpec::new("api_tls_key", Kind::Path),
+                KeySpec::new("api_tls_client_ca", Kind::Path),
+            ],
+        },
+        Section {
             path: &["reconnect"],
             keys: &[
                 KeySpec::new("reconnect", Kind::Bool),
@@ -232,6 +248,7 @@ fn synthesize(
         }
         // Exclusions: the file never turns a flag or variable that is set into a conflict.
         let excluded = match key {
+            "api_token_file" => explicit(matches, "api_token"),
             "no_persist" => persist_flag,
             "no_reconnect" => explicit(matches, "reconnect"),
             "verbose" => explicit(matches, "quiet"),

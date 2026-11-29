@@ -6,13 +6,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
+use kirby_ocpp_core::control::event_json;
 use kirby_ocpp_core::fleet::{FleetEvents, FleetItem};
 use kirby_ocpp_core::link_view::{LinkSnapshot, StationLike};
 use kirby_ocpp_core::station::{Direction, Event};
 use kirby_ocpp_core::timefmt::TimeMode;
 use kirby_ocpp_tui::stdout_pump::{LinePump, StdoutPump, open_log_file, print_lossy};
 use kirby_ocpp_tui::text::{escape_json_unsafe, sanitize};
-use serde_json::{Value, json};
+use serde_json::json;
 use tokio::sync::{broadcast, oneshot, watch};
 use tokio::task::JoinHandle;
 
@@ -423,23 +424,6 @@ pub fn flush_stdout() {
         STDOUT_CLOSED.store(true, Ordering::Relaxed);
         pump.finish(STDOUT_FLUSH);
     }
-}
-
-/// One event as a JSON object: the serde form plus the extracted `payload` of frames.
-pub fn event_json(event: &Event) -> Value {
-    let mut value = serde_json::to_value(event).unwrap_or(Value::Null);
-    if let (Event::Frame(record), Some(object)) = (event, value.as_object_mut()) {
-        let index = match record.frame.get(0).and_then(Value::as_u64) {
-            Some(2) => 3,
-            Some(3) => 2,
-            _ => 99,
-        };
-        object.insert(
-            "payload".to_owned(),
-            record.frame.get(index).cloned().unwrap_or(Value::Null),
-        );
-    }
-    value
 }
 
 /// One event as a log line; `None` for events that are not worth a line.

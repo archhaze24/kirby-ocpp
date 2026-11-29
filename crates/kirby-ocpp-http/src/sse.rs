@@ -100,24 +100,27 @@ impl<F: Fn(u64)> StreamState<F> {
 /// A header value that is no id gives [`Resume::Unusable`] (the stream starts with a `resync`:
 /// a client that reconnects by itself cannot fix a `400`); a bad query value is an error.
 fn resume_point(headers: &HeaderMap, query: Option<&str>) -> Result<Resume, String> {
-    let digits = |text: &str| -> Option<u64> {
-        (!text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()))
-            .then(|| text.parse().ok())
-            .flatten()
-    };
     if let Some(value) = headers.get("last-event-id") {
         return Ok(value
             .to_str()
             .ok()
-            .and_then(digits)
+            .and_then(parse_event_id)
             .map_or(Resume::Unusable, Resume::From));
     }
     match query {
         None => Ok(Resume::Fresh),
-        Some(text) => digits(text)
+        Some(text) => parse_event_id(text)
             .map(Resume::From)
             .ok_or_else(|| "`last_event_id` must be an event id (ASCII digits)".to_owned()),
     }
+}
+
+/// Parses a cursor in the same format as the SSE resume header and query parameter.
+#[must_use]
+pub fn parse_event_id(text: &str) -> Option<u64> {
+    (!text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()))
+        .then(|| text.parse().ok())
+        .flatten()
 }
 
 /// Opens an event stream using the request's resume point and station filter.

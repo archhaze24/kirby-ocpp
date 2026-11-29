@@ -87,7 +87,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: openapi
-          path: docs/kirby-csms-openapi.json
+          path: |
+            docs/kirby-csms-openapi.json
+            docs/kirby-ocpp-openapi.json
           if-no-files-found: error
 
   # The web UI is built once (wasm32, trunk); every binary embeds the same files, so archives,
@@ -185,7 +187,7 @@ jobs:
           # Branch names may contain "/" (manual runs); tags cannot be affected.
           name="kirby-ocpp-${REF_NAME//\//-}-${TARGET}"
           mkdir "$name"
-          cp "target/${TARGET}/release/kirby-ocpp" "target/${TARGET}/release/kirby-csms" LICENSE crates/kirby-ocpp/THIRD_PARTY_NOTICES.md README.md openapi/kirby-csms-openapi.json "$name/"
+          cp "target/${TARGET}/release/kirby-ocpp" "target/${TARGET}/release/kirby-csms" LICENSE crates/kirby-ocpp/THIRD_PARTY_NOTICES.md README.md openapi/kirby-csms-openapi.json openapi/kirby-ocpp-openapi.json "$name/"
           cp crates/kirby-csms/THIRD_PARTY_NOTICES.md "$name/THIRD_PARTY_NOTICES-kirby-csms.md"
           cp -R man "$name/man"
           tar -czf "$name.tar.gz" "$name"
@@ -201,7 +203,7 @@ jobs:
         run: |
           $name = "kirby-ocpp-$($env:REF_NAME -replace '/', '-')-$($env:TARGET)"
           New-Item -ItemType Directory $name | Out-Null
-          Copy-Item "target/$($env:TARGET)/release/kirby-ocpp.exe", "target/$($env:TARGET)/release/kirby-csms.exe", LICENSE, crates/kirby-ocpp/THIRD_PARTY_NOTICES.md, README.md, openapi/kirby-csms-openapi.json $name
+          Copy-Item "target/$($env:TARGET)/release/kirby-ocpp.exe", "target/$($env:TARGET)/release/kirby-csms.exe", LICENSE, crates/kirby-ocpp/THIRD_PARTY_NOTICES.md, README.md, openapi/kirby-csms-openapi.json, openapi/kirby-ocpp-openapi.json $name
           Copy-Item crates/kirby-csms/THIRD_PARTY_NOTICES.md "$name/THIRD_PARTY_NOTICES-kirby-csms.md"
           Copy-Item man "$name/man" -Recurse
           Compress-Archive -Path $name -DestinationPath "$name.zip"
@@ -247,8 +249,8 @@ jobs:
             dist/*.tar.gz
             dist/*.zip
 
-      - name: Add OpenAPI document to release assets
-        run: cp docs/kirby-csms-openapi.json dist/kirby-csms-openapi.json
+      - name: Add OpenAPI documents to release assets
+        run: cp docs/kirby-csms-openapi.json docs/kirby-ocpp-openapi.json dist/
 
       - name: Create release
         env:

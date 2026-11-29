@@ -2,7 +2,7 @@
 //! that outlives it is killed, so a hung process fails one test instead of hanging the run.
 
 use std::io::Read;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, ChildStdout, Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -15,6 +15,15 @@ pub struct ChildGuard(Option<Child>);
 impl ChildGuard {
     pub fn spawn(command: &mut Command) -> Self {
         Self(Some(command.spawn().expect("binary runs")))
+    }
+
+    pub fn take_stdout(&mut self) -> ChildStdout {
+        self.0
+            .as_mut()
+            .unwrap()
+            .stdout
+            .take()
+            .expect("piped stdout")
     }
 
     #[cfg(unix)]

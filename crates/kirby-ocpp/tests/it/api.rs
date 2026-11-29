@@ -1,0 +1,748 @@
+use std::io::{BufRead, BufReader};
+use std::net::SocketAddr;
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::body::Body;
+use http_body_util::BodyExt;
+use hyper::body::Incoming;
+use hyper::{Request, Response};
+use hyper_util::rt::TokioIo;
+use kirby_ocpp_testkit::{CsmsOptions, Fault, MockCsms, Reply, SubprotocolPolicy};
+use serde_json::{Value, json};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpStream;
+use tokio::time::timeout;
+
+use crate::support::{ChildGuard, output};
+
+const DEADLINE: Duration = Duration::from_secs(15);
+const STATION: &str = "/v1/stations/CP-1";
+const STEPS: &str = "/v1/stations/CP-1/steps";
+const LOG: &str = "/v1/stations/CP-1/log";
+const BOOT: &str = "BootNotification";
+const TIME: &str = "2026-01-01T12:00:00Z";
+
+fn command() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_kirby-ocpp"));
+    for key in [
+        "KIRBY_OCPP_CONFIG",
+        "KIRBY_OCPP_PROFILE",
+        "OCPP_API_LISTEN",
+        "OCPP_API_TOKEN",
+        "OCPP_API_TOKEN_FILE",
+        "OCPP_API_TLS_CERT",
+        "OCPP_API_TLS_KEY",
+        "OCPP_API_TLS_CLIENT_CA",
+    ] {
+        command.env_remove(key);
+    }
+    command.args(["--no-persist", "--no-tui"]);
+    command
+}
+
+async fn mock(protocol: &str) -> MockCsms {
+    MockCsms::start(CsmsOptions {
+        subprotocol: SubprotocolPolicy::Require(protocol.to_owned()),
+        heartbeat_interval: 3600,
+        ..CsmsOptions::default()
+    })
+    .await
+    .unwrap()
+}
+
+async fn start(csms: &MockCsms, args: &[&str]) -> (ChildGuard, SocketAddr) {
+    let scheme = if args.contains(&"--api-tls-cert") {
+        "https"
+    } else {
+        "http"
+    };
+    let mut child = ChildGuard::spawn(
+        command()
+            .args([
+                "--url",
+                csms.url(),
+                "--id",
+                "CP-1",
+                "--api-listen",
+                "127.0.0.1:0",
+                "--json",
+            ])
+            .args(args)
+            .stdout(Stdio::piped()),
+    );
+    let stdout = child.take_stdout();
+    let (ready, listening) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let mut ready = Some(ready);
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if ready.is_some() {
+                let event: Value = serde_json::from_str(&line).unwrap();
+                if event["type"] == "api_listening" {
+                    assert_keys(&event, &["type", "url"]);
+                    let (actual_scheme, addr) =
+                        event["url"].as_str().unwrap().split_once("://").unwrap();
+                    assert_eq!(scheme, actual_scheme);
+                    let addr = addr.parse().unwrap();
+                    let _ = ready.take().unwrap().send(addr);
+                }
+            }
+        }
+    });
+    let address = timeout(DEADLINE, listening)
+        .await
+        .expect("API listening deadline")
+        .unwrap();
+    csms.wait_for_call("StatusNotification", DEADLINE)
+        .await
+        .unwrap();
+    (child, address)
+}
+
+async fn request(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: Option<String>,
+) -> Response<Incoming> {
+    timeout(DEADLINE, async {
+        let stream = TcpStream::connect(addr).await.unwrap();
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("Host", addr.to_string());
+        for &(name, value) in headers {
+            request = request.header(name, value);
+        }
+        let body = body.map_or_else(Body::empty, Body::from);
+        request_on(stream, request.body(body).unwrap())
+            .await
+            .unwrap()
+    })
+    .await
+    .expect("HTTP response deadline")
+}
+
+async fn request_on(
+    stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    request: Request<Body>,
+) -> Result<Response<Incoming>, hyper::Error> {
+    let (mut sender, connection) =
+        hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
+    tokio::spawn(connection);
+    sender.send_request(request).await
+}
+
+async fn json_response(response: Response<Incoming>, status: u16) -> Value {
+    assert_eq!(response.headers()["content-type"], "application/json");
+    let actual = response.status();
+    let bytes = timeout(DEADLINE, response.into_body().collect())
+        .await
+        .unwrap()
+        .unwrap()
+        .to_bytes();
+    let value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(actual, status, "{value}");
+    value
+}
+
+async fn get(addr: SocketAddr, path: &str, status: u16) -> Value {
+    json_response(request(addr, "GET", path, &[], None).await, status).await
+}
+
+async fn step(addr: SocketAddr, path: &str, body: Value, status: u16) -> Value {
+    json_response(
+        request(addr, "POST", path, &[], Some(body.to_string())).await,
+        status,
+    )
+    .await
+}
+
+fn assert_keys(value: &Value, keys: &[&str]) {
+    let mut actual: Vec<_> = value
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    actual.sort_unstable();
+    let mut keys = keys.to_vec();
+    keys.sort_unstable();
+    assert_eq!(actual, keys);
+}
+
+#[tokio::test]
+async fn station_shapes_and_steps_keep_the_live_connection_and_transaction() {
+    let csms = mock("ocpp1.6").await;
+    csms.respond("Authorize", |_| {
+        Reply::Result(json!({"idTagInfo":{"status":"Invalid"}}))
+    });
+    let (_child, addr) = start(&csms, &[]).await;
+    let health = get(addr, "/v1/health", 200).await;
+    assert_keys(&health, &["ok", "api_version", "version", "stations"]);
+    assert_eq!(health["stations"], 1);
+    let list = get(addr, "/v1/stations", 200).await;
+    let summary = &list["stations"][0];
+    let keys = [
+        "id",
+        "protocol",
+        "connected",
+        "registration",
+        "url",
+        "evse_count",
+        "active_transactions",
+    ];
+    assert_keys(summary, &keys);
+    assert_eq!(summary["id"], "CP-1");
+    assert_eq!(summary["registration"], "Accepted");
+    assert_eq!(summary["protocol"], "ocpp1.6");
+    let detail = get(addr, STATION, 200).await;
+    assert_keys(&detail, &[keys.as_slice(), &["state"]].concat());
+    assert_eq!(detail["state"]["connectors"][0]["ev_connected"], false);
+
+    let result = step(addr, STEPS, json!({"action":"plug","connector":1}), 200).await;
+    assert_keys(&result, &["ok", "step"]);
+    assert_keys(
+        &result["step"],
+        &["index", "name", "label", "action", "status", "duration_ms"],
+    );
+    assert_eq!(result["ok"], true);
+    assert_eq!(result["step"]["status"], "passed");
+    let result = step(
+        addr,
+        STEPS,
+        json!({"action":"start_tx","connector":1,"id_tag":"VALID"}),
+        200,
+    )
+    .await;
+    assert_eq!(result["ok"], true, "{result}");
+    let before = get(addr, STATION, 200).await;
+    assert_eq!(before["connected"], true);
+    assert_eq!(before["active_transactions"], 1);
+    let rejected = step(
+        addr,
+        STEPS,
+        json!({"action":"authorize","id_tag":"INVALID"}),
+        200,
+    )
+    .await;
+    assert_eq!(rejected["ok"], false);
+    assert_eq!(rejected["step"]["status"], "failed");
+    assert_eq!(
+        rejected["step"]["reason"],
+        "authorize: expected status Accepted, got Invalid"
+    );
+    let after = get(addr, STATION, 200).await;
+    assert_eq!(after["connected"], true);
+    assert_eq!(after["active_transactions"], 1);
+    assert_eq!(
+        after["state"]["connectors"][0]["transaction"],
+        before["state"]["connectors"][0]["transaction"]
+    );
+    assert_eq!(csms.connections(), 1);
+    assert_eq!(
+        csms.received()
+            .iter()
+            .filter(|call| call.action == BOOT)
+            .count(),
+        1
+    );
+
+    let log = get(addr, &format!("{LOG}?limit=1"), 200).await;
+    assert_keys(&log, &["station", "entries", "next_cursor", "gap"]);
+    assert_eq!(log["station"], "CP-1");
+    assert_eq!(log["gap"], false);
+    assert_keys(&log["entries"][0], &["id", "event", "data"]);
+    assert_eq!(log["next_cursor"], log["entries"][0]["id"]);
+    let next = get(
+        addr,
+        &format!(
+            "{LOG}?limit=1&since={}",
+            log["next_cursor"].as_str().unwrap()
+        ),
+        200,
+    )
+    .await;
+    assert_ne!(next["next_cursor"], log["next_cursor"]);
+    assert_eq!(get(addr, &format!("{LOG}?since=0"), 200).await["gap"], true);
+}
+
+#[tokio::test]
+async fn step_errors_unknown_station_and_shared_http_responses() {
+    let csms = mock("ocpp1.6").await;
+    let (_child, addr) = start(&csms, &[]).await;
+    for (body, code) in [
+        ("not json", "bad_request"),
+        ("[]", "bad_request"),
+        (r#"{"action":"plug","connector":0}"#, "bad_request"),
+        (r#"{"action":"plug","connector":null}"#, "bad_request"),
+        (r#"{"action":"expect_call"}"#, "unsupported_step"),
+        (r#"{"action":"authorize","id_tag":"${tag}"}"#, "bad_request"),
+    ] {
+        let response = request(addr, "POST", STEPS, &[], Some(body.to_owned())).await;
+        assert_eq!(
+            json_response(response, 400).await["error"]["code"],
+            code,
+            "{body}"
+        );
+    }
+    for query in [
+        "timeout_ms=0",
+        "timeout_ms=86400001",
+        "timeout_ms=abc",
+        "unknown=1",
+    ] {
+        let rejected = step(
+            addr,
+            &format!("{STEPS}?{query}"),
+            json!({"action":"heartbeat"}),
+            400,
+        )
+        .await;
+        assert_eq!(rejected["error"]["code"], "bad_request");
+    }
+    for query in [
+        "limit=0",
+        "limit=1001",
+        "since=%2B1",
+        "since=18446744073709551616",
+    ] {
+        let rejected = get(addr, &format!("{LOG}?{query}"), 400).await;
+        assert_eq!(rejected["error"]["code"], "bad_request");
+    }
+    let unknown = get(addr, "/v1/stations/missing%1B", 404).await;
+    assert_eq!(unknown["error"]["code"], "unknown_station");
+    assert!(
+        !unknown["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains('\x1b')
+    );
+    assert_eq!(
+        get(addr, "/v1/missing", 404).await["error"]["code"],
+        "not_found"
+    );
+    let response = request(addr, "OPTIONS", STATION, &[], None).await;
+    assert_eq!(response.status(), 204);
+    assert_eq!(response.headers()["allow"], "GET, HEAD, OPTIONS");
+    assert_eq!(response.headers()["connection"], "close");
+    let response = request(addr, "DELETE", STATION, &[], None).await;
+    assert_eq!(response.headers()["allow"], "GET, HEAD, OPTIONS");
+    assert_eq!(
+        json_response(response, 405).await["error"]["code"],
+        "method_not_allowed"
+    );
+}
+
+#[tokio::test]
+async fn one_step_at_a_time_and_deadline_is_a_failed_report() {
+    let csms = mock("ocpp1.6").await;
+    let (_child, addr) = start(&csms, &["--call-timeout-ms", "15000"]).await;
+    csms.inject(Fault::silence("Heartbeat"));
+    let mark = csms.mark();
+    let first = tokio::spawn(step(addr, STEPS, json!({"action":"heartbeat"}), 200));
+    csms.wait_for_call_after(mark, "Heartbeat", |_| true, DEADLINE)
+        .await
+        .unwrap();
+    let busy = step(addr, STEPS, json!({"action":"heartbeat"}), 409).await;
+    assert_eq!(
+        busy["error"],
+        json!({"code":"station_busy","message":"a step is already running on CP-1"})
+    );
+    csms.send_delayed_result(
+        mark,
+        "Heartbeat",
+        json!({"currentTime":TIME}),
+        Duration::ZERO,
+        DEADLINE,
+    )
+    .await
+    .unwrap();
+    assert_eq!(timeout(DEADLINE, first).await.unwrap().unwrap()["ok"], true);
+
+    let expired = step(
+        addr,
+        &format!("{STEPS}?timeout_ms=1"),
+        json!({"action":"sleep","ms":60000}),
+        200,
+    )
+    .await;
+    assert_eq!(expired["ok"], false);
+    assert_eq!(expired["step"]["status"], "failed");
+    assert_eq!(expired["step"]["reason"], "step timed out after 1 ms");
+}
+
+#[tokio::test]
+async fn bearer_auth_and_browser_restrictions() {
+    let csms = mock("ocpp1.6").await;
+    let (_child, addr) = start(&csms, &["--api-token", "test-token"]).await;
+    let wrong = request(
+        addr,
+        "GET",
+        "/v1/health",
+        &[("Authorization", "Bearer wrong")],
+        None,
+    )
+    .await;
+    assert_eq!(wrong.headers()["www-authenticate"], "Bearer");
+    assert_eq!(
+        json_response(wrong, 401).await["error"]["code"],
+        "unauthorized"
+    );
+    let right = request(
+        addr,
+        "GET",
+        "/v1/health",
+        &[("Authorization", "Bearer test-token")],
+        None,
+    )
+    .await;
+    assert_eq!(json_response(right, 200).await["ok"], true);
+
+    let second_csms = mock("ocpp1.6").await;
+    let (_child, addr) = start(&second_csms, &[]).await;
+    assert_eq!(get(addr, "/v1/health", 200).await["ok"], true);
+    let cross_site = request(
+        addr,
+        "GET",
+        "/v1/health",
+        &[("Origin", "https://example.test")],
+        None,
+    )
+    .await;
+    assert_eq!(
+        json_response(cross_site, 403).await["error"]["code"],
+        "forbidden"
+    );
+}
+
+#[tokio::test]
+async fn api_tls_requires_a_trusted_client_certificate() {
+    use rcgen::{
+        BasicConstraints, CertificateParams, CertifiedIssuer, ExtendedKeyUsagePurpose, IsCa,
+        KeyPair,
+    };
+    use tokio_rustls::TlsConnector;
+    use tokio_rustls::rustls::crypto::ring::default_provider;
+    use tokio_rustls::rustls::pki_types::{PrivatePkcs8KeyDer, ServerName};
+    use tokio_rustls::rustls::{ClientConfig, RootCertStore};
+
+    let mut ca_params = CertificateParams::default();
+    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let ca = CertifiedIssuer::self_signed(ca_params, KeyPair::generate().unwrap()).unwrap();
+    let server_key = KeyPair::generate().unwrap();
+    let server_cert = CertificateParams::new(vec!["localhost".to_owned()])
+        .unwrap()
+        .signed_by(&server_key, &ca)
+        .unwrap();
+    let client_key = KeyPair::generate().unwrap();
+    let mut client_params = CertificateParams::default();
+    client_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+    let client_cert = client_params.signed_by(&client_key, &ca).unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let write = |file, pem| {
+        let path = dir.path().join(file);
+        std::fs::write(&path, pem).unwrap();
+        path.to_str().unwrap().to_owned()
+    };
+    let cert = write("cert.pem", server_cert.pem());
+    let key = write("key.pem", server_key.serialize_pem());
+    let ca_file = write("ca.pem", ca.pem());
+    let csms = mock("ocpp1.6").await;
+    let (_child, addr) = start(
+        &csms,
+        &[
+            "--api-tls-cert",
+            &cert,
+            "--api-tls-key",
+            &key,
+            "--api-tls-client-ca",
+            &ca_file,
+        ],
+    )
+    .await;
+
+    let mut roots = RootCertStore::empty();
+    roots.add(ca.der().clone()).unwrap();
+    let builder = || {
+        ClientConfig::builder_with_provider(Arc::new(default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots.clone())
+    };
+    let health = |config| async move {
+        let socket = TcpStream::connect(addr).await.unwrap();
+        let domain = ServerName::try_from("localhost").unwrap();
+        let stream = TlsConnector::from(Arc::new(config))
+            .connect(domain, socket)
+            .await
+            .ok()?;
+        let request = Request::builder()
+            .uri("/v1/health")
+            .header("Host", addr.to_string())
+            .body(Body::empty())
+            .unwrap();
+        request_on(stream, request).await.ok()
+    };
+    let anonymous = timeout(DEADLINE, health(builder().with_no_client_auth()))
+        .await
+        .unwrap();
+    assert!(anonymous.is_none());
+    let key = PrivatePkcs8KeyDer::from(client_key.serialize_der()).into();
+    let valid = builder()
+        .with_client_auth_cert(vec![client_cert.der().clone()], key)
+        .unwrap();
+    let authorized = timeout(DEADLINE, health(valid)).await.unwrap().unwrap();
+    assert_eq!(json_response(authorized, 200).await["ok"], true);
+}
+
+#[tokio::test]
+async fn fleet_order_and_v2_steps() {
+    let csms = mock("ocpp2.0.1").await;
+    let (_child, addr) = start(
+        &csms,
+        &[
+            "--count",
+            "2",
+            "--id-template",
+            "CP-{n}",
+            "--protocol",
+            "ocpp2.0.1",
+        ],
+    )
+    .await;
+    csms.wait_for_call_count_after(0, "StatusNotification", 2, |_| true, DEADLINE)
+        .await
+        .unwrap();
+    let list = get(addr, "/v1/stations", 200).await;
+    let stations = list["stations"].as_array().unwrap();
+    assert_eq!(
+        stations
+            .iter()
+            .map(|station| station["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["CP-1", "CP-2"]
+    );
+    assert!(
+        stations
+            .iter()
+            .all(|station| station["protocol"] == "ocpp2.0.1")
+    );
+    let result = step(addr, STEPS, json!({"action":"plug","evse":1}), 200).await;
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(
+        get(addr, STATION, 200).await["state"]["evses"][0]["connectors"][0]["ev_connected"],
+        true
+    );
+    let other = get(addr, "/v1/stations/CP-2/log", 200).await;
+    let entries = other["entries"].as_array().unwrap();
+    assert_eq!(other["entries"][0]["data"]["station"], "CP-2");
+    assert!(
+        entries
+            .iter()
+            .all(|entry| entry["data"]["station"] == "CP-2")
+    );
+}
+
+struct Events {
+    body: Incoming,
+    pending: Vec<u8>,
+}
+
+impl Events {
+    async fn open(addr: SocketAddr, headers: &[(&str, &str)], path: &str) -> Self {
+        let response = request(addr, "GET", path, headers, None).await;
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["content-type"], "text/event-stream");
+        Self {
+            body: response.into_body(),
+            pending: Vec::new(),
+        }
+    }
+
+    async fn next(&mut self) -> Value {
+        timeout(DEADLINE, async {
+            loop {
+                if let Some(end) = self.pending.windows(2).position(|bytes| bytes == b"\n\n") {
+                    let message: Vec<_> = self.pending.drain(..end + 2).collect();
+                    let text = std::str::from_utf8(&message).unwrap();
+                    let field = |prefix| text.lines().find_map(|line| line.strip_prefix(prefix));
+                    if let Some(data) = field("data: ") {
+                        return json!({
+                            "id":field("id: ").unwrap(),
+                            "event":field("event: ").unwrap(),
+                            "data":serde_json::from_str::<Value>(data).unwrap(),
+                        });
+                    }
+                } else {
+                    let frame = self.body.frame().await.unwrap().unwrap();
+                    self.pending.extend_from_slice(&frame.into_data().unwrap());
+                }
+            }
+        })
+        .await
+        .expect("SSE event deadline")
+    }
+}
+
+#[tokio::test]
+async fn sse_frames_resume_from_last_event_id_without_loss() {
+    let csms = mock("ocpp1.6").await;
+    let (_child, addr) = start(&csms, &[]).await;
+    let path = "/v1/events?station=CP-1";
+    let mut stream = Events::open(addr, &[], path).await;
+    assert_eq!(
+        step(addr, STEPS, json!({"action":"heartbeat"}), 200).await["ok"],
+        true
+    );
+    let first = timeout(DEADLINE, async {
+        loop {
+            let event = stream.next().await;
+            if event["event"] == "frame" && event["data"]["frame"][2] == "Heartbeat" {
+                break event;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let cursor = first["id"].as_str().unwrap();
+    drop(stream);
+    assert_eq!(
+        step(addr, STEPS, json!({"action":"heartbeat"}), 200).await["ok"],
+        true
+    );
+    let log_path = format!("{LOG}?since={cursor}");
+    let log = timeout(DEADLINE, async {
+        loop {
+            let log = get(addr, &log_path, 200).await;
+            if log["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["data"]["frame"][2] == "Heartbeat")
+            {
+                break log;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let mut resumed = Events::open(addr, &[("Last-Event-ID", cursor)], path).await;
+    for entry in log["entries"].as_array().unwrap() {
+        assert_eq!(resumed.next().await, *entry);
+    }
+}
+
+#[test]
+fn non_loopback_requires_a_token_and_busy_address_fails_early() {
+    let mut non_loopback = command();
+    non_loopback.args([
+        "--url",
+        "ws://127.0.0.1:1/ocpp",
+        "--api-listen",
+        "0.0.0.0:0",
+    ]);
+    let run = output(non_loopback);
+    assert_eq!(run.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&run.stderr)
+            .contains("is not a loopback address: set --api-token or --api-token-file")
+    );
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut busy = command();
+    busy.args(["--url", "ws://127.0.0.1:1/ocpp", "--api-listen"])
+        .arg(listener.local_addr().unwrap().to_string());
+    let run = output(busy);
+    assert_eq!(run.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains("cannot bind the API listener (--api-listen")
+    );
+}
+
+#[test]
+fn api_flags_are_refused_with_noninteractive_subcommands() {
+    for args in [
+        &["run", "--scenario", "charge-session"][..],
+        &["replay", "session.jsonl"],
+        &["suite", "--all-builtins"],
+        &["check"],
+        &["state", "path"],
+    ] {
+        for flag in [
+            ["--api-listen", "127.0.0.1:0"],
+            ["--api-token", "dummy-token"],
+        ] {
+            // The API flags belong to the station command; after a subcommand clap refuses them.
+            let mut cli = command();
+            cli.args(flag).args(args);
+            let run = output(cli);
+            assert_eq!(run.status.code(), Some(2));
+            let stderr = String::from_utf8_lossy(&run.stderr);
+            assert!(
+                stderr.contains(&format!("--api-listen is not available with {}", args[0])),
+                "{stderr}"
+            );
+        }
+    }
+}
+
+#[test]
+fn api_profile_resolves_paths_and_never_prints_tokens() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("station.toml");
+    std::fs::write(
+        &config,
+        "[connection]\nurl = \"ws://127.0.0.1:1/ocpp\"\n\
+         [profile.lab.api]\napi_listen = \"127.0.0.1:0\"\napi_token_file = \"token.txt\"\n\
+         api_tls_cert = \"cert.pem\"\napi_tls_key = \"key.pem\"\napi_tls_client_ca = \"ca.pem\"\n",
+    )
+    .unwrap();
+    let print = |inline: bool| {
+        let mut cli = command();
+        cli.args(["--print-config=toml", "--profile", "lab", "--config"])
+            .arg(&config);
+        if inline {
+            cli.env("OCPP_API_TOKEN", "test-token-sentinel");
+        }
+        let run = output(cli);
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        String::from_utf8(run.stdout).unwrap()
+    };
+    let effective = print(false);
+    assert!(effective.contains("[api]"));
+    assert!(effective.contains("api_listen = \"127.0.0.1:0\""));
+    for (key, file) in [
+        ("api_token_file", "token.txt"),
+        ("api_tls_cert", "cert.pem"),
+        ("api_tls_key", "key.pem"),
+        ("api_tls_client_ca", "ca.pem"),
+    ] {
+        let path = dir.path().join(file);
+        let path = path.to_str().unwrap().replace('\\', "\\\\");
+        assert!(
+            effective.contains(&format!("{key} = \"{path}\"")),
+            "{effective}"
+        );
+    }
+    let effective = print(true);
+    assert!(!effective.contains("api_token"));
+    assert!(!effective.contains("test-token-sentinel"));
+
+    std::fs::write(&config, "[api]\napi_token = \"test-token-sentinel\"\n").unwrap();
+    let mut cli = command();
+    cli.arg("--config").arg(&config);
+    let run = output(cli);
+    assert_eq!(run.status.code(), Some(2));
+    let stderr = String::from_utf8(run.stderr).unwrap();
+    assert!(stderr.contains("api_token_file"), "{stderr}");
+    assert!(!stderr.contains("test-token-sentinel"));
+}

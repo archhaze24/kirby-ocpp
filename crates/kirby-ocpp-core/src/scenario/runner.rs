@@ -282,6 +282,7 @@ pub async fn run_scenario_subscribed<T: ScenarioTarget>(
         progress,
         events,
         initial_vars(handle, scenario, overrides, index),
+        None,
     )
     .await
 }
@@ -314,7 +315,40 @@ pub async fn run_scenario_with_events<T: ScenarioTarget>(
     events: broadcast::Receiver<Event>,
 ) -> ScenarioReport {
     let vars = initial_vars(handle, scenario, &Vars::new(), 1);
-    run_inner(handle, scenario, cancel, progress, events, vars).await
+    run_inner(handle, scenario, cancel, progress, events, vars, None).await
+}
+
+/// Runs a single parsed step on an attached station, with the scenario report format.
+/// The deadline bounds execution of the step, in addition to any timeout in the step itself.
+pub async fn run_attached_step<T: ScenarioTarget>(
+    handle: &T,
+    step: Step,
+    cancel: &CancelToken,
+    deadline: Duration,
+) -> Option<StepReport> {
+    let scenario = Scenario {
+        name: String::new(),
+        description: String::new(),
+        vars: Vars::new(),
+        steps: vec![step],
+        tags: Vec::new(),
+        source: None,
+        ocpp_version: Some(handle.protocol()),
+    };
+    let vars = initial_vars(handle, &scenario, &Vars::new(), 1);
+    run_inner(
+        handle,
+        &scenario,
+        cancel,
+        None,
+        handle.subscribe(),
+        vars,
+        Some(deadline),
+    )
+    .await
+    .steps
+    .into_iter()
+    .next()
 }
 
 async fn run_inner<T: ScenarioTarget>(
@@ -324,6 +358,7 @@ async fn run_inner<T: ScenarioTarget>(
     progress: Option<&mpsc::UnboundedSender<ScenarioProgress>>,
     events: broadcast::Receiver<Event>,
     vars: Vars,
+    step_deadline: Option<Duration>,
 ) -> ScenarioReport {
     let started = time::now();
     let started_at = super::now_rfc3339();
@@ -382,7 +417,7 @@ async fn run_inner<T: ScenarioTarget>(
             let _ = ctx.vars.insert(&format!("{counter}0"), (*iteration).into());
         }
         let result = tokio::select! {
-            result = ctx.run_step(flat_step.step) => result,
+            result = ctx.run_step_with_deadline(flat_step.step, step_deadline) => result,
             () = cancel.cancelled() => Err("cancelled".to_owned()),
         };
         let status = match result {
@@ -656,6 +691,20 @@ impl<T: ScenarioTarget> Ctx<'_, T> {
                     Err(broadcast::error::RecvError::Closed) => open = false,
                 },
             }
+        }
+    }
+
+    async fn run_step_with_deadline(
+        &mut self,
+        step: &Step,
+        deadline: Option<Duration>,
+    ) -> Result<(), String> {
+        if let Some(limit) = deadline {
+            timeout(limit, self.run_step(step))
+                .await
+                .unwrap_or_else(|_| Err(format!("step timed out after {} ms", limit.as_millis())))
+        } else {
+            self.run_step(step).await
         }
     }
 

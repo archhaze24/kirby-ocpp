@@ -540,4 +540,4 @@ Connection limits: at most 512 connections at once (extra ones are closed immedi
 
 ## Related pages
 
-[CSMS](csms.md) · [Configuration](configuration.md) · [Security](security.md) · [Architecture](architecture.md) · [Docs index](README.md)
+[CSMS](csms.md) · [Emulator HTTP API](emulator-api.md) · [Configuration](configuration.md) · [Security](security.md) · [Architecture](architecture.md) · [Docs index](README.md)

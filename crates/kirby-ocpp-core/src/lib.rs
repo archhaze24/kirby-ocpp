@@ -11,6 +11,7 @@
 pub mod clock;
 pub mod config;
 pub mod config_file;
+pub mod control;
 pub mod error;
 pub mod fleet;
 pub mod fleet2;

@@ -1347,6 +1347,44 @@ fn parse_repeat(
     })
 }
 
+/// Parses one JSON step with the file grammar for the protocol and validates it in isolation.
+///
+/// # Errors
+/// Returns the parser or validation message, or a conversion error for values TOML cannot hold.
+pub fn parse_json_step(value: &Value, protocol: Protocol) -> Result<Step, String> {
+    if !value.is_object() {
+        return Err("the request body must be a JSON object".to_owned());
+    }
+    if contains_null(value) {
+        return Err("a step cannot contain JSON null".to_owned());
+    }
+    let table = toml::Value::try_from(value)
+        .map_err(|error| error.to_string())?
+        .try_into::<toml::Table>()
+        .map_err(|error| error.message().to_owned())?;
+    let step = parse_step(table, 0, protocol).map_err(|message| {
+        if protocol == Protocol::V21 {
+            message.replace("OCPP 2.0.1", "OCPP 2.1")
+        } else {
+            message
+        }
+    })?;
+    let steps = std::slice::from_ref(&step);
+    let mut reserved = BTreeSet::new();
+    collect_counter_names(steps, &mut reserved);
+    validate_steps(steps, &mut Vec::new(), &reserved, protocol)?;
+    Ok(step)
+}
+
+fn contains_null(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::Array(items) => items.iter().any(contains_null),
+        Value::Object(fields) => fields.values().any(contains_null),
+        _ => false,
+    }
+}
+
 /// `open_loops` is the number of `repeat` steps around this one; `mode` is the version the
 /// file declares (`Protocol::V16` without a declaration). 2.0.1 and 2.1 share the 2.x grammar.
 fn parse_step(mut table: toml::Table, open_loops: usize, mode: Protocol) -> Result<Step, String> {

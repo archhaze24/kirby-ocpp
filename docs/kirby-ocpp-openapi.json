@@ -1,0 +1,367 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "kirby-ocpp HTTP API",
+    "version": "1.0.0",
+    "description": "Version 1 of the emulator control API. Bearer authentication is required when configured. HEAD is implied for GET routes. OPTIONS is handled for every listed route."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:9100",
+      "description": "Example loopback listener. The configured listener may use HTTPS."
+    }
+  ],
+  "security": [{ "bearerAuth": [] }, {  }],
+  "paths": {
+    "/v1": {
+      "get": {
+        "operationId": "getIndex",
+        "summary": "List API resources",
+        "responses": {
+          "200": {
+            "description": "API index",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "api_version": { "const": 1 },
+                    "version": { "type": "string" },
+                    "resources": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "path": { "type": "string" },
+                          "methods": { "type": "array", "items": { "type": "string" } }
+                        },
+                        "required": ["path", "methods"]
+                      }
+                    }
+                  },
+                  "required": ["api_version", "version", "resources"]
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/v1/health": {
+      "get": {
+        "operationId": "getHealth",
+        "responses": {
+          "200": {
+            "description": "Health and station count",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Health" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/v1/stations": {
+      "get": {
+        "operationId": "listStations",
+        "responses": {
+          "200": {
+            "description": "Stations in fleet order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "stations": { "type": "array", "items": { "$ref": "#/components/schemas/Station" } } },
+                  "required": ["stations"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/v1/stations/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/StationId" }],
+      "get": {
+        "operationId": "getStation",
+        "responses": {
+          "200": {
+            "description": "Station and live protocol-specific snapshot",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StationDetail" } } }
+          },
+          "400": {
+            "description": "Invalid station id in the path (`bad_request`).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": {
+            "description": "Unknown station (`unknown_station`).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          }
+        }
+      }
+    },
+    "/v1/stations/{id}/steps": {
+      "parameters": [{ "$ref": "#/components/parameters/StationId" }],
+      "post": {
+        "operationId": "runStep",
+        "parameters": [
+          {
+            "name": "timeout_ms",
+            "in": "query",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 86400000, "default": 30000 },
+            "description": "Execution deadline in milliseconds."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Step" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Scenario step report, including a failed step or timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": { "type": "boolean", "description": "True when the step status is passed." },
+                    "step": { "$ref": "#/components/schemas/StepReport" }
+                  },
+                  "required": ["ok", "step"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, step, or query (`bad_request`) or a step that requires a scenario (`unsupported_step`).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": {
+            "description": "Unknown station (`unknown_station`).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "408": {
+            "description": "Request body deadline reached (`request_timeout`).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "409": {
+            "description": "A step is already running on the station (`station_busy`).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB (`payload_too_large`).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "429": {
+            "description": "Request body budget exhausted (`too_many_requests`).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "500": {
+            "description": "The runner did not produce a step report (`internal_error`).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          }
+        }
+      }
+    },
+    "/v1/stations/{id}/log": {
+      "parameters": [{ "$ref": "#/components/parameters/StationId" }],
+      "get": {
+        "operationId": "getStationLog",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 100 }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "schema": { "type": "string", "pattern": "^[0-9]+$" },
+            "description": "Return entries after this event id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Retained station events in log order",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StationLog" } } }
+          },
+          "400": {
+            "description": "Invalid query or station id (`bad_request`).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": {
+            "description": "Unknown station (`unknown_station`).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          }
+        }
+      }
+    },
+    "/v1/events": {
+      "get": {
+        "operationId": "streamEvents",
+        "parameters": [
+          { "name": "station", "in": "query", "schema": { "type": "string" } },
+          {
+            "name": "last_event_id",
+            "in": "query",
+            "description": "Alternative to the Last-Event-ID header.",
+            "schema": { "type": "string", "pattern": "^[0-9]+$" }
+          },
+          { "name": "Last-Event-ID", "in": "header", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Server-sent event stream",
+            "content": { "text/event-stream": { "schema": { "type": "string" } } }
+          },
+          "400": {
+            "description": "Invalid query (`bad_request`).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "503": {
+            "description": "All 16 stream slots are in use (`too_many_streams`).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": { "bearerAuth": { "type": "http", "scheme": "bearer" } },
+    "parameters": { "StationId": { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } },
+    "responses": {
+      "Unauthorized": {
+        "description": "A token is configured and the request has none or a wrong one (`unauthorized`); carries `WWW-Authenticate: Bearer`",
+        "headers": { "WWW-Authenticate": { "schema": { "type": "string" } } },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Forbidden": {
+        "description": "A tokenless request has an Origin header, Sec-Fetch-Site: cross-site, or a non-loopback Host (`forbidden`).",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": { "code": { "type": "string" }, "message": { "type": "string" } },
+            "required": ["code", "message"]
+          }
+        },
+        "required": ["error"]
+      },
+      "Health": {
+        "type": "object",
+        "properties": {
+          "ok": { "const": true },
+          "api_version": { "const": 1 },
+          "version": { "type": "string" },
+          "stations": { "type": "integer", "minimum": 0 }
+        },
+        "required": ["ok", "api_version", "version", "stations"]
+      },
+      "Station": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "protocol": { "enum": ["ocpp1.6", "ocpp2.0.1", "ocpp2.1"] },
+          "connected": { "type": "boolean" },
+          "registration": { "enum": ["Accepted", "Pending", "Rejected", null] },
+          "url": { "type": "string", "description": "CSMS URL with credentials removed." },
+          "evse_count": { "type": "integer", "minimum": 0 },
+          "active_transactions": { "type": "integer", "minimum": 0 }
+        },
+        "required": ["id", "protocol", "connected", "registration", "url", "evse_count", "active_transactions"],
+        "additionalProperties": false
+      },
+      "StationDetail": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "protocol": { "enum": ["ocpp1.6", "ocpp2.0.1", "ocpp2.1"] },
+          "connected": { "type": "boolean" },
+          "registration": { "enum": ["Accepted", "Pending", "Rejected", null] },
+          "url": { "type": "string", "description": "CSMS URL with credentials removed." },
+          "evse_count": { "type": "integer", "minimum": 0 },
+          "active_transactions": { "type": "integer", "minimum": 0 },
+          "state": { "type": "object", "description": "Serialized snapshot. Keys depend on the station's protocol." }
+        },
+        "required": ["id", "protocol", "connected", "registration", "url", "evse_count", "active_transactions", "state"],
+        "additionalProperties": false
+      },
+      "Step": {
+        "type": "object",
+        "description": "One step in the station protocol's TOML scenario grammar, with JSON values. JSON null and variable expressions are invalid. expect_call, expect_reply, and repeat require a scenario.",
+        "properties": {
+          "action": { "type": "string", "not": { "enum": ["expect_call", "expect_reply", "repeat"] } },
+          "name": { "type": "string" },
+          "expect": { "type": "object" },
+          "capture": { "type": "object", "additionalProperties": { "type": "string" } }
+        },
+        "required": ["action"]
+      },
+      "StepReport": {
+        "type": "object",
+        "properties": {
+          "index": { "const": 0 },
+          "name": { "type": "string" },
+          "label": { "type": "string" },
+          "action": { "type": "string" },
+          "status": { "enum": ["passed", "failed", "skipped"] },
+          "duration_ms": { "type": "integer", "minimum": 0 },
+          "reason": { "type": "string" },
+          "params": { "type": "object" },
+          "expected": {  },
+          "actual": { "type": "string" }
+        },
+        "required": ["index", "name", "label", "action", "status", "duration_ms"],
+        "additionalProperties": false
+      },
+      "StationLog": {
+        "type": "object",
+        "properties": {
+          "station": { "type": "string" },
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string", "pattern": "^[0-9]+$" },
+                "event": { "type": "string" },
+                "data": { "type": "object" }
+              },
+              "required": ["id", "event", "data"],
+              "additionalProperties": false
+            }
+          },
+          "next_cursor": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9]+$",
+            "description": "ID of the last returned entry, or null if the page is empty."
+          },
+          "gap": {
+            "type": "boolean",
+            "description": "The requested cursor precedes the available portion of the event ring."
+          }
+        },
+        "required": ["station", "entries", "next_cursor", "gap"],
+        "additionalProperties": false
+      }
+    }
+  }
+}

@@ -10,7 +10,7 @@ Contents: [Crate map](#crate-map) · [Layer contracts](#layer-contracts) · [Emu
 kirby-ocpp (bin)   ---> kirby-ocpp-tui ---> kirby-ocpp-core
 kirby-csms (bin)   ---> kirby-csms-tui ---> kirby-csms-core ---> kirby-ocpp-core
                         kirby-csms-tui ---> kirby-ocpp-tui   (shared terminal pieces only)
-kirby-csms (bin)   ---> kirby-ocpp-http ---> kirby-ocpp-core (HTTP API plumbing)
+kirby-csms (bin), kirby-ocpp (bin) ---> kirby-ocpp-http ---> kirby-ocpp-core (HTTP API plumbing)
 kirby-ocpp-testkit (dev only, publish = false) ---> kirby-csms-core, kirby-ocpp-core
 kirby-csms-web (wasm, separate workspace, publish = false) --- trunk ---> kirby-csms/web/dist/ --- build.rs ---> kirby-csms (bin)
 ```
@@ -178,6 +178,7 @@ The station does not connect by itself: the caller sends `Command::Connect`.
 | Per-protocol action registry (names, forms, palette texts, rule targets) | `kirby-csms-core/src/registry/` (`mod.rs` types and lookups, `ocpp16.rs`, `ocpp201.rs` and `ocpp21.rs` tables) |
 | CSMS script and stdin commands | `kirby-csms/src/script.rs`, `stdin_cmd.rs`, shared `commands.rs` |
 | CSMS HTTP control API (routes) | `kirby-csms/src/api/`, [api.md](api.md) |
+| Emulator HTTP control API (routes, startup) | `kirby-ocpp/src/api/`; protocol-neutral JSON (event objects, station summary, one step from JSON) in `kirby-ocpp-core/src/control.rs`; [emulator-api.md](emulator-api.md) |
 | HTTP listener, auth, limits, event ring, SSE | `kirby-ocpp-http/src/` |
 | TUI forms, keys, palette | `kirby-ocpp-tui/src/{forms,keys,palette}.rs`, `kirby-csms-tui/src/{form,keys,actions}.rs` |
 | Release plumbing | `RELEASING.md`, `.github/workflows/`, `.github/scripts/release-notes.sh`, `npm/` |

@@ -13,7 +13,7 @@ Contents: [Precedence and booleans](#precedence-and-booleans) · [kirby-ocpp](#k
 
 ## kirby-ocpp
 
-`kirby-ocpp [OPTIONS] [COMMAND]`. Station options are also accepted after the subcommand. `run --help`, `replay --help`, `suite --help` and `check --help` list them and point here; the help of `version`, `completions` and `scenarios` omits them (they are still accepted there and ignored), `version --help` shows only `--json`, and `state --help` shows only `--id`, `--state-dir` and `--json`. `--url` (or `OCPP_URL`) is the only required value for a real connection; without it the error shows an example and names `kirby-csms --listen 127.0.0.1:9000` as a local peer. `kirby-ocpp --help` groups the flags under the headings Connection, Identity, Fleet, Station, EV, Reconnect, TLS, Output, Faults and Configuration (`run` and `suite` add Scenarios); the tables below use a similar grouping (the headings differ in places).
+`kirby-ocpp [OPTIONS] [COMMAND]`. Station options are also accepted after the subcommand. `run --help`, `replay --help`, `suite --help` and `check --help` list them and point here; the help of `version`, `completions` and `scenarios` omits them (they are still accepted there and ignored), `version --help` shows only `--json`, and `state --help` shows only `--id`, `--state-dir` and `--json`. `--url` (or `OCPP_URL`) is the only required value for a real connection; without it the error shows an example and names `kirby-csms --listen 127.0.0.1:9000` as a local peer. `kirby-ocpp --help` groups the flags under the headings Connection, Identity, Fleet, Station, EV, Reconnect, TLS, Output, API, Faults and Configuration (`run` and `suite` add Scenarios); the tables below use a similar grouping (the headings differ in places).
 
 ### Station and connection
 
@@ -99,6 +99,19 @@ Profiles and certificates are explained in [Security](security.md).
 | `--record-overwrite` | | off | Replace the `--record` file when it exists; needs `--record`. The old file is kept until the new recording is finished, and when the run records nothing |
 | `--licenses` | | | Print third-party license notices and exit |
 | `-V, --version`, `-h, --help` | | | `--version` prints one line; `kirby-ocpp version` prints the build details |
+
+### API
+
+The local HTTP control API of the emulator, off by default: [Emulator HTTP API](emulator-api.md). Works with the terminal UI, headless and fleet runs; with `run`, `replay`, `suite`, `check` or `state` these settings (also from the environment or a configuration file) exit 2 with `--api-listen is not available with <subcommand>`. Give the flags before a subcommand name; `run --help` and the other subcommand helps do not list them.
+
+| Flag | Env | Default | Meaning |
+| --- | --- | --- | --- |
+| `--api-listen <ADDR>` | `OCPP_API_LISTEN` | off | Address of the API; port `0` picks a free port. Bound before the station starts: a busy address exits 1 naming `--api-listen`. Prints `api listening on URL` (with `--json` the event `{"type":"api_listening","url":"..."}`). A non-loopback address needs a token and `--api-tls-cert` (exit 2 otherwise) |
+| `--api-token <TOKEN>` | `OCPP_API_TOKEN` | none | Bearer token the API requires (visible in `ps`: prefer the environment variable or `--api-token-file`); needs `--api-listen`, excludes `--api-token-file`; visible ASCII without spaces |
+| `--api-token-file <FILE>` | `OCPP_API_TOKEN_FILE` | none | File holding the token (read once, trailing newline dropped, must not be empty, valid UTF-8, at most 64 KiB; a warning on unix when group/world readable); needs `--api-listen` |
+| `--api-tls-cert <FILE>` | `OCPP_API_TLS_CERT` | none | Server certificate chain (PEM) that makes the API serve HTTPS; needs `--api-tls-key` and `--api-listen` |
+| `--api-tls-key <FILE>` | `OCPP_API_TLS_KEY` | none | Server private key (PEM) of the API certificate; needs `--api-tls-cert` |
+| `--api-tls-client-ca <FILE>` | `OCPP_API_TLS_CLIENT_CA` | none | Trusted CA(s) for API client certificates; every client must present one (mutual TLS); needs `--api-tls-cert` |
 
 ### Configuration
 
@@ -239,7 +252,7 @@ For every setting: command-line flag, then environment variable, then the select
 
 * TOML, at most 1 MiB. A file that cannot be read, is too large, is not valid TOML or breaks any rule below exits 2 with a message that names the file and, where it applies, the key path (`connection.url`, `profile.lab.tls.tls_ca`).
 * Top-level `schema = 1` is optional; no other value is accepted. Top-level `protocol` is optional and is `"ocpp1.6"`, `"ocpp2.0.1"` or `"ocpp2.1"`; no other value is accepted. It sets `--protocol` unless the flag or `OCPP_PROTOCOL` is given, and `--print-config=toml` writes the effective one. The name `protocol` is reserved for the OCPP version of the file; synonyms such as `ocpp_version` are rejected as unknown keys. Both keys are accepted only at the top level.
-* Settings sit in tables. The tables match the headings of `kirby-ocpp --help`, in lower case: `[connection]`, `[identity]`, `[station]`, `[ev]`, `[tls]`, `[reconnect]`, `[fleet]`, `[faults]` and `[output]`.
+* Settings sit in tables. The tables match the headings of `kirby-ocpp --help`, in lower case: `[connection]`, `[identity]`, `[station]`, `[ev]`, `[tls]`, `[reconnect]`, `[fleet]`, `[faults]`, `[output]` and `[api]`.
 * The key of a setting is the long flag name with `-` replaced by `_`: `--tls-ca` is `tls_ca`, `--reconnect-max-ms` is `reconnect_max_ms`. The key keeps its table even when the table name repeats a prefix (`[tls]` holds `tls_ca`). Values have the type of the flag: text, integer, boolean (`true` or `false`), or an array of text for `rule`. Text values are not trimmed or parsed any differently from the same flag; a value that the flag would refuse (out of range, empty, wrong form) is refused with the same message.
 * Unknown tables and unknown keys are errors, never ignored. A key in the wrong table is an unknown key.
 * Settings that exist for one OCPP version only belong to a version table below the section, such as `[station.v16]`, `[station.v201]` or `[station.v21]`. No setting needs one today; the table names are reserved and hold no keys yet. A file that sets a 1.6-only key (`rule`, `authorization_key_encoding`, `security_profile_fallback`, `additional_root_certificate_check`) is refused with `ocpp2.0.1` and `ocpp2.1`, like the flag.
@@ -257,6 +270,7 @@ For every setting: command-line flag, then environment variable, then the select
 | `[fleet]` | `count`, `id_template`, `first_index`, `stagger_ms` |
 | `[faults]` | `rule` (array of `ACTION=BEHAVIOR[*COUNT]` strings, see [Response rules](#response-rules---rule)) |
 | `[output]` | `show_secrets`, `no_tui`, `json`, `log_file`, `verbose`, `quiet`, `color`, `time` |
+| `[api]` | `api_listen`, `api_token_file`, `api_tls_cert`, `api_tls_key`, `api_tls_client_ca` |
 
 The meaning, default and range of each key are those of the flag with the same name in the tables above. Pure switches (`tls_skip_verify`, `no_persist`, `show_secrets`, ...) take `true` or `false`; `false` leaves the switch off.
 
@@ -266,7 +280,7 @@ The meaning, default and range of each key are those of the flag with the same n
 
 ### Secrets
 
-A configuration file never carries a secret. A key that would hold one is a configuration error that names the key and the allowed alternatives (a `*_file` key naming a file with the secret, or the environment variable). The only such value of `kirby-ocpp` is the password in the URL: a `url` such as `ws://user:password@host/path` is rejected in the file, and the message does not repeat the password. Pass that URL with `--url` or `OCPP_URL`. The `AuthorizationKey` of a station is set by the CSMS and lives in the state directory, not in the configuration. Certificate and key settings (`tls_ca`, `tls_cert`, `tls_key`) are paths to files, which is allowed.
+A configuration file never carries a secret. A key that would hold one is a configuration error that names the key and the allowed alternatives (a `*_file` key naming a file with the secret, or the environment variable). The API token goes into a file named by `api_token_file` (an `api_token` key is refused), or into `OCPP_API_TOKEN`. The other such value of `kirby-ocpp` is the password in the URL: a `url` such as `ws://user:password@host/path` is rejected in the file, and the message does not repeat the password. Pass that URL with `--url` or `OCPP_URL`. The `AuthorizationKey` of a station is set by the CSMS and lives in the state directory, not in the configuration. Certificate and key settings (`tls_ca`, `tls_cert`, `tls_key`) are paths to files, which is allowed.
 
 `--print-config=toml` omits the password of a URL and never reads or prints the content of the files that paths point to.
 

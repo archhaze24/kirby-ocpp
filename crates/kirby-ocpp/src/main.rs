@@ -9,6 +9,7 @@ macro_rules! eprintln {
     };
 }
 
+mod api;
 mod check;
 mod cli;
 mod fleet;
@@ -122,10 +123,28 @@ async fn real_main() -> ExitCode {
         !headless::resolve_color(cli.color, true, no_color),
     );
     let command = cli.command.take();
+    let offline_api = match &command {
+        Some(Cmd::Run(_)) => Some("run"),
+        Some(Cmd::Replay(_)) => Some("replay"),
+        Some(Cmd::Suite(_)) => Some("suite"),
+        Some(Cmd::Check(_)) => Some("check"),
+        Some(Cmd::State { .. }) => Some("state"),
+        _ => None,
+    };
+    if let Some(subcommand) = offline_api
+        && cli.has_api_settings()
+    {
+        return usage_error(&format!("--api-listen is not available with {subcommand}"));
+    }
     match &command {
         Some(Cmd::Version) => return print_version(cli.json),
         Some(Cmd::Completions { shell }) => return print_completions(*shell),
         _ => {}
+    }
+    if command.is_none()
+        && let Err(error) = cli.validate_api_flags()
+    {
+        return usage_error(&error);
     }
     let protocol = cli.protocol.protocol();
     if !protocol.is_station_implemented() {
@@ -179,7 +198,19 @@ async fn real_main() -> ExitCode {
         .map(|path| RecordTarget::new(path, cli.record_overwrite));
     if let Some(target) = &mut record {
         target.protect("the configuration file", cli.config.as_deref());
+        target.protect("the API token file", cli.api_token_file.as_deref());
+        target.protect("the API TLS certificate", cli.api_tls_cert.as_deref());
+        target.protect("the API TLS key", cli.api_tls_key.as_deref());
+        target.protect("the API TLS client CA", cli.api_tls_client_ca.as_deref());
     }
+    let api = if print_config.is_none() {
+        match api::Plan::prepare(&cli).await {
+            Ok(api) => api,
+            Err(code) => return code,
+        }
+    } else {
+        None
+    };
     let state_dir_given = cli.state_dir.is_some();
     let connector = ConnectorId::new(cli.connector);
     let mut config = match cli.into_config() {
@@ -321,9 +352,9 @@ async fn real_main() -> ExitCode {
         }
         None => {
             if is_fleet {
-                return fleet::interactive(config, spec, tui, json, log_file.as_deref()).await;
+                return fleet::interactive(config, spec, tui, json, log_file.as_deref(), api).await;
             }
-            interactive(config, tui, json, log_file.as_deref(), record.as_ref()).await
+            interactive(config, tui, json, log_file.as_deref(), record.as_ref(), api).await
         }
     }
 }
@@ -827,6 +858,7 @@ async fn interactive(
     json: bool,
     log_file: Option<&Path>,
     record: Option<&RecordTarget>,
+    api: Option<api::Plan>,
 ) -> ExitCode {
     if let Some(target) = record
         && let Err(error) = target.check_against(&[("the --log-file", log_file)])
@@ -836,7 +868,7 @@ async fn interactive(
     let station = config.charge_point_id.clone();
     let protocol = config.protocol;
     record::scope(record, &station, protocol, |sink| {
-        interactive_recorded(config, tui, json, log_file, sink)
+        interactive_recorded(config, tui, json, log_file, sink, api)
     })
     .await
 }
@@ -847,21 +879,30 @@ async fn interactive_recorded(
     json: bool,
     log_file: Option<&Path>,
     sink: Option<RecordSink>,
+    api: Option<api::Plan>,
 ) -> ExitCode {
-    match AnyStation::spawn(config, sink) {
+    let (code, api) = match AnyStation::spawn(config, sink) {
         AnyStation::V16(handle, join) => {
-            interactive_station(handle, join, tui, json, log_file, |handle| {
+            let api = api.map(|plan| plan.spawn([handle.clone()], json));
+            let code = interactive_station(handle, join, tui, json, log_file, |handle| {
                 kirby_ocpp_tui::run(handle, headless::tui_options())
             })
-            .await
+            .await;
+            (code, api)
         }
         AnyStation::V2(handle, join) => {
-            interactive_station(handle, join, tui, json, log_file, |handle| {
+            let api = api.map(|plan| plan.spawn([handle.clone()], json));
+            let code = interactive_station(handle, join, tui, json, log_file, |handle| {
                 kirby_ocpp_tui::v2::run2(handle, headless::tui_options())
             })
-            .await
+            .await;
+            (code, api)
         }
+    };
+    if let Some(api) = api {
+        api.finish().await;
     }
+    code
 }
 
 /// The station of an interactive run: terminal UI (`run_ui`) first, headless when it is off or

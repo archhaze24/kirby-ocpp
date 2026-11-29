@@ -7,6 +7,7 @@
 //! are accepted (any other text is an error, whereas `z.coerce.boolean()` made every
 //! non-empty string `true`).
 
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use clap::builder::BoolishValueParser;
@@ -328,6 +329,35 @@ pub struct Cli {
         default_value = "literal"
     )]
     pub authorization_key_encoding: KeyEncodingChoice,
+
+    /// Address of the local HTTP control API (off by default); port 0 picks a free port. A non-loopback address needs a token (--api-token or --api-token-file) and --api-tls-cert
+    #[arg(
+        help_heading = "API",
+        long,
+        env = "OCPP_API_LISTEN",
+        value_name = "ADDR"
+    )]
+    pub api_listen: Option<SocketAddr>,
+
+    /// Bearer token the API requires (visible in ps: prefer the environment variable or --api-token-file); needs --api-listen
+    #[arg(help_heading = "API", long, env = "OCPP_API_TOKEN", value_name = "TOKEN", hide_env_values = true, value_parser = non_empty)]
+    pub api_token: Option<String>,
+
+    /// File holding the API bearer token (read once; a trailing newline is dropped); needs --api-listen
+    #[arg(help_heading = "API", long, env = "OCPP_API_TOKEN_FILE", value_name = "FILE", value_parser = non_empty_path)]
+    pub api_token_file: Option<PathBuf>,
+
+    /// Server certificate chain (PEM) that makes the API serve HTTPS; needs --api-tls-key and --api-listen. A non-loopback --api-listen needs it
+    #[arg(help_heading = "API", long, env = "OCPP_API_TLS_CERT", value_name = "FILE", value_parser = non_empty_path)]
+    pub api_tls_cert: Option<PathBuf>,
+
+    /// Server private key (PEM) of the API certificate; needs --api-tls-cert
+    #[arg(help_heading = "API", long, env = "OCPP_API_TLS_KEY", value_name = "FILE", value_parser = non_empty_path)]
+    pub api_tls_key: Option<PathBuf>,
+
+    /// Trusted CA certificate(s) (PEM) for API clients; every client must present a certificate signed by them (mutual TLS); needs --api-tls-cert
+    #[arg(help_heading = "API", long, env = "OCPP_API_TLS_CLIENT_CA", value_name = "FILE", value_parser = non_empty_path)]
+    pub api_tls_client_ca: Option<PathBuf>,
 
     /// Misbehave on purpose when the CSMS sends a command: ACTION=BEHAVIOR[*COUNT]. Repeatable
     #[arg(
@@ -1021,6 +1051,76 @@ impl Cli {
         cli
     }
 
+    /// Whether any API setting was given on the command line, in the environment or in a file.
+    pub fn has_api_settings(&self) -> bool {
+        self.api_listen.is_some()
+            || self.api_token.is_some()
+            || self.api_token_file.is_some()
+            || self.api_tls_cert.is_some()
+            || self.api_tls_key.is_some()
+            || self.api_tls_client_ca.is_some()
+    }
+
+    /// Checks dependencies between API flags without opening files.
+    pub fn validate_api_flags(&self) -> Result<(), String> {
+        if self.api_listen.is_none() && self.has_api_settings() {
+            return Err(
+                "--api-token, --api-token-file and --api-tls-cert need --api-listen".to_owned(),
+            );
+        }
+        if self.api_token.is_some() && self.api_token_file.is_some() {
+            return Err("--api-token cannot be used with --api-token-file".to_owned());
+        }
+        if self.api_tls_cert.is_some() && self.api_tls_key.is_none() {
+            return Err("--api-tls-cert needs --api-tls-key".to_owned());
+        }
+        if (self.api_tls_key.is_some() || self.api_tls_client_ca.is_some())
+            && self.api_tls_cert.is_none()
+        {
+            let flag = if self.api_tls_key.is_some() {
+                "--api-tls-key"
+            } else {
+                "--api-tls-client-ca"
+            };
+            return Err(format!("{flag} needs --api-tls-cert"));
+        }
+        Ok(())
+    }
+
+    /// Checks API authentication and reads its optional token once.
+    pub fn api_token(&self) -> Result<Option<String>, String> {
+        let token = if let Some(path) = &self.api_token_file {
+            Some(read_key_file(path, "--api-token-file")?)
+        } else {
+            self.api_token.clone()
+        };
+        if let Some(token) = &token
+            && !token.bytes().all(|byte| byte.is_ascii_graphic())
+        {
+            return Err(
+                "the API token must be visible ASCII without spaces or control characters"
+                    .to_owned(),
+            );
+        }
+        if let Some(addr) = self.api_listen
+            && !addr.ip().is_loopback()
+        {
+            if token.is_none() {
+                return Err(format!(
+                    "--api-listen {addr} is not a loopback address: set --api-token or --api-token-file"
+                ));
+            }
+            if self.api_tls_cert.is_none() {
+                return Err(format!(
+                    "--api-listen {addr} is not a loopback address: the token would travel in \
+                     clear text; set --api-tls-cert and --api-tls-key, or listen on a loopback \
+                     address"
+                ));
+            }
+        }
+        Ok(token)
+    }
+
     /// The effective settings as a configuration file (`--print-config=toml`): every
     /// setting that has a value, paths absolute, the URL without its password, no secrets.
     #[allow(clippy::too_many_lines, reason = "one line per setting")]
@@ -1094,6 +1194,19 @@ impl Cli {
             values.push(("tls_server_name", text(name)));
         }
         values.push(("tls_skip_verify", Value::Bool(self.tls_skip_verify)));
+        if let Some(addr) = self.api_listen {
+            values.push(("api_listen", text(&addr.to_string())));
+        }
+        for (key, file) in [
+            ("api_token_file", &self.api_token_file),
+            ("api_tls_cert", &self.api_tls_cert),
+            ("api_tls_key", &self.api_tls_key),
+            ("api_tls_client_ca", &self.api_tls_client_ca),
+        ] {
+            if let Some(file) = file {
+                values.push((key, path(file)));
+            }
+        }
         // The 1.6-only settings stay out of a 2.x file: --config would refuse them.
         let v16 = protocol == Protocol::V16;
         if v16 {
@@ -1236,6 +1349,49 @@ impl Cli {
         })
     }
 }
+
+/// Reads a file that holds one key: a trailing line end is dropped, an empty key is an error.
+fn read_key_file(path: &std::path::Path, what: &str) -> Result<String, String> {
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(KEY_FILE_MAX + 1).read_to_end(&mut bytes))
+        .map_err(|error| format!("{what}: cannot read {}: {error}", path.display()))?;
+    if bytes.len() as u64 > KEY_FILE_MAX {
+        return Err(format!(
+            "{what}: {} is larger than {KEY_FILE_MAX} bytes",
+            path.display()
+        ));
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|_| format!("{what}: {} is not valid UTF-8", path.display()))?;
+    let key = text.trim_end_matches(['\n', '\r']);
+    if key.is_empty() {
+        return Err(format!("{what}: {} is empty", path.display()));
+    }
+    warn_if_shared(path);
+    Ok(key.to_owned())
+}
+
+/// Largest key file that is read, in bytes.
+const KEY_FILE_MAX: u64 = 64 * 1024;
+
+/// Prints a warning when the token file can be read by the group or by others.
+#[cfg(unix)]
+fn warn_if_shared(path: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(meta) = std::fs::metadata(path)
+        && meta.permissions().mode() & 0o044 != 0
+    {
+        eprintln!(
+            "warning: {} is readable by group or others; chmod 600 it",
+            path.display()
+        );
+    }
+}
+
+#[cfg(not(unix))]
+fn warn_if_shared(_path: &std::path::Path) {}
 
 fn parse_rule(value: &str) -> Result<ResponseRule, String> {
     value

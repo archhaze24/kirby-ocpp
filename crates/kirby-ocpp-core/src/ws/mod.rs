@@ -45,9 +45,13 @@ mod handshake;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod probe;
 #[cfg(not(target_arch = "wasm32"))]
+mod server_tls;
+#[cfg(not(target_arch = "wasm32"))]
 mod task;
 #[cfg(not(target_arch = "wasm32"))]
 mod tls;
+#[cfg(not(target_arch = "wasm32"))]
+pub use server_tls::{server_config_from_pem, server_config_with_client_ca};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use tls::WILDCARD_REFUSED;

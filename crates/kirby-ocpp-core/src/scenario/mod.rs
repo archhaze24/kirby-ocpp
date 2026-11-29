@@ -23,14 +23,15 @@ pub use self::junit::{
     JunitRetries, JunitRun, JunitSuite, junit_xml, junit_xml_retried, junit_xml_retried_for,
     junit_xml_runs, junit_xml_runs_for,
 };
+pub use self::model::parse_json_step;
 pub use self::model::{
     Action, Condition, DEFAULT_TIMEOUT_MS, Expect, Scenario, Step, read_scenario_file,
 };
 pub use self::model2::{Action2, ComponentRef, Condition2, VariableRef};
 pub use self::runner::{
     RunStatus, ScenarioProgress, ScenarioReport, ScenarioRunner, ScenarioTarget, StepDetail,
-    StepReport, StepStatus, run_scenario, run_scenario_subscribed, run_scenario_with_events,
-    run_scenario_with_vars,
+    StepReport, StepStatus, run_attached_step, run_scenario, run_scenario_subscribed,
+    run_scenario_with_events, run_scenario_with_vars,
 };
 pub use self::vars::Vars;
 

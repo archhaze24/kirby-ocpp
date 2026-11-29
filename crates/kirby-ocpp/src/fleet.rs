@@ -122,18 +122,40 @@ fn run_ui(fleet: &AnyFleet) -> Pin<Box<dyn Future<Output = Result<(), TuiError>>
 
 /// Connects every station and shows them in the terminal UI, or logs tagged events until
 /// interrupted.
-#[allow(clippy::too_many_lines)]
 pub async fn interactive(
     config: StationConfig,
     spec: FleetSpec,
     tui: bool,
     json: bool,
     log_file: Option<&Path>,
+    api: Option<crate::api::Plan>,
 ) -> ExitCode {
     let mut fleet = match AnyFleet::spawn(&config, &spec) {
         Ok(fleet) => fleet,
         Err(error) => return usage_error(&error.to_string()),
     };
+    let api = api.map(|plan| match fleet.stations() {
+        Either::Left(stations) => {
+            plan.spawn(stations.iter().map(|(_, handle)| handle.clone()), json)
+        }
+        Either::Right(stations) => {
+            plan.spawn(stations.iter().map(|(_, handle)| handle.clone()), json)
+        }
+    });
+    let code = interactive_fleet(&mut fleet, tui, json, log_file).await;
+    if let Some(api) = api {
+        api.finish().await;
+    }
+    code
+}
+
+#[allow(clippy::too_many_lines)]
+async fn interactive_fleet(
+    fleet: &mut AnyFleet,
+    tui: bool,
+    json: bool,
+    log_file: Option<&Path>,
+) -> ExitCode {
     // One watcher per station, subscribed before anything connects (also before the terminal UI
     // does). When every station has given up reconnecting the headless run ends with code 1
     // instead of idling.
@@ -153,7 +175,7 @@ pub async fn interactive(
                 }
             }
         }
-        let mut ui = run_ui(&fleet);
+        let mut ui = run_ui(fleet);
         // Like the single station: connect at startup (staggered), while the UI is up.
         // Connect failures are printed after the UI ends (stderr would garble the screen).
         let mut connect_failures = Vec::new();

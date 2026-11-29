@@ -29,6 +29,7 @@ The station connects at startup in every mode (`--print-config`, `version`, `com
 | `scenarios list` / `show NAME` / `validate FILE\|DIR\|NAME...` / `from-recording FILE` | Built-in scenarios, scenario checks and the conversion of a recording into a scenario, no network |
 | `version`, `completions SHELL` | Build details and shell completion scripts, no network |
 | `--count N` (above 1) | [Fleet](#fleet-mode) of N stations, with any of the above |
+| `--api-listen ADDR` | A local HTTP API beside the UI, headless or fleet run: station state, any scenario step, events, see [Emulator HTTP API](emulator-api.md) |
 
 `--json` is for machines: it never opens the UI. If the terminal cannot be set up (no usable TTY), the emulator prints `note: ...; running headless` and continues headless. `--log-file PATH` appends every event to a file (also under the UI, where stdout stays free for the screen).
 
@@ -549,6 +550,7 @@ Frames that carry `AuthorizationKey` are logged with the value replaced by `***`
 ## Related pages
 
 * [scenarios.md](scenarios.md): scenario files, `run`, reports, fleet runs.
+* [emulator-api.md](emulator-api.md): the local HTTP API (`--api-listen`).
 * [configuration.md](configuration.md): every flag and environment variable.
 * [security.md](security.md): security profiles, certificates, mutual TLS.
 * [architecture.md](architecture.md): crate map, `StationHandle` contract, invariants.
