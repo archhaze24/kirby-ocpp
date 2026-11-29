@@ -430,6 +430,11 @@ async fn run_step(
     };
     let ok = step.status == StepStatus::Passed;
     let mut result = json!({"ok":ok,"step":step});
+    if let Some(Value::Object(fields)) = result.get_mut("step") {
+        for key in ["reason", "params", "expected", "actual"] {
+            fields.entry(key).or_insert(Value::Null);
+        }
+    }
     redact_value(&mut result);
     reply(StatusCode::OK, &result)
 }

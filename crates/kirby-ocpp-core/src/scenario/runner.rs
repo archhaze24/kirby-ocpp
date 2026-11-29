@@ -442,10 +442,11 @@ async fn run_inner<T: ScenarioTarget>(
         }
         steps.push(report);
     }
-    if flat
+    // A single API step (`step_deadline` set) leaves its reply armed for the CALL to come.
+    let replies = flat
         .iter()
-        .any(|f| matches!(f.step.action, Action::Reply { .. }))
-    {
+        .any(|f| matches!(f.step.action, Action::Reply { .. }));
+    if step_deadline.is_none() && replies {
         finish_replies(handle, &flat, &mut steps, failed).await;
     }
     let mut report = ScenarioReport::new(

@@ -224,10 +224,6 @@ async fn station_shapes_and_steps_keep_the_live_connection_and_transaction() {
 
     let result = step(addr, STEPS, json!({"action":"plug","connector":1}), 200).await;
     assert_keys(&result, &["ok", "step"]);
-    assert_keys(
-        &result["step"],
-        &["index", "name", "label", "action", "status", "duration_ms"],
-    );
     assert_eq!(result["ok"], true);
     assert_eq!(result["step"]["status"], "passed");
     let result = step(
@@ -392,6 +388,57 @@ async fn one_step_at_a_time_and_deadline_is_a_failed_report() {
     assert_eq!(expired["ok"], false);
     assert_eq!(expired["step"]["status"], "failed");
     assert_eq!(expired["step"]["reason"], "step timed out after 1 ms");
+}
+
+#[tokio::test]
+async fn step_reports_always_include_failure_evidence_fields() {
+    let csms = mock("ocpp1.6").await;
+    let (_child, addr) = start(&csms, &[]).await;
+    let plug = json!({"action":"plug","connector":1});
+    for (body, status, evidence) in [
+        (plug.clone(), "passed", [false, false, false, false]),
+        (plug, "failed", [true, true, false, false]),
+        (
+            json!({"action":"authorize","id_tag":"TAG1","expect":{"status":"Blocked"}}),
+            "failed",
+            [true, true, true, true],
+        ),
+    ] {
+        let result = step(addr, STEPS, body, 200).await;
+        let Some(report) = result.get("step") else {
+            panic!("missing step in {result}");
+        };
+        assert_keys(
+            report,
+            &[
+                "index",
+                "name",
+                "label",
+                "action",
+                "status",
+                "duration_ms",
+                "reason",
+                "params",
+                "expected",
+                "actual",
+            ],
+        );
+        assert_eq!(report.get("status").and_then(Value::as_str), Some(status));
+        assert_eq!(
+            result.get("ok").and_then(Value::as_bool),
+            Some(status == "passed")
+        );
+        for (key, available) in ["reason", "params", "expected", "actual"]
+            .into_iter()
+            .zip(evidence)
+        {
+            assert_eq!(
+                report.get(key).map(Value::is_null),
+                Some(!available),
+                "{key}: {report}"
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -606,6 +653,47 @@ impl Events {
         .await
         .expect("SSE event deadline")
     }
+}
+
+#[tokio::test]
+async fn reply_step_stays_armed_until_the_csms_call_arrives() {
+    let csms = mock("ocpp1.6").await;
+    let (_child, addr) = start(&csms, &[]).await;
+    let armed = step(
+        addr,
+        STEPS,
+        json!({"action":"reply","call":"GetConfiguration","error":{"code":"NotSupported","description":"scripted"}}),
+        200,
+    )
+    .await;
+    assert_eq!(armed["ok"], true, "{armed}");
+    let scripted = csms
+        .send_call("GetConfiguration", json!({}))
+        .await
+        .unwrap()
+        .to_json_string();
+    assert!(
+        scripted.starts_with("[4,") && scripted.contains("NotSupported"),
+        "{scripted}"
+    );
+    let normal = csms
+        .send_call("GetConfiguration", json!({}))
+        .await
+        .unwrap()
+        .to_json_string();
+    assert!(normal.starts_with("[3,"), "{normal}");
+
+    let refused = step(
+        addr,
+        STEPS,
+        json!({"action":"reply","call":"Reset","result":{"status":"Rejected"},"must_fire":true}),
+        400,
+    )
+    .await;
+    assert_eq!(
+        refused["error"],
+        json!({"code":"bad_request","message":"`must_fire` needs a scenario; run it with `kirby-ocpp run`"})
+    );
 }
 
 #[tokio::test]

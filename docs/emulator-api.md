@@ -69,9 +69,10 @@ curl -s -X POST 'localhost:9200/v1/stations/CP-1/steps?timeout_ms=60000' -d '{"a
 - The step runs on the live station. Its connection, transactions and state stay as they are, exactly as if the next step of a scenario ran.
 - The answer is `200` with `{"ok":<bool>,"step":{...}}`. `step` is the step entry of a [run report](scenarios.md#reports): name, action, status, duration, message and failure evidence. `ok` is `true` when the step passed.
 - A step that fails on the protocol level is still `200`, with `ok:false`. Examples: a rejected token, a CALLERROR, an expectation that does not hold.
-- `timeout_ms` (1 to 86400000, default 30000) bounds the whole step. A step still running then fails with `step timed out after N ms`.
+- `timeout_ms` (1 to 86400000, default 30000) bounds the whole step. A step still running then fails with `step timed out after N ms`. A command the step already gave the station is not withdrawn: a CALL still waiting behind another one goes out later and its answer applies, so read the station or the log before you retry.
 - One step runs at a time per station. A second request meanwhile gets `409` `station_busy`. Different stations of a fleet run steps in parallel.
 - Steps that only make sense inside a scenario get `400` `unsupported_step`: `expect_call`, `expect_reply` and `repeat`.
+- `reply` passes as soon as the reply is armed, and the reply stays armed until it has answered `times` CSMS CALLs. A scenario with `reply` steps that ends in the terminal UI disarms it too. `must_fire` needs a scenario (`400`).
 - `${...}` variables are not available here (`400`); put the value into the step.
 
 ## Log and events
@@ -95,7 +96,7 @@ Every event of every station goes into one memory ring (1024 events, 8 MiB of te
 
 | Status | `code` | When |
 | --- | --- | --- |
-| 400 | `bad_request` | Body that is not a JSON object, an invalid step (the scenario parser's message), JSON `null` in a step, `${...}`, a bad `timeout_ms`, `limit` or `since`, an unknown or repeated query parameter |
+| 400 | `bad_request` | Body that is not a JSON object, an invalid step (the scenario parser's message), JSON `null` in a step, `${...}`, `must_fire` on `reply`, a bad `timeout_ms`, `limit` or `since`, an unknown or repeated query parameter |
 | 400 | `unsupported_step` | `expect_call`, `expect_reply`, `repeat` |
 | 401 | `unauthorized` | Token set and missing or wrong |
 | 403 | `forbidden` | Browser request or non-loopback `Host` without a token |

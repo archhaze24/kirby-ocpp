@@ -331,7 +331,7 @@ const WAIT_FOR: [Field; 2] = [
         "Default 5000",
     ),
 ];
-const REPLY: [Field; 6] = [
+const REPLY: [Field; 5] = [
     text(
         "call",
         "Command to answer",
@@ -356,14 +356,6 @@ const REPLY: [Field; 6] = [
     },
     number("times", "Answer this many commands", 1, "1", false, ""),
     number("delay_ms", "Hold each answer back (ms)", 0, "0", false, ""),
-    Field {
-        name: "must_fire",
-        label: "Fail the step when the answer is not used",
-        kind: Kind::Bool,
-        required: false,
-        default: "false",
-        hint: "",
-    },
 ];
 
 // ---- steps shared by every protocol -----------------------------------------------------------

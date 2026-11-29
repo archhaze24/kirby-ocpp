@@ -324,12 +324,12 @@
           "action": { "type": "string" },
           "status": { "enum": ["passed", "failed", "skipped"] },
           "duration_ms": { "type": "integer", "minimum": 0 },
-          "reason": { "type": "string" },
-          "params": { "type": "object" },
+          "reason": { "type": ["string", "null"] },
+          "params": { "type": ["object", "null"] },
           "expected": {  },
-          "actual": { "type": "string" }
+          "actual": { "type": ["string", "null"] }
         },
-        "required": ["index", "name", "label", "action", "status", "duration_ms"],
+        "required": ["index", "name", "label", "action", "status", "duration_ms", "reason", "params", "expected", "actual"],
         "additionalProperties": false
       },
       "StationLog": {

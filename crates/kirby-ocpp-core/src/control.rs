@@ -101,6 +101,13 @@ pub fn step_from_json(value: &Value, protocol: Protocol) -> Result<Step, StepErr
             "`{action}` needs a scenario; run it with `kirby-ocpp run`"
         )));
     }
+    if value.get("action").and_then(Value::as_str) == Some("reply")
+        && value.get("must_fire") == Some(&Value::Bool(true))
+    {
+        return Err(StepError::Invalid(
+            "`must_fire` needs a scenario; run it with `kirby-ocpp run`".to_owned(),
+        ));
+    }
     parse_json_step(value, protocol).map_err(StepError::Invalid)
 }
 
@@ -165,6 +172,22 @@ mod tests {
                 StepError::Invalid(error)
             );
         }
+    }
+
+    #[test]
+    fn reply_must_fire_needs_a_scenario() {
+        let step = json!({"action":"reply","call":"Reset","result":{"status":"Rejected"}});
+        assert!(step_from_json(&step, Protocol::V16).is_ok());
+        let mut must_fire = step.clone();
+        must_fire["must_fire"] = json!(true);
+        assert_eq!(
+            step_from_json(&must_fire, Protocol::V16),
+            Err(StepError::Invalid(
+                "`must_fire` needs a scenario; run it with `kirby-ocpp run`".to_owned()
+            ))
+        );
+        must_fire["must_fire"] = json!(false);
+        assert!(step_from_json(&must_fire, Protocol::V16).is_ok());
     }
 
     #[test]
