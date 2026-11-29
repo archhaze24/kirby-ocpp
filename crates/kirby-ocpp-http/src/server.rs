@@ -17,15 +17,52 @@ use socket2::{SockRef, TcpKeepalive};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, watch};
-use tokio::task::JoinSet;
+use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Sleep;
 
 use tokio_rustls::TlsAcceptor;
 
 use super::limits::{
-    DRAIN_BYTES, DRAIN_TIME, HANDSHAKE_TIMEOUT, HEAD_TIMEOUT, Limits, MAX_HANDSHAKES,
-    SHUTDOWN_GRACE, Streaming,
+    DRAIN_BYTES, DRAIN_TIME, HANDSHAKE_TIMEOUT, HEAD_TIMEOUT, Limits, MAX_CONNECTIONS,
+    MAX_HANDSHAKES, SHUTDOWN_GRACE, Streaming,
 };
+
+/// The rustls server configuration used by an HTTPS listener.
+pub type TlsConfig = tokio_rustls::rustls::ServerConfig;
+
+/// A running HTTP control API server.
+#[derive(Debug)]
+pub struct Server {
+    stop: watch::Sender<bool>,
+    task: JoinHandle<()>,
+}
+
+impl Server {
+    /// Serves `app` on a bound listener. With TLS, only HTTP/1.1 is advertised.
+    /// Other tasks can subscribe to `stop` to shut down alongside the listener.
+    pub fn spawn(
+        listener: TcpListener,
+        app: Router,
+        limits: Limits,
+        tls: Option<Arc<TlsConfig>>,
+        stop: watch::Sender<bool>,
+    ) -> Self {
+        let tls = tls.map(|config| {
+            let mut config = (*config).clone();
+            config.alpn_protocols = vec![b"http/1.1".to_vec()];
+            TlsAcceptor::from(Arc::new(config))
+        });
+        let task = tokio::spawn(serve(listener, app, limits, tls, stop.subscribe()));
+        Self { stop, task }
+    }
+
+    /// Stops accepting and closes the listener, waits up to three seconds for open requests,
+    /// then closes any remaining connections. No connection outlives this call.
+    pub async fn finish(self) {
+        let _ = self.stop.send(true);
+        let _ = self.task.await;
+    }
+}
 
 /// An accepted connection's socket. It gives up when
 /// - a write makes no progress for `after` (a client that stopped reading),
@@ -34,7 +71,7 @@ use super::limits::{
 ///
 /// and at the end it drains the client's unread request data for a moment (see
 /// [`DRAIN_TIME`]) before the socket is closed.
-pub(super) struct StallIo<T> {
+struct StallIo<T> {
     inner: T,
     /// How long a write may make no progress.
     after: Duration,
@@ -48,11 +85,11 @@ pub(super) struct StallIo<T> {
     /// The write side was shut down; the drain is running.
     shut: bool,
     drain: Option<Pin<Box<Sleep>>>,
-    pub(super) drained: usize,
+    drained: usize,
 }
 
 impl<T> StallIo<T> {
-    pub(super) fn new(inner: T, limits: Limits, streaming: Arc<AtomicBool>) -> Self {
+    fn new(inner: T, limits: Limits, streaming: Arc<AtomicBool>) -> Self {
         Self {
             inner,
             after: limits.write_stall,
@@ -179,14 +216,14 @@ fn enable_keepalive(stream: &TcpStream) {
 /// one request. After the stop signal the listener is dropped at once, open requests get
 /// [`SHUTDOWN_GRACE`], then every connection is aborted and awaited: nothing outlives this
 /// future.
-pub(super) async fn serve(
+async fn serve(
     listener: TcpListener,
     app: Router,
-    slots: Arc<Semaphore>,
     limits: Limits,
     tls: Option<TlsAcceptor>,
     mut stopped: watch::Receiver<bool>,
 ) {
+    let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let mut connections = JoinSet::new();
     let handshakes = Arc::new(Semaphore::new(MAX_HANDSHAKES));
     loop {
@@ -272,7 +309,135 @@ where
     }
 }
 
-/// Resolves once the server stops.
-pub(super) async fn wait_stopped(stopped: &mut watch::Receiver<bool>) {
+/// Resolves when shutdown is signaled or the sender is dropped.
+pub async fn wait_stopped(stopped: &mut watch::Receiver<bool>) {
     let _ = stopped.wait_for(|stop| *stop).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    /// No limit gets in the way.
+    const LONG: Limits = Limits {
+        write_stall: Duration::from_secs(600),
+        response_deadline: Duration::from_secs(600),
+        stream_max_age: Duration::from_secs(600),
+        ..Limits::DEFAULT
+    };
+
+    /// A peer that takes one byte at a time, fast enough never to stall a write, cannot hold
+    /// a response longer than the response deadline; a streaming connection is exempt.
+    async fn slow_drain(streaming: bool) -> io::Result<()> {
+        let (near, mut far) = tokio::io::duplex(1);
+        let flag = Arc::new(AtomicBool::new(streaming));
+        let mut io = StallIo::new(
+            near,
+            Limits {
+                response_deadline: Duration::from_millis(300),
+                ..LONG
+            },
+            flag,
+        );
+        let reader = tokio::spawn(async move {
+            let mut byte = [0_u8; 1];
+            while far.read(&mut byte).await.is_ok_and(|n| n > 0) {
+                tokio::time::sleep(Duration::from_millis(40)).await;
+            }
+        });
+        let result = io.write_all(&[0_u8; 24]).await;
+        drop(io);
+        reader.await.unwrap();
+        result
+    }
+
+    #[tokio::test]
+    async fn a_response_has_a_total_write_deadline() {
+        let error = slow_drain(false).await.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[tokio::test]
+    async fn a_streaming_connection_has_no_total_write_deadline() {
+        slow_drain(true).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn shutdown_drains_unread_request_data_but_only_so_much() {
+        let (near, mut far) = tokio::io::duplex(8 * 1024);
+        let mut io = StallIo::new(near, LONG, Arc::default());
+        // A client that keeps sending: the server side must not wait for it to finish.
+        let sender = tokio::spawn(async move {
+            let chunk = [1_u8; 1024];
+            let mut sent = 0;
+            while far.write_all(&chunk).await.is_ok() {
+                sent += chunk.len();
+                if sent > 4 * 1024 * 1024 {
+                    break;
+                }
+            }
+            sent
+        });
+        let started = Instant::now();
+        io.shutdown().await.unwrap();
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(io.drained >= DRAIN_BYTES, "drained {}", io.drained);
+        drop(io);
+        assert!(sender.await.unwrap() < 4 * 1024 * 1024);
+    }
+
+    #[tokio::test]
+    async fn shutdown_returns_at_once_when_the_client_is_done() {
+        let (near, far) = tokio::io::duplex(1024);
+        drop(far);
+        let mut io = StallIo::new(near, LONG, Arc::default());
+        let started = Instant::now();
+        io.shutdown().await.unwrap();
+        assert!(started.elapsed() < DRAIN_TIME);
+    }
+
+    #[tokio::test]
+    async fn a_write_without_progress_times_out() {
+        // The peer end of the pipe is never read: 8 bytes fit, the rest of the write blocks.
+        let (near, _far) = tokio::io::duplex(8);
+        let mut io = StallIo::new(
+            near,
+            Limits {
+                write_stall: Duration::from_millis(150),
+                ..LONG
+            },
+            Arc::default(),
+        );
+        let started = Instant::now();
+        let error = io.write_all(&[0_u8; 64]).await.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(started.elapsed() >= Duration::from_millis(100));
+    }
+
+    #[tokio::test]
+    async fn a_slow_but_moving_write_is_left_alone() {
+        let (near, mut far) = tokio::io::duplex(8);
+        let mut io = StallIo::new(
+            near,
+            Limits {
+                write_stall: Duration::from_millis(300),
+                ..LONG
+            },
+            Arc::default(),
+        );
+        let reader = tokio::spawn(async move {
+            let mut got = 0;
+            let mut chunk = [0_u8; 8];
+            while got < 64 {
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                got += far.read(&mut chunk).await.unwrap();
+            }
+        });
+        io.write_all(&[0_u8; 64]).await.unwrap();
+        reader.await.unwrap();
+    }
 }

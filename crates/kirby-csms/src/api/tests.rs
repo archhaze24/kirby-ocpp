@@ -1,6 +1,4 @@
-use std::io;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use kirby_csms_core::{CsmsConfig, CsmsServer};
@@ -9,10 +7,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::Semaphore;
 
-use super::limits::{BODY_READ_BUDGET, DRAIN_BYTES, DRAIN_TIME, Limits, PAYLOAD_BUDGET};
+use super::limits::PAYLOAD_BUDGET;
 use super::meta::ROUTES;
-use super::server::StallIo;
-use super::{bind, spawn, spawn_with};
+use super::{bind, spawn};
 
 fn check_openapi_refs(value: &serde_json::Value, root: &serde_json::Value) {
     match value {
@@ -140,15 +137,6 @@ fn openapi_document_matches_the_route_table() {
     check_openapi_refs(&document, &document);
 }
 
-/// No limit gets in the way.
-const LONG: Limits = Limits {
-    write_stall: Duration::from_secs(600),
-    response_deadline: Duration::from_secs(600),
-    stream_max_age: Duration::from_secs(600),
-    payload_budget: PAYLOAD_BUDGET,
-    body_read_budget: BODY_READ_BUDGET,
-};
-
 #[tokio::test]
 async fn bulk_admission_is_shared_and_rejects_before_any_call() {
     use kirby_ocpp_core::station::Snapshot;
@@ -222,76 +210,6 @@ async fn bulk_admission_is_shared_and_rejects_before_any_call() {
     csms.shutdown().await;
 }
 
-/// A peer that takes one byte at a time, fast enough never to stall a write, cannot hold
-/// a response longer than the response deadline; a streaming connection is exempt.
-async fn slow_drain(streaming: bool) -> io::Result<()> {
-    let (near, mut far) = tokio::io::duplex(1);
-    let flag = Arc::new(AtomicBool::new(streaming));
-    let mut io = StallIo::new(
-        near,
-        Limits {
-            response_deadline: Duration::from_millis(300),
-            ..LONG
-        },
-        flag,
-    );
-    let reader = tokio::spawn(async move {
-        let mut byte = [0_u8; 1];
-        while far.read(&mut byte).await.is_ok_and(|n| n > 0) {
-            tokio::time::sleep(Duration::from_millis(40)).await;
-        }
-    });
-    let result = io.write_all(&[0_u8; 24]).await;
-    drop(io);
-    reader.await.unwrap();
-    result
-}
-
-#[tokio::test]
-async fn a_response_has_a_total_write_deadline() {
-    let error = slow_drain(false).await.unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-}
-
-#[tokio::test]
-async fn a_streaming_connection_has_no_total_write_deadline() {
-    slow_drain(true).await.unwrap();
-}
-
-#[tokio::test]
-async fn shutdown_drains_unread_request_data_but_only_so_much() {
-    let (near, mut far) = tokio::io::duplex(8 * 1024);
-    let mut io = StallIo::new(near, LONG, Arc::default());
-    // A client that keeps sending: the server side must not wait for it to finish.
-    let sender = tokio::spawn(async move {
-        let chunk = [1_u8; 1024];
-        let mut sent = 0;
-        while far.write_all(&chunk).await.is_ok() {
-            sent += chunk.len();
-            if sent > 4 * 1024 * 1024 {
-                break;
-            }
-        }
-        sent
-    });
-    let started = Instant::now();
-    io.shutdown().await.unwrap();
-    assert!(started.elapsed() < Duration::from_secs(2));
-    assert!(io.drained >= DRAIN_BYTES, "drained {}", io.drained);
-    drop(io);
-    assert!(sender.await.unwrap() < 4 * 1024 * 1024);
-}
-
-#[tokio::test]
-async fn shutdown_returns_at_once_when_the_client_is_done() {
-    let (near, far) = tokio::io::duplex(1024);
-    drop(far);
-    let mut io = StallIo::new(near, LONG, Arc::default());
-    let started = Instant::now();
-    io.shutdown().await.unwrap();
-    assert!(started.elapsed() < DRAIN_TIME);
-}
-
 /// The bodies of calls in flight count against the budget; beyond it a request gets 429,
 /// and a finished call gives its share back.
 #[tokio::test]
@@ -321,15 +239,15 @@ async fn request_data_held_by_calls_in_flight_is_capped() {
     }
     let listener = bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let api = spawn_with(
+    let api = spawn(
         listener,
         csms.clone(),
-        Arc::new(Semaphore::new(16)),
-        None,
-        Limits {
-            payload_budget: 3000,
-            ..LONG
+        crate::commands::CommandLimits {
+            slots: Arc::new(Semaphore::new(16)),
+            payload: Arc::new(Semaphore::new(3000)),
         },
+        None,
+        None,
     );
     let post = move |timeout_ms: u32| async move {
         let body = json!({
@@ -382,150 +300,6 @@ async fn request_data_held_by_calls_in_flight_is_capped() {
 }
 
 #[tokio::test]
-async fn event_streams_end_at_their_maximum_age_with_a_note() {
-    let csms = CsmsServer::start(CsmsConfig::new("127.0.0.1:0".parse().unwrap()))
-        .await
-        .unwrap();
-    let listener = bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let api = spawn_with(
-        listener,
-        csms.clone(),
-        Arc::new(Semaphore::new(4)),
-        None,
-        Limits {
-            stream_max_age: Duration::from_millis(300),
-            ..LONG
-        },
-    );
-    let mut stream = TcpStream::connect(addr).await.unwrap();
-    stream
-        .write_all(format!("GET /v1/events HTTP/1.1\r\nHost: {addr}\r\n\r\n").as_bytes())
-        .await
-        .unwrap();
-    let mut raw = Vec::new();
-    tokio::time::timeout(Duration::from_secs(10), stream.read_to_end(&mut raw))
-        .await
-        .expect("stream did not end")
-        .ok();
-    let text = String::from_utf8_lossy(&raw);
-    assert!(text.contains("200 OK"), "{text}");
-    assert!(text.contains("maximum age"), "{text}");
-    api.finish().await;
-    csms.shutdown().await;
-}
-
-#[tokio::test]
-async fn a_write_without_progress_times_out() {
-    // The peer end of the pipe is never read: 8 bytes fit, the rest of the write blocks.
-    let (near, _far) = tokio::io::duplex(8);
-    let mut io = StallIo::new(
-        near,
-        Limits {
-            write_stall: Duration::from_millis(150),
-            ..LONG
-        },
-        Arc::default(),
-    );
-    let started = Instant::now();
-    let error = io.write_all(&[0_u8; 64]).await.unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-    assert!(started.elapsed() >= Duration::from_millis(100));
-}
-
-#[tokio::test]
-async fn a_slow_but_moving_write_is_left_alone() {
-    let (near, mut far) = tokio::io::duplex(8);
-    let mut io = StallIo::new(
-        near,
-        Limits {
-            write_stall: Duration::from_millis(300),
-            ..LONG
-        },
-        Arc::default(),
-    );
-    let reader = tokio::spawn(async move {
-        let mut got = 0;
-        let mut chunk = [0_u8; 8];
-        while got < 64 {
-            tokio::time::sleep(Duration::from_millis(40)).await;
-            got += far.read(&mut chunk).await.unwrap();
-        }
-    });
-    io.write_all(&[0_u8; 64]).await.unwrap();
-    reader.await.unwrap();
-}
-
-/// Bodies that are still arriving are charged against their own budget: a body that does not
-/// fit gets 429 at once, and the share comes back when the slow body ends.
-#[tokio::test]
-async fn request_bodies_being_received_are_capped() {
-    let csms = CsmsServer::start(CsmsConfig::new("127.0.0.1:0".parse().unwrap()))
-        .await
-        .unwrap();
-    let listener = bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let api = spawn_with(
-        listener,
-        csms.clone(),
-        Arc::new(Semaphore::new(16)),
-        None,
-        Limits {
-            body_read_budget: 2000,
-            ..LONG
-        },
-    );
-    let put = move |declared: usize, sent: usize| async move {
-        let head = format!(
-            "PUT /v1/rules/Heartbeat HTTP/1.1\r\nHost: {addr}\r\n\
-             Connection: close\r\nContent-Length: {declared}\r\n\r\n"
-        );
-        let mut body = String::from("{\"pad\":\"");
-        body.push_str(&"a".repeat(declared.saturating_sub(10)));
-        body.push_str("\"}");
-        body.truncate(sent);
-        let mut stream = TcpStream::connect(addr).await.unwrap();
-        stream.write_all(head.as_bytes()).await.unwrap();
-        stream.write_all(body.as_bytes()).await.unwrap();
-        stream
-    };
-    let answer = |mut stream: TcpStream| async move {
-        let mut raw = Vec::new();
-        let _ = stream.read_to_end(&mut raw).await;
-        String::from_utf8_lossy(&raw).into_owned()
-    };
-    // A slow body that declares 1500 bytes and sends 20.
-    let slow = put(1500, 20).await;
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        let reply = answer(put(1000, 1000).await).await;
-        if reply.contains(" 429 ") {
-            assert!(reply.contains("too_many_requests"), "{reply}");
-            break;
-        }
-        assert!(reply.contains(" 200 "), "{reply}");
-        assert!(Instant::now() < deadline, "never saw 429");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    // A body that fits next to the slow one is still served.
-    let reply = answer(put(400, 400).await).await;
-    assert!(reply.contains(" 200 "), "{reply}");
-    // The slow body goes away; its share returns.
-    drop(slow);
-    loop {
-        let reply = answer(put(1000, 1000).await).await;
-        if reply.contains(" 200 ") {
-            break;
-        }
-        assert!(reply.contains(" 429 "), "{reply}");
-        assert!(Instant::now() < deadline, "the share never came back");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    api.finish().await;
-    csms.shutdown().await;
-}
-
-#[tokio::test]
 async fn finish_closes_connections_that_are_still_open() {
     let csms = CsmsServer::start(CsmsConfig::new("127.0.0.1:0".parse().unwrap()))
         .await
@@ -567,57 +341,5 @@ async fn finish_closes_connections_that_are_still_open() {
             .expect("connection still open after finish");
         drop(read);
     }
-    csms.shutdown().await;
-}
-
-/// Reads an event stream to its end; returns the text.
-async fn read_stream(addr: std::net::SocketAddr, headers: &str) -> String {
-    let mut stream = TcpStream::connect(addr).await.unwrap();
-    stream
-        .write_all(format!("GET /v1/events HTTP/1.1\r\nHost: {addr}\r\n{headers}\r\n").as_bytes())
-        .await
-        .unwrap();
-    let mut raw = Vec::new();
-    tokio::time::timeout(Duration::from_secs(10), stream.read_to_end(&mut raw))
-        .await
-        .expect("stream did not end")
-        .ok();
-    String::from_utf8_lossy(&raw).into_owned()
-}
-
-/// The note that ends a stream at its maximum age carries an id a client can resume from:
-/// reconnecting with it is no `resync`, and nothing between is lost.
-#[tokio::test]
-async fn the_id_of_the_maximum_age_note_resumes_the_stream() {
-    let csms = CsmsServer::start(CsmsConfig::new("127.0.0.1:0".parse().unwrap()))
-        .await
-        .unwrap();
-    let listener = bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let api = spawn_with(
-        listener,
-        csms.clone(),
-        Arc::new(Semaphore::new(4)),
-        None,
-        Limits {
-            stream_max_age: Duration::from_millis(300),
-            ..LONG
-        },
-    );
-    let first = read_stream(addr, "").await;
-    assert!(first.contains("maximum age"), "{first}");
-    let last_id = first
-        .lines()
-        .filter_map(|line| line.strip_prefix("id: "))
-        .next_back()
-        .expect("the note has an id")
-        .to_owned();
-    let second = read_stream(addr, &format!("Last-Event-ID: {last_id}\r\n")).await;
-    assert!(!second.contains("resync"), "{second}");
-    assert!(second.contains("maximum age"), "{second}");
-    // An id from before this run is a resync.
-    let stale = read_stream(addr, "Last-Event-ID: 5\r\n").await;
-    assert!(stale.contains("event: resync"), "{stale}");
-    api.finish().await;
     csms.shutdown().await;
 }

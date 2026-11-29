@@ -2,15 +2,13 @@
 //! (`--api-tls-cert`), optional bearer token.
 //! It only uses [`CsmsHandle`] and the command code shared with the stdin handler.
 //!
-//! Layout: `server` (accept loop, socket limits), `limits` (constants), `auth`, `meta` (route
-//! table, index, common headers), `error`/`json` (response and request helpers),
-//! `routes_*` (handlers) and `sse` (event stream).
+//! The listener, authentication and streaming use `kirby-ocpp-http`.
 
-mod auth;
 mod error;
 mod event_log;
 mod export;
 mod json;
+#[cfg(test)]
 mod limits;
 mod meta;
 mod metrics;
@@ -19,7 +17,6 @@ mod routes_calls;
 mod routes_history;
 mod routes_rules;
 mod routes_stations;
-mod server;
 mod sse;
 #[cfg(test)]
 mod tests;
@@ -28,7 +25,6 @@ mod web;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::Router;
 use axum::extract::Request;
@@ -36,19 +32,17 @@ use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::routing::{delete, get, post, put};
 use kirby_csms_core::{CsmsEvent, CsmsHandle};
+use kirby_ocpp_http::HttpCore;
+use kirby_ocpp_http::auth::auth;
+use kirby_ocpp_http::limits::Limits;
+use kirby_ocpp_http::meta::{RouteTable, finish_response, method_not_allowed, options};
+pub use kirby_ocpp_http::server::{Server as Api, TlsConfig};
 use tokio::net::TcpListener;
-use tokio::sync::{Semaphore, broadcast, watch};
-use tokio::task::JoinHandle;
-use tokio_rustls::TlsAcceptor;
+use tokio::sync::{broadcast, watch};
 
-/// The rustls server configuration of the API (see `--api-tls-cert`).
-pub type TlsConfig = tokio_rustls::rustls::ServerConfig;
-
-use self::auth::auth;
 use self::error::error;
-use self::event_log::{EventLog, spawn_pump};
-use self::limits::{Limits, MAX_CONNECTIONS, MAX_STREAMS};
-use self::meta::{finish_response, health, index, options};
+use self::event_log::spawn_pump;
+use self::meta::{ROUTES, health, index};
 use self::metrics::{Metrics, metrics};
 use self::routes_actions::actions;
 use self::routes_calls::{bulk, call};
@@ -58,36 +52,15 @@ use self::routes_rules::{
     inject_fault, list_rules, list_station_rules, put_rule, put_station_rule, remove_fault,
 };
 use self::routes_stations::{forget_station, get_station, list_stations};
-use self::server::serve;
 use self::sse::events;
 
 #[derive(Clone)]
 struct ApiState {
     handle: CsmsHandle,
     commands: crate::commands::CommandLimits,
-    /// Bytes of request bodies that may be buffered at once, see [`limits::BODY_READ_BUDGET`].
-    body_reads: Arc<Semaphore>,
-    token: Option<Arc<str>>,
-    streams: Arc<Semaphore>,
-    /// The address the API listens on.
-    bound: IpAddr,
-    /// Whether the web UI is served (`--web`).
-    web: bool,
-    /// Whether the listener serves HTTPS.
-    https: bool,
-    /// How long an event stream lasts.
-    stream_max_age: Duration,
-    /// The events of `GET /v1/events`, with their ids.
-    log: Arc<EventLog>,
+    http: HttpCore,
     /// Counters served by `GET /v1/metrics`.
     metrics: Arc<Metrics>,
-}
-
-/// A running API server.
-#[derive(Debug)]
-pub struct Api {
-    stop: watch::Sender<bool>,
-    task: JoinHandle<()>,
 }
 
 /// Binds the API listener (before the CSMS starts, so a busy port fails early).
@@ -133,93 +106,28 @@ pub fn spawn_with_events(
     access: Access,
     events: broadcast::Receiver<CsmsEvent>,
 ) -> Api {
-    spawn_inner(listener, handle, commands, Limits::DEFAULT, access, events)
-}
-
-#[cfg(test)]
-fn spawn_with(
-    listener: TcpListener,
-    handle: CsmsHandle,
-    slots: Arc<Semaphore>,
-    token: Option<String>,
-    limits: Limits,
-) -> Api {
-    let commands = crate::commands::CommandLimits {
-        slots,
-        payload: Arc::new(Semaphore::new(limits.payload_budget)),
-    };
-    let events = handle.subscribe();
-    let access = Access {
-        token,
-        ..Access::default()
-    };
-    spawn_inner(listener, handle, commands, limits, access, events)
-}
-
-fn spawn_inner(
-    listener: TcpListener,
-    handle: CsmsHandle,
-    commands: crate::commands::CommandLimits,
-    limits: Limits,
-    access: Access,
-    events: broadcast::Receiver<CsmsEvent>,
-) -> Api {
     let Access { token, tls, web } = access;
     let https = tls.is_some();
-    let tls = tls.map(|config| {
-        let mut config = (*config).clone();
-        config.alpn_protocols = vec![b"http/1.1".to_vec()];
-        TlsAcceptor::from(Arc::new(config))
-    });
     let (stop, stopped) = watch::channel(false);
     let bound = listener
         .local_addr()
         .map_or(IpAddr::V4(Ipv4Addr::LOCALHOST), |addr| addr.ip());
-    #[cfg(test)]
-    let body_read_budget = limits.body_read_budget;
-    #[cfg(not(test))]
-    let body_read_budget = limits::BODY_READ_BUDGET;
+    let limits = Limits::DEFAULT;
     let state = ApiState {
         handle,
         commands,
-        body_reads: Arc::new(Semaphore::new(body_read_budget)),
-        token: token.map(Arc::from),
-        streams: Arc::new(Semaphore::new(MAX_STREAMS)),
-        bound,
-        web,
-        https,
-        stream_max_age: limits.stream_max_age,
-        log: EventLog::new(unix_micros()),
+        http: HttpCore::new(bound, token, web.then_some(web::ASSETS), https, limits),
         metrics: Metrics::new(),
     };
     spawn_pump(
         &state.handle,
         events,
-        Arc::clone(&state.log),
+        Arc::clone(state.http.event_log()),
         Arc::clone(&state.metrics),
-        stopped.clone(),
+        stopped,
     );
     let app = router(state);
-    let task = tokio::spawn(serve(
-        listener,
-        app,
-        Arc::new(Semaphore::new(MAX_CONNECTIONS)),
-        limits,
-        tls,
-        stopped,
-    ));
-    Api { stop, task }
-}
-
-impl Api {
-    /// Stops accepting and closes the listener, waits [`SHUTDOWN_GRACE`] for open requests,
-    /// then drops (closes) every connection still open. No connection outlives the call.
-    ///
-    /// [`SHUTDOWN_GRACE`]: limits::SHUTDOWN_GRACE
-    pub async fn finish(self) {
-        let _ = self.stop.send(true);
-        let _ = self.task.await;
-    }
+    Api::spawn(listener, app, limits, tls, stop)
 }
 
 fn router(state: ApiState) -> Router {
@@ -227,7 +135,8 @@ fn router(state: ApiState) -> Router {
     // each route's method router, which sets its own `Allow` after them. The response counter
     // is the outermost layer, so it also counts the `401`, `403` and `404` answers.
     let counters = Arc::clone(&state.metrics);
-    let web = state.web;
+    let web = state.http.web_assets();
+    let table = RouteTable::new(ROUTES, web);
     let mut routes = Router::new()
         .route("/v1", get(index))
         .route("/v1/health", get(health))
@@ -258,26 +167,23 @@ fn router(state: ApiState) -> Router {
         .route("/v1/faults/{id}", delete(remove_fault));
     // The web UI is not part of `/v1`: its pages are not in the route table or the OpenAPI
     // document. Without `--web` these paths stay unknown (`404`).
-    if web {
-        for path in web::paths() {
-            routes = routes.route(path, get(web::asset));
+    if let Some(web) = web {
+        for path in web.paths() {
+            routes = routes.route(
+                path,
+                get(move |request: Request| async move { web.serve(request.uri().path()) }),
+            );
         }
     }
     let routes = routes
         .fallback(|| async { error(StatusCode::NOT_FOUND, "not_found", "not found") })
-        .method_not_allowed_fallback(|| async {
-            error(
-                StatusCode::METHOD_NOT_ALLOWED,
-                "method_not_allowed",
-                "method not allowed",
-            )
-        })
-        .layer(middleware::from_fn_with_state(web, options))
-        .layer(middleware::from_fn_with_state(state.clone(), auth))
+        .method_not_allowed_fallback(|| async { method_not_allowed() })
+        .layer(middleware::from_fn_with_state(table, options))
+        .layer(middleware::from_fn_with_state(state.http.clone(), auth))
         .with_state(state);
     Router::new()
         .fallback_service(routes)
-        .layer(middleware::from_fn_with_state(web, finish_response))
+        .layer(middleware::from_fn_with_state(table, finish_response))
         .layer(middleware::from_fn(move |request: Request, next: Next| {
             let counters = Arc::clone(&counters);
             async move {
@@ -286,12 +192,4 @@ fn router(state: ApiState) -> Router {
                 response
             }
         }))
-}
-
-/// The time in microseconds since the Unix epoch: the seed of the event ids, so that an id
-/// from an earlier run is smaller than every id of this one.
-fn unix_micros() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| u64::try_from(elapsed.as_micros()).unwrap_or(0))
 }

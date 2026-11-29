@@ -1,0 +1,26 @@
+[package]
+name = "kirby-ocpp-http"
+description = "HTTP control API plumbing shared by kirby-ocpp and kirby-csms: hardened listener, bearer and loopback auth, event ring and Server-Sent Events"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["ocpp", "http", "sse", "axum"]
+categories = ["network-programming", "web-programming::http-server"]
+
+[dependencies]
+axum.workspace = true
+futures-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+kirby-ocpp-core.workspace = true
+serde_json.workspace = true
+socket2.workspace = true
+tokio = { workspace = true, features = ["io-util", "net"] }
+tokio-rustls.workspace = true
+
+[lints]
+workspace = true

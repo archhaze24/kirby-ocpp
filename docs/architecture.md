@@ -10,6 +10,7 @@ Contents: [Crate map](#crate-map) · [Layer contracts](#layer-contracts) · [Emu
 kirby-ocpp (bin)   ---> kirby-ocpp-tui ---> kirby-ocpp-core
 kirby-csms (bin)   ---> kirby-csms-tui ---> kirby-csms-core ---> kirby-ocpp-core
                         kirby-csms-tui ---> kirby-ocpp-tui   (shared terminal pieces only)
+kirby-csms (bin)   ---> kirby-ocpp-http ---> kirby-ocpp-core (HTTP API plumbing)
 kirby-ocpp-testkit (dev only, publish = false) ---> kirby-csms-core, kirby-ocpp-core
 kirby-csms-web (wasm, separate workspace, publish = false) --- trunk ---> kirby-csms/web/dist/ --- build.rs ---> kirby-csms (bin)
 ```
@@ -22,6 +23,7 @@ Dependency rule: UI crates depend on core crates, never the reverse. `kirby-csms
 | `kirby-ocpp-tui` | Emulator terminal UI (ratatui); the 2.0.1 station has its own model, view and loop in `v2/` over the same widgets. Also holds generic pieces reused by the CSMS UI: terminal guard, `logview`, `text`, `clipboard`, `palette` | yes |
 | `kirby-ocpp` | Emulator binary: `clap` CLI, headless runner, fleet mode, `run`/`scenarios` subcommands | yes |
 | `kirby-csms-core` | Multi-station CSMS engine: `CsmsServer` / `CsmsHandle` | yes |
+| `kirby-ocpp-http` | HTTP control API plumbing without routes: listener and connection limits (`server.rs`, `limits.rs`), bearer and loopback auth (`auth.rs`), route table, `OPTIONS` and `405` (`meta.rs`), JSON errors and strict parsing (`error.rs`, `json.rs`), the event ring and SSE (`event_log.rs`, `sse.rs`), embedded static files (`web.rs`). Depends on `kirby-ocpp-core` only for its text checks | yes |
 | `kirby-csms-tui` | CSMS terminal UI: station list, details, log, command forms, rules | yes |
 | `kirby-csms` | CSMS binary: TUI on a TTY, otherwise headless (JSON lines, stdin commands, TOML scripts) | yes |
 | `kirby-ocpp-testkit` | Scripted mock CSMS for integration tests (plain and TLS); reuses canned replies and faults from `kirby-csms-core` | no |
@@ -56,7 +58,7 @@ The core compiles for `wasm32-unknown-unknown` in CI, with networking, TLS, cert
 ### Binaries
 
 * `kirby-ocpp/src`: `cli.rs` (flags and env, CLI > env > default, strict booleans), `main.rs` (config, spawn, choose UI or headless, the `run` scenario runner, reports, exit codes), `headless.rs` (event printer, stdout and log-file helpers), `fleet.rs` (`--count`, fleet runs), `suite.rs` (`kirby-ocpp suite`: sources, fresh station per scenario, summary report), `record.rs` (`--record`: opens the recording around a run, reports an incomplete one) and `replay.rs` (`replay` and `scenarios from-recording`).
-* `kirby-csms/src`: `cli.rs`, `settings.rs` (configuration file schema and merge into the command line), `main.rs`, `headless.rs` (event printer, stdout/log-file helper threads), `record.rs` (`--record`: opens the recording around a run, checks the path against the other outputs), `automation.rs` (configured calls: scheduled commands and connection hooks), `ctl/` (`kirby-csms ctl`, the command-line client of the HTTP API), `stdin_cmd.rs` (JSON-lines commands), `commands.rs` (call execution, result objects and the in-flight limit shared by stdin and the API), `api/` (HTTP control API on `axum`: `mod.rs` router and server start, `server.rs` connection layer, `limits.rs`, `auth.rs`, `meta.rs` route table, `error.rs`/`json.rs` helpers, `routes_stations.rs`, `routes_calls.rs`, `routes_rules.rs` for rules and faults, `routes_history.rs`, `event_log.rs`, `export.rs`, `metrics.rs`, `sse.rs`, `routes_actions.rs` for the action tables of `GET /v1/actions`, `web.rs` for the files of the web UI that `--web` serves, embedded from `crates/kirby-csms/web/dist/` by `build.rs` and outside `/v1`), `script.rs` (TOML scripts, report, JUnit), `replay/` (`--replay`: `plan.rs` validates a recording and ties stops to starts, `run.rs` sends the CALLs and follows the live stations).
+* `kirby-csms/src`: `cli.rs`, `settings.rs` (configuration file schema and merge into the command line), `main.rs`, `headless.rs` (event printer, stdout/log-file helper threads), `record.rs` (`--record`: opens the recording around a run, checks the path against the other outputs), `automation.rs` (configured calls: scheduled commands and connection hooks), `ctl/` (`kirby-csms ctl`, the command-line client of the HTTP API), `stdin_cmd.rs` (JSON-lines commands), `commands.rs` (call execution, result objects and the in-flight limit shared by stdin and the API), `api/` (HTTP control API on `axum` over `kirby-ocpp-http`: `mod.rs` router, `ApiState` and server start, `meta.rs` the CSMS route list, `error.rs`/`json.rs`/`limits.rs` CSMS-specific helpers and command limits, `routes_stations.rs`, `routes_calls.rs`, `routes_rules.rs` for rules and faults, `routes_history.rs`, `event_log.rs` (the `CsmsEvent` -> JSON pump into the shared ring), `export.rs`, `metrics.rs`, `sse.rs` (station health notes), `routes_actions.rs` for the action tables of `GET /v1/actions`, `web.rs` for the files of the web UI that `--web` serves, embedded from `crates/kirby-csms/web/dist/` by `build.rs` and outside `/v1`), `script.rs` (TOML scripts, report, JUnit), `replay/` (`--replay`: `plan.rs` validates a recording and ties stops to starts, `run.rs` sends the CALLs and follows the live stations).
 
 ## Layer contracts
 
@@ -175,7 +177,8 @@ The station does not connect by itself: the caller sends `Command::Connect`.
 | CSMS engine, typed commands, faults, scoped rules, auth | `kirby-csms-core/src/` (`server.rs`, `typed.rs`, `fault.rs`, `rules.rs`, `auth.rs`, `tls.rs`, `ids.rs`, `defaults.rs`/`defaults201.rs`/`defaults21.rs`, `state.rs`/`state201.rs`) |
 | Per-protocol action registry (names, forms, palette texts, rule targets) | `kirby-csms-core/src/registry/` (`mod.rs` types and lookups, `ocpp16.rs`, `ocpp201.rs` and `ocpp21.rs` tables) |
 | CSMS script and stdin commands | `kirby-csms/src/script.rs`, `stdin_cmd.rs`, shared `commands.rs` |
-| CSMS HTTP control API (routes, auth, limits) | `kirby-csms/src/api/`, [api.md](api.md) |
+| CSMS HTTP control API (routes) | `kirby-csms/src/api/`, [api.md](api.md) |
+| HTTP listener, auth, limits, event ring, SSE | `kirby-ocpp-http/src/` |
 | TUI forms, keys, palette | `kirby-ocpp-tui/src/{forms,keys,palette}.rs`, `kirby-csms-tui/src/{form,keys,actions}.rs` |
 | Release plumbing | `RELEASING.md`, `.github/workflows/`, `.github/scripts/release-notes.sh`, `npm/` |
 

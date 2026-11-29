@@ -7,9 +7,8 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::Response;
 
-use super::ApiState;
+use super::HttpCore;
 use super::error::error;
-use super::web;
 
 /// Equality that does not stop at the first differing byte.
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -59,7 +58,7 @@ fn valid_port(text: &str) -> bool {
 /// Whether a request comes from the web UI page this listener served: its `Origin` is exactly
 /// `<scheme>://<Host>` (compared case-insensitively), the `Host` names this machine and the
 /// browser says the request is `same-origin` (or sends no `Sec-Fetch-Site`).
-fn from_own_page(headers: &HeaderMap, state: &ApiState) -> bool {
+fn from_own_page(headers: &HeaderMap, state: &HttpCore) -> bool {
     let (Some(origin), Some(host)) = (
         headers.get(header::ORIGIN),
         headers
@@ -70,7 +69,7 @@ fn from_own_page(headers: &HeaderMap, state: &ApiState) -> bool {
     };
     let scheme = if state.https { "https" } else { "http" };
     let own = format!("{scheme}://{host}");
-    state.web
+    state.web.is_some()
         && origin.as_bytes().eq_ignore_ascii_case(own.as_bytes())
         && is_loopback_host(host, state.bound)
         && headers
@@ -84,7 +83,7 @@ fn from_own_page(headers: &HeaderMap, state: &ApiState) -> bool {
 /// `Origin` header, a `Sec-Fetch-Site: cross-site` header or a `Host` that is not a loopback
 /// name (DNS rebinding) is refused. With the web UI on, a request from its own page (see
 /// [`from_own_page`]) passes the `Origin` check.
-pub(super) async fn auth(State(state): State<ApiState>, request: Request, next: Next) -> Response {
+pub async fn auth(State(state): State<HttpCore>, request: Request, next: Next) -> Response {
     let headers = request.headers();
     if headers.get_all(header::HOST).iter().nth(1).is_some() {
         return error(
@@ -93,7 +92,11 @@ pub(super) async fn auth(State(state): State<ApiState>, request: Request, next: 
             "more than one Host header",
         );
     }
-    if state.token.is_some() && state.web && web::is_asset(request.uri().path()) {
+    if state.token.is_some()
+        && state
+            .web
+            .is_some_and(|web| web.is_asset(request.uri().path()))
+    {
         return next.run(request).await;
     }
     if let Some(token) = &state.token {

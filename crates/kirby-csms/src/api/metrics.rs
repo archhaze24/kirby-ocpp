@@ -14,7 +14,6 @@ use kirby_csms_core::{CsmsEvent, Direction, Frame};
 
 use super::ApiState;
 use super::export::text_response;
-use super::limits::MAX_STREAMS;
 
 /// The label value of every action the server has no table entry for.
 const OTHER: &str = "other";
@@ -285,7 +284,7 @@ pub(super) async fn metrics(State(state): State<ApiState>) -> Response {
             .filter(|rule| rule.scope.station.is_some())
             .count(),
         history_dropped: state.handle.history_dropped(),
-        streams_open: MAX_STREAMS.saturating_sub(state.streams.available_permits()),
+        streams_open: state.http.open_streams(),
     };
     text_response(
         "text/plain; version=0.0.4; charset=utf-8",

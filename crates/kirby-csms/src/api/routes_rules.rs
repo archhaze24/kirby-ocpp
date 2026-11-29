@@ -95,7 +95,7 @@ async fn read_rule_payload(
     state: &ApiState,
     request: Request<Body>,
 ) -> Result<Value, Box<Response>> {
-    match read_json(&state.body_reads, request).await {
+    match read_json(&state.http, request).await {
         Ok((payload, _)) if payload.is_object() => Ok(payload),
         Ok(_) => Err(Box::new(error(
             StatusCode::BAD_REQUEST,
@@ -295,7 +295,7 @@ pub(super) async fn inject_fault(
     State(state): State<ApiState>,
     request: Request<Body>,
 ) -> Response {
-    let body = match read_json(&state.body_reads, request).await {
+    let body = match read_json(&state.http, request).await {
         Ok((body, _)) => body,
         Err(response) => return *response,
     };

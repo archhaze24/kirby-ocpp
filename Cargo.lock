@@ -1362,19 +1362,17 @@ dependencies = [
  "clap",
  "clap_mangen",
  "futures-util",
- "hyper",
- "hyper-util",
  "jsonschema",
  "kirby-csms-core",
  "kirby-csms-tui",
  "kirby-ocpp-core",
+ "kirby-ocpp-http",
  "kirby-ocpp-tui",
  "percent-encoding",
  "rcgen",
  "rustls-native-certs",
  "serde",
  "serde_json",
- "socket2",
  "tempfile",
  "tokio",
  "tokio-rustls",
@@ -1475,6 +1473,21 @@ dependencies = [
  "wasm-bindgen-test",
  "wasmtimer",
  "x509-parser",
+]
+
+[[package]]
+name = "kirby-ocpp-http"
+version = "0.9.0-dev"
+dependencies = [
+ "axum",
+ "futures-util",
+ "hyper",
+ "hyper-util",
+ "kirby-ocpp-core",
+ "serde_json",
+ "socket2",
+ "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]

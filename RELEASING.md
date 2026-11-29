@@ -6,18 +6,18 @@ Do it from a machine where you are logged in to crates.io and npm. Replace `X.Y.
 
 ## 0. Prerequisites (once)
 
-- `cargo login` with a crates.io API token (scopes `publish-new` + `publish-update`). All six crate names (`kirby-ocpp`, `kirby-ocpp-core`, `kirby-ocpp-tui`, `kirby-csms`, `kirby-csms-core`, `kirby-csms-tui`) have been published since 0.4.0; a release only publishes new versions.
+- `cargo login` with a crates.io API token (scopes `publish-new` + `publish-update`). Six crate names (`kirby-ocpp`, `kirby-ocpp-core`, `kirby-ocpp-tui`, `kirby-csms`, `kirby-csms-core`, `kirby-csms-tui`) have been published since 0.4.0; `kirby-ocpp-http` is new in 0.9.0, and its first publish needs the `publish-new` scope. Otherwise a release only publishes new versions.
 - `npm login` as `archhaze24` (2FA will prompt for an OTP on every `npm publish`). The unscoped launchers `kirby-ocpp` and `kirby-csms` and six `@archhaze24/kirby-ocpp-<platform>` packages already exist (0.4.0); the seventh platform package, `-linux-arm64-musl`, is new in 0.5 and is published by the first release that has it (publish it before the launchers).
 - Node >= 18, `tar` (bsdtar on macOS is fine), `gh` (optional).
 
 ## 1. Prepare
 
 1. Get the release commit onto `main`: from the development branch (e.g. `dev-0.5`) merge it into `main` (`git switch main && git pull --ff-only && git merge dev-0.5`; fast-forward or merge commit), push, and wait until CI on `main` is green.
-2. Bump the version in the root `Cargo.toml`: `[workspace.package] version` and the `version = "…"` of all four internal crates in `[workspace.dependencies]`: `kirby-ocpp-core`, `kirby-ocpp-tui`, `kirby-csms-core`, `kirby-csms-tui` (drop the `-dev` suffix, e.g. `X.Y.Z-dev` -> `X.Y.Z`; `kirby-ocpp-testkit` has no version and stays unpublished). Run `cargo check --workspace` so `Cargo.lock` follows.
+2. Bump the version in the root `Cargo.toml`: `[workspace.package] version` and the `version = "…"` of all five internal crates in `[workspace.dependencies]`: `kirby-ocpp-core`, `kirby-ocpp-http`, `kirby-ocpp-tui`, `kirby-csms-core`, `kirby-csms-tui` (drop the `-dev` suffix, e.g. `X.Y.Z-dev` -> `X.Y.Z`; `kirby-ocpp-testkit` has no version and stays unpublished). Run `cargo check --workspace` so `Cargo.lock` follows.
 3. Check the "Install" section of `README.md`: it lists only channels that work after the release (npm, Cargo, release archives). Docker, Homebrew and Scoop stay in `docs/distribution.md` until the image, the tap and the bucket exist; add them to the README only after that.
 4. Finish `CHANGELOG.md`: the section `## [X.Y.Z] - <date>` must exist with the release date and the notes (they become the GitHub release text; check the numbers in the statistics table). Keep an empty `## [Unreleased]` heading above it. At the bottom of the file add `[X.Y.Z]: .../compare/vPREV...vX.Y.Z` and point `[Unreleased]` at `vX.Y.Z...HEAD`. Preview with `.github/scripts/release-notes.sh vX.Y.Z`.
 5. `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
-6. `cargo publish --dry-run -p kirby-ocpp-core` (must succeed). The other crates can only be dry-run after the crates they depend on are on crates.io (`kirby-csms-core` needs `kirby-ocpp-core`; `kirby-ocpp-tui` needs `kirby-ocpp-core`; `kirby-csms-tui` needs `kirby-csms-core` and `kirby-ocpp-tui`; `kirby-ocpp` needs `-core` and `-tui`; `kirby-csms` needs all four libraries). `cargo package --list -p <crate>` works for all of them at any time: check that `THIRD_PARTY_NOTICES.md` is in `kirby-ocpp` and `kirby-csms`, and that `LICENSE` is in every published crate. The per-crate `LICENSE` files are plain copies of the root one and must stay identical: `for c in kirby-ocpp-core kirby-csms-core kirby-ocpp-tui kirby-csms-tui kirby-ocpp kirby-csms; do cmp LICENSE crates/$c/LICENSE; done`.
+6. `cargo publish --dry-run -p kirby-ocpp-core` (must succeed). The other crates can only be dry-run after the crates they depend on are on crates.io (`kirby-csms-core`, `kirby-ocpp-http` and `kirby-ocpp-tui` need `kirby-ocpp-core`; `kirby-csms-tui` needs `kirby-csms-core` and `kirby-ocpp-tui`; `kirby-ocpp` needs `-core`, `-http` and `-tui`; `kirby-csms` needs all five libraries). `cargo package --list -p <crate>` works for all of them at any time: check that `THIRD_PARTY_NOTICES.md` is in `kirby-ocpp` and `kirby-csms`, and that `LICENSE` is in every published crate. The per-crate `LICENSE` files are plain copies of the root one and must stay identical: `for c in kirby-ocpp-core kirby-ocpp-http kirby-csms-core kirby-ocpp-tui kirby-csms-tui kirby-ocpp kirby-csms; do cmp LICENSE crates/$c/LICENSE; done`.
 7. Commit (`release: X.Y.Z`), push `main`, wait for CI.
 8. Optional safety net: run the release workflow manually (builds all seven targets with both binaries and the container image without pushing it; a manual run never creates a release): `gh workflow run release.yml --ref main`, then check it is green. The tag/version check is skipped on manual runs.
 
@@ -48,13 +48,14 @@ Then publish, `kirby-csms` last:
 cargo publish -p kirby-ocpp-core
 # wait ~1 minute until it appears in the index, then:
 cargo publish -p kirby-ocpp-tui
+cargo publish -p kirby-ocpp-http
 cargo publish -p kirby-csms-core
 # wait for the index again, then:
 cargo publish -p kirby-csms-tui
 cargo publish -p kirby-ocpp
 cargo publish -p kirby-csms
 ```
-Order follows the dependencies: `kirby-ocpp-core` -> (`kirby-ocpp-tui`, `kirby-csms-core`) -> `kirby-csms-tui` (needs both) -> (`kirby-ocpp`, `kirby-csms`). Wait for the index before each crate whose dependency was just published.
+Order follows the dependencies: `kirby-ocpp-core` -> (`kirby-ocpp-tui`, `kirby-ocpp-http`, `kirby-csms-core`) -> `kirby-csms-tui` (needs both) -> (`kirby-ocpp`, `kirby-csms`). Wait for the index before each crate whose dependency was just published.
 `kirby-ocpp-testkit` is dev-only and is not published (`publish = false`; no published crate lists it as a normal dependency, and its path-only dev-dependency entries are dropped by `cargo publish`). A published version cannot be overwritten; use `cargo yank --version X.Y.Z <crate>` if something is badly wrong.
 
 ## 4. npm
