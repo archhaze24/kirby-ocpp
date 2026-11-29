@@ -22,7 +22,7 @@ use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue, StatusCode};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
-use tokio_tungstenite::tungstenite::{Message, Utf8Bytes};
+use tokio_tungstenite::tungstenite::{Error as WsError, Message, Utf8Bytes};
 use tokio_tungstenite::{WebSocketStream, accept_hdr_async_with_config};
 
 use crate::auth::{self, PeerIdentity};
@@ -1804,15 +1804,21 @@ async fn run_session<S>(
         ping_sent: None,
     };
     let mut commands = cmd_rx;
-    if let Some(config) = &inner.config.upstream
-        && let Some(reason) = session
+    let buffered = if let Some(config) = &inner.config.upstream {
+        match session
             .connect_relay(config, authorization, ws_config, &mut commands)
             .await
-    {
-        guard.reason = reason;
-        return;
-    }
-    guard.reason = session.run(commands).await;
+        {
+            Ok(buffered) => buffered,
+            Err(reason) => {
+                guard.reason = reason;
+                return;
+            }
+        }
+    } else {
+        VecDeque::new()
+    };
+    guard.reason = session.run(commands, buffered).await;
     if let Some(mut relay) = session.relay.take() {
         relay.close(1000, CLOSE_WRITE_TIMEOUT).await;
     }
@@ -1868,7 +1874,11 @@ where
 {
     /// Pumps the socket and the command queue until the session ends. Dropping the session
     /// afterwards fails every queued or in-flight call with `ConnectionClosed`.
-    async fn run(&mut self, mut commands: mpsc::UnboundedReceiver<SessionCmd>) -> DisconnectReason {
+    async fn run(
+        &mut self,
+        mut commands: mpsc::UnboundedReceiver<SessionCmd>,
+        mut buffered: VecDeque<Utf8Bytes>,
+    ) -> DisconnectReason {
         let mut stop = self.inner.shutdown.subscribe();
         loop {
             if let Some(reason) = self.pump().await {
@@ -1879,37 +1889,12 @@ where
             let relay_ping = self.relay.as_ref().map(|relay| relay.ping_at);
             let ended = tokio::select! {
                 () = wait_for_stop(&mut stop) => Some(self.shutdown().await),
-                inbound = self.socket.next() => {
-                    if matches!(inbound, Some(Ok(_))) {
-                        self.last_seen = Instant::now();
-                        self.ping_sent = None;
+                inbound = async {
+                    match buffered.pop_front() {
+                        Some(text) => Some(Ok(Message::Text(text))),
+                        None => self.socket.next().await,
                     }
-                    match inbound {
-                        Some(Ok(Message::Text(text))) => self.on_text(text).await,
-                        Some(Ok(Message::Binary(bytes))) => {
-                            self.inner.emit(CsmsEvent::Malformed {
-                                station: self.station.clone(),
-                                text: format!(
-                                    "binary WebSocket message of {} bytes ignored (OCPP-J uses text frames)",
-                                    bytes.len()
-                                ),
-                            });
-                            None
-                        }
-                        Some(Ok(Message::Close(frame))) => {
-                            // RFC 6455 5.5.1: answer a Close with a Close. tungstenite queued
-                            // the reply when it read the frame; flushing writes it.
-                            let _ = timeout(CLOSE_WRITE_TIMEOUT, self.socket.flush()).await;
-                            if let Some(mut relay) = self.relay.take() {
-                                let code = frame.and_then(|frame| relay::application_code(frame.code.into()));
-                                relay.close(code.unwrap_or(1000), CLOSE_WRITE_TIMEOUT).await;
-                            }
-                            Some(DisconnectReason::Closed)
-                        }
-                        Some(Err(_)) | None => Some(DisconnectReason::Closed),
-                        Some(Ok(_)) => None,
-                    }
-                }
+                } => self.on_station(inbound).await,
                 upstream = async {
                     match self.relay.as_mut() {
                         Some(relay) => relay.read().await,
@@ -1944,6 +1929,45 @@ where
             if let Some(reason) = ended {
                 return reason;
             }
+        }
+    }
+
+    fn station_activity(&mut self) {
+        self.last_seen = Instant::now();
+        self.ping_sent = None;
+    }
+
+    async fn on_station(
+        &mut self,
+        message: Option<Result<Message, WsError>>,
+    ) -> Option<DisconnectReason> {
+        if matches!(message, Some(Ok(_))) {
+            self.station_activity();
+        }
+        match message {
+            Some(Ok(Message::Text(text))) => self.on_text(text).await,
+            Some(Ok(Message::Binary(bytes))) => {
+                self.inner.emit(CsmsEvent::Malformed {
+                    station: self.station.clone(),
+                    text: format!(
+                        "binary WebSocket message of {} bytes ignored (OCPP-J uses text frames)",
+                        bytes.len()
+                    ),
+                });
+                None
+            }
+            Some(Ok(Message::Close(frame))) => {
+                // RFC 6455 5.5.1: answer a Close with a Close. tungstenite queued
+                // the reply when it read the frame; flushing writes it.
+                let _ = timeout(CLOSE_WRITE_TIMEOUT, self.socket.flush()).await;
+                if let Some(mut relay) = self.relay.take() {
+                    let code = frame.and_then(|frame| relay::application_code(frame.code.into()));
+                    relay.close(code.unwrap_or(1000), CLOSE_WRITE_TIMEOUT).await;
+                }
+                Some(DisconnectReason::Closed)
+            }
+            Some(Err(_)) | None => Some(DisconnectReason::Closed),
+            Some(Ok(_)) => None,
         }
     }
 
@@ -2008,10 +2032,10 @@ where
             if relay.upstream_call.is_some() || relay.expired_local_id.is_some() {
                 return None;
             }
-            if let Some((text, frame)) = relay.next_upstream_call(self.protocol) {
-                let reason = self.send_text(text, Some(&frame)).await;
+            if let Some((text, call)) = relay.next_upstream_call(self.protocol) {
+                let reason = self.send_text(text, Some(&call.frame)).await;
                 if let Some(relay) = self.relay.as_mut() {
-                    relay.upstream_call = Some(frame);
+                    relay.upstream_call = Some(call);
                 }
                 return reason;
             }
@@ -2025,15 +2049,7 @@ where
                 self.fail_timeout(call.reply, call.action, call.timeout);
                 continue;
             }
-            let mut id = self.inner.next_message_id();
-            if self
-                .relay
-                .as_ref()
-                .and_then(|relay| relay.last_upstream_id.as_ref())
-                == Some(&id)
-            {
-                id = self.inner.next_message_id();
-            }
+            let id = self.inner.next_message_id();
             let frame = Frame::call(id.clone(), call.action.clone(), call.payload);
             if let Some(reason) = self.send(&frame).await {
                 // `call.reply` is dropped here, which the caller sees as ConnectionClosed.
@@ -2071,7 +2087,7 @@ where
         {
             if let Some(relay) = self.relay.as_mut() {
                 // A timed-out caller is gone, but the station still owes the wire slot a
-                // reply. An upstream CALL may use the same id, so wait for that reply.
+                // reply. Wait for it before sending the next CALL.
                 relay.expired_local_id = Some(flight.id);
             }
             self.fail_timeout(flight.reply, flight.action, flight.timeout);
@@ -2195,7 +2211,7 @@ where
                 None
             }
             // A CALLRESULTERROR never completes a CALL or gets an answer.
-            Frame::CallResultError { .. } if self.relay.is_some() => self.send_upstream(text).await,
+            Frame::CallResultError { .. } => self.relay_station_result(text, &frame).await,
             _ => None,
         }
     }

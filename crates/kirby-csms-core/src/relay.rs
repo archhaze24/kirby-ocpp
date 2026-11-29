@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, VecDeque};
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -33,6 +34,7 @@ const PING_INTERVAL: Duration = Duration::from_secs(30);
 const MAX_UPGRADE_HEAD: usize = 16 * 1024;
 const MAX_QUEUED_UPSTREAM: usize = 64;
 const MAX_FORWARDED_CALLS: usize = 64;
+const MAX_PENDING_STATION_TEXT: usize = 64;
 static SYSTEM_TLS: OnceCell<Arc<ClientConfig>> = OnceCell::const_new();
 
 trait RelayStream: AsyncRead + AsyncWrite + Send + Unpin {}
@@ -47,9 +49,14 @@ pub(super) struct Relay {
     forwarded: BTreeMap<String, (String, Utf8Bytes)>,
     // CALLs sent by the upstream share one wire slot with the local CALL queue.
     queued: VecDeque<Utf8Bytes>,
-    pub upstream_call: Option<Frame>,
-    pub last_upstream_id: Option<String>,
+    pub upstream_call: Option<UpstreamCall>,
+    upstream_id_counter: u64,
     pub expired_local_id: Option<String>,
+}
+
+pub(super) struct UpstreamCall {
+    pub frame: Frame,
+    original_id: Option<String>,
 }
 
 impl Relay {
@@ -74,7 +81,7 @@ impl Relay {
             forwarded: BTreeMap::new(),
             queued: VecDeque::new(),
             upstream_call: None,
-            last_upstream_id: None,
+            upstream_id_counter: 0,
             expired_local_id: None,
         })
     }
@@ -148,12 +155,41 @@ impl Relay {
         true
     }
 
-    pub fn next_upstream_call(&mut self, protocol: Protocol) -> Option<(Utf8Bytes, Frame)> {
-        let text = self.queued.pop_front()?;
-        let frame = Frame::parse_for(protocol, text.as_str()).ok()?;
-        self.last_upstream_id = Some(frame.id().to_owned());
-        Some((text, frame))
+    pub fn next_upstream_call(&mut self, protocol: Protocol) -> Option<(Utf8Bytes, UpstreamCall)> {
+        let mut text = self.queued.pop_front()?;
+        let mut frame = Frame::parse_for(protocol, text.as_str()).ok()?;
+        let mut original_id = None;
+        if let Frame::Call { id, .. } = &mut frame
+            && id.starts_with("csms-")
+        {
+            self.upstream_id_counter += 1;
+            let replacement = format!("csms-u{}", self.upstream_id_counter);
+            original_id = Some(std::mem::replace(id, replacement));
+            // Use the frame serializer for the new ID, preserving the upstream's
+            // original spelling and whitespace everywhere else.
+            let serialized = frame.to_json_string();
+            text = replace_id(text.as_str(), serialized.get(id_range(&serialized)?)?)?;
+        }
+        Some((text, UpstreamCall { frame, original_id }))
     }
+}
+
+/// The byte range of the ID token in a parsed OCPP frame. The first field is
+/// an integer, so the first comma always introduces the ID, even for escaped IDs.
+fn id_range(text: &str) -> Option<Range<usize>> {
+    let (_, after_type) = text.split_once(',')?;
+    let id_and_rest = after_type.trim_start();
+    let mut tokens = serde_json::Deserializer::from_str(id_and_rest).into_iter::<String>();
+    tokens.next()?.ok()?;
+    let start = text.len() - id_and_rest.len();
+    Some(start..start + tokens.byte_offset())
+}
+
+fn replace_id(text: &str, serialized_id: &str) -> Option<Utf8Bytes> {
+    let range = id_range(text)?;
+    let mut rewritten = text.to_owned();
+    rewritten.replace_range(range, serialized_id);
+    Some(rewritten.into())
 }
 
 fn station_url(base: &Url, station: &str) -> Result<Url, String> {
@@ -335,40 +371,59 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Session<S> {
         authorization: Option<HeaderValue>,
         ws_config: WebSocketConfig,
         commands: &mut mpsc::UnboundedReceiver<SessionCmd>,
-    ) -> Option<DisconnectReason> {
+    ) -> Result<VecDeque<Utf8Bytes>, DisconnectReason> {
         let url = match station_url(&config.url, &self.station) {
             Ok(url) => url,
             Err(reason) => {
                 let url = without_userinfo(config.url.clone());
-                return Some(self.upstream_unavailable(url.as_str(), &reason).await);
+                return Err(self.upstream_unavailable(url.as_str(), &reason).await);
             }
         };
         let mut stop = self.inner.shutdown.subscribe();
         let protocol = self.subprotocol.clone();
-        let connect = Relay::connect(
+        let mut connect = Box::pin(Relay::connect(
             config,
             url.clone(),
             protocol.as_deref(),
             authorization,
             ws_config,
-        );
-        tokio::pin!(connect);
+        ));
+        let mut buffered = VecDeque::new();
         loop {
             let deadline = self.next_deadline();
             tokio::select! {
-                () = wait_for_stop(&mut stop) => return Some(self.shutdown().await),
+                () = wait_for_stop(&mut stop) => return Err(self.shutdown().await),
                 result = &mut connect => {
                     return match result {
                         Ok(relay) => {
                             self.relay = Some(relay);
-                            None
+                            Ok(buffered)
                         }
-                        Err(reason) => Some(self.upstream_unavailable(url.as_str(), &reason).await),
+                        Err(reason) => Err(self.upstream_unavailable(url.as_str(), &reason).await),
                     };
                 }
+                message = self.socket.next() => match message {
+                    Some(Ok(Message::Text(text))) => {
+                        if buffered.len() == MAX_PENDING_STATION_TEXT {
+                            drop(connect);
+                            self.emit_upstream_failure(url.as_str(), "relay queue full");
+                            self.close(1011, "relay queue full").await;
+                            return Err(DisconnectReason::UpstreamClosed);
+                        }
+                        self.station_activity();
+                        buffered.push_back(text);
+                    }
+                    message @ (Some(Ok(Message::Close(_)) | Err(_)) | None) => {
+                        drop(connect);
+                        return Err(self.on_station(message).await.unwrap_or(DisconnectReason::Closed));
+                    }
+                    message => {
+                        self.on_station(message).await;
+                    }
+                },
                 command = commands.recv() => {
                     if let Some(reason) = self.on_command(command).await {
-                        return Some(reason);
+                        return Err(reason);
                     }
                 }
                 () = wait_until(deadline) => self.expire_calls(),
@@ -382,22 +437,28 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Session<S> {
         frame: &Frame,
     ) -> Option<DisconnectReason> {
         let relay = self.relay.as_mut()?;
+        let call = relay
+            .upstream_call
+            .as_ref()
+            .filter(|call| call.frame.id() == frame.id());
+        let text = if let Some(id) = call.and_then(|call| call.original_id.as_deref()) {
+            replace_id(text.as_str(), &serde_json::Value::from(id).to_string())?
+        } else {
+            text
+        };
+        if matches!(frame, Frame::CallResultError { .. }) {
+            return self.send_upstream(text).await;
+        }
         if relay.expired_local_id.as_deref() == Some(frame.id()) {
             relay.expired_local_id = None;
             return None;
         }
-        if relay
-            .upstream_call
-            .as_ref()
-            .is_none_or(|call| call.id() != frame.id())
-        {
-            return None;
-        }
+        call?;
         let Frame::Call {
             action,
             payload: request,
             ..
-        } = relay.upstream_call.take()?
+        } = relay.upstream_call.take()?.frame
         else {
             return None;
         };
