@@ -270,7 +270,7 @@ In scripts the same exist as the `respond`, `clear_respond` and `inject_fault` s
 
 ## Relay to an upstream CSMS
 
-With `--upstream URL` the server sits between the stations and another CSMS: every station that connects is relayed to `URL/<station id>` (the id is appended as one path segment, like the emulator's `--url`). Watch and record the traffic of a real backend, answer chosen CALLs locally, break answers on purpose and still send own commands.
+With `--upstream URL` the server sits between the stations and another CSMS: every station that connects is relayed to `URL/<station id>` (the id is appended as one path segment unless the URL already ends with it, like the emulator's `--url`). Watch and record the traffic of a real backend, answer chosen CALLs locally, break answers on purpose and still send own commands.
 
 ```sh
 kirby-csms --upstream wss://csms.example.com/ocpp                 # system roots

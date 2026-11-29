@@ -19,7 +19,7 @@ Contents: [Precedence and booleans](#precedence-and-booleans) · [kirby-ocpp](#k
 
 | Flag | Env | Default | Meaning |
 | --- | --- | --- | --- |
-| `-u, --url <URL>` | `OCPP_URL` | none (required) | Central System WebSocket URL, `ws://` or `wss://`, e.g. `ws://localhost:9000/ocpp` |
+| `-u, --url <URL>` | `OCPP_URL` | none (required) | Central System WebSocket URL, `ws://` or `wss://`, e.g. `ws://localhost:9000/ocpp`. The station id is appended as the last path segment, unless the URL already ends with it |
 | `-i, --id <ID>` | `OCPP_CHARGE_POINT_ID` | `CP-001` | Charge point id (non-empty, not `.` or `..`, no control or invisible characters such as newlines, zero-width spaces or bidirectional marks; otherwise exit 2); with `--count` above 1 it is the id template unless `--id-template` is given |
 | `--protocol <PROTOCOL>` | `OCPP_PROTOCOL` | `ocpp1.6` | OCPP version the station speaks: `ocpp1.6`, `ocpp2.0.1` or `ocpp2.1`. Also the top-level `protocol` key of the [configuration file](#configuration-file). Decides the default of `--ws-subprotocol`, the limits below and which flags apply, see [Emulator](emulator.md#ocpp-201). `ocpp2.1` runs the 2.0.1 station on OCPP 2.1 with the same limits, flags and state files, see [Emulator](emulator.md#ocpp-21) |
 | `--vendor <VENDOR>` | `OCPP_VENDOR` | `archhaze24` | BootNotification vendor (non-empty, at most 20 characters, 50 with `ocpp2.0.1` and `ocpp2.1`; longer exits 2) |
@@ -396,7 +396,7 @@ See [Relay to an upstream CSMS](csms.md#relay-to-an-upstream-csms).
 
 | Flag | Env | Default | Meaning |
 | --- | --- | --- | --- |
-| `--upstream <URL>` | `KIRBY_CSMS_UPSTREAM` | off | Relay every station to this CSMS: `ws://` or `wss://` with a host; the station id is appended as the last path segment. A URL with a user name or password is refused (each station's own `Authorization` header is passed on); errors never repeat the value. Not with `--replay` |
+| `--upstream <URL>` | `KIRBY_CSMS_UPSTREAM` | off | Relay every station to this CSMS: `ws://` or `wss://` with a host; the station id is appended as the last path segment, unless the URL already ends with it. A URL with a user name or password is refused (each station's own `Authorization` header is passed on); errors never repeat the value. Not with `--replay` |
 | `--upstream-ca <FILE>` | `KIRBY_CSMS_UPSTREAM_CA` | system roots | Trusted CA certificate(s) (PEM) for a `wss://` upstream; replaces the system roots. Needs a `wss://` `--upstream` |
 | `--upstream-cert <FILE>` | `KIRBY_CSMS_UPSTREAM_CERT` | none | Client certificate chain (PEM) presented to a `wss://` upstream; needs `--upstream-key` and a `wss://` `--upstream` |
 | `--upstream-key <FILE>` | `KIRBY_CSMS_UPSTREAM_KEY` | none | Private key (PEM) of `--upstream-cert`; needs `--upstream-cert` |
