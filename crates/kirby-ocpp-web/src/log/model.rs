@@ -80,11 +80,11 @@ pub enum Dir {
 }
 
 impl Dir {
-    /// The arrow of the row.
-    pub fn arrow(self) -> &'static str {
+    /// The word of the direction chip: `out` for a frame the station sent, `in` for one it got.
+    pub fn word(self) -> &'static str {
         match self {
-            Dir::In => "←",
-            Dir::Out => "→",
+            Dir::In => "in",
+            Dir::Out => "out",
         }
     }
 
@@ -168,6 +168,20 @@ impl Entry {
                 .map_or_else(|| compact(&self.frame), str::to_owned),
             _ => compact(&self.payload),
         }
+    }
+
+    /// Whether the row is a log line that only repeats the answer of a frame, such as
+    /// `StatusNotification accepted`: the list shows it dimmed.
+    pub fn is_echo(&self) -> bool {
+        if self.kind != Kind::Log || self.level == "error" || self.level == "warn" {
+            return false;
+        }
+        let Some((action, rest)) = self.text.split_once(' ') else {
+            return false;
+        };
+        rest == "accepted"
+            && action.starts_with(|c: char| c.is_ascii_uppercase())
+            && action.chars().all(|c| c.is_ascii_alphanumeric())
     }
 
     /// What the payload block of the detail shows: the payload of a CALL or a result, the
@@ -416,8 +430,8 @@ impl DirFilter {
     pub fn label(self) -> &'static str {
         match self {
             DirFilter::All => "Both ways",
-            DirFilter::In => "← From the CSMS",
-            DirFilter::Out => "→ To the CSMS",
+            DirFilter::In => "Received from the CSMS (in)",
+            DirFilter::Out => "Sent to the CSMS (out)",
         }
     }
 
@@ -479,6 +493,24 @@ mod tests {
 
     fn entry(event: &str, data: &Value, eid: u64) -> Entry {
         from_event(event, data, Some(&eid.to_string())).unwrap()
+    }
+
+    #[test]
+    fn only_bare_accepted_lines_are_echoes() {
+        let line = |text: &str, level: &str| {
+            entry(
+                "log",
+                &json!({"station": "CP-1", "ts": "t", "text": text, "level": level}),
+                1,
+            )
+        };
+        assert!(line("StatusNotification accepted", "info").is_echo());
+        assert!(line("Authorize accepted", "success").is_echo());
+        assert!(!line("BootNotification accepted; heartbeat every 300s", "info").is_echo());
+        assert!(!line("Authorize accepted", "error").is_echo());
+        assert!(!line("connected", "info").is_echo());
+        assert!(!line("station CP-1 accepted", "info").is_echo());
+        assert!(!line("Authorize rejected", "warn").is_echo());
     }
 
     fn call(eid: u64, id: &str, dir: &str) -> Entry {

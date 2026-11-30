@@ -73,29 +73,34 @@ pub fn clear_fault(proto: Proto, n: u32) -> Value {
 pub type Reason = Option<&'static str>;
 
 /// The state of the buttons of one card: for each, what stops it. The rules follow the
-/// snapshot: nothing to unplug when nothing is plugged in, no stop without a transaction.
+/// snapshot: no stop without a transaction, no second fault. Plug in and Unplug are one button
+/// that follows the cable, so it never waits for anything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Gates {
-    pub plug: Reason,
-    pub unplug: Reason,
     pub token: Reason,
     pub stop: Reason,
     pub meter: Reason,
-    pub status: Reason,
     pub fault: Reason,
     pub clear_fault: Reason,
+}
+
+/// The cable button of a card: `(action, label, tooltip)` of the step it runs now.
+pub fn cable(unit: &Unit) -> (&'static str, &'static str, &'static str) {
+    if unit.ev_connected {
+        ("unplug", "Unplug", "The EV plugs out")
+    } else {
+        ("plug", "Plug in", "The EV plugs in")
+    }
 }
 
 /// Which buttons of a card work, for the station in its state.
 pub fn gates(proto: Proto, unit: &Unit) -> Gates {
     let has_tx = unit.tx.is_some();
     let stopping = unit.tx.as_ref().is_some_and(super::model::Tx::is_stopping);
-    // Each text is short: it sits under its button.
+    // Each text is the tooltip of a disabled button.
     let no_tx = "No transaction is running.";
     let ending = "The transaction is stopping.";
     Gates {
-        plug: unit.ev_connected.then_some("The EV is already plugged in."),
-        unplug: (!unit.ev_connected).then_some("Nothing is plugged in."),
         // 1.6 starts a transaction with the token; 2.x also stops one with it.
         token: (!proto.is_v2() && has_tx).then_some("A transaction is already running."),
         stop: if !has_tx {
@@ -112,20 +117,25 @@ pub fn gates(proto: Proto, unit: &Unit) -> Gates {
         } else {
             None
         },
-        status: None,
         fault: unit.faulted.then_some("Already faulted."),
         clear_fault: (!unit.faulted).then_some("There is no fault to clear."),
     }
 }
 
+/// The connection button of the header: `(action, label, tooltip)`. Connect while the station
+/// is disconnected; Disconnect while it is connected, connecting or waiting to reconnect.
+pub fn connection(link: &Link) -> (&'static str, &'static str, &'static str) {
+    if *link == Link::Disconnected {
+        ("connect", "Connect", "Open the WebSocket to the CSMS")
+    } else {
+        ("disconnect", "Disconnect", "Close the WebSocket")
+    }
+}
+
 /// Why a station-level action cannot run on a link in this state.
 pub fn header_gate(action: &str, link: &Link) -> Reason {
-    let connected = link.is_connected();
     match action {
-        "connect" if connected => Some("Already connected."),
-        "connect" if *link == Link::Connecting => Some("Connecting now."),
-        "disconnect" if *link == Link::Disconnected => Some("Already disconnected."),
-        "boot" | "heartbeat" if !connected => Some("Needs a connection."),
+        "boot" | "heartbeat" if !link.is_connected() => Some("Needs a connection."),
         _ => None,
     }
 }
@@ -231,14 +241,16 @@ mod tests {
     #[test]
     fn buttons_follow_the_snapshot() {
         let idle = gates(Proto::V16, &unit(false, false, false));
-        assert!(idle.plug.is_none());
-        assert!(idle.unplug.is_some());
+        assert_eq!(cable(&unit(false, false, false)).0, "plug");
         assert!(idle.token.is_none());
         assert!(idle.stop.is_some() && idle.meter.is_some());
         assert!(idle.fault.is_none() && idle.clear_fault.is_some());
 
         let charging = gates(Proto::V16, &unit(true, true, false));
-        assert!(charging.plug.is_some() && charging.unplug.is_none());
+        assert_eq!(
+            cable(&unit(true, true, false)),
+            ("unplug", "Unplug", "The EV plugs out")
+        );
         assert!(charging.token.is_some());
         assert!(charging.stop.is_none() && charging.meter.is_none());
 
@@ -260,12 +272,15 @@ mod tests {
     }
 
     #[test]
+    fn the_connection_button_follows_the_link() {
+        assert_eq!(connection(&Link::Disconnected).0, "connect");
+        assert_eq!(connection(&Link::Connected).0, "disconnect");
+        assert_eq!(connection(&Link::Connecting).0, "disconnect");
+        assert_eq!(connection(&Link::Backoff(2)).1, "Disconnect");
+    }
+
+    #[test]
     fn the_header_actions_follow_the_link() {
-        assert!(header_gate("connect", &Link::Connected).is_some());
-        assert!(header_gate("connect", &Link::Disconnected).is_none());
-        assert!(header_gate("connect", &Link::Connecting).is_some());
-        assert!(header_gate("disconnect", &Link::Disconnected).is_some());
-        assert!(header_gate("disconnect", &Link::Backoff(2)).is_none());
         assert!(header_gate("reconnect", &Link::Disconnected).is_none());
         assert!(header_gate("boot", &Link::Disconnected).is_some());
         assert!(header_gate("heartbeat", &Link::Connected).is_none());

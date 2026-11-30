@@ -11,6 +11,7 @@ pub enum Glyph {
     Check,
     Close,
     Play,
+    Alert,
 }
 
 /// One icon. It is decoration: the button around it carries the accessible name.
@@ -31,6 +32,11 @@ pub fn Icon(glyph: Glyph) -> impl IntoView {
         Glyph::Check => view! { <path d="M5 12.5l4.5 4.5L19 7.5"/> }.into_any(),
         Glyph::Close => view! { <path d="M6 6l12 12M18 6L6 18"/> }.into_any(),
         Glyph::Play => view! { <path d="M8 5l11 7-11 7z"/> }.into_any(),
+        Glyph::Alert => view! {
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M12 7.5v5.5M12 16.5v.01"/>
+        }
+        .into_any(),
     };
     view! {
         <svg

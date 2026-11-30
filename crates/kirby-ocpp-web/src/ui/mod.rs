@@ -6,11 +6,27 @@ mod text;
 pub mod time;
 mod widgets;
 
+use std::cell::Cell;
+
 use leptos::prelude::*;
 
 pub use icons::{Glyph, Icon};
 pub use text::{count_noun, sentence_case, short_id};
 pub use widgets::{CopyButton, PreciseTime, Time};
+
+thread_local! {
+    static NEXT_ID: Cell<u64> = const { Cell::new(0) };
+}
+
+/// A DOM id that no other element of the page has, for `aria-describedby` and `for`.
+pub fn unique_id(prefix: &str) -> String {
+    let n = NEXT_ID.with(|next| {
+        let n = next.get();
+        next.set(n + 1);
+        n
+    });
+    format!("{prefix}-{n}")
+}
 
 /// `ocpp2.1` as `2.1`; other values unchanged.
 pub fn protocol_label(protocol: &str) -> String {

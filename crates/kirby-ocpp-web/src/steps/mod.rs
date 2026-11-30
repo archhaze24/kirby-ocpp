@@ -7,12 +7,13 @@ pub mod table;
 
 use leptos::prelude::*;
 use serde_json::Value;
+use wasm_bindgen::JsCast;
 
 use crate::store::use_store;
 use crate::ui::{Empty, ErrorLine, Glyph, Icon, sentence_case};
 use crate::util::pretty;
-use form::{build_step, field_value, initial_values, parse_raw};
-use runner::use_runner;
+use form::{build_step, field_value, initial_values, parse_raw, run_label};
+use runner::{Results, use_runner};
 use table::{Field, Kind, Proto, Step};
 
 /// The step the picker starts on.
@@ -33,6 +34,86 @@ fn submit_on_ctrl_enter(event: &leptos::ev::KeyboardEvent, submit: impl Fn()) {
     }
 }
 
+/// The steps of `table` that match `needle`, in the order the picker shows them: by group, then
+/// as in the table.
+fn matching(proto: Proto, needle: &str) -> Vec<Step> {
+    let needle = needle.trim().to_lowercase();
+    let hits: Vec<Step> = table::table(proto)
+        .iter()
+        .filter(|step| {
+            needle.is_empty()
+                || step.name.contains(&needle)
+                || step.title.to_lowercase().contains(&needle)
+                || step.summary.to_lowercase().contains(&needle)
+        })
+        .copied()
+        .collect();
+    table::groups(proto)
+        .into_iter()
+        .flat_map(|group| hits.iter().filter(move |s| s.group == group).copied())
+        .collect()
+}
+
+/// The step after (`down`) or before the one named `current` in `list`; the first or the last
+/// when `current` is not in it.
+fn neighbour(list: &[Step], current: Option<&str>, down: bool) -> Option<&'static str> {
+    let end = list.len().checked_sub(1)?;
+    let index = match current.and_then(|name| list.iter().position(|s| s.name == name)) {
+        Some(i) if down => (i + 1).min(end),
+        Some(i) => i.saturating_sub(1),
+        None if down => 0,
+        None => end,
+    };
+    list.get(index).map(|step| step.name)
+}
+
+/// The DOM id of a step in the list.
+fn option_id(name: &str) -> String {
+    format!("step-option-{name}")
+}
+
+/// Scrolls the list just enough to show the step `name`.
+fn reveal(list: NodeRef<leptos::html::Div>, name: &'static str) {
+    request_animation_frame(move || {
+        let Some(container) = list.get_untracked() else {
+            return;
+        };
+        let Some(item) = web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.get_element_by_id(&option_id(name)))
+            .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok())
+        else {
+            return;
+        };
+        let top = item.offset_top();
+        let bottom = top + item.offset_height();
+        let view_top = container.scroll_top();
+        let view_bottom = view_top + container.client_height();
+        if top < view_top {
+            container.set_scroll_top(top);
+        } else if bottom > view_bottom {
+            container.set_scroll_top(bottom - container.client_height());
+        }
+    });
+}
+
+/// Moves the focus to the first field of the form, or to Run step when it has none.
+fn focus_form() {
+    request_animation_frame(|| {
+        if let Some(target) = web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| {
+                d.query_selector(".step-form .field .input, .step-form button[type=submit]")
+                    .ok()
+                    .flatten()
+            })
+            .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok())
+        {
+            let _ = target.focus();
+        }
+    });
+}
+
 #[component]
 pub fn StepRunner(proto: Proto) -> impl IntoView {
     let selected = RwSignal::new(
@@ -41,19 +122,47 @@ pub fn StepRunner(proto: Proto) -> impl IntoView {
             .map(|step| step.name),
     );
     let search = RwSignal::new(String::new());
-    let matches = Memo::new(move |_| {
-        let needle = search.get().trim().to_lowercase();
-        table::table(proto)
-            .iter()
-            .filter(|step| {
-                needle.is_empty()
-                    || step.name.contains(&needle)
-                    || step.title.to_lowercase().contains(&needle)
-                    || step.summary.to_lowercase().contains(&needle)
-            })
-            .copied()
-            .collect::<Vec<Step>>()
+    let matches = Memo::new(move |_| matching(proto, &search.get()));
+    let list_ref = NodeRef::<leptos::html::Div>::new();
+
+    // A search that hides the open step opens the first one it shows.
+    Effect::new(move |_| {
+        let first = matches.with(|list| {
+            let open = selected.get_untracked();
+            if list.iter().any(|s| Some(s.name) == open) {
+                None
+            } else {
+                list.first().map(|s| s.name)
+            }
+        });
+        if let Some(name) = first {
+            selected.set(Some(name));
+            reveal(list_ref, name);
+        }
     });
+    let step_to = move |down: bool| {
+        let next = matches.with(|list| neighbour(list, selected.get_untracked(), down));
+        if let Some(name) = next {
+            selected.set(Some(name));
+            reveal(list_ref, name);
+        }
+    };
+    // Arrow keys move through the list, Enter goes on to the form.
+    let on_key = move |e: leptos::ev::KeyboardEvent| match e.key().as_str() {
+        "ArrowDown" => {
+            e.prevent_default();
+            step_to(true);
+        }
+        "ArrowUp" => {
+            e.prevent_default();
+            step_to(false);
+        }
+        "Enter" if selected.get_untracked().is_some() => {
+            e.prevent_default();
+            focus_form();
+        }
+        _ => {}
+    };
     view! {
         <section class="runner" aria-label="Step runner">
             <header class="section-head">
@@ -61,30 +170,31 @@ pub fn StepRunner(proto: Proto) -> impl IntoView {
                 <span class="muted">{format!("OCPP {} steps", proto.label())}</span>
             </header>
             <div class="runner-body">
-                <aside class="step-list" aria-label="Steps">
+                <aside class="step-list">
                     <input
                         class="input"
                         type="search"
                         placeholder="Search steps"
                         aria-label="Search steps"
+                        title="Up and down pick a step, Enter goes to its form"
+                        role="combobox"
+                        aria-expanded="true"
+                        aria-controls="step-options"
+                        aria-autocomplete="list"
+                        aria-activedescendant=move || selected.get().map(option_id)
                         autocomplete="off"
                         prop:value=move || search.get()
                         on:input=move |e| search.set(event_target_value(&e))
-                        on:keydown=move |e| {
-                            // Enter takes the only step that is left.
-                            if e.key() == "Enter" {
-                                let only = matches.with(|list| match list.as_slice() {
-                                    [one] => Some(one.name),
-                                    _ => None,
-                                });
-                                if only.is_some() {
-                                    e.prevent_default();
-                                    selected.set(only);
-                                }
-                            }
-                        }
+                        on:keydown=on_key
                     />
-                    <div class="step-scroll">
+                    <div
+                        class="step-scroll"
+                        id="step-options"
+                        role="listbox"
+                        aria-label="Steps"
+                        node_ref=list_ref
+                        on:keydown=on_key
+                    >
                         <Show when=move || matches.with(Vec::is_empty)>
                             <Empty>"No step matches."</Empty>
                         </Show>
@@ -98,22 +208,27 @@ pub fn StepRunner(proto: Proto) -> impl IntoView {
                                     (!items.is_empty()).then_some((group, items))
                                 })
                                 .map(|(group, items)| view! {
-                                    <h4 class="step-group">{group}</h4>
-                                    {items
-                                        .into_iter()
-                                        .map(|step| view! {
-                                            <button
-                                                class="step-item"
-                                                type="button"
-                                                class:selected=move || selected.get() == Some(step.name)
-                                                aria-pressed=move || (selected.get() == Some(step.name)).to_string()
-                                                on:click=move |_| selected.set(Some(step.name))
-                                            >
-                                                <span class="step-title">{step.title}</span>
-                                                <span class="step-name">{step.name}</span>
-                                            </button>
-                                        })
-                                        .collect_view()}
+                                    <div role="group" aria-label=group>
+                                        <div class="step-group" aria-hidden="true">{group}</div>
+                                        {items
+                                            .into_iter()
+                                            .map(|step| view! {
+                                                <div
+                                                    class="step-item"
+                                                    role="option"
+                                                    id=option_id(step.name)
+                                                    tabindex="-1"
+                                                    title=sentence_case(step.summary)
+                                                    class:selected=move || selected.get() == Some(step.name)
+                                                    aria-selected=move || (selected.get() == Some(step.name)).to_string()
+                                                    on:click=move |_| selected.set(Some(step.name))
+                                                >
+                                                    <span class="step-title">{step.title}</span>
+                                                    <span class="step-name">{step.name}</span>
+                                                </div>
+                                            })
+                                            .collect_view()}
+                                    </div>
                                 })
                                 .collect_view()
                         }}
@@ -121,9 +236,12 @@ pub fn StepRunner(proto: Proto) -> impl IntoView {
                 </aside>
                 <div class="step-panel">
                     {move || match selected.get().and_then(|name| table::find(proto, name)) {
-                        Some(step) => view! { <StepForm step=*step/> }.into_any(),
+                        Some(step) => view! { <StepForm step=*step proto=proto/> }.into_any(),
                         None => view! { <Empty>"Pick a step to build a request."</Empty> }.into_any(),
                     }}
+                </div>
+                <div class="runner-results">
+                    <Results/>
                 </div>
             </div>
         </section>
@@ -139,7 +257,7 @@ struct FieldState {
 }
 
 #[component]
-fn StepForm(step: Step) -> impl IntoView {
+fn StepForm(step: Step, proto: Proto) -> impl IntoView {
     let store = use_store();
     let runner = use_runner();
     let mode = RwSignal::new(Mode::Form);
@@ -181,7 +299,8 @@ fn StepForm(step: Step) -> impl IntoView {
             match built {
                 Ok(json) => {
                     error.set(None);
-                    runner.run(store, step.title.to_owned(), vec![json]);
+                    let label = run_label(step.title, &json, proto);
+                    runner.run(store, label, vec![json]);
                 }
                 Err(message) => error.set(Some(message)),
             }
@@ -374,5 +493,41 @@ fn FieldInput(state: FieldState) -> impl IntoView {
             {(!field.hint.is_empty()).then(|| view! { <span class="hint">{field.hint}</span> })}
             <span class="field-error" role="alert">{move || problem.get().map_or_default(|p| format!("{} {p}.", field.label))}</span>
         </label>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(list: &[Step]) -> Vec<&'static str> {
+        list.iter().map(|s| s.name).collect()
+    }
+
+    #[test]
+    fn the_picker_lists_matches_by_group() {
+        let all = matching(Proto::V16, "");
+        assert_eq!(all.len(), table::table(Proto::V16).len());
+        assert_eq!(all.first().map(|s| s.name), Some("connect"));
+        let hits = names(&matching(Proto::V16, " Fault "));
+        assert!(hits.contains(&"fault") && hits.contains(&"clear_fault"));
+        assert!(matching(Proto::V16, "no such step").is_empty());
+    }
+
+    #[test]
+    fn arrows_stop_at_the_ends_of_the_list() {
+        let list = matching(Proto::V16, "connect");
+        let names = names(&list);
+        let first = names[0];
+        let last = names[names.len() - 1];
+        assert_eq!(neighbour(&list, None, true), Some(first));
+        assert_eq!(neighbour(&list, None, false), Some(last));
+        assert_eq!(neighbour(&list, Some(first), false), Some(first));
+        assert_eq!(neighbour(&list, Some(last), true), Some(last));
+        assert_eq!(
+            neighbour(&list, Some(first), true),
+            names.get(1).copied().or(Some(first))
+        );
+        assert_eq!(neighbour(&[], Some("plug"), true), None);
     }
 }

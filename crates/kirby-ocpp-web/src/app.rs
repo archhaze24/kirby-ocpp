@@ -2,7 +2,9 @@
 
 use leptos::ev;
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 
+use crate::api::{self, ApiError, StationList};
 use crate::fleet::FleetView;
 use crate::route::Route;
 use crate::station::StationRoute;
@@ -140,17 +142,67 @@ fn Header() -> impl IntoView {
     }
 }
 
+/// What the token prompt says under its field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TokenState {
+    Idle,
+    Empty,
+    Checking,
+    Refused,
+    Unreachable,
+}
+
 #[component]
 fn TokenPrompt() -> impl IntoView {
     let store = use_store();
     let value = RwSignal::new(String::new());
-    let submit = move || {
-        let token = value.get_untracked();
-        let token = token.trim();
-        if !token.is_empty() {
-            store.set_token(Some(token.to_owned()));
-            value.set(String::new());
+    let state = RwSignal::new(TokenState::Idle);
+    // A token kept from earlier that the server refuses is reported as refused at once.
+    Effect::new(move |_| {
+        if store.need_token.get() && store.token.get_untracked().is_some() {
+            state.set(TokenState::Refused);
         }
+    });
+    // The token is tried before the prompt closes, so a wrong one says so right here.
+    let submit = move || {
+        let token = value.get_untracked().trim().to_owned();
+        if state.get_untracked() == TokenState::Checking {
+            return;
+        }
+        if token.is_empty() {
+            state.set(TokenState::Empty);
+            return;
+        }
+        state.set(TokenState::Checking);
+        spawn_local(async move {
+            match api::request_json::<StationList>("GET", "/v1/stations", None, Some(&token)).await
+            {
+                Err(ApiError::Unauthorized) => {
+                    state.try_set(TokenState::Refused);
+                }
+                Err(ApiError::Network(_)) => {
+                    state.try_set(TokenState::Unreachable);
+                }
+                Ok(_) | Err(ApiError::Http { .. }) => {
+                    state.try_set(TokenState::Idle);
+                    value.try_set(String::new());
+                    store.set_token(Some(token));
+                }
+            }
+        });
+    };
+    let message = move || match state.get() {
+        TokenState::Idle => None,
+        TokenState::Checking => Some(("muted", "Checking the token…")),
+        TokenState::Empty => Some(("field-error", "Enter the token first.")),
+        TokenState::Refused => Some((
+            "field-error",
+            "The server does not accept this token. Check the value given to --api-token.",
+        )),
+        TokenState::Unreachable => Some((
+            "field-error",
+            "The server cannot be reached. Check that kirby-ocpp still runs, then try again.",
+        )),
     };
     view! {
         <Show when=move || store.need_token.get()>
@@ -160,30 +212,45 @@ fn TokenPrompt() -> impl IntoView {
                     role="dialog"
                     aria-modal="true"
                     aria-labelledby="token-title"
+                    aria-describedby="token-intro"
                     on:submit=move |event| {
                         event.prevent_default();
                         submit();
                     }
                 >
                     <h2 id="token-title">"API token"</h2>
-                    <p class="muted">
-                        {move || if store.token.get().is_some() {
-                            "The server refused this token. Enter the right one."
-                        } else {
-                            "This emulator needs an API token (--api-token). It is kept for this browser tab only."
-                        }}
+                    <p class="muted" id="token-intro">
+                        "This emulator was started with an API token (--api-token). The page keeps it for this browser tab only."
                     </p>
-                    <input
-                        class="input"
-                        type="password"
-                        autocomplete="off"
-                        autofocus
-                        aria-label="API token"
-                        prop:value=move || value.get()
-                        on:input=move |event| value.set(event_target_value(&event))
-                    />
+                    <label class="field token-field">
+                        <span class="field-label">"Token"</span>
+                        <input
+                            class="input"
+                            type="password"
+                            autocomplete="off"
+                            spellcheck="false"
+                            autofocus
+                            placeholder="Paste the token"
+                            aria-invalid=move || matches!(state.get(), TokenState::Refused | TokenState::Empty).to_string()
+                            aria-describedby="token-message"
+                            prop:value=move || value.get()
+                            on:input=move |event| {
+                                value.set(event_target_value(&event));
+                                if state.get_untracked() != TokenState::Checking {
+                                    state.set(TokenState::Idle);
+                                }
+                            }
+                        />
+                        <span id="token-message" role="alert" class=move || message().map_or("field-error", |m| m.0)>
+                            {move || message().map(|m| m.1)}
+                        </span>
+                    </label>
                     <div class="modal-actions">
-                        <button class="button primary" type="submit">"Continue"</button>
+                        <button
+                            class="button primary"
+                            type="submit"
+                            disabled=move || state.get() == TokenState::Checking
+                        >"Continue"</button>
                     </div>
                 </form>
             </div>

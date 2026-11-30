@@ -27,7 +27,12 @@
   grid-template-columns: minmax(0, 1fr) minmax(300px, 42%);
 }
 
+/* The rows share one set of columns (subgrid): time, direction and kind are as wide as their
+   widest value, the action at most 26 characters, and the payload gets the rest. */
 .log-list {
+  display: grid;
+  grid-template-columns: max-content max-content max-content fit-content(26ch) minmax(0, 1fr);
+  align-content: start;
   min-height: 0;
   overflow: auto;
   border: 1px solid var(--border);
@@ -35,11 +40,17 @@
   background: var(--surface);
 }
 
+.log-list > .empty {
+  grid-column: 1 / -1;
+  padding: 14px 12px;
+}
+
 .frame {
   display: grid;
-  grid-template-columns: 124px 30px 96px minmax(0, 180px) minmax(0, 1fr);
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: 8px;
+  column-gap: 10px;
   width: 100%;
   padding: 3px 10px;
   border: 0;
@@ -77,6 +88,11 @@
 .frame-note {
   border-left-color: var(--busy);
   background: var(--busy-soft);
+}
+
+/* A log line that only repeats the answer of the frame above it. */
+.frame-echo > * {
+  opacity: 0.55;
 }
 
 .frame-time {
@@ -215,9 +231,13 @@
   }
 
   /* Two lines per row: time, direction, action and kind; then the summary. */
+  .log-list {
+    display: block;
+  }
+
   .frame {
     grid-template-columns: auto auto minmax(0, 1fr) auto;
-    row-gap: 2px;
+    gap: 2px 8px;
     padding: 6px 10px;
   }
 

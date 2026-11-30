@@ -92,6 +92,7 @@ select.input {
 }
 
 .button:disabled {
+  background: var(--surface-2);
   opacity: 0.5;
   cursor: not-allowed;
 }

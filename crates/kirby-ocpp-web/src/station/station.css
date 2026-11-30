@@ -62,76 +62,155 @@
   color: var(--bad);
 }
 
-/* Station actions: each button has the line of its reason under it. */
+/* Station actions: one row of buttons. A button that cannot work now says why in its tooltip. */
 
 .header-actions {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 4px 8px;
-  margin-bottom: 4px;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
 }
 
-.action-cell {
-  display: grid;
-  align-content: start;
-  gap: 2px;
-  min-width: 0;
-}
-
-/* Two lines are kept free for the reason, so a button that turns on or off moves nothing. */
-.gate {
-  min-height: 2.9em;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.header-actions .action-cell {
-  width: 140px;
-}
-
-/* The reasons of the station actions are one short line. */
-.header-actions .gate {
-  min-height: 1.45em;
-}
-
-.header-actions .button,
-.actions-grid .button {
-  width: 100%;
+/* The connection button keeps one width for Connect and Disconnect. */
+.header-actions .conn-toggle {
+  min-width: 112px;
 }
 
 .queue-note {
-  align-self: center;
   flex: 1 1 200px;
   font-size: 12.5px;
 }
 
-/* The result of the latest step. It keeps its height with or without a result. */
-.last-result {
-  display: flex;
-  align-items: center;
-  min-height: 2.9em;
-  margin: 0 0 12px;
-  padding: 4px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: 13px;
-  overflow-wrap: anywhere;
+/* The result of the latest action: a toast in the corner of the window, over the page. */
+.toast-region {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 40;
+  display: grid;
+  width: min(440px, calc(100vw - 32px));
+  pointer-events: none;
 }
 
-.last-result.ok {
-  border-color: var(--ok);
-  background: var(--ok-soft);
+.toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 10px 10px 12px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--off);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  pointer-events: auto;
+  animation: toast-in 160ms ease-out;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast,
+  .spinner {
+    animation: none !important;
+  }
+}
+
+.toast-ok {
+  border-left-color: var(--ok);
+}
+
+.toast-bad {
+  border-left-color: var(--bad);
+}
+
+.toast-busy {
+  border-left-color: var(--accent);
+}
+
+.toast-icon {
+  padding-top: 1px;
+}
+
+.toast-ok .toast-icon {
   color: var(--ok);
 }
 
-.last-result.bad {
-  border-color: var(--bad);
-  background: var(--bad-soft);
+.toast-bad .toast-icon {
   color: var(--bad);
+}
+
+.toast-body {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-width: 0;
+}
+
+.toast-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.toast-bad .toast-title {
+  color: var(--bad);
+}
+
+.toast-message {
+  overflow-wrap: anywhere;
+}
+
+.toast-step {
+  color: var(--muted);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toast-close {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin: -3px -3px 0 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+}
+
+.toast-close:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.toast-close .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.spinner {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .tabs {
@@ -180,8 +259,15 @@
     font-size: 13px;
   }
 
-  .header-actions .action-cell {
-    width: calc(50% - 4px);
+  /* Two buttons to a row. */
+  .header-actions .button {
+    flex: 1 1 calc(50% - 4px);
+  }
+
+  .toast-region {
+    right: 12px;
+    bottom: 12px;
+    width: calc(100vw - 24px);
   }
 }
 
@@ -281,21 +367,87 @@
   font-weight: 600;
 }
 
-.token-row {
+/* The controls of a card: one row per task, a short label on the left. */
+.unit-controls {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.ctl {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  align-items: start;
+  gap: 4px 10px;
+}
+
+/* The label sits on the line of the first control, also when the controls wrap. */
+.ctl-label {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 34px;
+}
+
+.ctl-body {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cable-toggle {
+  min-width: 96px;
+}
+
+.token-input {
+  flex: 1 1 150px;
+  width: auto;
+}
+
+.token-type {
+  flex: 0 1 132px;
+  width: auto;
+}
+
+/* The energy and its button belong together and wrap as one. */
+.meter-group {
+  display: inline-flex;
   gap: 8px;
 }
 
-.field-inline.wh {
-  flex: 0 1 150px;
+.input-unit {
+  position: relative;
+  display: inline-flex;
+  width: 104px;
 }
 
-.actions-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
-  gap: 4px 8px;
+.input-unit .input {
+  padding-right: 32px;
+  text-align: right;
+}
+
+.unit-suffix {
+  position: absolute;
+  top: 0;
+  right: 9px;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+  font-size: 12.5px;
+  pointer-events: none;
+}
+
+@media (max-width: 480px) {
+  .ctl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ctl-label {
+    line-height: 1.45;
+  }
 }
 
 .unit-more summary {
@@ -318,20 +470,13 @@
 .pair {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
 }
 
-.pair > .field-inline {
-  align-self: flex-start;
-}
-
-.pair > .action-cell {
-  width: 140px;
-}
-
-.pair > .button {
-  align-self: flex-end;
+.pair-select {
+  flex: 0 1 220px;
+  width: auto;
 }
 
 .state-note {

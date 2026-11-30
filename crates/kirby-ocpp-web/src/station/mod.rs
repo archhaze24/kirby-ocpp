@@ -14,7 +14,7 @@ use crate::fleet::FleetView;
 use crate::log::LogTab;
 use crate::route::{Route, Tab};
 use crate::steps::StepRunner;
-use crate::steps::runner::{LastResult, Results, Runner};
+use crate::steps::runner::{RunToast, Runner};
 use crate::steps::table::Proto;
 use crate::store::use_store;
 use crate::tree::Tree;
@@ -100,6 +100,8 @@ fn StationPage(id: String) -> impl IntoView {
                 }
                 match result {
                     Ok(loaded) => {
+                        // The station list shows the same statuses without reading them again.
+                        store.set_units(&id, proto.get_untracked(), &loaded.state);
                         detail.try_set(Some(loaded.state));
                         load_error.try_set(None);
                     }
@@ -161,7 +163,7 @@ fn StationPage(id: String) -> impl IntoView {
                 <p class="note" role="status">{format!("The automatic reconnect stopped: {}.", clean(&why))}</p>
             })}
             <HeaderActions overview=overview/>
-            <LastResult/>
+            <RunToast/>
             <nav class="tabs" role="tablist" aria-label="Station sections">
                 {Tab::ALL
                     .into_iter()
@@ -186,7 +188,6 @@ fn StationPage(id: String) -> impl IntoView {
                         Tab::Control => view! {
                             <Units overview=overview proto=proto/>
                             <StepRunner proto=proto.get_untracked()/>
-                            <Results/>
                         }
                         .into_any(),
                         Tab::Log => view! { <LogTab id=id/> }.into_any(),

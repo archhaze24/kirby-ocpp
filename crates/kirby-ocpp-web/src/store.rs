@@ -2,7 +2,7 @@
 //! event stream with its reconnect loop.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -10,10 +10,15 @@ use serde::Deserialize;
 use serde_json::Value;
 use web_sys::AbortController;
 
-use crate::api::{self, ApiError, Health, LogPage, Station, StationList, encode};
+use crate::api::{self, ApiError, Health, LogPage, Station, StationDetail, StationList, encode};
 use crate::log::model::{self, Entry};
 use crate::route::{Route, Tab};
+use crate::station::model as station_model;
+use crate::steps::table::Proto;
 use crate::util;
+
+/// Pause between two rounds of reading the unit statuses of changed stations for the list.
+const UNITS_ROUND_MS: i32 = 1000;
 
 const TOKEN_KEY: &str = "kirby-ocpp-token";
 /// Rows kept in the browser for each station; older ones are dropped (the server holds more).
@@ -55,6 +60,13 @@ pub struct Store {
     tick_pending: StoredValue<bool>,
     /// The single station was opened already: going back to the list stays there.
     auto_opened: StoredValue<bool>,
+    /// The connector (1.6) or EVSE (2.x) statuses of each station, `(number, status)`, for the
+    /// station list.
+    pub units: RwSignal<HashMap<String, Vec<(u32, String)>>>,
+    /// Stations whose state changed since their statuses were read.
+    stale_units: StoredValue<HashSet<String>>,
+    /// The statuses are being read.
+    units_busy: StoredValue<bool>,
 }
 
 fn current_hash() -> String {
@@ -89,6 +101,9 @@ impl Store {
             seq: StoredValue::new(0),
             tick_pending: StoredValue::new(false),
             auto_opened: StoredValue::new(false),
+            units: RwSignal::new(HashMap::new()),
+            stale_units: StoredValue::new(HashSet::new()),
+            units_busy: StoredValue::new(false),
         }
     }
 
@@ -199,6 +214,68 @@ impl Store {
         {
             self.navigate(&Route::station(&id, Tab::Control));
         }
+    }
+
+    /// Keeps the unit statuses of `id` read from its `state`.
+    pub fn set_units(&self, id: &str, proto: Proto, state: &Value) {
+        let units: Vec<(u32, String)> = station_model::read(state, proto)
+            .units
+            .into_iter()
+            .map(|unit| (unit.number, unit.status))
+            .collect();
+        self.units.maybe_update(|map| {
+            if map.get(id) == Some(&units) {
+                false
+            } else {
+                map.insert(id.to_owned(), units);
+                true
+            }
+        });
+    }
+
+    /// Reads the unit statuses of the stations that have none yet or changed since, one station
+    /// at a time, in rounds, for as long as the station list is on screen. A call while a
+    /// round runs does nothing.
+    pub fn follow_units(self) {
+        if self.units_busy.get_value() {
+            return;
+        }
+        self.units_busy.set_value(true);
+        spawn_local(async move {
+            'rounds: loop {
+                let todo: Vec<(String, Proto)> = self.stations.with_untracked(|list| {
+                    list.iter()
+                        .filter(|s| {
+                            self.stale_units.with_value(|stale| stale.contains(&s.id))
+                                || self
+                                    .units
+                                    .with_untracked(|units| !units.contains_key(&s.id))
+                        })
+                        .map(|s| (s.id.clone(), Proto::parse(&s.protocol)))
+                        .collect()
+                });
+                if todo.is_empty() {
+                    break;
+                }
+                for (id, proto) in todo {
+                    if self.station_id.get_untracked().is_some() || self.need_token.get_untracked()
+                    {
+                        break 'rounds;
+                    }
+                    self.stale_units.update_value(|stale| {
+                        stale.remove(&id);
+                    });
+                    let path = format!("/v1/stations/{}", encode(&id));
+                    match self.get::<StationDetail>(&path).await {
+                        Ok(detail) => self.set_units(&id, proto, &detail.state),
+                        // The next tick tries again.
+                        Err(_) => break 'rounds,
+                    }
+                }
+                util::sleep(UNITS_ROUND_MS).await;
+            }
+            self.units_busy.set_value(false);
+        });
     }
 
     pub fn station(&self, id: &str) -> Option<Station> {
@@ -322,7 +399,16 @@ impl Store {
                     self.push_entry(entry);
                 }
             }
-            "state_changed" => self.bump_soon(),
+            "state_changed" => {
+                if let Ok(data) = serde_json::from_str::<Value>(&event.data)
+                    && let Some(station) = data["station"].as_str()
+                {
+                    self.stale_units.update_value(|stale| {
+                        stale.insert(station.to_owned());
+                    });
+                }
+                self.bump_soon();
+            }
             "resync" => {
                 if let Some(id) = self.station_id.get_untracked() {
                     self.push_entry(Entry::note(

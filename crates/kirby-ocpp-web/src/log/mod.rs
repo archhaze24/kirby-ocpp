@@ -249,9 +249,10 @@ pub fn LogTab(id: String) -> impl IntoView {
                             let key = row.entry.key;
                             let entry = row.entry.clone();
                             let class = format!(
-                                "frame frame-{}{}",
+                                "frame frame-{}{}{}",
                                 entry.kind.class(),
-                                if entry.kind.is_failure() || entry.level == "error" { " frame-failure" } else { "" }
+                                if entry.kind.is_failure() || entry.level == "error" { " frame-failure" } else { "" },
+                                if entry.is_echo() { " frame-echo" } else { "" }
                             );
                             let action = row.action.clone().unwrap_or_default();
                             view! {
@@ -264,7 +265,7 @@ pub fn LogTab(id: String) -> impl IntoView {
                                     <span class="frame-time"><PreciseTime ts=entry.ts.clone()/></span>
                                     {match entry.dir {
                                         Some(d) => view! {
-                                            <span class=format!("dir dir-{}", d.class()) title=d.title()>{d.arrow()}</span>
+                                            <span class=format!("dir dir-{}", d.class()) title=d.title()>{d.word()}</span>
                                         }.into_any(),
                                         None => view! { <span class="dir dir-none"></span> }.into_any(),
                                     }}
@@ -341,7 +342,7 @@ fn FrameDetail(
                         <h3 class="detail-title">{title}</h3>
                         <span class=chip_class(entry.kind)>{entry.kind.label()}</span>
                         {entry.dir.map(|d| view! {
-                            <span class=format!("dir dir-{}", d.class()) title=d.title()>{d.arrow()}</span>
+                            <span class=format!("dir dir-{}", d.class()) title=d.title()>{d.word()}</span>
                         })}
                         <span class="spacer"></span>
                         <button class="button small" type="button" on:click=move |_| selected.set(None)>

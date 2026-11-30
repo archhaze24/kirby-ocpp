@@ -46,6 +46,21 @@
 
 .fleet-sub {
   min-height: 1.45em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* One chip per connector or EVSE, colored by its status. */
+.fleet-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 22px;
+}
+
+.fleet-chips .chip {
+  font-weight: 500;
 }
 
 .fleet-foot {
@@ -53,4 +68,20 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.fleet-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.fleet-filter .input {
+  flex: 0 1 420px;
+}
+
+.fleet-filter .muted {
+  font-size: 12.5px;
 }

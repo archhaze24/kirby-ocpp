@@ -4,7 +4,7 @@
 
 use serde_json::{Map, Value};
 
-use super::table::{Field, Kind, Step};
+use super::table::{Field, Kind, Proto, Step};
 
 /// What a field of `step` starts with.
 pub fn initial_values(step: &Step) -> Vec<String> {
@@ -114,6 +114,15 @@ pub fn request_timeout(step: &Value) -> Option<u64> {
     (total > 30_000).then_some(total.min(86_400_000))
 }
 
+/// The label of a step run from the form, in words: its title and the unit it names
+/// (`Plug in on connector 1`, `Present token on EVSE 2`), or the title alone.
+pub fn run_label(title: &str, step: &Value, proto: Proto) -> String {
+    match step.get(proto.unit_key()).and_then(Value::as_u64) {
+        Some(n) => format!("{title} on {} {n}", proto.unit_word()),
+        None => title.to_owned(),
+    }
+}
+
 /// A short line naming a step: the action and its main arguments (`plug connector 1`).
 pub fn describe(step: &Value) -> String {
     let Some(object) = step.as_object() else {
@@ -152,8 +161,32 @@ pub fn describe(step: &Value) -> String {
 mod tests {
     use serde_json::json;
 
-    use super::super::table::{Proto, find};
+    use super::super::table::find;
     use super::*;
+
+    #[test]
+    fn a_run_from_the_form_names_its_unit() {
+        assert_eq!(
+            run_label(
+                "Plug in",
+                &json!({"action": "plug", "connector": 1}),
+                Proto::V16
+            ),
+            "Plug in on connector 1"
+        );
+        assert_eq!(
+            run_label(
+                "Fault",
+                &json!({"action": "fault", "evse": 2, "connector": 1}),
+                Proto::V21
+            ),
+            "Fault on EVSE 2"
+        );
+        assert_eq!(
+            run_label("Heartbeat", &json!({"action": "heartbeat"}), Proto::V201),
+            "Heartbeat"
+        );
+    }
 
     fn step(proto: Proto, name: &str) -> &'static Step {
         find(proto, name).unwrap()
