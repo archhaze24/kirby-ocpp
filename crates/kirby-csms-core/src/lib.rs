@@ -47,6 +47,7 @@ mod defaults21;
 mod error;
 mod event;
 mod fault;
+mod gate;
 mod ids;
 mod observe;
 mod policy;

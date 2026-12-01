@@ -31,6 +31,7 @@ use crate::defaults::{default_reply_for, is_charge_point_action_for};
 use crate::error::CsmsError;
 use crate::event::{CsmsEvent, Direction, DisconnectReason, FrameEntry, StationInfo};
 use crate::fault::{Fault, Reply, Responder};
+use crate::gate::{self, RegistrationGate};
 use crate::ids;
 use crate::observe::{self, MAX_OBSERVED_ID_TAG, Observation, ObserveSender, Observer, SessionId};
 use crate::policy::{SubprotocolPolicy, TransactionIdAllocator};
@@ -1509,9 +1510,10 @@ impl Inner {
     }
 
     /// Decides the reply to a CALL from `station`: fault (the station's own first, then
-    /// global ones), then schema validation (`validate_inbound`), then the station's rule, a
-    /// global rule with a protocol, a global responder, then the default; known actions a
-    /// charge point may not send get `NotSupported`, unknown ones `NotImplemented`.
+    /// global ones), then the `refusal` of the registration gate, then schema validation
+    /// (`validate_inbound`), then the station's rule, a global rule with a protocol, a global
+    /// responder, then the default; known actions a charge point may not send get
+    /// `NotSupported`, unknown ones `NotImplemented`.
     ///
     /// `subprotocol` is the one the asking session negotiated, not the registry's: a session
     /// that was replaced or forgotten keeps its own protocol.
@@ -1522,6 +1524,7 @@ impl Inner {
         protocol: Protocol,
         action: &str,
         payload: &Value,
+        refusal: Option<Reply>,
     ) -> Reply {
         let violation = if self.config.validate_inbound {
             #[cfg(test)]
@@ -1538,6 +1541,9 @@ impl Inner {
         run_hook(&AFTER_VALIDATION);
         let mut state = self.lock();
         if let Some(reply) = state.scripted.take_fault(station, subprotocol, action) {
+            return reply;
+        }
+        if let Some(reply) = refusal {
             return reply;
         }
         if let Some(reply) = violation {
@@ -1802,6 +1808,7 @@ async fn run_session<S>(
         relay: None,
         last_seen: Instant::now(),
         ping_sent: None,
+        gate: RegistrationGate::default(),
     };
     let mut commands = cmd_rx;
     let buffered = if let Some(config) = &inner.config.upstream {
@@ -1866,6 +1873,8 @@ struct Session<S> {
     last_seen: Instant,
     /// When the outstanding watchdog ping was written; cleared by any inbound message.
     ping_sent: Option<Instant>,
+    /// The registration state this session's boot answers left (OCPP 2.x only).
+    gate: RegistrationGate,
 }
 
 impl<S> Session<S>
@@ -2050,6 +2059,7 @@ where
                 continue;
             }
             let id = self.inner.next_message_id();
+            self.gate.csms_call(&call.action, &call.payload);
             let frame = Frame::call(id.clone(), call.action.clone(), call.payload);
             if let Some(reason) = self.send(&frame).await {
                 // `call.reply` is dropped here, which the caller sees as ConnectionClosed.
@@ -2163,13 +2173,7 @@ where
                         return self.send_upstream(text).await;
                     }
                 } else {
-                    self.inner.decide(
-                        &self.station,
-                        self.subprotocol.as_deref(),
-                        self.protocol,
-                        &action,
-                        &payload,
-                    )
+                    self.decide_gated(&action, &payload)
                 };
                 self.fold_station_call(&action, &payload, &reply);
                 match reply {
@@ -2214,6 +2218,28 @@ where
             Frame::CallResultError { .. } => self.relay_station_result(text, &frame).await,
             _ => None,
         }
+    }
+
+    /// The engine's reply to a station CALL, with the registration gate of a 2.x session; a
+    /// `BootNotification` answer moves the gate.
+    fn decide_gated(&mut self, action: &str, payload: &Value) -> Reply {
+        let refusal = if self.inner.config.registration_gate && gate::applies_to(self.protocol) {
+            self.gate.refusal(action)
+        } else {
+            None
+        };
+        let reply = self.inner.decide(
+            &self.station,
+            self.subprotocol.as_deref(),
+            self.protocol,
+            action,
+            payload,
+            refusal,
+        );
+        if action == "BootNotification" {
+            self.gate.boot_answered(&reply);
+        }
+        reply
     }
 
     fn fold_station_call(&self, action: &str, payload: &Value, reply: &Reply) {
@@ -2722,7 +2748,7 @@ mod tests {
                 json!({"vendorId": "vendor", "data": "x".repeat(1024 * 1024 - 128)}),
             ),
         ] {
-            let reply = inner.decide("CP", Some("ocpp1.6"), Protocol::V16, action, &payload);
+            let reply = inner.decide("CP", Some("ocpp1.6"), Protocol::V16, action, &payload, None);
             assert!(matches!(reply, Reply::Result(_)));
             inner.record_frame(
                 "CP",
@@ -2766,6 +2792,7 @@ mod tests {
                 Protocol::V16,
                 "Heartbeat",
                 &json!({}),
+                None,
             )
         };
         assert_eq!(decide(), Reply::Silence);
@@ -2825,7 +2852,8 @@ mod tests {
                 Some("ocpp1.6"),
                 Protocol::V16,
                 "Heartbeat",
-                &json!({})
+                &json!({}),
+                None,
             ),
             Reply::Result(payload)
         );
@@ -2853,6 +2881,7 @@ mod tests {
             Protocol::V16,
             "StatusNotification",
             &payload,
+            None,
         );
         assert!(matches!(old, Reply::Result(_)));
         assert_eq!(csms.faults_remaining(), 1);
@@ -2864,6 +2893,7 @@ mod tests {
             Protocol::V16,
             "StatusNotification",
             &payload,
+            None,
         );
         assert!(matches!(forgotten, Reply::Result(_)));
         assert_eq!(csms.faults_remaining(), 1);
@@ -2874,6 +2904,7 @@ mod tests {
             Protocol::V201,
             "StatusNotification",
             &payload,
+            None,
         );
         assert!(matches!(current, Reply::Error(..)));
         assert_eq!(csms.faults_remaining(), 0);

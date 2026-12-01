@@ -93,6 +93,13 @@ pub struct CsmsConfig {
     /// of the canned or responder reply, and is not tracked. A [`crate::Fault`] on the same
     /// action is applied first. Unknown actions are not validated. Default `true`.
     pub validate_inbound: bool,
+    /// The registration gate of OCPP 2.0.1 and 2.1 sessions (B02.FR.09, B03.FR.07): after the
+    /// session's last `BootNotification` answer was `Pending`, every CALL other than
+    /// `BootNotification`, `NotifyReport` and the messages a `TriggerMessage` asked for in
+    /// that window gets CALLERROR `SecurityError`; after `Rejected`, every CALL other than
+    /// `BootNotification`. A [`crate::Fault`] on the action is applied first. OCPP 1.6
+    /// sessions are never gated. Default `true`.
+    pub registration_gate: bool,
     /// Interval of server WebSocket pings. `Duration::ZERO` disables the watchdog.
     /// Default 30 seconds.
     pub ping_interval: Duration,
@@ -215,6 +222,7 @@ impl Default for CsmsConfig {
             security: SecurityPolicy::default(),
             show_secrets: false,
             validate_inbound: true,
+            registration_gate: true,
             ping_interval: Duration::from_secs(30),
             pong_timeout: Duration::from_secs(10),
         }
@@ -242,6 +250,7 @@ impl fmt::Debug for CsmsConfig {
             .field("security", &self.security)
             .field("show_secrets", &self.show_secrets)
             .field("validate_inbound", &self.validate_inbound)
+            .field("registration_gate", &self.registration_gate)
             .field("ping_interval", &self.ping_interval)
             .field("pong_timeout", &self.pong_timeout)
             .finish()

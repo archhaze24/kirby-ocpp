@@ -7,6 +7,7 @@ mod observe;
 mod probe_close;
 mod protocols;
 mod redaction;
+mod registration_gate;
 mod relay;
 mod security;
 mod state;
