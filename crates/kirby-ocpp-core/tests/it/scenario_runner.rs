@@ -845,6 +845,108 @@ expect = {{ status = "Never" }}
 }
 
 #[tokio::test]
+async fn a_cancel_withdraws_a_command_that_waits_for_its_turn() {
+    use kirby_ocpp_core::station::Command;
+    use kirby_ocpp_testkit::Fault;
+
+    let rig = booted_rig().await;
+    rig.csms.inject(Fault::silence("Heartbeat").times(1));
+    let mark = rig.csms.mark();
+    let station = rig.station.clone();
+    let held = tokio::spawn(async move {
+        let _ = station.send(Command::Heartbeat).await;
+    });
+    rig.csms
+        .wait_for_call_after(mark, "Heartbeat", |_| true, crate::station_support::STEP)
+        .await
+        .expect("the held Heartbeat");
+
+    let s = scenario("[[steps]]\naction = \"start_tx\"\nconnector = 1\nid_tag = \"RUNNER\"\n");
+    let cancel = CancelToken::new();
+    let canceller = cancel.clone();
+    let station = rig.station.clone();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (report, ()) = tokio::join!(
+        run_scenario(&rig.station, &s, &cancel, Some(&tx)),
+        async move {
+            // The step has started and queued its command; a command queued after it is
+            // answered once the station took the step's command.
+            rx.recv().await.expect("progress");
+            let _ = station.send(Command::ClearScriptedReplies).await;
+            canceller.cancel();
+        }
+    );
+    assert!(report.cancelled && !report.passed, "{report:#?}");
+    let StepStatus::Failed(reason) = &report.steps[0].status else {
+        panic!("{report:#?}");
+    };
+    assert_eq!(
+        reason,
+        "cancelled; the command was withdrawn before it was sent"
+    );
+
+    rig.csms
+        .send_delayed_result(
+            mark,
+            "Heartbeat",
+            serde_json::json!({"currentTime": "2026-01-01T00:00:00Z"}),
+            std::time::Duration::ZERO,
+            crate::station_support::STEP,
+        )
+        .await
+        .expect("answer the held Heartbeat");
+    held.await.expect("task");
+    let after = rig.csms.mark();
+    rig.send(Command::Heartbeat).await;
+    rig.csms
+        .wait_for_call_after(after, "Heartbeat", |_| true, crate::station_support::STEP)
+        .await
+        .expect("the next Heartbeat");
+    rig.assert_no_calls("StartTransaction", mark);
+    rig.assert_no_calls("StatusNotification", mark);
+    rig.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_cancel_after_the_command_went_out_says_its_answer_applies() {
+    use kirby_ocpp_core::station::Command;
+    use kirby_ocpp_testkit::Fault;
+
+    let rig = booted_rig().await;
+    rig.csms.inject(Fault::silence("Heartbeat").times(1));
+    let mark = rig.csms.mark();
+    let s = scenario("[[steps]]\naction = \"heartbeat\"\n");
+    let cancel = CancelToken::new();
+    let canceller = cancel.clone();
+    let csms = &rig.csms;
+    let (report, ()) = tokio::join!(run_scenario(&rig.station, &s, &cancel, None), async move {
+        csms.wait_for_call_after(mark, "Heartbeat", |_| true, crate::station_support::STEP)
+            .await
+            .expect("the Heartbeat is on the wire");
+        canceller.cancel();
+    });
+    let StepStatus::Failed(reason) = &report.steps[0].status else {
+        panic!("{report:#?}");
+    };
+    assert_eq!(
+        reason,
+        "cancelled; the command was already sent and still runs, its answer applies"
+    );
+    rig.csms
+        .send_delayed_result(
+            mark,
+            "Heartbeat",
+            serde_json::json!({"currentTime": "2026-01-01T00:00:00Z"}),
+            std::time::Duration::ZERO,
+            crate::station_support::STEP,
+        )
+        .await
+        .expect("answer the Heartbeat");
+    rig.send(Command::Heartbeat).await;
+    rig.shutdown().await;
+}
+
+#[tokio::test]
 async fn expected_payload_evidence_is_redacted() {
     let rig = booted_rig().await;
     let s = scenario(

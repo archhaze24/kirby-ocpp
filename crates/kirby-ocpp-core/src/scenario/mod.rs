@@ -29,8 +29,8 @@ pub use self::model::{
 };
 pub use self::model2::{Action2, ComponentRef, Condition2, VariableRef};
 pub use self::runner::{
-    RunStatus, ScenarioProgress, ScenarioReport, ScenarioRunner, ScenarioTarget, StepDetail,
-    StepReport, StepStatus, run_attached_step, run_scenario, run_scenario_subscribed,
+    AttachedStep, RunStatus, ScenarioProgress, ScenarioReport, ScenarioRunner, ScenarioTarget,
+    StepDetail, StepReport, StepStatus, run_attached_step, run_scenario, run_scenario_subscribed,
     run_scenario_with_events, run_scenario_with_vars,
 };
 pub use self::vars::Vars;

@@ -1012,3 +1012,73 @@ async fn a_2_0_1_step_on_a_1_6_station_fails_and_the_report_says_1_6() {
     assert_eq!(report.ocpp_version, "1.6");
     rig.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_cancel_withdraws_a_command_that_waits_for_its_turn() {
+    use kirby_ocpp_testkit::Fault;
+
+    let rig = Rig::new().await;
+    rig.csms.inject(Fault::silence("Heartbeat").times(1));
+    let mark = rig.csms.mark();
+    let held = {
+        let station = rig.station.clone();
+        tokio::spawn(async move {
+            let _ = station.send(Command2::Heartbeat).await;
+        })
+    };
+    rig.csms
+        .wait_for_call_after(mark, "Heartbeat", |_| true, Duration::from_secs(8))
+        .await
+        .expect("the held Heartbeat");
+    let check_from = rig.csms.mark();
+
+    let s = scenario(json!([
+        {"action": "send_raw", "call": "DataTransfer", "payload": {"vendorId": "acme"}},
+    ]));
+    let cancel = CancelToken::new();
+    let canceller = cancel.clone();
+    let station = rig.station.clone();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (report, ()) = tokio::join!(
+        run_scenario(&rig.station, &s, &cancel, Some(&tx)),
+        async move {
+            // The step has started and queued its command; a command queued after it is
+            // answered once the station took the step's command.
+            rx.recv().await.expect("progress");
+            let _ = station.send(Command2::ClearScriptedReplies).await;
+            canceller.cancel();
+        }
+    );
+    assert!(report.cancelled && !report.passed, "{report:#?}");
+    assert_eq!(
+        failure(&report, 0),
+        "cancelled; the command was withdrawn before it was sent"
+    );
+
+    rig.csms
+        .send_delayed_result(
+            mark,
+            "Heartbeat",
+            json!({"currentTime": "2026-01-01T00:00:00Z"}),
+            Duration::ZERO,
+            Duration::from_secs(8),
+        )
+        .await
+        .expect("answer the held Heartbeat");
+    held.await.expect("task");
+    let after = rig.csms.mark();
+    rig.send(Command2::Heartbeat).await;
+    rig.csms
+        .wait_for_call_after(after, "Heartbeat", |_| true, Duration::from_secs(8))
+        .await
+        .expect("the next Heartbeat");
+    assert!(
+        rig.csms
+            .calls_since(check_from)
+            .iter()
+            .all(|call| call.action == "Heartbeat"),
+        "{:?}",
+        rig.csms.calls_since(check_from)
+    );
+    rig.stop().await;
+}

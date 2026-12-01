@@ -132,7 +132,7 @@ impl ScenarioTarget for Station2Handle {
                 *delay_ms,
                 registry.as_deref(),
             )?;
-            self.send(Command2::ArmScriptedReply { reply })
+            self.send_ticketed(Command2::ArmScriptedReply { reply }, &evidence.new_ticket())
                 .await
                 .map_err(|error| format!("reply: {error}"))?;
             return Ok(None);
@@ -154,7 +154,9 @@ impl ScenarioTarget for Station2Handle {
             {
                 continue;
             }
-            result = self.send(command).await;
+            // Each command has its own ticket; the last one sent decides what the step reports
+            // when it is cut short. A dropped step sends none of the commands after it.
+            result = self.send_ticketed(command, &evidence.new_ticket()).await;
             if result.is_err() {
                 break;
             }
@@ -163,13 +165,10 @@ impl ScenarioTarget for Station2Handle {
     }
 
     async fn clear_replies(&self) -> Option<Value> {
-        let cleared = timeout(
-            Duration::from_secs(2),
-            self.send(Command2::ClearScriptedReplies),
-        )
-        .await;
-        match cleared {
-            Ok(Ok(Outcome2::Response { payload })) => Some(payload),
+        // Never bounded or withdrawn: the actor answers at once, and a clear that is dropped
+        // would leave the replies armed. A stopped station took its replies with it.
+        match self.send(Command2::ClearScriptedReplies).await {
+            Ok(Outcome2::Response { payload }) => Some(payload),
             _ => None,
         }
     }

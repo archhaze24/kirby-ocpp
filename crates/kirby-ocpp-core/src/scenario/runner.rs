@@ -25,6 +25,7 @@ use crate::station::ResponseRule;
 use crate::station::response_rules::canonical_action;
 use crate::station::scripted_reply::{ScriptedAnswer, ScriptedReply};
 use crate::station::{Command, Event, FrameRecord, Outcome, StationHandle};
+use crate::ticket::{CommandState, CommandTicket};
 
 /// How one step ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -222,7 +223,8 @@ impl ScenarioRunner {
 }
 
 /// Runs the steps in order and stops at the first failure (the rest is `Skipped`).
-/// Cancelling `cancel` fails the step in flight with "cancelled".
+/// Cancelling `cancel` fails the step in flight with a reason that starts with "cancelled"
+/// (followed by what became of its station command, if it sent one).
 ///
 /// `handle` is a [`StationHandle`] or a [`Station2Handle`](crate::station2::Station2Handle);
 /// the report's `ocpp_version` is the station's.
@@ -285,6 +287,7 @@ pub async fn run_scenario_subscribed<T: ScenarioTarget>(
         None,
     )
     .await
+    .0
 }
 
 fn initial_vars<T: ScenarioTarget>(
@@ -315,17 +318,32 @@ pub async fn run_scenario_with_events<T: ScenarioTarget>(
     events: broadcast::Receiver<Event>,
 ) -> ScenarioReport {
     let vars = initial_vars(handle, scenario, &Vars::new(), 1);
-    run_inner(handle, scenario, cancel, progress, events, vars, None).await
+    run_inner(handle, scenario, cancel, progress, events, vars, None)
+        .await
+        .0
+}
+
+/// A step run by [`run_attached_step`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachedStep {
+    /// The step entry, as in a run report.
+    pub report: StepReport,
+    /// What became of the station command the step sent last: `Started` when the station ran
+    /// it (also when the step timed out or was cancelled after that), `Withdrawn` when the
+    /// step ended before the command's turn came, `None` when the step sent no command.
+    pub command: Option<CommandState>,
 }
 
 /// Runs a single parsed step on an attached station, with the scenario report format.
 /// The deadline bounds execution of the step, in addition to any timeout in the step itself.
+/// A command still waiting for its turn when the deadline passes or `cancel` fires is
+/// withdrawn: the station never runs it.
 pub async fn run_attached_step<T: ScenarioTarget>(
     handle: &T,
     step: Step,
     cancel: &CancelToken,
     deadline: Duration,
-) -> Option<StepReport> {
+) -> Option<AttachedStep> {
     let scenario = Scenario {
         name: String::new(),
         description: String::new(),
@@ -336,7 +354,7 @@ pub async fn run_attached_step<T: ScenarioTarget>(
         ocpp_version: Some(handle.protocol()),
     };
     let vars = initial_vars(handle, &scenario, &Vars::new(), 1);
-    run_inner(
+    let (report, command) = run_inner(
         handle,
         &scenario,
         cancel,
@@ -345,10 +363,16 @@ pub async fn run_attached_step<T: ScenarioTarget>(
         vars,
         Some(deadline),
     )
-    .await
-    .steps
-    .into_iter()
-    .next()
+    .await;
+    let report = report.steps.into_iter().next()?;
+    Some(AttachedStep {
+        report,
+        command: command.map(|state| match state {
+            // A ticket is never left waiting once its step ended (see `WithdrawOnDrop`).
+            CommandState::Waiting => CommandState::Withdrawn,
+            other => other,
+        }),
+    })
 }
 
 async fn run_inner<T: ScenarioTarget>(
@@ -359,7 +383,7 @@ async fn run_inner<T: ScenarioTarget>(
     events: broadcast::Receiver<Event>,
     vars: Vars,
     step_deadline: Option<Duration>,
-) -> ScenarioReport {
+) -> (ScenarioReport, Option<CommandState>) {
     let started = time::now();
     let started_at = super::now_rfc3339();
     let mut ctx = Ctx {
@@ -375,8 +399,10 @@ async fn run_inner<T: ScenarioTarget>(
         cancel,
         vars,
         index: 0,
+        ticket: TicketSlot::default(),
     };
     let flat = scenario.expanded_steps();
+    let mut command = None;
     let mut steps = Vec::with_capacity(flat.len());
     let mut failed = false;
     // A step was cut short or skipped by the cancel token (not merely: it fired at the end).
@@ -416,10 +442,8 @@ async fn run_inner<T: ScenarioTarget>(
             let _ = ctx.vars.insert(counter, (iteration + 1).into());
             let _ = ctx.vars.insert(&format!("{counter}0"), (*iteration).into());
         }
-        let result = tokio::select! {
-            result = ctx.run_step_with_deadline(flat_step.step, step_deadline) => result,
-            () = cancel.cancelled() => Err("cancelled".to_owned()),
-        };
+        let (result, step_command) = ctx.run_bounded(flat_step.step, step_deadline).await;
+        command = step_command;
         let status = match result {
             Ok(()) => StepStatus::Passed,
             Err(reason) => {
@@ -460,7 +484,7 @@ async fn run_inner<T: ScenarioTarget>(
     report.ocpp_version = String::from(handle.protocol().ocpp_version());
     report.station = Some(handle.station_id());
     report.source.clone_from(&scenario.source);
-    report
+    (report, command)
 }
 
 /// Disarms the scripted replies the scenario left behind. Unless the scenario failed already
@@ -517,6 +541,59 @@ pub struct Evidence {
     pub(crate) params: Option<Value>,
     pub(crate) expected: Option<Value>,
     pub(crate) actual: Option<String>,
+    /// The ticket of the station command the step sent last.
+    pub(crate) ticket: TicketSlot,
+}
+
+impl Evidence {
+    /// A fresh ticket for the next station command of the step; the step's slot keeps it.
+    pub(crate) fn new_ticket(&self) -> CommandTicket {
+        let ticket = CommandTicket::new();
+        *self
+            .ticket
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ticket.clone());
+        ticket
+    }
+}
+
+/// The ticket of the station command a step sent last. It outlives the step's future, so the
+/// runner can tell after a timeout or a cancel whether the command started.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TicketSlot(Arc<std::sync::Mutex<Option<CommandTicket>>>);
+
+impl TicketSlot {
+    /// Forgets the previous step's ticket.
+    fn clear(&self) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
+    /// The state of the last command, `None` when the step sent none.
+    fn state(&self) -> Option<CommandState> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(CommandTicket::state)
+    }
+}
+
+/// What happened to the station command of a step that timed out or was cancelled, as a
+/// suffix of its failure reason.
+fn command_suffix(state: Option<CommandState>) -> &'static str {
+    match state {
+        Some(CommandState::Withdrawn | CommandState::Waiting) => {
+            "; the command was withdrawn before it was sent"
+        }
+        Some(CommandState::Started) => {
+            "; the command was already sent and still runs, its answer applies"
+        }
+        None => "",
+    }
 }
 
 /// The step's parameters as JSON, without the `action` tag, secrets redacted.
@@ -611,6 +688,8 @@ struct Ctx<'a, T: ScenarioTarget = StationHandle> {
     vars: Vars,
     /// Index of the running step in the expanded scenario (tags scripted replies).
     index: u64,
+    /// The ticket of the running step's last station command.
+    ticket: TicketSlot,
 }
 
 impl<T: ScenarioTarget> Ctx<'_, T> {
@@ -695,15 +774,41 @@ impl<T: ScenarioTarget> Ctx<'_, T> {
         }
     }
 
+    /// Runs one step, cut short by `deadline` or the cancel token. Also returns what became of
+    /// the step's last station command.
+    async fn run_bounded(
+        &mut self,
+        step: &Step,
+        deadline: Option<Duration>,
+    ) -> (Result<(), String>, Option<CommandState>) {
+        self.ticket.clear();
+        let cancel = self.cancel;
+        let result = tokio::select! {
+            result = self.run_step_with_deadline(step, deadline) => Some(result),
+            () = cancel.cancelled() => None,
+        };
+        // The step's future is gone here: a command still waiting for its turn was withdrawn.
+        let command = self.ticket.state();
+        let result = result.unwrap_or_else(|| Err(format!("cancelled{}", command_suffix(command))));
+        (result, command)
+    }
+
     async fn run_step_with_deadline(
         &mut self,
         step: &Step,
         deadline: Option<Duration>,
     ) -> Result<(), String> {
         if let Some(limit) = deadline {
-            timeout(limit, self.run_step(step))
-                .await
-                .unwrap_or_else(|_| Err(format!("step timed out after {} ms", limit.as_millis())))
+            let result = timeout(limit, self.run_step(step)).await;
+            // The step's future is gone here: a command still waiting for its turn was
+            // withdrawn with it.
+            result.unwrap_or_else(|_| {
+                Err(format!(
+                    "step timed out after {} ms{}",
+                    limit.as_millis(),
+                    command_suffix(self.ticket.state())
+                ))
+            })
         } else {
             self.run_step(step).await
         }
@@ -743,7 +848,10 @@ impl<T: ScenarioTarget> Ctx<'_, T> {
             _ => {
                 // The target maps the step to a command and checks its outcome. Evidence it
                 // collects (expected, actual) joins the step's own parameters.
-                let mut evidence = Evidence::default();
+                let mut evidence = Evidence {
+                    ticket: self.ticket.clone(),
+                    ..Evidence::default()
+                };
                 let answer = self
                     .with_events(handle.run_command_step(step, self.index, &mut evidence))
                     .await;
@@ -990,27 +1098,24 @@ impl ScenarioTarget for StationHandle {
                     *times,
                     *delay_ms,
                 )?;
-                self.send(command)
+                self.send_ticketed(command, &evidence.new_ticket())
                     .await
                     .map_err(|error| format!("reply: {error}"))?;
                 Ok(None)
             }
             action => {
                 let command = to_command(action)?;
-                let result = self.send(command).await;
+                let result = self.send_ticketed(command, &evidence.new_ticket()).await;
                 check(step, action, result, evidence)
             }
         }
     }
 
     async fn clear_replies(&self) -> Option<Value> {
-        let cleared = timeout(
-            Duration::from_secs(2),
-            self.send(Command::ClearScriptedReplies),
-        )
-        .await;
-        match cleared {
-            Ok(Ok(Outcome::Response { payload })) => Some(payload),
+        // Never bounded or withdrawn: the actor answers at once, and a clear that is dropped
+        // would leave the replies armed. A stopped station took its replies with it.
+        match self.send(Command::ClearScriptedReplies).await {
+            Ok(Outcome::Response { payload }) => Some(payload),
             _ => None,
         }
     }
@@ -1460,6 +1565,7 @@ match = { model = { "$in" = "${models}" }, vendor = { "$type" = "${kind}" } }
                 cancel: &cancel,
                 vars: Vars::new(),
                 index: 0,
+                ticket: TicketSlot::default(),
             };
             let out = f(&mut ctx).await;
             drop(ctx);
