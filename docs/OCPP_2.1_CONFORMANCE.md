@@ -106,6 +106,8 @@ The 2.1 functional blocks beyond 2.0.1: bidirectional power transfer (V2X), tari
 
 Parts of DER control and periodic event streams: the effect of DER controls on the power (no grid physics; the controls are stored, reported and notified only), DER control in the EV and `DCDERCtrlr` (R01.FR.01/02, R02, R03), `AFRRSignal` and `NotifyAllowedEnergyTransfer`. Variable monitoring stays unsupported (`SetVariableMonitoring` and `ClearVariableMonitoring` get `NotSupported`), so streams opened through monitors set by the CSMS (N11.FR.01/02/05-07, N13.FR.05/06) do not exist; only the hardwired monitors of `open_event_stream` have streams, and they are not reported by any monitoring report.
 
+Certificate chain revocation status (M07): the station has no ISO 15118 stack, so it never sends `GetCertificateChainStatus` by itself. To test a CSMS, send it from a scenario with `send_raw` (`call = "GetCertificateChainStatus"` and a `certificateStatusRequests` payload); the request is checked against the 2.1 schema. kirby-csms has no OCSP or CRL client and answers `Failed` for each certificate (M07.FR.02/05).
+
 ## Known limits
 
 - `GetCompositeSchedule` has whole-second periods: when a `Dynamic` profile's `duration` runs out within a second, the composite may show its limit up to one second longer than the meter applies it.
