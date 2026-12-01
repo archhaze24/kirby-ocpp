@@ -143,7 +143,7 @@ const NEW_CSMS_ACTIONS: [ActionSpec; 15] = [
                 r#"JSON array, e.g. ["T1"]; omit for all"#,
             ),
             with_hint(
-                number("evseId", "evse (optional)", false),
+                number("evseId", "EVSE (optional)", false),
                 "0 for station-wide tariffs; omit for all",
             ),
         ],

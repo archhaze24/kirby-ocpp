@@ -88,7 +88,7 @@ pub(super) const fn raw(
 }
 
 const EVSE_ID: FieldSpec = with_hint(
-    number("evse.id", "evse (optional)", false),
+    number("evse.id", "EVSE (optional)", false),
     "1 or higher; omit for the whole station",
 );
 const EVSE_CONNECTOR: FieldSpec = with_hint(
@@ -101,7 +101,7 @@ const RESET_TYPES: &[&str] = &["Immediate", "OnIdle"];
 const RESET_TYPES_21: &[&str] = &["Immediate", "OnIdle", "ImmediateAndResume"];
 
 const RESET_EVSE: FieldSpec = with_hint(
-    number("evseId", "evse (optional)", false),
+    number("evseId", "EVSE (optional)", false),
     "1 or higher; omit for the whole station",
 );
 const RESET: ActionSpec = action(
@@ -334,7 +334,7 @@ pub(super) const CSMS_ACTIONS: &[ActionSpec] = &[
             with_hint(
                 number(
                     "chargingProfileCriteria.evseId",
-                    "criteria: evse (optional)",
+                    "criteria: EVSE (optional)",
                     false,
                 ),
                 "0 for the profiles of the station itself",
@@ -415,7 +415,7 @@ pub(super) const CSMS_ACTIONS: &[ActionSpec] = &[
         &[
             with_default(number("requestId", "requestId", true), "1"),
             with_hint(
-                number("evseId", "evse (optional)", false),
+                number("evseId", "EVSE (optional)", false),
                 "0 = the station itself; omit for all",
             ),
             with_hint(
@@ -546,7 +546,7 @@ pub(super) const CSMS_ACTIONS: &[ActionSpec] = &[
                 "ISO14443",
             ),
             with_default(number("remoteStartId", "remoteStartId", true), "1"),
-            with_hint(number("evseId", "evse (optional)", false), "1 or higher"),
+            with_hint(number("evseId", "EVSE (optional)", false), "1 or higher"),
         ],
     ),
     action(
@@ -576,7 +576,7 @@ pub(super) const CSMS_ACTIONS: &[ActionSpec] = &[
                 choice("idToken.type", "idToken type", ID_TOKEN_TYPES, true),
                 "ISO14443",
             ),
-            with_hint(number("evseId", "evse (optional)", false), "1 or higher"),
+            with_hint(number("evseId", "EVSE (optional)", false), "1 or higher"),
         ],
     ),
     RESET,
