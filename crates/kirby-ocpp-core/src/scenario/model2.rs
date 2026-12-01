@@ -2,9 +2,10 @@
 //!
 //! The 1.6 grammar in [`super::model`] is typed with 1.6 connectors and idTags; the steps
 //! whose parameters differ in 2.0.1 live here. Protocol-neutral steps (`connect`,
-//! `disconnect`, `reconnect`, `boot`, `heartbeat`, `sleep`, `expect_call`, `send_raw`,
-//! `reply`, `repeat`) reuse the [`Action`](super::Action) variants. A 2.0.1 scenario file is
-//! parsed in its own mode and carries these steps as [`Action::V201`](super::Action::V201).
+//! `disconnect`, `reconnect`, `boot`, `heartbeat`, `sleep`, `expect_call`, `expect_reply`,
+//! `manual_action`, `send_raw`, `reply`, `repeat`) reuse the [`Action`](super::Action)
+//! variants. A 2.0.1 scenario file is parsed in its own mode and carries these steps as
+//! [`Action::V201`](super::Action::V201).
 //!
 //! The wire shape (key names, defaults) is the contract of 2.0.1 scenario files: EVSE numbers
 //! start at 1, tokens are `id_token` plus `type`, and `StopReason` / `ChargingState` use the
@@ -175,7 +176,7 @@ pub enum Condition2 {
 }
 
 /// Steps that read and write like their 1.6 counterparts.
-const NEUTRAL_TAGS: [&str; 10] = [
+const NEUTRAL_TAGS: [&str; 11] = [
     "connect",
     "disconnect",
     "reconnect",
@@ -184,6 +185,7 @@ const NEUTRAL_TAGS: [&str; 10] = [
     "sleep",
     "expect_call",
     "expect_reply",
+    "manual_action",
     "send_raw",
     "reply",
 ];

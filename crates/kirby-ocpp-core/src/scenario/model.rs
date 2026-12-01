@@ -36,6 +36,38 @@ pub(super) fn default_timeout_ms() -> u64 {
     DEFAULT_TIMEOUT_MS
 }
 
+/// Default timeout of `manual_action`: five minutes for the operator.
+pub const DEFAULT_MANUAL_TIMEOUT_MS: u64 = 300_000;
+
+/// Longest `text` of a `manual_action` step, in characters.
+pub const MAX_MANUAL_TEXT_CHARS: usize = 1_000;
+
+fn default_manual_timeout_ms() -> u64 {
+    DEFAULT_MANUAL_TIMEOUT_MS
+}
+
+/// When step 1 of a scenario runs: the `wait_boot` header key.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitBoot {
+    /// Once the central system accepted the BootNotification (the default).
+    #[default]
+    Accepted,
+    /// Once the first BootNotification got any answer: `Accepted`, `Pending` or `Rejected`.
+    Answered,
+}
+
+impl WaitBoot {
+    /// The value as written in a file.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Accepted => "accepted",
+            Self::Answered => "answered",
+        }
+    }
+}
+
 pub(super) fn default_wh_delta() -> u64 {
     1_000
 }
@@ -102,6 +134,9 @@ pub struct Scenario {
     /// [`Scenario::protocol`]). Not part of the serialized form.
     #[serde(skip)]
     pub ocpp_version: Option<Protocol>,
+    /// When step 1 runs (the `wait_boot` header key). Not part of the serialized form.
+    #[serde(skip)]
+    pub wait_boot: WaitBoot,
 }
 
 /// One step: an [`Action`] plus an optional display name and outcome assertion.
@@ -208,6 +243,23 @@ pub enum Action {
         #[serde(default, rename = "match", skip_serializing_if = "Option::is_none")]
         matches: Option<Value>,
         #[serde(default = "default_timeout_ms")]
+        timeout_ms: u64,
+    },
+    /// Ask the operator to make the CSMS send a command, then wait for it: an `expect_call`
+    /// of direction `in` that shares the `expect_call` cursor. Runners show `text` to the
+    /// operator (see [`ScenarioProgress::ManualAction`](super::ScenarioProgress::ManualAction)).
+    ManualAction {
+        /// What the operator does at the CSMS, 1 to 1000 characters.
+        text: String,
+        /// The command the CSMS sends (a CALL the station receives).
+        call: String,
+        /// Subset the CALL payload must contain.
+        #[serde(default, rename = "match", skip_serializing_if = "Option::is_none")]
+        matches: Option<Value>,
+        /// The CALL a CSMS that follows `text` sends, for automation (not sent by the runner).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        example: Option<Value>,
+        #[serde(default = "default_manual_timeout_ms")]
         timeout_ms: u64,
     },
     /// Wait for the CSMS answer to a station CALL.
@@ -415,7 +467,10 @@ impl Action {
     /// answer with a synthesized `{status, transaction_id, evse}` object.
     fn accepts_capture(&self) -> bool {
         match self {
-            Self::SendRaw { .. } | Self::DataTransfer { .. } | Self::ExpectCall { .. } => true,
+            Self::SendRaw { .. }
+            | Self::DataTransfer { .. }
+            | Self::ExpectCall { .. }
+            | Self::ManualAction { .. } => true,
             Self::V201(action) => matches!(
                 **action,
                 Action2::DataTransfer { .. }
@@ -458,6 +513,7 @@ impl Action {
             Self::WaitFor { .. } => "wait_for",
             Self::ExpectCall { .. } => "expect_call",
             Self::ExpectReply { .. } => "expect_reply",
+            Self::ManualAction { .. } => "manual_action",
             Self::SendRaw { .. } => "send_raw",
             Self::DataTransfer { .. } => "data_transfer",
             Self::SetRule { .. } => "set_rule",
@@ -580,6 +636,8 @@ struct RawScenario {
     #[serde(default)]
     tags: Vec<String>,
     #[serde(default)]
+    wait_boot: Option<String>,
+    #[serde(default)]
     vars: toml::Table,
     #[serde(default)]
     steps: Vec<toml::Spanned<toml::Table>>,
@@ -681,6 +739,16 @@ impl Scenario {
         if raw.steps.is_empty() {
             return Err(Located::plain("a scenario needs at least one `[[steps]]`"));
         }
+        let wait_boot = match raw.wait_boot.as_deref() {
+            None | Some("accepted") => WaitBoot::Accepted,
+            Some("answered") => WaitBoot::Answered,
+            Some(other) => {
+                return Err(Located::plain(format!(
+                    "`wait_boot` must be \"accepted\" or \"answered\", not `{}`",
+                    vars::clip_text(other)
+                )));
+            }
+        };
         let vars = parse_vars(raw.vars)?;
         let steps = raw
             .steps
@@ -707,6 +775,7 @@ impl Scenario {
             tags: raw.tags,
             source: None,
             ocpp_version: declared,
+            wait_boot,
         };
         scenario.validate(max_steps)?;
         Ok(scenario)
@@ -777,6 +846,14 @@ impl Scenario {
     #[must_use]
     pub fn protocol(&self) -> Protocol {
         self.ocpp_version.unwrap_or(Protocol::V16)
+    }
+
+    /// Does any step wait for an operator (`manual_action`)?
+    #[must_use]
+    pub fn waits_for_operator(&self) -> bool {
+        self.expanded_steps()
+            .iter()
+            .any(|flat| matches!(flat.step.action, Action::ManualAction { .. }))
     }
 
     fn validate(&self, max_steps: u64) -> Result<(), ScenarioError> {
@@ -1065,6 +1142,113 @@ fn validate_expect_reply(action: &Action, protocol: Protocol) -> Result<(), Stri
             Err("`within_ms` must be at most 86400000 (one day)".to_owned())
         }
         _ => Ok(()),
+    }
+}
+
+/// Checks a `manual_action` step and writes its `call` in the canonical spelling (the
+/// comparison with the CALL on the wire is exact).
+fn validate_manual_action(action: &mut Action, protocol: Protocol) -> Result<(), String> {
+    let Action::ManualAction {
+        text,
+        call,
+        matches,
+        example,
+        timeout_ms,
+    } = action
+    else {
+        return Ok(());
+    };
+    let bad = |message: String| Err(format!("action `manual_action`: {message}"));
+    let canonical = match static_text(call) {
+        None => None,
+        Some(text) => match manual_call(protocol, &text) {
+            Ok(name) => Some(name),
+            Err(message) => return bad(message),
+        },
+    };
+    if let Some(name) = &canonical
+        && !call.contains('$')
+    {
+        call.clone_from(name);
+    }
+    if let Some(len) = static_text(text).map(|text| text.chars().count())
+        && !(1..=MAX_MANUAL_TEXT_CHARS).contains(&len)
+    {
+        return bad(format!(
+            "`text` must be 1 to {MAX_MANUAL_TEXT_CHARS} characters"
+        ));
+    }
+    match *timeout_ms {
+        0 => return bad("`timeout_ms` must be positive".to_owned()),
+        ms if ms > MAX_WAIT_MS => {
+            return bad("`timeout_ms` must be at most 86400000 (one day)".to_owned());
+        }
+        _ => {}
+    }
+    let Some(example) = example else {
+        return Ok(());
+    };
+    if !example.is_object() {
+        return bad("`example` must be a table (the CALL payload)".to_owned());
+    }
+    // An example without placeholders is checked now: against the request schema, and against
+    // `match`, so the CALL it describes is one the step accepts.
+    if example.to_string().contains("${") {
+        return Ok(());
+    }
+    if let Some(name) = &canonical {
+        let violation = if protocol == Protocol::V16 {
+            schema_registry().and_then(|r| r.validate_request(name, example).err())
+        } else {
+            crate::ocpp::schema::SchemaRegistry::for_protocol(protocol)
+                .ok()
+                .and_then(|registry| registry.validate_request(name, example).err())
+        };
+        if let Some(violation) = violation {
+            return bad(format!(
+                "`example` is not a valid {name} request: {violation}"
+            ));
+        }
+    }
+    if let Some(pattern) = matches
+        && !pattern.to_string().contains("${")
+        && !super::matcher::json_subset(pattern, example)
+    {
+        return bad("`example` does not satisfy `match`".to_owned());
+    }
+    Ok(())
+}
+
+/// The command a `manual_action` waits for, in its canonical spelling: one the CSMS sends in
+/// `protocol` (case-insensitive).
+fn manual_call(protocol: Protocol, text: &str) -> Result<String, String> {
+    let sent_by_station = |name: &str| {
+        format!(
+            "`{name}` is sent by the station; a `manual_action` waits for a command the CSMS sends (e.g. Reset)"
+        )
+    };
+    if protocol == Protocol::V16 {
+        return match canonical_action(text) {
+            Ok(name) => Ok(name.to_owned()),
+            Err(_)
+                if schema_registry().is_some_and(|schemas| schemas.knows_action(text.trim())) =>
+            {
+                Err(sent_by_station(text.trim()))
+            }
+            Err(error) => Err(error.to_string()),
+        };
+    }
+    match crate::ocpp::v2::registry::actions_for(protocol)
+        .iter()
+        .find(|info| info.name.eq_ignore_ascii_case(text.trim()))
+    {
+        Some(info) if info.direction.csms_may_send() => Ok(info.name.to_owned()),
+        Some(info) => Err(sent_by_station(info.name)),
+        None => Err(format!(
+            "unknown OCPP {} action `{}` (expected a command the CSMS sends, e.g. Reset)",
+            protocol.ocpp_version(),
+            text.trim()
+        )),
     }
 }
 
@@ -1416,6 +1600,13 @@ fn parse_step(mut table: toml::Table, open_loops: usize, mode: Protocol) -> Resu
                 .to_owned(),
         );
     }
+    if table.contains_key("expect")
+        && table.get("action").and_then(toml::Value::as_str) == Some("manual_action")
+    {
+        return Err(
+            "`expect` does not apply to manual_action; use `match` for the CALL".to_owned(),
+        );
+    }
     let expect = match table.remove("expect") {
         None => None,
         Some(value) => Some(
@@ -1452,6 +1643,7 @@ fn parse_step(mut table: toml::Table, open_loops: usize, mode: Protocol) -> Resu
             })?
     };
     validate_expect_reply(&action, mode)?;
+    validate_manual_action(&mut action, mode)?;
     super::matcher::validate_patterns(&action, expect.as_ref(), true)?;
     if !capture.is_empty() && !action.accepts_capture() {
         return Err(if v2 {

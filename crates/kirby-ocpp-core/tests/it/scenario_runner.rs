@@ -260,6 +260,7 @@ async fn a_cancel_after_the_last_step_does_not_mark_the_report_cancelled() {
         tags: Vec::new(),
         source: None,
         ocpp_version: None,
+        wait_boot: kirby_ocpp_core::scenario::WaitBoot::default(),
     };
     let cancel = CancelToken::new();
     cancel.cancel();

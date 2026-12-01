@@ -25,7 +25,8 @@ pub use self::junit::{
 };
 pub use self::model::parse_json_step;
 pub use self::model::{
-    Action, Condition, DEFAULT_TIMEOUT_MS, Expect, Scenario, Step, read_scenario_file,
+    Action, Condition, DEFAULT_MANUAL_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, Expect,
+    MAX_MANUAL_TEXT_CHARS, Scenario, Step, WaitBoot, read_scenario_file,
 };
 pub use self::model2::{Action2, ComponentRef, Condition2, VariableRef};
 pub use self::runner::{
@@ -256,6 +257,7 @@ pub fn redact_params(params: &mut serde_json::Value) {
         "request",
         "payload_contains",
         "result",
+        "example",
     ] {
         if let Some(payload) = fields.get_mut(key) {
             redact_payload(payload);
@@ -470,6 +472,7 @@ mod tests {
             ("match", "SetVariables"),
             ("payload_contains", "SetVariables"),
             ("result", "GetVariables"),
+            ("example", "SetVariables"),
         ] {
             let mut params = json!({"call": call});
             params[key] = password_payload();

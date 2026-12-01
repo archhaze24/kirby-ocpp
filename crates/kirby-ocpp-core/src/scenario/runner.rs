@@ -173,7 +173,22 @@ impl ScenarioReport {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ScenarioProgress {
-    StepStarted { index: usize, name: String },
+    StepStarted {
+        index: usize,
+        name: String,
+    },
+    /// A `manual_action` step starts to wait: show `text` to the operator until the step
+    /// finishes. `text` and `example` have their variables substituted.
+    ManualAction {
+        index: usize,
+        name: String,
+        text: String,
+        /// The command the step waits for.
+        call: String,
+        /// The CALL payload a CSMS that follows `text` sends, when the file gives one.
+        example: Option<Value>,
+        timeout_ms: u64,
+    },
     StepFinished(StepReport),
 }
 
@@ -352,6 +367,7 @@ pub async fn run_attached_step<T: ScenarioTarget>(
         tags: Vec::new(),
         source: None,
         ocpp_version: Some(handle.protocol()),
+        wait_boot: super::WaitBoot::default(),
     };
     let vars = initial_vars(handle, &scenario, &Vars::new(), 1);
     let (report, command) = run_inner(
@@ -375,6 +391,7 @@ pub async fn run_attached_step<T: ScenarioTarget>(
     })
 }
 
+#[allow(clippy::too_many_lines)]
 async fn run_inner<T: ScenarioTarget>(
     handle: &T,
     scenario: &Scenario,
@@ -400,6 +417,8 @@ async fn run_inner<T: ScenarioTarget>(
         vars,
         index: 0,
         ticket: TicketSlot::default(),
+        progress,
+        step_name: String::new(),
     };
     let flat = scenario.expanded_steps();
     let mut command = None;
@@ -437,6 +456,7 @@ async fn run_inner<T: ScenarioTarget>(
         let step_started = time::now();
         ctx.evidence = Evidence::default();
         ctx.index = index as u64;
+        ctx.step_name.clone_from(&name);
         for (counter, iteration) in &flat_step.counters {
             // Counter names are valid and never built-ins (checked when the scenario loads).
             let _ = ctx.vars.insert(counter, (iteration + 1).into());
@@ -654,7 +674,9 @@ fn wanted_calls(scenario: &Scenario) -> HashMap<String, bool> {
     let mut wanted: HashMap<String, bool> = HashMap::new();
     for flat in scenario.expanded_steps() {
         let step = flat.step;
-        if let Action::ExpectCall { call, matches, .. } = &step.action {
+        if let Action::ExpectCall { call, matches, .. }
+        | Action::ManualAction { call, matches, .. } = &step.action
+        {
             // A call name with a placeholder is only known when the step runs: keep every CALL.
             let key = if call.contains("${") { ANY_CALL } else { call };
             *wanted.entry(key.to_owned()).or_default() |=
@@ -690,6 +712,10 @@ struct Ctx<'a, T: ScenarioTarget = StationHandle> {
     index: u64,
     /// The ticket of the running step's last station command.
     ticket: TicketSlot,
+    /// Where `manual_action` prompts go.
+    progress: Option<&'a mpsc::UnboundedSender<ScenarioProgress>>,
+    /// Name of the running step, for its `manual_action` prompt.
+    step_name: String,
 }
 
 impl<T: ScenarioTarget> Ctx<'_, T> {
@@ -844,6 +870,40 @@ impl<T: ScenarioTarget> Ctx<'_, T> {
             Action::ExpectReply { timeout_ms, .. } => {
                 self.expect_reply(&step.action, *timeout_ms).await?;
                 None
+            }
+            Action::ManualAction {
+                text,
+                call,
+                matches,
+                example,
+                timeout_ms,
+            } => {
+                let chars = text.chars().count();
+                if !(1..=super::MAX_MANUAL_TEXT_CHARS).contains(&chars) {
+                    return Err(format!(
+                        "manual_action: `text` must be 1 to {} characters, it has {chars} after substituting variables",
+                        super::MAX_MANUAL_TEXT_CHARS
+                    ));
+                }
+                if let Some(tx) = self.progress {
+                    let _ = tx.send(ScenarioProgress::ManualAction {
+                        index: usize::try_from(self.index).unwrap_or(usize::MAX),
+                        name: self.step_name.clone(),
+                        text: text.clone(),
+                        call: call.clone(),
+                        example: example.clone(),
+                        timeout_ms: *timeout_ms,
+                    });
+                }
+                Some(
+                    self.expect_call(
+                        call,
+                        Some(crate::station::Direction::In),
+                        matches.as_ref(),
+                        *timeout_ms,
+                    )
+                    .await?,
+                )
             }
             _ => {
                 // The target maps the step to a command and checks its outcome. Evidence it
@@ -1271,6 +1331,7 @@ fn to_command(action: &Action) -> Result<Command, String> {
         | Action::WaitFor { .. }
         | Action::ExpectCall { .. }
         | Action::ExpectReply { .. }
+        | Action::ManualAction { .. }
         | Action::Reply { .. }
         | Action::Repeat { .. } => {
             return Err("not a command".to_owned());
@@ -1386,8 +1447,10 @@ fn substitute_step(step: &Step, vars: &Vars) -> Result<Step, String> {
     {
         // `data` is free-form JSON in 2.0.1 (a string in 1.6).
         let typed: &[&str] = match step.action.grammar() {
-            Protocol::V201 => &["payload", "match", "request", "result", "error", "data"],
-            _ => &["payload", "match", "request", "result", "error"],
+            Protocol::V201 => &[
+                "payload", "match", "request", "result", "error", "data", "example",
+            ],
+            _ => &["payload", "match", "request", "result", "error", "example"],
         };
         for (key, value) in fields.iter_mut() {
             if typed.contains(&key.as_str()) {
@@ -1566,6 +1629,8 @@ match = { model = { "$in" = "${models}" }, vendor = { "$type" = "${kind}" } }
                 vars: Vars::new(),
                 index: 0,
                 ticket: TicketSlot::default(),
+                progress: None,
+                step_name: String::new(),
             };
             let out = f(&mut ctx).await;
             drop(ctx);
@@ -1817,6 +1882,7 @@ match = { model = { "$in" = "${models}" }, vendor = { "$type" = "${kind}" } }
             tags: Vec::new(),
             source: None,
             ocpp_version: Some(Protocol::V201),
+            wait_boot: crate::scenario::WaitBoot::Accepted,
         };
         assert_eq!(looped.protocol(), Protocol::V201);
         assert!(looped.uses_variable("tag"));

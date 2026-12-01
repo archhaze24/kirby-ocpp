@@ -83,6 +83,7 @@ fn scenario(steps: Value) -> Scenario {
         tags: Vec::new(),
         source: None,
         ocpp_version: Some(Protocol::V201),
+        wait_boot: kirby_ocpp_core::scenario::WaitBoot::default(),
     }
 }
 

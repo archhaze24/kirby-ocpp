@@ -1759,6 +1759,9 @@ call = "Heartbeat"
         assert!(e.contains("unsupported schema 7"), "{e}");
         let e = err(&format!("name = \"t\"\ntimeout = 5\n{step}"));
         assert!(e.contains("unknown field `timeout`"), "{e}");
+        // `wait_boot` belongs to emulator scenarios.
+        let e = err(&format!("name = \"t\"\nwait_boot = \"answered\"\n{step}"));
+        assert!(e.contains("unknown field `wait_boot`"), "{e}");
         let e = err(&format!("name = \"t\"\nstpes = []\n{step}"));
         assert!(e.contains("did you mean `steps`"), "{e}");
     }

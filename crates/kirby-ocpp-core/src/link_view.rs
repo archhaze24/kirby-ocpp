@@ -22,6 +22,18 @@ pub trait LinkSnapshot {
     /// `true` once the CSMS accepted a `BootNotification`.
     fn booted(&self) -> bool;
 
+    /// `true` once the CSMS answered a `BootNotification` (`Accepted`, `Pending` or
+    /// `Rejected`).
+    fn boot_answered(&self) -> bool;
+
+    /// Has the boot reached the point that `wait` names?
+    fn boot_reached(&self, wait: crate::scenario::WaitBoot) -> bool {
+        match wait {
+            crate::scenario::WaitBoot::Accepted => self.booted(),
+            crate::scenario::WaitBoot::Answered => self.boot_answered(),
+        }
+    }
+
     /// Why the automatic reconnect loop ended, if it did.
     fn reconnect_stopped(&self) -> Option<&str>;
 
@@ -42,6 +54,10 @@ impl LinkSnapshot for Snapshot {
         Snapshot::booted(self)
     }
 
+    fn boot_answered(&self) -> bool {
+        self.registration.is_some()
+    }
+
     fn reconnect_stopped(&self) -> Option<&str> {
         self.reconnect_stopped.as_deref()
     }
@@ -58,6 +74,10 @@ impl LinkSnapshot for Snapshot2 {
 
     fn booted(&self) -> bool {
         Snapshot2::booted(self)
+    }
+
+    fn boot_answered(&self) -> bool {
+        self.registration.is_some()
     }
 
     fn queued_events(&self) -> u32 {

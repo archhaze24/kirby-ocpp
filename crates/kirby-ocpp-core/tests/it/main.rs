@@ -11,6 +11,7 @@ mod scenario2_builtin;
 mod scenario2_grammar;
 mod scenario2_runner;
 mod scenario_expect_reply;
+mod scenario_manual;
 mod scenario_reply;
 mod scenario_runner;
 mod station21;

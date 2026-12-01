@@ -1,7 +1,7 @@
 //! The steps a live station accepts one at a time, per protocol: name, title, group, summary,
 //! the keys of each step with their types, defaults and hints, and a minimal valid step. The
 //! catalog follows `docs/scenarios.md` (the 1.6 actions and the OCPP 2.x steps) and leaves out
-//! the steps that only make sense inside a scenario (`expect_call`, `expect_reply`, `repeat`).
+//! the steps that only make sense inside a scenario (`expect_call`, `expect_reply`, `manual_action`, `repeat`).
 
 use serde_json::{Value, json};
 
@@ -940,7 +940,7 @@ mod tests {
     fn the_catalog_holds_every_parser_action_but_the_scenario_only_ones() {
         for protocol in PROTOCOLS {
             let mut expected = parser_actions(protocol);
-            for scenario_only in ["expect_call", "expect_reply", "repeat"] {
+            for scenario_only in ["expect_call", "expect_reply", "manual_action", "repeat"] {
                 expected.remove(scenario_only);
             }
             // Aliases of `start_tx` and `stop_tx`.

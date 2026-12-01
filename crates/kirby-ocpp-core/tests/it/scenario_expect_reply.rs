@@ -62,7 +62,7 @@ fn invalid_patterns_and_reply_steps_are_load_errors() {
             (r#"{ a = { "$exists" = 1 } }"#, "`$exists` needs a boolean"),
             (
                 r#"{ "$foo" = 1 }"#,
-                "unknown match operator `$foo` (supported: $exists, $type, $gt, $gte, $lt, $lte, $in, $ne, $datetime)",
+                "unknown match operator `$foo` (supported: $exists, $type, $gt, $gte, $lt, $lte, $in, $ne, $datetime, $contains, $size, $every, $or)",
             ),
             (
                 r#"{ "$gt" = 1, a = 1 }"#,

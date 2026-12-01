@@ -7,13 +7,23 @@ use super::vars::exact_reference;
 
 const TYPES: &str = "string, integer, number, boolean, object, array, null";
 
+const OPERATORS: &str =
+    "$exists, $type, $gt, $gte, $lt, $lte, $in, $ne, $datetime, $contains, $size, $every, $or";
+
+/// Most patterns of one `$contains`.
+const MAX_CONTAINS: usize = 64;
+/// Fewest and most branches of one `$or`.
+const OR_BRANCHES: std::ops::RangeInclusive<usize> = 2..=16;
+
 pub(super) fn validate_patterns(
     action: &Action,
     expect: Option<&Expect>,
     allow_references: bool,
 ) -> Result<(), String> {
     let (matches, request) = match action {
-        Action::ExpectCall { matches, .. } => (matches.as_ref(), None),
+        Action::ExpectCall { matches, .. } | Action::ManualAction { matches, .. } => {
+            (matches.as_ref(), None)
+        }
         Action::ExpectReply {
             request, matches, ..
         } => (matches.as_ref(), request.as_ref()),
@@ -35,42 +45,7 @@ fn validate_at(pattern: &Value, object_value: bool, allow_references: bool) -> R
                 return Err("a match object cannot mix operators ($...) and plain keys".to_owned());
             }
             for (op, arg) in fields {
-                match op.as_str() {
-                    "$gt" | "$gte" | "$lt" | "$lte" | "$in" | "$type"
-                        if allow_references && arg.as_str().and_then(exact_reference).is_some() => {
-                    }
-                    "$exists" if !object_value => {
-                        return Err(
-                            "`$exists` is only allowed as the value of an object key".to_owned()
-                        );
-                    }
-                    "$exists" if !arg.is_boolean() => {
-                        return Err("`$exists` needs a boolean".to_owned());
-                    }
-                    "$type" => match arg.as_str() {
-                        Some(
-                            "string" | "integer" | "number" | "boolean" | "object" | "array"
-                            | "null",
-                        ) => {}
-                        Some(name) => {
-                            return Err(format!("unknown `$type` `{name}` (supported: {TYPES})"));
-                        }
-                        None => return Err(format!("`$type` needs a string (supported: {TYPES})")),
-                    },
-                    "$gt" | "$gte" | "$lt" | "$lte" if !arg.is_number() => {
-                        return Err(format!("`{op}` needs a number"));
-                    }
-                    "$in" if !arg.is_array() => return Err("`$in` needs an array".to_owned()),
-                    "$datetime" if arg.as_bool() != Some(true) => {
-                        return Err("`$datetime` must be true".to_owned());
-                    }
-                    "$exists" | "$gt" | "$gte" | "$lt" | "$lte" | "$in" | "$ne" | "$datetime" => {}
-                    _ => {
-                        return Err(format!(
-                            "unknown match operator `{op}` (supported: $exists, $type, $gt, $gte, $lt, $lte, $in, $ne, $datetime)"
-                        ));
-                    }
-                }
+                validate_operator(op, arg, object_value, allow_references)?;
             }
             Ok(())
         }
@@ -78,6 +53,91 @@ fn validate_at(pattern: &Value, object_value: bool, allow_references: bool) -> R
             .values()
             .try_for_each(|item| validate_at(item, true, allow_references)),
         _ => Ok(()),
+    }
+}
+
+fn validate_operator(
+    op: &str,
+    arg: &Value,
+    object_value: bool,
+    allow_references: bool,
+) -> Result<(), String> {
+    match op {
+        "$gt" | "$gte" | "$lt" | "$lte" | "$in" | "$type"
+            if allow_references && arg.as_str().and_then(exact_reference).is_some() => {}
+        "$exists" if !object_value => {
+            return Err("`$exists` is only allowed as the value of an object key".to_owned());
+        }
+        "$exists" if !arg.is_boolean() => {
+            return Err("`$exists` needs a boolean".to_owned());
+        }
+        "$type" => match arg.as_str() {
+            Some("string" | "integer" | "number" | "boolean" | "object" | "array" | "null") => {}
+            Some(name) => {
+                return Err(format!("unknown `$type` `{name}` (supported: {TYPES})"));
+            }
+            None => return Err(format!("`$type` needs a string (supported: {TYPES})")),
+        },
+        "$gt" | "$gte" | "$lt" | "$lte" if !arg.is_number() => {
+            return Err(format!("`{op}` needs a number"));
+        }
+        "$in" if !arg.is_array() => return Err("`$in` needs an array".to_owned()),
+        "$datetime" if arg.as_bool() != Some(true) => {
+            return Err("`$datetime` must be true".to_owned());
+        }
+        "$contains" => match arg.as_array() {
+            Some(items) if (1..=MAX_CONTAINS).contains(&items.len()) => {
+                for item in items {
+                    validate_at(item, false, allow_references)?;
+                }
+            }
+            _ => {
+                return Err(format!(
+                    "`$contains` needs an array of 1 to {MAX_CONTAINS} patterns"
+                ));
+            }
+        },
+        "$size" => validate_size(arg)?,
+        "$every" => validate_at(arg, false, allow_references)?,
+        "$or" => match arg.as_array() {
+            Some(branches) if OR_BRANCHES.contains(&branches.len()) => {
+                for branch in branches {
+                    validate_at(branch, object_value, allow_references)?;
+                }
+            }
+            _ => {
+                return Err(format!(
+                    "`$or` needs an array of {} to {} patterns",
+                    OR_BRANCHES.start(),
+                    OR_BRANCHES.end()
+                ));
+            }
+        },
+        "$exists" | "$gt" | "$gte" | "$lt" | "$lte" | "$in" | "$ne" | "$datetime" => {}
+        _ => {
+            return Err(format!(
+                "unknown match operator `{op}` (supported: {OPERATORS})"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `$size`: a non-negative integer, or an object of `$gt`, `$gte`, `$lt` and `$lte` numbers.
+fn validate_size(arg: &Value) -> Result<(), String> {
+    const NEEDS: &str =
+        "`$size` needs a non-negative integer or a table of `$gt`, `$gte`, `$lt`, `$lte` numbers";
+    match arg {
+        Value::Number(n) if n.as_u64().is_some() => Ok(()),
+        Value::Object(bounds)
+            if !bounds.is_empty()
+                && bounds.iter().all(|(key, value)| {
+                    matches!(key.as_str(), "$gt" | "$gte" | "$lt" | "$lte") && value.is_number()
+                }) =>
+        {
+            Ok(())
+        }
+        _ => Err(NEEDS.to_owned()),
     }
 }
 
@@ -90,7 +150,7 @@ fn matches_value(expected: &Value, actual: Option<&Value>, object_value: bool) -
     match (expected, actual) {
         (Value::Object(e), _) if e.keys().any(|key| key.starts_with('$')) => {
             e.iter().all(|(op, arg)| {
-                (object_value || op != "$exists") && matches_operator(op, arg, actual)
+                (object_value || op != "$exists") && matches_operator(op, arg, actual, object_value)
             })
         }
         (Value::Object(e), Some(Value::Object(a))) => e
@@ -103,9 +163,17 @@ fn matches_value(expected: &Value, actual: Option<&Value>, object_value: bool) -
     }
 }
 
-fn matches_operator(op: &str, arg: &Value, actual: Option<&Value>) -> bool {
-    if op == "$exists" {
-        return arg.as_bool() == Some(actual.is_some());
+fn matches_operator(op: &str, arg: &Value, actual: Option<&Value>, object_value: bool) -> bool {
+    match op {
+        "$exists" => return arg.as_bool() == Some(actual.is_some()),
+        "$or" => {
+            return arg.as_array().is_some_and(|branches| {
+                branches
+                    .iter()
+                    .any(|branch| matches_value(branch, actual, object_value))
+            });
+        }
+        _ => {}
     }
     let Some(actual) = actual else {
         return false;
@@ -126,13 +194,7 @@ fn matches_operator(op: &str, arg: &Value, actual: Option<&Value>) -> bool {
         "$gt" | "$gte" | "$lt" | "$lte" => actual
             .as_number()
             .zip(arg.as_number())
-            .and_then(|(a, b)| compare_numbers(a, b))
-            .is_some_and(|ordering| match op {
-                "$gt" => ordering.is_gt(),
-                "$gte" => ordering.is_ge(),
-                "$lt" => ordering.is_lt(),
-                _ => ordering.is_le(),
-            }),
+            .is_some_and(|(a, b)| compares(op, a, b)),
         "$in" => arg.as_array().is_some_and(|items| items.contains(actual)),
         "$ne" => actual != arg,
         "$datetime" => {
@@ -141,8 +203,100 @@ fn matches_operator(op: &str, arg: &Value, actual: Option<&Value>) -> bool {
                     .as_str()
                     .is_some_and(|text| chrono::DateTime::parse_from_rfc3339(text).is_ok())
         }
+        "$contains" => match (arg.as_array(), actual.as_array()) {
+            (Some(patterns), Some(items)) => contains_all(patterns, items),
+            _ => false,
+        },
+        "$size" => actual
+            .as_array()
+            .is_some_and(|items| size_matches(arg, items.len())),
+        "$every" => actual
+            .as_array()
+            .is_some_and(|items| items.iter().all(|item| json_subset(arg, item))),
         _ => false,
     }
+}
+
+/// Does `ordering(a, b)` satisfy the comparison operator `op`?
+fn compares(op: &str, a: &Number, b: &Number) -> bool {
+    compare_numbers(a, b).is_some_and(|ordering| match op {
+        "$gt" => ordering.is_gt(),
+        "$gte" => ordering.is_ge(),
+        "$lt" => ordering.is_lt(),
+        _ => ordering.is_le(),
+    })
+}
+
+fn size_matches(arg: &Value, len: usize) -> bool {
+    let len = Number::from(u64::try_from(len).unwrap_or(u64::MAX));
+    match arg {
+        Value::Number(n) => compare_numbers(&len, n).is_some_and(Ordering::is_eq),
+        Value::Object(bounds) => bounds.iter().all(|(op, bound)| {
+            bound
+                .as_number()
+                .is_some_and(|bound| compares(op, &len, bound))
+        }),
+        _ => false,
+    }
+}
+
+/// Every pattern matches a distinct element (any order, extra elements allowed): a maximum
+/// bipartite matching between patterns and elements must cover every pattern. A greedy pass
+/// would fail `[{a=1}, {a=1,b=2}]` against `[{a=1,b=2}, {a=1}]`.
+fn contains_all(patterns: &[Value], items: &[Value]) -> bool {
+    if patterns.len() > items.len() {
+        return false;
+    }
+    let edges: Vec<Vec<usize>> = patterns
+        .iter()
+        .map(|pattern| {
+            items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| json_subset(pattern, item))
+                .map(|(at, _)| at)
+                .collect()
+        })
+        .collect();
+    // matched_to[item] = the pattern the item is matched with.
+    let mut matched_to: Vec<Option<usize>> = vec![None; items.len()];
+    (0..patterns.len()).all(|pattern| {
+        let mut seen = vec![false; items.len()];
+        augment(pattern, &edges, &mut matched_to, &mut seen)
+    })
+}
+
+/// Kuhn's augmenting path from `pattern`. The depth is at most the number of patterns (64).
+fn augment(
+    pattern: usize,
+    edges: &[Vec<usize>],
+    matched_to: &mut [Option<usize>],
+    seen: &mut [bool],
+) -> bool {
+    let Some(candidates) = edges.get(pattern) else {
+        return false;
+    };
+    for &item in candidates {
+        let Some(visited) = seen.get_mut(item) else {
+            continue;
+        };
+        if *visited {
+            continue;
+        }
+        *visited = true;
+        let current = matched_to.get(item).copied().flatten();
+        let free = match current {
+            None => true,
+            Some(other) => augment(other, edges, matched_to, seen),
+        };
+        if free {
+            if let Some(slot) = matched_to.get_mut(item) {
+                *slot = Some(pattern);
+            }
+            return true;
+        }
+    }
+    false
 }
 
 fn compare_numbers(a: &Number, b: &Number) -> Option<Ordering> {
@@ -163,5 +317,186 @@ fn compare_numbers(a: &Number, b: &Number) -> Option<Ordering> {
         (Some(a), None) => Some(int_float(a, b.as_f64()?)),
         (None, Some(b)) => Some(int_float(b, a.as_f64()?).reverse()),
         (None, None) => a.as_f64()?.partial_cmp(&b.as_f64()?),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn check(pattern: &Value) -> Result<(), String> {
+        validate_at(pattern, false, true)
+    }
+
+    #[test]
+    fn contains_matches_distinct_elements_in_any_order() {
+        let pattern = json!({"list": {"$contains": [{"a": 1}, {"a": 1, "b": 2}]}});
+        // A greedy pass would give the first pattern the first element and fail.
+        assert!(json_subset(
+            &pattern,
+            &json!({"list": [{"a": 1, "b": 2}, {"a": 1}, {"c": 3}]})
+        ));
+        // Two patterns cannot share one element.
+        assert!(!json_subset(&pattern, &json!({"list": [{"a": 1, "b": 2}]})));
+        assert!(!json_subset(
+            &pattern,
+            &json!({"list": [{"a": 1}, {"a": 1}]})
+        ));
+        assert!(!json_subset(&pattern, &json!({"list": {"a": 1}})));
+        assert!(!json_subset(&pattern, &json!({})));
+        // Operators inside the patterns.
+        let typed = json!({"$contains": [{"v": {"$gt": 2}}, {"v": {"$lt": 0}}]});
+        assert!(json_subset(&typed, &json!([{"v": 3}, {"v": 1}, {"v": -1}])));
+        assert!(!json_subset(&typed, &json!([{"v": 3}, {"v": 1}])));
+    }
+
+    #[test]
+    fn contains_finds_the_matching_through_a_long_augmenting_path() {
+        // Pattern i matches elements i and i+1; the last pattern only the last element.
+        let patterns: Vec<Value> = (0..8)
+            .map(|i| json!({"$in": [i, i + 1]}))
+            .chain([json!(8)])
+            .collect();
+        let items: Vec<Value> = (0..9).map(|i| json!(i)).collect();
+        let reversed: Vec<Value> = items.iter().rev().cloned().collect();
+        let pattern = json!({"$contains": patterns});
+        assert!(json_subset(&pattern, &Value::Array(items)));
+        assert!(json_subset(&pattern, &Value::Array(reversed)));
+    }
+
+    #[test]
+    fn size_compares_the_length_of_an_array() {
+        for (pattern, yes, no) in [
+            (json!({"$size": 2}), json!([1, 2]), json!([1])),
+            (json!({"$size": 0}), json!([]), json!({})),
+            (
+                json!({"$size": {"$lte": 4}}),
+                json!([1, 2, 3, 4]),
+                json!([1, 2, 3, 4, 5]),
+            ),
+            (json!({"$size": {"$gt": 0}}), json!([{}]), json!([])),
+            (
+                json!({"$size": {"$gte": 1, "$lt": 3}}),
+                json!([1, 2]),
+                json!([1, 2, 3]),
+            ),
+        ] {
+            assert!(json_subset(&pattern, &yes), "{pattern} should match {yes}");
+            assert!(
+                !json_subset(&pattern, &no),
+                "{pattern} should not match {no}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_needs_each_element_and_matches_an_empty_array() {
+        let pattern = json!({"$every": {"idTokenInfo": {"$exists": true}}});
+        assert!(json_subset(
+            &pattern,
+            &json!([{"idTokenInfo": {}}, {"idTokenInfo": 1}])
+        ));
+        assert!(json_subset(&pattern, &json!([])));
+        assert!(!json_subset(&pattern, &json!([{"idTokenInfo": {}}, {}])));
+        assert!(!json_subset(&pattern, &json!("x")));
+        // Combined with `$size` for "not empty".
+        let filled = json!({"$size": {"$gt": 0}, "$every": {"a": 1}});
+        assert!(json_subset(&filled, &json!([{"a": 1}])));
+        assert!(!json_subset(&filled, &json!([])));
+    }
+
+    #[test]
+    fn or_takes_any_branch_and_may_test_presence() {
+        let pattern = json!({"attributeType": {"$or": [{"$exists": false}, "Actual"]}});
+        assert!(json_subset(&pattern, &json!({})));
+        assert!(json_subset(&pattern, &json!({"attributeType": "Actual"})));
+        assert!(!json_subset(&pattern, &json!({"attributeType": "Target"})));
+        let values = json!({"$or": [{"$type": "string"}, {"$gt": 10}]});
+        assert!(json_subset(&values, &json!("x")));
+        assert!(json_subset(&values, &json!(11)));
+        assert!(!json_subset(&values, &json!(10)));
+        // `$exists` in a branch of an `$or` that is not an object-key value never matches.
+        let top = json!({"$or": [{"$exists": true}, 1]});
+        assert!(json_subset(&top, &json!(1)));
+        assert!(!json_subset(&top, &json!(2)));
+    }
+
+    #[test]
+    fn the_new_operators_are_checked_when_the_file_loads() {
+        for (pattern, message) in [
+            (
+                json!({"$contains": []}),
+                "`$contains` needs an array of 1 to 64 patterns",
+            ),
+            (
+                json!({"$contains": {"a": 1}}),
+                "`$contains` needs an array of 1 to 64 patterns",
+            ),
+            (
+                json!({"$contains": vec![json!(1); 65]}),
+                "`$contains` needs an array of 1 to 64 patterns",
+            ),
+            (
+                json!({"$contains": [{"$bogus": 1}]}),
+                "unknown match operator `$bogus`",
+            ),
+            (json!({"$size": -1}), "`$size` needs a non-negative integer"),
+            (
+                json!({"$size": 1.5}),
+                "`$size` needs a non-negative integer",
+            ),
+            (json!({"$size": {}}), "`$size` needs a non-negative integer"),
+            (
+                json!({"$size": {"$ne": 1}}),
+                "`$size` needs a non-negative integer",
+            ),
+            (
+                json!({"$size": {"$lt": "4"}}),
+                "`$size` needs a non-negative integer",
+            ),
+            (
+                json!({"$every": {"a": {"$type": "text"}}}),
+                "unknown `$type` `text`",
+            ),
+            (
+                json!({"$or": [1]}),
+                "`$or` needs an array of 2 to 16 patterns",
+            ),
+            (
+                json!({"$or": vec![json!(1); 17]}),
+                "`$or` needs an array of 2 to 16 patterns",
+            ),
+            (
+                json!({"$or": [{"$exists": false}, 1]}),
+                "`$exists` is only allowed as the value of an object key",
+            ),
+            // No variable operands for the four structural operators.
+            (
+                json!({"$contains": "${list}"}),
+                "`$contains` needs an array",
+            ),
+            (
+                json!({"$size": "${n}"}),
+                "`$size` needs a non-negative integer",
+            ),
+            (json!({"$or": "${x}"}), "`$or` needs an array"),
+        ] {
+            let error = check(&pattern).expect_err(&pattern.to_string());
+            assert!(error.contains(message), "{pattern}: {error}");
+        }
+        for pattern in [
+            json!({"a": {"$or": [{"$exists": false}, "Actual"]}}),
+            json!({"a": {"$contains": [{"b": "${x}"}], "$size": {"$lte": 4}}}),
+            json!({"$every": {"a": {"$exists": true}}}),
+            json!({"$size": 4}),
+        ] {
+            check(&pattern).unwrap_or_else(|e| panic!("{pattern}: {e}"));
+        }
+        let error = check(&json!({"$bogus": 1})).unwrap_err();
+        for op in ["$contains", "$size", "$every", "$or"] {
+            assert!(error.contains(op), "{error}");
+        }
     }
 }
