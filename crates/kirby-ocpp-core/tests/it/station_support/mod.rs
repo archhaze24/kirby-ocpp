@@ -32,13 +32,19 @@ use tokio::time::timeout;
 /// Upper bound for any single wait. Only reached when something is broken.
 pub const STEP: Duration = Duration::from_secs(8);
 
-/// The test clock's start: the real time of the first call (whole seconds), so that the mock
-/// CSMS's real-time expiry dates (`EXPIREDAUTH`, ...) are seen as the CSMS meant them.
+/// The test clock's start: the real time of the first call in this test (whole seconds), so
+/// that the mock CSMS's real-time expiry dates (`EXPIREDAUTH`, ...) are seen as the CSMS meant
+/// them. Per thread, because each test has its own: a value shared by the whole process falls
+/// behind the real time when the tests of one binary run in one process (`cargo test`).
 pub fn t0() -> DateTime<Utc> {
-    static START: std::sync::OnceLock<DateTime<Utc>> = std::sync::OnceLock::new();
-    *START.get_or_init(|| {
-        let now = Utc::now();
-        Utc.timestamp_opt(now.timestamp(), 0).unwrap()
+    thread_local! {
+        static START: std::cell::OnceCell<DateTime<Utc>> = const { std::cell::OnceCell::new() };
+    }
+    START.with(|start| {
+        *start.get_or_init(|| {
+            let now = Utc::now();
+            Utc.timestamp_opt(now.timestamp(), 0).unwrap()
+        })
     })
 }
 
