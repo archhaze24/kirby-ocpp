@@ -364,6 +364,29 @@ fn v201_commands(action: &Action2) -> Result<Vec<Command2>, String> {
             max_time_s,
             max_cost,
         }],
+        Action2::ExternalLimit {
+            evse,
+            limit,
+            local_generation,
+        } => vec![Command2::SetExternalLimit {
+            evse,
+            limit,
+            local_generation,
+        }],
+        Action2::UpdateExternalLimit {
+            evse,
+            profile_id,
+            limit,
+            unit,
+            local_generation,
+        } => vec![Command2::UpdateExternalLimit {
+            evse,
+            profile_id,
+            limit,
+            unit,
+            local_generation,
+        }],
+        Action2::ClearExternalLimit { evse } => vec![Command2::ClearExternalLimit { evse }],
         Action2::WaitFor { .. } => return Err("not a command".to_owned()),
         Action2::RequestCertificate { certificate_type } => {
             vec![Command2::RequestCertificate { certificate_type }]

@@ -201,6 +201,32 @@ pub enum Action2 {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_cost: Option<f64>,
     },
+    /// The external system limits an EVSE (0 is the whole station): `limit` is a
+    /// `ChargingScheduleType` or a whole charging profile. With `local_generation` (OCPP 2.1
+    /// only) it is local generation, added on top of the other limits.
+    ExternalLimit {
+        evse: u32,
+        limit: Value,
+        #[serde(default)]
+        local_generation: bool,
+    },
+    /// OCPP 2.1 only: the external system updates a Dynamic limit of an EVSE (K29); see
+    /// [`Command2::UpdateExternalLimit`](crate::station2::Command2::UpdateExternalLimit).
+    UpdateExternalLimit {
+        evse: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile_id: Option<i32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unit: Option<crate::ocpp::v2::messages::ChargingRateUnit>,
+        #[serde(default)]
+        local_generation: bool,
+    },
+    /// The external system releases its limits on an EVSE (0 is the whole station).
+    ClearExternalLimit {
+        evse: u32,
+    },
     /// Wait until the station snapshot satisfies `condition`.
     WaitFor {
         condition: Condition2,
@@ -294,6 +320,9 @@ const NEUTRAL_TAGS: [&str; 11] = [
     "reply",
 ];
 
+/// Steps of the external system (smart charging) in every 2.x file.
+const EXTERNAL_TAGS: [&str; 2] = ["external_limit", "clear_external_limit"];
+
 /// Steps typed by [`Action2`], with their aliases.
 const V201_TAGS: [&str; 20] = [
     "plug",
@@ -333,9 +362,10 @@ const PAYMENT_DETAILS: [&str; 11] = [
     "WalletUserId",
 ];
 
-/// Steps typed by [`Action2`] that only an OCPP 2.1 file may use: payments, DER alarms and
-/// periodic event streams.
-const V21_TAGS: [&str; 6] = [
+/// Steps typed by [`Action2`] that only an OCPP 2.1 file may use: the external limit update,
+/// payments, DER alarms and periodic event streams.
+const V21_TAGS: [&str; 7] = [
+    "update_external_limit",
     "pay_by_card",
     "validate_vat_number",
     "web_payment_url",
@@ -356,6 +386,7 @@ fn known_tags(protocol: Protocol) -> impl Iterator<Item = &'static str> {
         .into_iter()
         .chain(["repeat"])
         .chain(V201_TAGS)
+        .chain(EXTERNAL_TAGS)
         .chain(v21.iter().copied())
 }
 
@@ -410,7 +441,7 @@ pub(super) fn parse_action(
             protocol.ocpp_version()
         ));
     }
-    if !V201_TAGS.contains(&tag) && !V21_TAGS.contains(&tag) {
+    if !V201_TAGS.contains(&tag) && !EXTERNAL_TAGS.contains(&tag) && !V21_TAGS.contains(&tag) {
         let list = known_tags(protocol)
             .map(|name| format!("`{name}`"))
             .collect::<Vec<_>>()
@@ -479,6 +510,12 @@ fn check_values_of(action: &Action2, protocol: Protocol) -> Result<(), String> {
                 certificate_type,
                 &INSTALLED_KINDS[..INSTALLED_KINDS.len() - 1],
             ));
+        }
+        Action2::ExternalLimit {
+            local_generation: true,
+            ..
+        } => {
+            return Err("`local_generation` requires OCPP 2.1".to_owned());
         }
         _ => {}
     }
@@ -594,6 +631,14 @@ pub(super) fn retarget_steps(steps: &mut [Step], evse: Option<u32>, id_token: Op
                     set_token(t);
                 }
                 Action2::Authorize { id_token: t, .. } => set_token(t),
+                // EVSE 0 is the whole station and stays so.
+                Action2::ExternalLimit { evse: e, .. }
+                | Action2::UpdateExternalLimit { evse: e, .. }
+                | Action2::ClearExternalLimit { evse: e }
+                    if *e != 0 =>
+                {
+                    set_evse(e);
+                }
                 _ => {}
             },
             _ => {}
@@ -625,6 +670,9 @@ impl Action2 {
             Self::PayByCard { .. } => "pay_by_card",
             Self::ValidateVatNumber { .. } => "validate_vat_number",
             Self::WebPaymentUrl { .. } => "web_payment_url",
+            Self::ExternalLimit { .. } => "external_limit",
+            Self::UpdateExternalLimit { .. } => "update_external_limit",
+            Self::ClearExternalLimit { .. } => "clear_external_limit",
             Self::WaitFor { .. } => "wait_for",
             Self::RequestCertificate { .. } => "request_certificate",
             Self::CertificateStatus {} => "certificate_status",
@@ -920,6 +968,20 @@ impl Action2 {
         {
             return Err("`max_chains` must be 0 or more".to_owned());
         }
+        self.validate_payment_and_limit_numbers()?;
+        if let Self::WaitFor { timeout_ms, .. } = self {
+            if *timeout_ms == 0 {
+                return Err("`timeout_ms` must be positive".to_owned());
+            }
+            if *timeout_ms > MAX_WAIT_MS {
+                return Err("`timeout_ms` must be at most 86400000 (one day)".to_owned());
+            }
+        }
+        Ok(())
+    }
+
+    /// The numbers of the OCPP 2.1 payment steps and of the external limit steps.
+    fn validate_payment_and_limit_numbers(&self) -> Result<(), String> {
         match self {
             Self::PayByCard { evse: Some(0), .. }
             | Self::ValidateVatNumber { evse: Some(0), .. }
@@ -943,13 +1005,23 @@ impl Action2 {
             }
             _ => {}
         }
-        if let Self::WaitFor { timeout_ms, .. } = self {
-            if *timeout_ms == 0 {
-                return Err("`timeout_ms` must be positive".to_owned());
-            }
-            if *timeout_ms > MAX_WAIT_MS {
-                return Err("`timeout_ms` must be at most 86400000 (one day)".to_owned());
-            }
+        // A `${name}` placeholder may stand for the whole table.
+        if let Self::ExternalLimit { limit, .. } = self
+            && !limit.is_object()
+            && limit
+                .as_str()
+                .is_none_or(|text| static_text(text).is_some())
+        {
+            return Err(
+                "`limit` must be a table: a ChargingScheduleType or a charging profile".to_owned(),
+            );
+        }
+        if let Self::UpdateExternalLimit {
+            limit: Some(limit), ..
+        } = self
+            && !(limit.is_finite() && *limit >= 0.0)
+        {
+            return Err("`limit` must be 0 or more".to_owned());
         }
         Ok(())
     }

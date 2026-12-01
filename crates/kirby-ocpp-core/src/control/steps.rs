@@ -737,8 +737,62 @@ const V2_EV_CERTIFICATE: [StepField; 4] = [
     ),
 ];
 
+const SMART_CHARGING: &str = "Smart charging";
+const EXTERNAL_EVSE: StepField = number("evse", "EVSE", 0, "1", true, "0 is the whole station");
+const EXTERNAL_LIMIT_TABLE: StepField = StepField {
+    name: "limit",
+    label: "Limit",
+    kind: FieldType::Object,
+    required: true,
+    default: r#"{"chargingRateUnit":"W","chargingSchedulePeriod":[{"startPeriod":0,"limit":3000}]}"#,
+    hint: "A ChargingScheduleType, or a whole charging profile",
+};
+const LOCAL_GENERATION: StepField = StepField {
+    name: "local_generation",
+    label: "Local generation",
+    kind: FieldType::Boolean,
+    required: false,
+    default: "false",
+    hint: "Added on top of the other limits (OCPP 2.1)",
+};
+const V201_EXTERNAL_LIMIT: [StepField; 2] = [EXTERNAL_EVSE, EXTERNAL_LIMIT_TABLE];
+const V21_EXTERNAL_LIMIT: [StepField; 3] = [EXTERNAL_EVSE, EXTERNAL_LIMIT_TABLE, LOCAL_GENERATION];
+const V2_CLEAR_EXTERNAL_LIMIT: [StepField; 1] = [EXTERNAL_EVSE];
+const V21_UPDATE_EXTERNAL_LIMIT: [StepField; 5] = [
+    EXTERNAL_EVSE,
+    StepField {
+        name: "profile_id",
+        label: "Profile id",
+        kind: FieldType::Json,
+        required: false,
+        default: "",
+        hint: "Leave empty to pick the Dynamic profile of the EVSE",
+    },
+    StepField {
+        name: "limit",
+        label: "Limit",
+        kind: FieldType::Json,
+        required: false,
+        default: "",
+        hint: "A number in the unit of the profile; leave empty to renew the profile",
+    },
+    choice("unit", "Unit of a new profile", &["W", "A"], "", false),
+    LOCAL_GENERATION,
+];
+const V21_ONLY_STEPS: [StepSpec; 1] = [step(
+    "update_external_limit",
+    "Update external limit",
+    SMART_CHARGING,
+    "The external system updates a Dynamic limit, or sets a new one",
+    &V21_UPDATE_EXTERNAL_LIMIT,
+    r#"{"action":"update_external_limit","evse":1,"limit":3000}"#,
+)];
+
 #[allow(clippy::too_many_lines, reason = "a table")]
-const fn v2_steps(stop_fields: &'static [StepField]) -> [StepSpec; 26] {
+const fn v2_steps(
+    stop_fields: &'static [StepField],
+    external_limit_fields: &'static [StepField],
+) -> [StepSpec; 28] {
     [
         SHARED_HEAD[0],
         SHARED_HEAD[1],
@@ -840,6 +894,22 @@ const fn v2_steps(stop_fields: &'static [StepField]) -> [StepSpec; 26] {
             "Change a device-model variable locally",
             &V2_SET_VARIABLE,
             r#"{"action":"set_variable","component":"OCPPCommCtrlr","variable":"HeartbeatInterval","value":"30"}"#,
+        ),
+        step(
+            "external_limit",
+            "Set external limit",
+            SMART_CHARGING,
+            "The external system limits an EVSE or the whole station",
+            external_limit_fields,
+            r#"{"action":"external_limit","evse":1,"limit":{"chargingRateUnit":"W","chargingSchedulePeriod":[{"startPeriod":0,"limit":3000}]}}"#,
+        ),
+        step(
+            "clear_external_limit",
+            "Clear external limit",
+            SMART_CHARGING,
+            "The external system releases its limits on an EVSE or the whole station",
+            &V2_CLEAR_EXTERNAL_LIMIT,
+            r#"{"action":"clear_external_limit","evse":1}"#,
         ),
         SEND_RAW_STEP,
         step(
@@ -1127,13 +1197,14 @@ const V21_PAYMENT_STEPS: [StepSpec; 3] = [
 /// The 2.x steps that close the menu: `sleep`, `wait_for` and `reply`.
 const V2_TAIL: usize = 3;
 
-/// The 2.x steps with the OCPP 2.1 steps (payment, DER alarms, event streams) before the
-/// waiting and scripted ones.
-const fn v21_steps() -> [StepSpec; 32] {
-    let base = v2_steps(&V21_STOP);
-    let extras: [StepSpec; 6] = joined(V21_PAYMENT_STEPS, V21_DER_STREAM_STEPS);
+/// The 2.x steps with the OCPP 2.1 steps (external limit update, payment, DER alarms, event
+/// streams) before the waiting and scripted ones.
+const fn v21_steps() -> [StepSpec; 35] {
+    let base = v2_steps(&V21_STOP, &V21_EXTERNAL_LIMIT);
+    let rest: [StepSpec; 6] = joined(V21_PAYMENT_STEPS, V21_DER_STREAM_STEPS);
+    let extras: [StepSpec; 7] = joined(V21_ONLY_STEPS, rest);
     let head = base.len() - V2_TAIL;
-    let mut out = [base[0]; 32];
+    let mut out = [base[0]; 35];
     let mut index = 0;
     while index < head {
         out[index] = base[index];
@@ -1151,8 +1222,8 @@ const fn v21_steps() -> [StepSpec; 32] {
     out
 }
 
-const V201_STEPS: [StepSpec; 26] = v2_steps(&V201_STOP);
-const V21_STEPS: [StepSpec; 32] = v21_steps();
+const V201_STEPS: [StepSpec; 28] = v2_steps(&V201_STOP, &V201_EXTERNAL_LIMIT);
+const V21_STEPS: [StepSpec; 35] = v21_steps();
 
 /// The steps of a protocol, in menu order.
 #[must_use]

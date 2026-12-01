@@ -689,7 +689,60 @@ const V2_EV_CERTIFICATE: [Field; 4] = [
     ),
 ];
 
-const fn v2_steps(stop_fields: &'static [Field]) -> [Step; 26] {
+const SMART_CHARGING: &str = "Smart charging";
+const EXTERNAL_EVSE: Field = number("evse", "EVSE", 0, "1", true, "0 is the whole station");
+const EXTERNAL_LIMIT_TABLE: Field = Field {
+    name: "limit",
+    label: "Limit",
+    kind: Kind::Object,
+    required: true,
+    default: r#"{"chargingRateUnit":"W","chargingSchedulePeriod":[{"startPeriod":0,"limit":3000}]}"#,
+    hint: "A ChargingScheduleType, or a whole charging profile",
+};
+const LOCAL_GENERATION: Field = Field {
+    name: "local_generation",
+    label: "Local generation",
+    kind: Kind::Bool,
+    required: false,
+    default: "false",
+    hint: "Added on top of the other limits (OCPP 2.1)",
+};
+const V201_EXTERNAL_LIMIT: [Field; 2] = [EXTERNAL_EVSE, EXTERNAL_LIMIT_TABLE];
+const V21_EXTERNAL_LIMIT: [Field; 3] = [EXTERNAL_EVSE, EXTERNAL_LIMIT_TABLE, LOCAL_GENERATION];
+const V2_CLEAR_EXTERNAL_LIMIT: [Field; 1] = [EXTERNAL_EVSE];
+const V21_UPDATE_EXTERNAL_LIMIT: [Field; 5] = [
+    EXTERNAL_EVSE,
+    Field {
+        name: "profile_id",
+        label: "Profile id",
+        kind: Kind::Value,
+        required: false,
+        default: "",
+        hint: "Leave empty to pick the Dynamic profile of the EVSE",
+    },
+    Field {
+        name: "limit",
+        label: "Limit",
+        kind: Kind::Value,
+        required: false,
+        default: "",
+        hint: "A number in the unit of the profile; leave empty to renew the profile",
+    },
+    choice("unit", "Unit of a new profile", &["W", "A"], "", false),
+    LOCAL_GENERATION,
+];
+const V21_ONLY_STEPS: [Step; 1] = [step(
+    "update_external_limit",
+    "Update external limit",
+    SMART_CHARGING,
+    "The external system updates a Dynamic limit, or sets a new one",
+    &V21_UPDATE_EXTERNAL_LIMIT,
+)];
+
+const fn v2_steps(
+    stop_fields: &'static [Field],
+    external_limit_fields: &'static [Field],
+) -> [Step; 28] {
     [
         SHARED_HEAD[0],
         SHARED_HEAD[1],
@@ -767,6 +820,20 @@ const fn v2_steps(stop_fields: &'static [Field]) -> [Step; 26] {
             UNITS,
             "Change a device-model variable locally",
             &V2_SET_VARIABLE,
+        ),
+        step(
+            "external_limit",
+            "Set external limit",
+            SMART_CHARGING,
+            "The external system limits an EVSE or the whole station",
+            external_limit_fields,
+        ),
+        step(
+            "clear_external_limit",
+            "Clear external limit",
+            SMART_CHARGING,
+            "The external system releases its limits on an EVSE or the whole station",
+            &V2_CLEAR_EXTERNAL_LIMIT,
         ),
         SEND_RAW_STEP,
         step(
@@ -1081,13 +1148,14 @@ const V21_PAYMENT_STEPS: [Step; 3] = [
 /// The 2.x steps that close the menu: `sleep`, `wait_for` and `reply`.
 const V2_TAIL: usize = 3;
 
-/// The 2.x steps with the OCPP 2.1 steps (payment, DER alarms, event streams) before the
-/// waiting and scripted ones.
-const fn v21_steps() -> [Step; 32] {
-    let base = v2_steps(&V21_STOP);
-    let extras: [Step; 6] = joined(V21_PAYMENT_STEPS, V21_DER_STREAM_STEPS);
+/// The 2.x steps with the OCPP 2.1 steps (external limit update, payment, DER alarms, event
+/// streams) before the waiting and scripted ones.
+const fn v21_steps() -> [Step; 35] {
+    let base = v2_steps(&V21_STOP, &V21_EXTERNAL_LIMIT);
+    let rest: [Step; 6] = joined(V21_PAYMENT_STEPS, V21_DER_STREAM_STEPS);
+    let extras: [Step; 7] = joined(V21_ONLY_STEPS, rest);
     let head = base.len() - V2_TAIL;
-    let mut out = [base[0]; 32];
+    let mut out = [base[0]; 35];
     let mut index = 0;
     while index < head {
         out[index] = base[index];
@@ -1105,8 +1173,8 @@ const fn v21_steps() -> [Step; 32] {
     out
 }
 
-const V201_STEPS: [Step; 26] = v2_steps(&V201_STOP);
-const V21_STEPS: [Step; 32] = v21_steps();
+const V201_STEPS: [Step; 28] = v2_steps(&V201_STOP, &V201_EXTERNAL_LIMIT);
+const V21_STEPS: [Step; 35] = v21_steps();
 
 /// The steps of a protocol, in the order the picker shows them.
 pub fn table(proto: Proto) -> &'static [Step] {
@@ -1247,8 +1315,9 @@ mod tests {
         let mut v21 = names(Proto::V21);
         let head = names(Proto::V201).len() - V2_TAIL;
         assert_eq!(
-            v21[head..head + 6],
+            v21[head..head + 7],
             [
+                "update_external_limit",
                 "pay_by_card",
                 "validate_vat_number",
                 "web_payment_url",
@@ -1257,7 +1326,7 @@ mod tests {
                 "close_event_stream"
             ]
         );
-        v21.drain(head..head + 6);
+        v21.drain(head..head + 7);
         assert_eq!(v21, names(Proto::V201));
     }
 
@@ -1288,6 +1357,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn external_limit_steps_follow_the_scenario_reference() {
+        for proto in [Proto::V201, Proto::V21] {
+            let limit = find(proto, "external_limit").expect("external_limit");
+            // EVSE 0 is the whole station.
+            assert_eq!(limit.fields[0].kind, Kind::Integer { min: 0 });
+            assert!(find(proto, "clear_external_limit").is_some());
+        }
+        assert!(find(Proto::V16, "external_limit").is_none());
+        // OCPP 2.1 only.
+        assert!(find(Proto::V201, "update_external_limit").is_none());
+        assert!(find(Proto::V21, "update_external_limit").is_some());
+        let local_generation = |proto| {
+            find(proto, "external_limit")
+                .unwrap()
+                .fields
+                .iter()
+                .any(|field| field.name == "local_generation")
+        };
+        assert!(local_generation(Proto::V21) && !local_generation(Proto::V201));
     }
 
     #[test]
