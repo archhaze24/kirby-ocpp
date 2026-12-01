@@ -64,8 +64,8 @@ use crate::ocpp::v2::messages::{
     TriggerReason,
 };
 use crate::ocpp::v2::types::{
-    ChargingState, Evse as WireEvse, IdToken, Location, Measurand, MeterValue, ReadingContext,
-    SampledValue, StopReason, Transaction, UnitOfMeasure,
+    ChargingState, Evse as WireEvse, Location, Measurand, MeterValue, ReadingContext, SampledValue,
+    StopReason, Transaction, UnitOfMeasure,
 };
 use crate::platform::time::{self, Instant};
 use crate::station::LogLevel;
@@ -369,6 +369,8 @@ impl Station2Actor {
             self.sc_forget_pending(evse, id);
         }
         self.forget_driver_tariff(&pending.token);
+        // C19: a card payment whose authorization ends without a transaction is canceled.
+        self.payment_authorization_dropped(evse, &pending.token);
         true
     }
 
@@ -931,6 +933,13 @@ impl Station2Actor {
         if id_token.is_some() {
             tx.token_sent = true;
         }
+        // C18.FR.06, C25.FR.04-06: the event that carries a payment token carries its limit.
+        let payment_limit = self.payment.on_event_built(
+            tx,
+            kind,
+            id_token.as_ref(),
+            extra.transaction_limit.as_ref(),
+        );
         let remote_start_id = extra
             .remote_start_id
             .or_else(|| tx.remote_start_id.filter(|_| !tx.remote_sent));
@@ -980,16 +989,11 @@ impl Station2Actor {
                 connector_id: Some(1),
                 custom_data: None,
             }),
-            id_token: id_token.map(|token| IdToken {
-                additional_info: None,
-                id_token: token.id_token,
-                kind: token.kind,
-                custom_data: None,
-            }),
+            id_token: id_token.map(|token| token.to_wire()),
             custom_data: None,
         };
         let mut payload = serde_json::to_value(&request).ok()?;
-        if let Some(limit) = extra.transaction_limit {
+        if let Some(limit) = extra.transaction_limit.or(payment_limit) {
             payload
                 .get_mut("transactionInfo")?
                 .as_object_mut()?
@@ -2204,10 +2208,7 @@ mod tests {
     }
 
     fn token(id: &str) -> IdTokenRef {
-        IdTokenRef {
-            id_token: id.to_owned(),
-            kind: IdTokenType::Local,
-        }
+        IdTokenRef::new(id, IdTokenType::Local)
     }
 
     fn set_var(actor: &mut Station2Actor, component: &str, variable: &str, value: &str) {

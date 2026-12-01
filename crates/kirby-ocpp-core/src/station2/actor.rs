@@ -98,6 +98,8 @@ pub(crate) enum TimerKey2 {
     EventStreamSample(u32),
     /// OCPP 2.1 periodic event streams: `interval` passed, the stream is flushed.
     EventStreamFlush(u32),
+    /// A web payment hold or a web payment URL request expires.
+    Payment,
 }
 
 /// Completions and log messages delivered to the actor loop.
@@ -163,6 +165,8 @@ pub(crate) struct Station2Actor {
     pub(super) der: super::der::DerState,
     /// OCPP 2.1 periodic event streams (in memory only).
     pub(super) streams: super::event_streams::EventStreams,
+    /// OCPP 2.1 payment sessions, web payments and settlements to send.
+    pub(super) payment: super::payment::PaymentState,
     pub(super) reset: Option<ResetPlan>,
     pub(super) persistence: Persistence2,
     /// Answers armed by scenario `reply` steps (runtime only, see `scripted`).
@@ -220,6 +224,7 @@ impl Station2Actor {
             certs: super::certificates::CertState::default(),
             der: super::der::DerState::default(),
             streams: super::event_streams::EventStreams::default(),
+            payment: super::payment::PaymentState::default(),
             reset: None,
             persistence,
             scripted_replies: ReplyList::default(),

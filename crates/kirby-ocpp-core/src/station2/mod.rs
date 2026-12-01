@@ -14,7 +14,8 @@
 //! of user commands), `hooks` (timer and loop hooks), `handlers/` (CSMS-originated CALLs),
 //! `device_model`, `evse` and `status` (EVSEs, connectors, `StatusNotification`),
 //! `transactions` and `tx_queue` (transactions and the outbound event queue),
-//! `authorization`, `local_list` (the Local Authorization List), `remote`, `reservation` (reservations), `reset`, `security_events` (the security event outbox), `certificates` (installed certificates, certificate requests, OCSP and ISO 15118 contract certificates), `scripted`
+//! `authorization`, `local_list` (the Local Authorization List), `payment` (OCPP 2.1 card,
+//! QR code and settlement), `remote`, `reservation` (reservations), `reset`, `security_events` (the security event outbox), `certificates` (installed certificates, certificate requests, OCSP and ISO 15118 contract certificates), `scripted`
 //! (scenario replies), `smart_charging` (charging profiles and external limits), `der`
 //! (OCPP 2.1 DER controls), `event_streams` (OCPP 2.1 periodic event streams) and
 //! `persistence`.
@@ -34,6 +35,7 @@ mod handlers;
 mod hooks;
 mod link;
 mod local_list;
+mod payment;
 mod persistence;
 mod remote;
 mod reservation;
@@ -63,6 +65,10 @@ pub(crate) use self::event_streams::{MAX_SAMPLE_S, MAX_VALUES};
 pub use self::evse::EvseAvail;
 pub use self::handle::Station2Handle;
 pub use self::local_list::{ListEntry, LocalListPersist};
+pub use self::payment::{
+    PaymentPersist, PaymentSession, PaymentView, PendingSettlement, SettlementOutcome,
+    WebPaymentView, totp_v1,
+};
 pub use self::reservation::{Reservation, ReservationPersist};
 pub use self::security_events::PendingSecurityEvent as PendingSecurityEvent2;
 pub use self::smart_charging::{SmartChargingPersist, StoredProfile2};

@@ -241,7 +241,7 @@ impl Station2Actor {
         }
     }
 
-    fn tx_limit_set(&mut self, evse: u32, fields: TransactionLimit2) {
+    pub(in crate::station2) fn tx_limit_set(&mut self, evse: u32, fields: TransactionLimit2) {
         self.settle_tx_meters();
         let ready = self.connector_ready(evse);
         let now = self.clock.now_utc();
@@ -330,6 +330,8 @@ impl Station2Actor {
 
     pub(in crate::station2) fn check_tx_limits(&mut self, evse: u32) {
         self.settle_tx_meters();
+        // C23: a card payment raises its authorization before the cost limit is reached.
+        self.payment_raise_authorization(evse);
         self.evaluate_tx_limits(evse, false, false);
     }
 

@@ -43,8 +43,8 @@ use crate::station::reservation::Reservation;
 use crate::station::security::PendingSecurityEvent;
 use crate::station::transaction::TransactionState;
 use crate::station2::{
-    AuthCachePersist, DeviceModelPersist, EvseAvail, QueuePersist, ReservationPersist,
-    SmartChargingPersist, TxId2, TxPersist,
+    AuthCachePersist, DeviceModelPersist, EvseAvail, PaymentPersist, QueuePersist,
+    ReservationPersist, SmartChargingPersist, TxId2, TxPersist,
 };
 use crate::station2::{CertificateKeys, CertificatesPersist, PendingSecurityEvent2};
 
@@ -199,6 +199,9 @@ pub struct PersistedStation2 {
     /// "supersedesAtStart"}` each, validated independently on load.
     #[serde(default)]
     pub der_controls: Vec<serde_json::Value>,
+    /// OCPP 2.1 card payment sessions and settlements still to send (version 5).
+    #[serde(default)]
+    pub payment: PaymentPersist,
 }
 
 impl PersistedStation2 {
@@ -232,6 +235,7 @@ impl Default for PersistedStation2 {
             certificates: CertificatesPersist::default(),
             security_events: Vec::new(),
             der_controls: Vec::new(),
+            payment: PaymentPersist::default(),
         }
     }
 }
@@ -248,6 +252,9 @@ pub struct StationSecrets2 {
     /// yet.
     #[serde(default)]
     pub certificate_keys: CertificateKeys,
+    /// `WebPaymentsCtrlr.SharedSecret` (OCPP 2.1), generated on the first start.
+    #[serde(default)]
+    pub web_payment_shared_secret: Option<String>,
 }
 
 impl std::fmt::Debug for StationSecrets2 {
@@ -715,7 +722,10 @@ impl StationStore {
     /// there is no secret to keep).
     pub fn save_secrets2(&self, secrets: &StationSecrets2) -> Result<(), StoreError> {
         let path = self.secrets_path();
-        if secrets.basic_auth_password.is_none() && secrets.certificate_keys.is_empty() {
+        if secrets.basic_auth_password.is_none()
+            && secrets.certificate_keys.is_empty()
+            && secrets.web_payment_shared_secret.is_none()
+        {
             return self.remove_secrets_file(path);
         }
         let mut copy = secrets.clone();

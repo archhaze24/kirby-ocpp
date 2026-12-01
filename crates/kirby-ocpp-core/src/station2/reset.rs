@@ -351,10 +351,7 @@ mod tests {
         a.cmd_plug_in(1, reply);
         a.on_authorized(
             1,
-            IdTokenRef {
-                id_token: "TAG".to_owned(),
-                kind: IdTokenType::Local,
-            },
+            IdTokenRef::new("TAG", IdTokenType::Local),
             None,
             TriggerReason::Authorized,
         )

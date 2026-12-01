@@ -35,6 +35,7 @@ use super::der;
 use super::event_streams;
 use super::link::sanitize;
 use super::local_list;
+use super::payment;
 use super::remote;
 use super::reservation;
 use super::smart_charging;
@@ -253,6 +254,9 @@ impl Station2Actor {
                     reply,
                     event_streams::adjust_periodic_event_stream,
                 );
+            }
+            payment::NOTIFY_WEB_PAYMENT_STARTED if self.protocol() == Protocol::V21 => {
+                self.on_notify_web_payment_started(&payload, reply);
             }
             other => {
                 let code = unhandled_error_code_for(self.protocol(), other);

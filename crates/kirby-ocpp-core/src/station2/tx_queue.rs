@@ -93,10 +93,7 @@ fn set_offline(payload: &mut Value) {
 /// The token a `TransactionEvent` payload carries, if any.
 fn event_token(payload: &Value) -> Option<IdTokenRef> {
     let token: IdToken = serde_json::from_value(payload.get("idToken")?.clone()).ok()?;
-    Some(IdTokenRef {
-        id_token: token.id_token,
-        kind: token.kind,
-    })
+    Some(IdTokenRef::from_wire(token))
 }
 
 /// Whether the payload carries a field that is sent only once per transaction: `evse`,
@@ -293,6 +290,10 @@ impl Station2Actor {
                     let token = event_token(&done.payload);
                     self.on_id_token_info(done.evse, &done.transaction_id, token, info);
                 }
+                if done.kind == TransactionEventKind::Ended {
+                    // C20, C21, C22: a card payment is settled once its transaction ended.
+                    self.payment_on_ended(&done.transaction_id, &done.payload, &answer);
+                }
                 self.flush_now();
                 self.queue_pump();
             }
@@ -320,7 +321,7 @@ impl Station2Actor {
         if attempts >= limit
             || matches!(error, CallError::Schema(violation) if violation.kind == PayloadKind::Request)
         {
-            self.queue.events.pop_front();
+            let discarded = self.queue.events.pop_front();
             self.sync_queue_count();
             self.log(
                 LogLevel::Error,
@@ -328,6 +329,10 @@ impl Station2Actor {
                     "TransactionEvent seqNo {seq_no} discarded after {attempts} failed attempt(s): {error}"
                 ),
             );
+            if let Some(done) = discarded.filter(|done| done.kind == TransactionEventKind::Ended) {
+                // The payment is settled all the same, with the cost the station knows.
+                self.payment_on_ended(&done.transaction_id, &done.payload, &Value::Null);
+            }
             self.flush_now();
             self.queue_pump();
         } else {
@@ -546,10 +551,7 @@ mod tests {
         actor.set_queue_cap(4);
         let (reply, _answer) = tokio::sync::oneshot::channel();
         actor.cmd_plug_in(1, reply);
-        let token = IdTokenRef {
-            id_token: "TAG".to_owned(),
-            kind: IdTokenType::KeyCode,
-        };
+        let token = IdTokenRef::new("TAG", IdTokenType::KeyCode);
         // The CSMS never answers: every session leaves a `Started` and an `Ended` event.
         let mut started = 0;
         for _ in 0..20 {

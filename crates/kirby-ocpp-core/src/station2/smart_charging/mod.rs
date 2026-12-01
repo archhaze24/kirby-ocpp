@@ -2341,10 +2341,10 @@ mod tests {
         a.sc_remote_start_profile(1, &raw, 5).expect("accepted");
         a.on_authorized(
             1,
-            super::super::types::IdTokenRef {
-                id_token: "REMOTE".to_owned(),
-                kind: crate::ocpp::v2::types::IdTokenType::Central,
-            },
+            super::super::types::IdTokenRef::new(
+                "REMOTE",
+                crate::ocpp::v2::types::IdTokenType::Central,
+            ),
             Some(5),
             TriggerReason::RemoteStart,
         )

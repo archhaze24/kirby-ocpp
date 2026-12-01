@@ -109,12 +109,7 @@ pub(super) fn group_in(info: Option<&Value>) -> Option<&str> {
 }
 
 fn wire_token(token: &IdTokenRef) -> IdToken {
-    IdToken {
-        additional_info: None,
-        id_token: token.id_token.clone(),
-        kind: token.kind.clone(),
-        custom_data: None,
-    }
+    token.to_wire()
 }
 
 impl Station2Actor {
@@ -362,7 +357,7 @@ impl Station2Actor {
     }
 
     /// The decision for the answer of an `Authorize` CALL; a failed CALL counts as offline.
-    fn decision_from_answer(
+    pub(super) fn decision_from_answer(
         &mut self,
         token: &IdTokenRef,
         result: Result<AuthorizeResponse, CallError>,
@@ -569,10 +564,7 @@ impl Station2Actor {
         token_type: IdTokenType,
         reply: Reply2,
     ) {
-        let token = IdTokenRef {
-            id_token,
-            kind: token_type,
-        };
+        let token = IdTokenRef::new(id_token, token_type);
         if self.master_pass_group_id().is_some() {
             self.present_with_master_pass(evse, token, reply);
             return;
@@ -589,6 +581,11 @@ impl Station2Actor {
         if self.token_ends_authorization(picked.0, &token, None) {
             self.on_stopped_by_token(picked.0, token);
             let _ = reply.send(Ok(Outcome2::Done));
+            return;
+        }
+        // C25.FR.22: a web payment in progress holds the EVSE for local starts.
+        if let Err(error) = self.web_payment_hold(picked.0) {
+            let _ = reply.send(Err(error));
             return;
         }
         let presented = token.clone();
@@ -635,7 +632,8 @@ impl Station2Actor {
                     let _ = reply.send(Ok(Outcome2::Done));
                     return;
                 }
-                match picked {
+                // C25.FR.22: a web payment in progress holds the EVSE for local starts.
+                match picked.and_then(|picked| actor.web_payment_hold(picked.0).map(|()| picked)) {
                     Ok(picked) => actor.finish_presentation(picked, presented, decision, reply),
                     Err(error) => {
                         let _ = reply.send(Err(error));
@@ -675,7 +673,7 @@ impl Station2Actor {
     /// The EVSE a token is presented to: the given one; else the one this token authorized,
     /// the first with an EV connected and no authorization, or the first free operative one.
     /// The flag marks a provisional choice that needs a reservation group check after authorization.
-    fn pick_evse(
+    pub(super) fn pick_evse(
         &self,
         evse: Option<u32>,
         token: &IdTokenRef,
@@ -701,6 +699,8 @@ impl Station2Actor {
             let free = |id: &u32| {
                 self.authorized_token(*id).is_none()
                     && self.active_tx(*id).is_none()
+                    // C25.FR.22: an EVSE held for a web payment is not free.
+                    && self.web_payment_hold(*id).is_ok()
                     && if defer {
                         self.reservation_group_may_allow(*id, token)
                     } else {
@@ -793,7 +793,7 @@ impl Station2Actor {
     }
 
     /// Answers `PresentToken` once the token has been decided.
-    fn finish_presentation(
+    pub(super) fn finish_presentation(
         &mut self,
         picked: (u32, bool),
         token: IdTokenRef,
@@ -899,10 +899,7 @@ impl Station2Actor {
         token_type: IdTokenType,
         reply: Reply2,
     ) {
-        let token = IdTokenRef {
-            id_token,
-            kind: token_type,
-        };
+        let token = IdTokenRef::new(id_token, token_type);
         let request = AuthorizeRequest {
             id_token: wire_token(&token),
             certificate: None,
@@ -953,10 +950,7 @@ mod tests {
     }
 
     fn token(id: &str) -> IdTokenRef {
-        IdTokenRef {
-            id_token: id.to_owned(),
-            kind: IdTokenType::KeyCode,
-        }
+        IdTokenRef::new(id, IdTokenType::KeyCode)
     }
 
     fn info(status: AuthorizationStatus, group: Option<&str>) -> IdTokenInfo {
@@ -1039,10 +1033,7 @@ mod tests {
         expired.cache_expiry_date_time = Some(clock.now_utc() - Duration::seconds(1));
         actor.cache_store(&token("A"), &expired, None);
         assert_eq!(actor.auth_cache_persist().entries.len(), 0);
-        let central = IdTokenRef {
-            id_token: "C".to_owned(),
-            kind: IdTokenType::Central,
-        };
+        let central = IdTokenRef::new("C", IdTokenType::Central);
         actor.cache_store(&central, &info(AuthorizationStatus::Accepted, None), None);
         assert_eq!(actor.auth_cache_persist().entries.len(), 0);
     }

@@ -449,6 +449,7 @@ impl Station2Actor {
         self.flush_queue();
         self.flush_tariff_events();
         self.flush_priority_notifications();
+        self.flush_settlements();
         self.arm_dynamic_profiles();
         self.flush_security_events();
         self.flush_der_notifications();
@@ -686,6 +687,7 @@ impl Station2Actor {
         self.flush_queue();
         self.flush_tariff_events();
         self.flush_priority_notifications();
+        self.flush_settlements();
         self.arm_dynamic_profiles();
         // A04.FR.01: the startup or reboot of the station is a critical security event.
         self.flush_security_events();

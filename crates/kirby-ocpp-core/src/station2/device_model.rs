@@ -200,6 +200,10 @@ const fn text(c: &'static str, v: &'static str, d: &'static str) -> VarSpec {
 const fn members(c: &'static str, v: &'static str, d: &'static str, all: &'static str) -> VarSpec {
     row(c, Scope::Station, v, DataType::MemberList, Fixed(d)).opts(all)
 }
+/// A station-level decimal, at least 0.
+const fn decimal(c: &'static str, v: &'static str, d: &'static str) -> VarSpec {
+    row(c, Scope::Station, v, DataType::Decimal, Fixed(d)).lo(0)
+}
 
 const CS: &str = "ChargingStation";
 const OCPP: &str = "OCPPCommCtrlr";
@@ -216,10 +220,22 @@ const DEVICE: &str = "DeviceDataCtrlr";
 pub(super) const SECURITY: &str = "SecurityCtrlr";
 pub(super) const ISO15118: &str = "ISO15118Ctrlr";
 const CLOCK: &str = "ClockCtrlr";
+pub(super) const PAYMENT: &str = "PaymentCtrlr";
+pub(super) const WEB_PAYMENTS: &str = "WebPaymentsCtrlr";
+
+/// The members of `PaymentCtrlr.PaymentDetails` (part 2, 2.4.1).
+pub(super) const PAYMENT_DETAILS: &str = "PspRef,SessionRef,MerchantRef,PaymentBrand,ReadingMethod,PaymentRecognition,CardBin,CardLast4Digits,CardExpiryDate,HashedCardNr,WalletUserId";
+/// Shortest and longest accepted `WebPaymentsCtrlr.SharedSecret`.
+const SHARED_SECRET_CHARS: std::ops::RangeInclusive<usize> = 8..=255;
 
 /// Whether `spec` is `SecurityCtrlr.BasicAuthPassword`.
 pub(super) fn is_basic_auth_password(spec: &VarSpec) -> bool {
     spec.component == SECURITY && spec.variable == "BasicAuthPassword"
+}
+
+/// Whether `spec` is `WebPaymentsCtrlr.SharedSecret`.
+fn is_web_payment_secret(spec: &VarSpec) -> bool {
+    spec.component == WEB_PAYMENTS && spec.variable == "SharedSecret"
 }
 
 /// Every variable of the station. Stored (non-live) values of `Station` rows are the only
@@ -597,6 +613,111 @@ pub(crate) static TABLE: &[VarSpec] = &[
     flag(ISO15118, "PnCEnabled", "false").rw(),
     flag(ISO15118, "V2GCertificateInstallationEnabled", "true").rw(),
     flag(ISO15118, "ContractCertificateInstallationEnabled", "true").rw(),
+    // PaymentCtrlr (OCPP 2.1, C17-C23): the simulated payment terminal.
+    flag(PAYMENT, "Enabled", "false").rw().v21_only(),
+    flag(PAYMENT, "Problem", "false").v21_only(),
+    flag(PAYMENT, "AuthorizeDirectPayment", "false")
+        .rw()
+        .v21_only(),
+    decimal(PAYMENT, "AuthorizationAmount", "50")
+        .rw()
+        .v21_only(),
+    decimal(PAYMENT, "IncrementalAuthorizationAmount", "0")
+        .rw()
+        .v21_only(),
+    decimal(PAYMENT, "IncrementalAuthorizationThreshold", "0")
+        .rw()
+        .v21_only(),
+    members(
+        PAYMENT,
+        "PaymentDetails",
+        "CardLast4Digits",
+        PAYMENT_DETAILS,
+    )
+    .rw()
+    .empty()
+    .v21_only(),
+    flag(PAYMENT, "SettlementByCSMS", "false").rw().v21_only(),
+    text(PAYMENT, "ReceiptServerUrl", "https://receipts.example.com")
+        .rw()
+        .hi(1000)
+        .v21_only(),
+    flag(PAYMENT, "ReceiptByCSMS", "false").rw().v21_only(),
+    text(PAYMENT, "Merchant", "")
+        .at("Id")
+        .rw()
+        .hi(255)
+        .v21_only(),
+    text(PAYMENT, "Merchant", "")
+        .at("TaxId")
+        .rw()
+        .hi(255)
+        .v21_only(),
+    text(PAYMENT, "Merchant", "")
+        .at("Name")
+        .rw()
+        .hi(255)
+        .v21_only(),
+    text(PAYMENT, "Merchant", "")
+        .at("Address")
+        .rw()
+        .hi(255)
+        .v21_only(),
+    text(PAYMENT, "Merchant", "")
+        .at("City")
+        .rw()
+        .hi(255)
+        .v21_only(),
+    text(PAYMENT, "TerminalID", "TERMINAL-1").v21_only(),
+    text(PAYMENT, "PaymentServiceProvider", "Simulated PSP").v21_only(),
+    text(PAYMENT, "VendorName", "Emulator").v21_only(),
+    text(PAYMENT, "Model", "Virtual payment terminal").v21_only(),
+    text(PAYMENT, "SerialNumber", "PT-0001").v21_only(),
+    text(PAYMENT, "FirmwareVersion", "1.0").v21_only(),
+    text(PAYMENT, "IMSI", "").v21_only(),
+    text(PAYMENT, "ICCID", "").v21_only(),
+    flag(PAYMENT, "Connected", "true").v21_only(),
+    // WebPaymentsCtrlr (OCPP 2.1, C25): the dynamic QR code.
+    flag(WEB_PAYMENTS, "Enabled", "false").rw().v21_only(),
+    text(WEB_PAYMENTS, "URLTemplate", "")
+        .rw()
+        .hi(1000)
+        .v21_only(),
+    members(
+        WEB_PAYMENTS,
+        "URLParameters",
+        "maxtime,maxenergy,maxcost",
+        "maxtime,maxenergy,maxcost",
+    )
+    .rw()
+    .empty()
+    .v21_only(),
+    row(
+        WEB_PAYMENTS,
+        Scope::Station,
+        "TOTPVersion",
+        DataType::OptionList,
+        Fixed("v1"),
+    )
+    .opts("v1")
+    .rw()
+    .v21_only(),
+    text(WEB_PAYMENTS, "RoamingEvseId", "")
+        .rw()
+        .hi(255)
+        .v21_only(),
+    int(WEB_PAYMENTS, "ValidityTime", Fixed("30"))
+        .rw()
+        .u("s")
+        .lo(6)
+        .hi(3600)
+        .v21_only(),
+    text(WEB_PAYMENTS, "SharedSecret", "").wo().v21_only(),
+    int(WEB_PAYMENTS, "Length", Fixed("8"))
+        .rw()
+        .lo(6)
+        .hi(64)
+        .v21_only(),
 ];
 
 /// A table row addressed by a `GetVariables` or `SetVariables` item.
@@ -786,6 +907,9 @@ pub(crate) struct DeviceModel {
     /// Values that differ from the default, by [`VarSpec::key`].
     values: BTreeMap<String, String>,
     password: Option<String>,
+    /// `WebPaymentsCtrlr.SharedSecret`; like the password never read, reported or persisted
+    /// outside the secrets file.
+    web_secret: Option<String>,
     evse_count: u32,
     heartbeat: u32,
     call_timeout_secs: u64,
@@ -850,6 +974,7 @@ impl DeviceModel {
             ev_model: config.ev.is_some(),
             values: BTreeMap::new(),
             password: None,
+            web_secret: None,
             evse_count: config.connector_count.max(1),
             heartbeat: config.heartbeat_interval_secs.max(1),
             call_timeout_secs: config.call_timeout_ms.div_ceil(1_000).max(1),
@@ -982,6 +1107,23 @@ impl DeviceModel {
         if spec.mutability == Mutability::ReadOnly {
             return Err(reject("ReadOnly", "the variable is read-only"));
         }
+        if spec.mutability == Mutability::WriteOnly && is_web_payment_secret(spec) {
+            if !SHARED_SECRET_CHARS.contains(&text.chars().count()) {
+                return Err(reject(
+                    "ValueOutOfRange",
+                    format!(
+                        "the shared secret needs {} to {} characters",
+                        SHARED_SECRET_CHARS.start(),
+                        SHARED_SECRET_CHARS.end()
+                    ),
+                ));
+            }
+            self.web_secret = Some(text.to_owned());
+            return Ok(Applied {
+                spec,
+                weak_secret: false,
+            });
+        }
         if spec.mutability == Mutability::WriteOnly {
             let length = text.chars().count();
             if length == 0 || length > MAX_PASSWORD_CHARS {
@@ -1022,6 +1164,16 @@ impl DeviceModel {
     /// Sets or clears the password without validation (restore from the secrets file).
     pub(super) fn set_password(&mut self, password: Option<String>) {
         self.password = password;
+    }
+
+    /// `WebPaymentsCtrlr.SharedSecret`, if one is set.
+    pub(super) fn web_payment_secret(&self) -> Option<&str> {
+        self.web_secret.as_deref()
+    }
+
+    /// Sets the shared secret without validation (restore from the secrets file, generation).
+    pub(super) fn set_web_payment_secret(&mut self, secret: Option<String>) {
+        self.web_secret = secret;
     }
 
     /// The values to write to the state file.
@@ -1335,7 +1487,9 @@ impl Station2Actor {
                         .set(TimerKey2::Heartbeat, Duration::from_secs(u64::from(secs)));
                 }
             }
-            (SECURITY, "BasicAuthPassword") => self.mark_secrets_dirty(),
+            (SECURITY, "BasicAuthPassword") | (WEB_PAYMENTS, "SharedSecret") => {
+                self.mark_secrets_dirty();
+            }
             // Held EVSEs show as reserved only while reservations are enabled.
             (RESERVATION, "Enabled") => self.notify_status_changes(),
             (SMART, "Enabled") => self.arm_dynamic_profiles(),

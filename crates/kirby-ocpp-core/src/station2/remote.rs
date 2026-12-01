@@ -126,7 +126,12 @@ impl Station2Actor {
     /// hands it to the transaction engine.
     fn begin_remote_start(&mut self, evse: u32, start: RemoteStart) {
         // F01.FR.02/03, C05.FR.01: the CSMS checks the token in the `TransactionEvent`.
-        if start.token.kind == IdTokenType::Central || !self.authorize_remote_start() {
+        // A `DirectPayment` token is checked with the CSMS only with
+        // `PaymentCtrlr.AuthorizeDirectPayment` (C24, C25).
+        if start.token.kind == IdTokenType::Central
+            || !self.authorize_remote_start()
+            || self.direct_payment_skips_authorize(&start.token)
+        {
             self.start_with_reservation(evse, &start, None, false, AuthorizationTariff::Default);
             return;
         }
@@ -253,10 +258,8 @@ pub(super) fn request_start_transaction(
 ) {
     let start = RemoteStart {
         id: request.remote_start_id,
-        token: IdTokenRef {
-            id_token: request.id_token.id_token,
-            kind: request.id_token.kind,
-        },
+        // C24, C25: a `DirectPayment` token keeps its card details for the transaction events.
+        token: IdTokenRef::from_wire(request.id_token),
         reservation_group: request
             .evse_id
             .and(request.group_id_token)
@@ -314,6 +317,9 @@ pub(super) fn request_start_transaction(
             custom_data: None,
         },
     );
+    // C25.FR.22: the remote start ends a web payment hold; C25.FR.04-06: the limits of the
+    // web payment URL go with a `DirectPayment` start.
+    actor.payment_on_remote_start(evse, &start.token);
     actor.begin_remote_start(evse, start);
 }
 

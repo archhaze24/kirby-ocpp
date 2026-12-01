@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::TransactionLimit2;
+use super::payment::PaymentView;
 use crate::config::StationConfig;
 use crate::ocpp::Protocol;
 use crate::ocpp::v2::messages::{BootReason, ConnectorStatus, Mutability, RegistrationStatus};
@@ -80,6 +81,9 @@ pub struct Snapshot2 {
     /// OCPP 2.1 hardwired monitors with a periodic event stream (at most 16).
     #[serde(default)]
     pub event_streams: Vec<EventStreamView>,
+    /// OCPP 2.1 payments: card sessions, web payments and settlements waiting to be sent.
+    #[serde(default)]
+    pub payment: PaymentView,
 }
 
 /// An OCPP 2.1 DER control as the snapshot shows it.
@@ -244,6 +248,7 @@ impl Snapshot2 {
             der_controls: Vec::new(),
             der_alarm: None,
             event_streams: Vec::new(),
+            payment: PaymentView::default(),
         }
     }
 

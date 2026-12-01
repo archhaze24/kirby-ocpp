@@ -689,10 +689,7 @@ pub(super) fn reserve_now(
             .then(|| actor.clock.now_utc()),
         evse: evse_id.and_then(|evse| u32::try_from(evse).ok()),
         connector_type,
-        id_token: IdTokenRef {
-            id_token: id_token.id_token,
-            kind: id_token.kind,
-        },
+        id_token: IdTokenRef::new(id_token.id_token, id_token.kind),
         group_id_token: group_id_token.map(|group| group.id_token),
         lost: false,
     });
@@ -757,10 +754,7 @@ mod tests {
     use crate::ocpp::v2::types::IdTokenType;
 
     fn token(id: &str) -> IdTokenRef {
-        IdTokenRef {
-            id_token: id.to_owned(),
-            kind: IdTokenType::Iso14443,
-        }
+        IdTokenRef::new(id, IdTokenType::Iso14443)
     }
 
     fn reservation(group: Option<&str>) -> Reservation {

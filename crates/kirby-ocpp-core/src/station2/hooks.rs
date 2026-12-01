@@ -36,6 +36,7 @@ impl Station2Actor {
             TimerKey2::DerReport => self.on_der_report_timer(),
             TimerKey2::EventStreamSample(id) => self.on_stream_sample(id),
             TimerKey2::EventStreamFlush(id) => self.on_stream_flush(id),
+            TimerKey2::Payment => self.on_payment_timer(),
             TimerKey2::PersistFlush => self.on_persist_flush(),
         }
     }
@@ -126,5 +127,6 @@ impl Station2Actor {
         self.refresh_certificate_counts();
         self.refresh_der_view();
         self.refresh_stream_view();
+        self.refresh_payment_view();
     }
 }

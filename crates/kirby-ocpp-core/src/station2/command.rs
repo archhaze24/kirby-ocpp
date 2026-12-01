@@ -1,10 +1,13 @@
 //! Commands accepted by an OCPP 2.0.1 station and the outcomes they produce.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::TransactionLimit2;
 use super::certificates::CertificateRequestKind;
+use super::payment::SettlementOutcome;
 use crate::ocpp::v2::messages::CertificateAction;
 use crate::ocpp::v2::types::{ChargingState, Component, IdTokenType, StopReason, Variable};
 use crate::station::scripted_reply::ScriptedReply;
@@ -138,6 +141,40 @@ pub enum Command2 {
         #[serde(default)]
         remove_monitor: bool,
     },
+    /// OCPP 2.1, C18: the driver pays with a card at the integrated payment terminal, which the
+    /// payment service provider approves. The `DirectPayment` token (`psp_ref`, or a generated
+    /// one) carries the `PaymentCtrlr.PaymentDetails` from `details` (or simulated values) and
+    /// is authorized locally or, with `AuthorizeDirectPayment`, by `Authorize`; then it acts
+    /// as `PresentToken`. `settlement` is what the terminal reports when the transaction ends.
+    PayByCard {
+        #[serde(default)]
+        evse: Option<u32>,
+        #[serde(default)]
+        psp_ref: Option<String>,
+        #[serde(default)]
+        details: BTreeMap<String, String>,
+        #[serde(default)]
+        settlement: SettlementOutcome,
+    },
+    /// OCPP 2.1, C18.FR.08: send `VatNumberValidation`; an accepted number goes on the
+    /// settlement of the card payment on `evse` (or of any EVSE without `evse`).
+    ValidateVatNumber {
+        vat_number: String,
+        #[serde(default)]
+        evse: Option<u32>,
+    },
+    /// OCPP 2.1, C25: the URL of the dynamic QR code for `evse`, from
+    /// `WebPaymentsCtrlr.URLTemplate`, with the requested limits as query parameters. The
+    /// outcome is a `Response` with `{"url": ...}`.
+    WebPaymentUrl {
+        evse: u32,
+        #[serde(default)]
+        max_energy_wh: Option<f64>,
+        #[serde(default)]
+        max_time_s: Option<i64>,
+        #[serde(default)]
+        max_cost: Option<f64>,
+    },
     /// Arm an answer for the next inbound CALLs of one action (a scenario `reply` step). See
     /// [`crate::station::scripted_reply`]; the action name is checked against the 2.0.1
     /// registry.
@@ -205,6 +242,9 @@ impl Command2 {
             Self::DerAlarm { .. } => "der_alarm",
             Self::OpenEventStream { .. } => "open_event_stream",
             Self::CloseEventStream { .. } => "close_event_stream",
+            Self::PayByCard { .. } => "pay_by_card",
+            Self::ValidateVatNumber { .. } => "validate_vat_number",
+            Self::WebPaymentUrl { .. } => "web_payment_url",
             Self::ArmScriptedReply { .. } => "arm_scripted_reply",
             Self::ClearScriptedReplies => "clear_scripted_replies",
             Self::RequestCertificate { .. } => "request_certificate",
@@ -234,7 +274,9 @@ impl Command2 {
             | Self::EvCertificate { .. }
             | Self::DerAlarm { .. }
             | Self::OpenEventStream { .. }
-            | Self::CloseEventStream { .. } => true,
+            | Self::CloseEventStream { .. }
+            | Self::PayByCard { .. }
+            | Self::ValidateVatNumber { .. } => true,
             Self::Connect
             | Self::Disconnect
             | Self::Reconnect
@@ -250,6 +292,7 @@ impl Command2 {
             | Self::SampleMeter { .. }
             | Self::SetTransactionLimit { .. }
             | Self::SetPriorityCharging { .. }
+            | Self::WebPaymentUrl { .. }
             | Self::ArmScriptedReply { .. }
             | Self::ClearScriptedReplies
             | Self::Shutdown => false,

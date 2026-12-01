@@ -163,10 +163,15 @@ impl Station2Actor {
     /// Applies the state read by [`Persistence2::open`] to the freshly built actor. Call it
     /// once, after the EVSEs and the device model exist.
     pub(super) fn restore_persisted(&mut self) {
+        let mut web_payment_secret = None;
         if let Some(secrets) = self.persistence.writer.loaded_secrets.take() {
             self.restore_basic_auth_password(secrets.basic_auth_password);
             self.restore_certificate_keys(secrets.certificate_keys);
+            web_payment_secret = secrets.web_payment_shared_secret;
         }
+        // WebPaymentsCtrlr.SharedSecret: a random value on the first start (OCPP 2.1).
+        let secrets_locked = self.persistence.writer.secrets_locked;
+        self.payment_restore_secret(web_payment_secret, secrets_locked);
         let Some(mut persisted) = self.persistence.writer.loaded.take() else {
             self.mark_dirty();
             return;
@@ -205,6 +210,7 @@ impl Station2Actor {
         self.tx_restore(persisted.tx, persisted.saved_at);
         self.restore_queue(persisted.queue);
         self.reservations_restore(persisted.reservations);
+        self.payment_restore(persisted.payment);
         // The new boot count is written with the next flush.
         self.mark_dirty();
     }
@@ -238,6 +244,7 @@ impl Station2Actor {
             certificates: self.certs.store.clone(),
             security_events: self.persist_security_events(),
             der_controls: self.persist_der_controls(),
+            payment: self.payment_persist(),
             ..PersistedStation2::default()
         }
     }
@@ -247,6 +254,7 @@ impl Station2Actor {
             version: 0,
             basic_auth_password: self.basic_auth_password().map(str::to_owned),
             certificate_keys: self.certs.keys.clone(),
+            web_payment_shared_secret: self.dm.web_payment_secret().map(str::to_owned),
         }
     }
 

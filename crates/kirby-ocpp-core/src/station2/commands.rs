@@ -162,6 +162,28 @@ impl Station2Actor {
                 let _ = reply.send(self.set_priority_charging(evse, activate));
             }
             Command2::ClearExternalLimit { evse } => self.cmd_clear_external_limit(evse, reply),
+            Command2::PayByCard {
+                evse,
+                psp_ref,
+                details,
+                settlement,
+            } => self.cmd_pay_by_card(evse, psp_ref, &details, settlement, reply),
+            Command2::ValidateVatNumber { vat_number, evse } => {
+                self.cmd_validate_vat_number(vat_number, evse, reply);
+            }
+            Command2::WebPaymentUrl {
+                evse,
+                max_energy_wh,
+                max_time_s,
+                max_cost,
+            } => {
+                let limit = super::TransactionLimit2 {
+                    max_energy_wh,
+                    max_time_s,
+                    max_cost,
+                };
+                let _ = reply.send(self.web_payment_url(evse, limit));
+            }
             Command2::ArmScriptedReply { reply: scripted } => {
                 self.cmd_arm_scripted_reply(scripted, reply);
             }
