@@ -254,10 +254,14 @@ fn print_config_toml_names_the_protocol_and_round_trips() {
         "rule",
         "authorization_key_encoding",
         "security_profile_fallback",
-        "additional_root_certificate_check",
     ] {
         assert!(!text.contains(only_1_6), "{only_1_6} in {text}");
     }
+    // Both protocols have the AdditionalRootCertificateCheck.
+    assert!(
+        text.contains("additional_root_certificate_check = false"),
+        "{text}"
+    );
     let dir = tempfile::tempdir().unwrap();
     let file = write(dir.path(), "round.toml", &text);
     let again = run(&["--config", &file, "--print-config=toml"], &[]);
@@ -286,7 +290,7 @@ fn print_config_toml_of_1_6_still_has_the_1_6_settings() {
 #[test]
 fn flags_for_1_6_only_are_refused_with_2_0_1() {
     type Case<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)], &'a str);
-    let cases: [Case; 6] = [
+    let cases: [Case; 5] = [
         (&["--rule", "Reset=reject"], &[], "--rule"),
         (
             &["--authorization-key-encoding", "hex"],
@@ -297,11 +301,6 @@ fn flags_for_1_6_only_are_refused_with_2_0_1() {
             &["--security-profile-fallback", "false"],
             &[],
             "--security-profile-fallback",
-        ),
-        (
-            &["--additional-root-certificate-check"],
-            &[],
-            "--additional-root-certificate-check",
         ),
         (&[], &[("KIRBY_OCPP_RULES", "Reset=reject")], "--rule"),
         (
@@ -340,6 +339,21 @@ fn flags_for_1_6_only_are_refused_with_2_0_1() {
         text.contains("--rule") && text.contains("--authorization-key-encoding"),
         "{text}"
     );
+}
+
+#[test]
+fn the_additional_root_certificate_check_works_with_2_x() {
+    for protocol in ["ocpp2.0.1", "ocpp2.1"] {
+        let c = config(
+            &[
+                "--protocol",
+                protocol,
+                "--additional-root-certificate-check",
+            ],
+            &[],
+        );
+        assert_eq!(c["additional_root_certificate_check"], true, "{protocol}");
+    }
 }
 
 #[test]

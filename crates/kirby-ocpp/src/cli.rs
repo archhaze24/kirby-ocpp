@@ -304,7 +304,7 @@ pub struct Cli {
     )]
     pub show_secrets: bool,
 
-    /// Set the read-only AdditionalRootCertificateCheck key: a new Central System root must be signed by the installed one
+    /// Set the read-only AdditionalRootCertificateCheck key (1.6) or SecurityCtrlr variable (2.x): a new Central System (CSMS) root must be signed by the installed one
     #[arg(help_heading = "TLS", global = true,
         long, env = "OCPP_ADDITIONAL_ROOT_CERTIFICATE_CHECK", action = ArgAction::SetTrue,
         value_parser = BoolishValueParser::new()
@@ -508,10 +508,6 @@ const V16_ONLY_FLAGS: &[(&str, &str)] = &[
     ("rule", "--rule"),
     ("authorization_key_encoding", "--authorization-key-encoding"),
     ("security_profile_fallback", "--security-profile-fallback"),
-    (
-        "additional_root_certificate_check",
-        "--additional-root-certificate-check",
-    ),
 ];
 
 /// `--protocol` values.
@@ -1254,13 +1250,13 @@ impl Cli {
                 values.push((key, path(file)));
             }
         }
+        values.push((
+            "additional_root_certificate_check",
+            Value::Bool(self.additional_root_certificate_check),
+        ));
         // The 1.6-only settings stay out of a 2.x file: --config would refuse them.
         let v16 = protocol == Protocol::V16;
         if v16 {
-            values.push((
-                "additional_root_certificate_check",
-                Value::Bool(self.additional_root_certificate_check),
-            ));
             values.push((
                 "security_profile_fallback",
                 Value::Bool(self.security_profile_fallback),
