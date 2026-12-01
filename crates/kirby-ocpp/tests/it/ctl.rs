@@ -345,6 +345,24 @@ async fn ctl_events_resume_after_the_last_event_id() {
     let latest = log["latest"].as_str().unwrap().to_owned();
     let out = ctl(&["--url", &api, "step", "CP-1", r#"{"action":"heartbeat"}"#]);
     assert_eq!(code(&out), Some(0), "{}", text(&out.stderr));
+    // The station may still be finishing its boot (status notifications, state
+    // changes) after `latest` was read: count the events up to the heartbeat
+    // from the log, then expect exactly those from the resumed stream.
+    let since = json_out(&ctl(&[
+        "--url", &api, "log", "CP-1", "--since", &latest, "--limit", "1000",
+    ]));
+    let entries = since["entries"].as_array().unwrap();
+    let is_heartbeat = |entry: &Value| {
+        entry["event"] == "frame"
+            && entry["data"]["action"] == "Heartbeat"
+            && entry["data"]["direction"] == "out"
+    };
+    let upto = entries
+        .iter()
+        .position(is_heartbeat)
+        .unwrap_or_else(|| panic!("no heartbeat in {entries:?}"))
+        + 1;
+    let count = upto.to_string();
     let out = ctl(&[
         "--url",
         &api,
@@ -354,7 +372,7 @@ async fn ctl_events_resume_after_the_last_event_id() {
         "--last-event-id",
         &latest,
         "--count",
-        "2",
+        &count,
         "--with-id",
     ]);
     assert_eq!(code(&out), Some(0), "{}", text(&out.stderr));
@@ -362,15 +380,10 @@ async fn ctl_events_resume_after_the_last_event_id() {
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
-    assert_eq!(lines.len(), 2);
+    assert_eq!(lines.len(), upto);
     let first: u64 = lines[0]["id"].as_str().unwrap().parse().unwrap();
     assert_eq!(first, latest.parse::<u64>().unwrap() + 1, "{lines:?}");
-    assert!(
-        lines.iter().any(|line| line["event"] == "frame"
-            && line["data"]["action"] == "Heartbeat"
-            && line["data"]["direction"] == "out"),
-        "{lines:?}"
-    );
+    assert!(lines.last().is_some_and(is_heartbeat), "{lines:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
