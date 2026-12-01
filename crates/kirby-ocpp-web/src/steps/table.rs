@@ -710,7 +710,7 @@ const LOCAL_GENERATION: Field = Field {
 const V201_EXTERNAL_LIMIT: [Field; 2] = [EXTERNAL_EVSE, EXTERNAL_LIMIT_TABLE];
 const V21_EXTERNAL_LIMIT: [Field; 3] = [EXTERNAL_EVSE, EXTERNAL_LIMIT_TABLE, LOCAL_GENERATION];
 const V2_CLEAR_EXTERNAL_LIMIT: [Field; 1] = [EXTERNAL_EVSE];
-const V21_UPDATE_EXTERNAL_LIMIT: [Field; 5] = [
+const V21_UPDATE_EXTERNAL_LIMIT: [Field; 6] = [
     EXTERNAL_EVSE,
     Field {
         name: "profile_id",
@@ -730,6 +730,33 @@ const V21_UPDATE_EXTERNAL_LIMIT: [Field; 5] = [
     },
     choice("unit", "Unit of a new profile", &["W", "A"], "", false),
     LOCAL_GENERATION,
+    Field {
+        name: "setpoint",
+        label: "Setpoint",
+        kind: Kind::Value,
+        required: false,
+        default: "",
+        hint: "V2X: the setpoint of an ExternalSetpoint profile; negative discharges",
+    },
+];
+const V2_EV_CHARGING_NEEDS: [Field; 3] = [
+    number("evse", "EVSE", 1, "1", true, ""),
+    number(
+        "departure_s",
+        "Departure in seconds",
+        0,
+        "",
+        false,
+        "From now; leave empty to keep the departure time",
+    ),
+    number(
+        "target_soc",
+        "Target SoC",
+        1,
+        "",
+        false,
+        "1 to 100 percent; leave empty to keep the target",
+    ),
 ];
 const V21_ONLY_STEPS: [Step; 1] = [step(
     "update_external_limit",
@@ -742,7 +769,7 @@ const V21_ONLY_STEPS: [Step; 1] = [step(
 const fn v2_steps(
     stop_fields: &'static [Field],
     external_limit_fields: &'static [Field],
-) -> [Step; 28] {
+) -> [Step; 29] {
     [
         SHARED_HEAD[0],
         SHARED_HEAD[1],
@@ -834,6 +861,13 @@ const fn v2_steps(
             SMART_CHARGING,
             "The external system releases its limits on an EVSE or the whole station",
             &V2_CLEAR_EXTERNAL_LIMIT,
+        ),
+        step(
+            "ev_charging_needs",
+            "EV charging needs",
+            SMART_CHARGING,
+            "The ISO 15118 EV announces a new departure time or target SoC",
+            &V2_EV_CHARGING_NEEDS,
         ),
         SEND_RAW_STEP,
         step(
@@ -1150,12 +1184,12 @@ const V2_TAIL: usize = 3;
 
 /// The 2.x steps with the OCPP 2.1 steps (external limit update, payment, DER alarms, event
 /// streams) before the waiting and scripted ones.
-const fn v21_steps() -> [Step; 35] {
+const fn v21_steps() -> [Step; 36] {
     let base = v2_steps(&V21_STOP, &V21_EXTERNAL_LIMIT);
     let rest: [Step; 6] = joined(V21_PAYMENT_STEPS, V21_DER_STREAM_STEPS);
     let extras: [Step; 7] = joined(V21_ONLY_STEPS, rest);
     let head = base.len() - V2_TAIL;
-    let mut out = [base[0]; 35];
+    let mut out = [base[0]; 36];
     let mut index = 0;
     while index < head {
         out[index] = base[index];
@@ -1173,8 +1207,8 @@ const fn v21_steps() -> [Step; 35] {
     out
 }
 
-const V201_STEPS: [Step; 28] = v2_steps(&V201_STOP, &V201_EXTERNAL_LIMIT);
-const V21_STEPS: [Step; 35] = v21_steps();
+const V201_STEPS: [Step; 29] = v2_steps(&V201_STOP, &V201_EXTERNAL_LIMIT);
+const V21_STEPS: [Step; 36] = v21_steps();
 
 /// The steps of a protocol, in the order the picker shows them.
 pub fn table(proto: Proto) -> &'static [Step] {
