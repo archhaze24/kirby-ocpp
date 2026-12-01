@@ -2176,6 +2176,16 @@ where
         }));
     }
 
+    fn record_inbound(&self, frame: &Frame) {
+        self.inner.record_frame(
+            &self.station,
+            self.subprotocol.as_deref(),
+            self.link_id,
+            Direction::In,
+            frame,
+        );
+    }
+
     async fn on_text(&mut self, text: Utf8Bytes) -> Option<DisconnectReason> {
         let frame = match Frame::parse_for(self.protocol, text.as_str()) {
             Ok(frame) => frame,
@@ -2196,13 +2206,12 @@ where
                 };
             }
         };
-        self.inner.record_frame(
-            &self.station,
-            self.subprotocol.as_deref(),
-            self.link_id,
-            Direction::In,
-            &frame,
-        );
+        // A station CALL that this engine answers is published after it is folded into the
+        // state, so whoever sees the frame (a script's `wait_call`) also sees its effect.
+        let fold_first = self.relay.is_none() && matches!(frame, Frame::Call { .. });
+        if !fold_first {
+            self.record_inbound(&frame);
+        }
         match frame {
             Frame::Call {
                 id,
@@ -2225,6 +2234,13 @@ where
                     self.decide_gated(&action, &payload)
                 };
                 self.fold_station_call(&action, &payload, &reply);
+                if fold_first {
+                    self.record_inbound(&Frame::Call {
+                        id: id.clone(),
+                        action,
+                        payload,
+                    });
+                }
                 match reply {
                     Reply::Result(payload) => self.send(&Frame::call_result(id, payload)).await,
                     Reply::Error(code, description) => {

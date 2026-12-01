@@ -153,6 +153,47 @@ async fn ocpp21_echoes_the_request_id() {
 }
 
 /// Waits for the `SigningRefused` event of `station` and returns its reason.
+/// A script that waits for a CALL and then acts on it (`wait_call SignCertificate`, then
+/// `sign_certificate`) must find the CALL already folded into the state: the state change is
+/// published before the CALL frame.
+#[tokio::test]
+async fn a_station_call_is_in_the_state_when_its_frame_is_published() {
+    let (csms, _) = engine_with_ca().await;
+    let mut events = csms.subscribe();
+    let mut client = booted(&csms, "CP-ORD", "ocpp1.6").await;
+    let answer = result_of(
+        client
+            .call("SignCertificate", json!({"csr": csr("CP-ORD")}))
+            .await,
+    );
+    assert_eq!(answer, json!({"status": "Accepted"}));
+    let mut changed = false;
+    timeout(STEP, async {
+        loop {
+            match events.recv().await {
+                Ok(CsmsEvent::StateChanged { station }) if station == "CP-ORD" => changed = true,
+                Ok(CsmsEvent::Frame {
+                    station,
+                    frame: Frame::Call { action, .. },
+                    ..
+                }) if station == "CP-ORD" && action == "SignCertificate" => {
+                    let state = csms.state("CP-ORD").expect("station state");
+                    assert!(state.certificate_request.is_some());
+                    return;
+                }
+                // Only a change after the frames of the boot counts.
+                Ok(CsmsEvent::Frame { station, .. }) if station == "CP-ORD" => changed = false,
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => panic!("events closed"),
+            }
+        }
+    })
+    .await
+    .expect("the SignCertificate frame in time");
+    assert!(changed, "the state change comes before the CALL frame");
+    csms.shutdown().await;
+}
+
 async fn refusal(events: &mut broadcast::Receiver<CsmsEvent>, station: &str) -> String {
     timeout(STEP, async {
         loop {
