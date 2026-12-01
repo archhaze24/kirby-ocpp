@@ -1,7 +1,8 @@
 //! Default replies of the central system to the OCPP 2.1 actions a station sends.
 //!
-//! The 24 actions OCPP 2.1 shares with 2.0.1 get the answers of [`crate::defaults201`]; this
-//! module adds the ones for the actions 2.1 introduced.
+//! The 24 actions OCPP 2.1 shares with 2.0.1 get the answers of [`crate::defaults201`], but
+//! `NotifyEVChargingNeeds`, which gets `NoChargingProfile`; this module adds the ones for the
+//! actions 2.1 introduced.
 
 use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::{Value, json};
@@ -40,9 +41,12 @@ pub(crate) fn default_reply(
         }
         "OpenPeriodicEventStream" | "PullDynamicScheduleUpdate" => json!({ "status": "Accepted" }),
         "VatNumberValidation" => vat_number(payload),
+        // K18.FR.04, K19.FR.04: the CSMS sends no charging profile; `Rejected` would make the
+        // station end the transaction (K18.FR.23).
+        "NotifyEVChargingNeeds" => json!({ "status": "NoChargingProfile" }),
         // `BatterySwap`, `ClosePeriodicEventStream`, `NotifyDERAlarm`, `NotifyDERStartStop`,
         // `NotifyPriorityCharging`, `NotifySettlement` and `ReportDERControl` have an empty
-        // response; the actions shared with 2.0.1 keep their answers.
+        // response; the other actions shared with 2.0.1 keep their answers.
         _ => {
             return crate::defaults201::default_reply(action, payload, heartbeat_interval, now);
         }
@@ -231,6 +235,20 @@ mod tests {
         assert_eq!(
             body("Authorize", &request)["idTokenInfo"],
             json!({ "status": "Blocked" })
+        );
+    }
+
+    #[test]
+    fn charging_needs_get_no_charging_profile_and_the_schedule_keeps_its_answer() {
+        let needs = sample_request("NotifyEVChargingNeeds");
+        assert_eq!(
+            body("NotifyEVChargingNeeds", &needs),
+            json!({ "status": "NoChargingProfile" })
+        );
+        let schedule = sample_request("NotifyEVChargingSchedule");
+        assert_eq!(
+            body("NotifyEVChargingSchedule", &schedule),
+            json!({ "status": "Rejected" })
         );
     }
 
