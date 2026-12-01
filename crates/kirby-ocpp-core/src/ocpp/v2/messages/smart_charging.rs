@@ -87,9 +87,18 @@ payload! {
         pub number_phases: Option<i32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub phase_to_use: Option<i32>,
-        /// `OperationModeEnumType` (OCPP 2.1); the station supports `ChargingOnly` only.
+        /// `OperationModeEnumType` (OCPP 2.1).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub operation_mode: Option<String>,
+        /// OCPP 2.1 V2X: the power or current the EV should follow; negative discharges.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub setpoint: Option<f64>,
+        /// OCPP 2.1 V2X: the most the EV may discharge, a value of at most 0.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub discharge_limit: Option<f64>,
+        /// OCPP 2.1 V2X: the reactive power setpoint (stored, without effect).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub setpoint_reactive: Option<f64>,
     }
 }
 

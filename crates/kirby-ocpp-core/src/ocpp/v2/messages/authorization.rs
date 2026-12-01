@@ -47,6 +47,9 @@ payload! {
         pub tariff: Option<serde_json::Value>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub certificate_status: Option<AuthorizeCertificateStatus>,
+        /// OCPP 2.1: the `EnergyTransferModeEnumType` values the CSMS allows (Q01.FR.01).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub allowed_energy_transfer: Option<Vec<String>>,
     }
 }
 
