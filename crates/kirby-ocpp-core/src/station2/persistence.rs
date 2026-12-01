@@ -213,6 +213,7 @@ impl Station2Actor {
         self.restore_queue(persisted.queue);
         self.reservations_restore(persisted.reservations);
         self.payment_restore(persisted.payment);
+        self.battery_swap_restore(persisted.battery_swap);
         // The new boot count is written with the next flush.
         self.mark_dirty();
     }
@@ -248,6 +249,7 @@ impl Station2Actor {
             der_controls: self.persist_der_controls(),
             payment: self.payment_persist(),
             network: self.network_persist(),
+            battery_swap: self.battery_swap_persist(),
             ..PersistedStation2::default()
         }
     }

@@ -310,6 +310,8 @@ impl Station2Actor {
             self.flush_now();
         }
         self.reconnect_for_reset();
+        // With the old link gone, what this queues goes out after the new boot.
+        self.battery_swap_after_reboot();
     }
 }
 

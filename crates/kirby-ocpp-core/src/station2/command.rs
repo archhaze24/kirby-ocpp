@@ -218,6 +218,40 @@ pub enum Command2 {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target_soc: Option<u8>,
     },
+    /// OCPP 2.1 battery swap (S04): the operator puts a battery into the empty slot `evse`.
+    /// The slot reports `Occupied` and the battery charges in a transaction of its own. Needs
+    /// `BatterySwapCtrlr.Enabled`. `soh` defaults to 100, `capacity_wh` to `--ev-battery-wh`
+    /// (else 2000 Wh). The outcome is a `Response` with `evse` and `transaction_id`.
+    BatteryIn {
+        evse: u32,
+        serial: String,
+        soc: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        soh: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        capacity_wh: Option<u32>,
+    },
+    /// OCPP 2.1 battery swap: the operator takes the battery out of slot `evse`; its
+    /// transaction ends and the slot reports `Available`.
+    BatteryOut { evse: u32 },
+    /// OCPP 2.1 battery swap (S01-S03), one phase or several at once: with `id_token` the
+    /// driver authorizes at the station (`Authorize`); `batteries` go into empty slots
+    /// (`BatterySwap` `BatteryIn`) of the swap the station waits for (authorized here or by
+    /// `RequestBatterySwap`), and as many charged batteries are offered; with `take` (the
+    /// default) the driver takes the offered batteries (`BatteryOut`). The outcome is a
+    /// `Response` with `status`, `request_id`, `phase` and the batteries that went `in` and
+    /// `out`; `status` is `Rejected` with `NoBatteryAvailable` when no charged battery is
+    /// there.
+    BatterySwap {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id_token: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token_type: Option<IdTokenType>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        batteries: Vec<super::BatteryInput>,
+        #[serde(default = "take_by_default")]
+        take: bool,
+    },
     /// Arm an answer for the next inbound CALLs of one action (a scenario `reply` step). See
     /// [`crate::station::scripted_reply`]; the action name is checked against the 2.0.1
     /// registry.
@@ -290,6 +324,9 @@ impl Command2 {
             Self::WebPaymentUrl { .. } => "web_payment_url",
             Self::UpdateExternalLimit { .. } => "update_external_limit",
             Self::EvChargingNeeds { .. } => "ev_charging_needs",
+            Self::BatteryIn { .. } => "battery_in",
+            Self::BatteryOut { .. } => "battery_out",
+            Self::BatterySwap { .. } => "battery_swap",
             Self::ArmScriptedReply { .. } => "arm_scripted_reply",
             Self::ClearScriptedReplies => "clear_scripted_replies",
             Self::RequestCertificate { .. } => "request_certificate",
@@ -323,7 +360,8 @@ impl Command2 {
             | Self::PayByCard { .. }
             | Self::ValidateVatNumber { .. }
             | Self::UpdateExternalLimit { .. }
-            | Self::EvChargingNeeds { .. } => true,
+            | Self::EvChargingNeeds { .. }
+            | Self::BatterySwap { .. } => true,
             Self::Connect
             | Self::Disconnect
             | Self::Reconnect
@@ -340,11 +378,17 @@ impl Command2 {
             | Self::SetTransactionLimit { .. }
             | Self::SetPriorityCharging { .. }
             | Self::WebPaymentUrl { .. }
+            | Self::BatteryIn { .. }
+            | Self::BatteryOut { .. }
             | Self::ArmScriptedReply { .. }
             | Self::ClearScriptedReplies
             | Self::Shutdown => false,
         }
     }
+}
+
+fn take_by_default() -> bool {
+    true
 }
 
 /// What a successfully handled command produced.

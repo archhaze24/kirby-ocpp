@@ -207,6 +207,10 @@ pub struct PersistedStation2 {
     /// credentials; the passwords are in the secrets file.
     #[serde(default)]
     pub network: NetworkPersist,
+    /// OCPP 2.1 battery swap: the batteries in the slots and the `BatterySwap` requests
+    /// still to send (version 5).
+    #[serde(default)]
+    pub battery_swap: crate::station2::BatterySwapPersist,
 }
 
 impl PersistedStation2 {
@@ -242,6 +246,7 @@ impl Default for PersistedStation2 {
             der_controls: Vec::new(),
             payment: PaymentPersist::default(),
             network: NetworkPersist::default(),
+            battery_swap: crate::station2::BatterySwapPersist::default(),
         }
     }
 }

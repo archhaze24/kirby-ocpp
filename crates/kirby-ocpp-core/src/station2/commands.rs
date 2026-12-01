@@ -105,6 +105,11 @@ impl Station2Actor {
                 let result = self.cancel_call(&action).map(|()| Outcome2::Done);
                 let _ = reply.send(result);
             }
+            Command2::PlugIn { .. } | Command2::Unplug { .. }
+                if self.swap_refuses_cable().is_err() =>
+            {
+                let _ = reply.send(self.swap_refuses_cable().map(|()| Outcome2::Done));
+            }
             Command2::PlugIn { evse } => self.cmd_plug_in(evse, reply),
             Command2::Unplug { evse } => self.cmd_unplug(evse, reply),
             Command2::PresentToken {
@@ -178,8 +183,8 @@ impl Station2Actor {
         }
     }
 
-    /// The external limit update (K29), payment (C), certificate (A, M), DER control (R) and
-    /// periodic event stream (N) commands.
+    /// The external limit update (K29), payment (C), certificate (A, M), DER control (R),
+    /// periodic event stream (N) and battery swap (S) commands.
     fn execute_device(&mut self, command: Command2, reply: Reply2) {
         match command {
             Command2::UpdateExternalLimit {
@@ -256,6 +261,10 @@ impl Station2Actor {
                 departure_s,
                 target_soc,
             } => self.cmd_ev_charging_needs(evse, departure_s, target_soc, reply),
+            // OCPP 2.1 battery swap (S01-S04).
+            command @ (Command2::BatteryIn { .. }
+            | Command2::BatteryOut { .. }
+            | Command2::BatterySwap { .. }) => self.execute_battery_swap(command, reply),
             // `execute` handles every other command.
             other => {
                 let _ = reply.send(Err(crate::error::StationError::NotImplemented {

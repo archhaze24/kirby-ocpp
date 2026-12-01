@@ -465,7 +465,7 @@ impl Station2Actor {
 
     /// Connects or disconnects the EV on the (only) connector of `evse`. Plugging in reports
     /// the status change here; the unplug command reports it after the transaction handling.
-    fn plug(&mut self, evse: u32, connected: bool) -> Result<(), StationError> {
+    pub(super) fn plug(&mut self, evse: u32, connected: bool) -> Result<(), StationError> {
         let ids = self.target_connectors(evse, None)?;
         let already = self
             .evse(evse)

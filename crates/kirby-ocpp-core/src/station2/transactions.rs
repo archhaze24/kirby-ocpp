@@ -164,6 +164,10 @@ pub struct ActiveTx {
     /// OCPP 2.1 V2X: the operation mode last reported (K01.FR.110); `None` is `ChargingOnly`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation_mode: Option<String>,
+    /// OCPP 2.1 battery swap: the battery in the slot, charged up to `BatterySwapCtrlr.MaxSoc`
+    /// (its `target_soc`). It replaces the EV battery model for this transaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battery: Option<crate::config::EvConfig>,
 }
 
 /// What `GetTransactionStatus` needs to know about a transaction id.
@@ -272,6 +276,8 @@ pub(crate) struct TxEngine {
     stopped: VecDeque<String>,
     /// The intervals the timers were armed for.
     seen_intervals: Option<MeterIntervals>,
+    /// The swap battery of the transaction `begin_battery_transaction` is starting.
+    battery_start: Option<crate::config::EvConfig>,
 }
 
 /// The configured meter intervals in seconds; 0 is off.
@@ -568,8 +574,10 @@ impl Station2Actor {
                 tx.refresh_local_cost();
                 self.arm_tx_limit(id);
             }
+            // A transaction whose `Started` event is still being built reports it afterwards.
             if self.active_tx(id).is_some_and(|tx| {
-                tx.charging_state != ChargingState::SuspendedEv
+                tx.next_seq_no > 0
+                    && tx.charging_state != full_state(tx, TriggerReason::ChargingStateChanged).0
                     && ev_charge(&self.config, tx).is_some_and(EvCharge::target_reached)
             }) && !self.v2x_discharging(id)
             {
@@ -584,14 +592,15 @@ impl Station2Actor {
             {
                 self.evaluate_tx_limits(evse, false, false);
             }
-            self.apply_charging_state(
-                evse,
-                ChargingState::SuspendedEv,
-                TriggerReason::ChargingStateChanged,
-                true,
-            );
+            let Some((state, trigger)) = self
+                .active_tx(evse)
+                .map(|tx| full_state(tx, TriggerReason::ChargingStateChanged))
+            else {
+                continue;
+            };
+            self.apply_charging_state(evse, state, trigger, true);
         }
-        if self.config.ev.is_some() {
+        if self.config.ev.is_some() || self.tx.active.values().any(|tx| tx.battery.is_some()) {
             if self.charging_evse_count() > 0 {
                 self.timers
                     .set_if_idle(TimerKey2::EvMeter, Duration::from_secs(1));
@@ -1123,6 +1132,35 @@ impl Station2Actor {
         self.begin_inner(evse, spec, None, AuthorizationTariff::Default)
     }
 
+    /// OCPP 2.1 battery swap (S04.FR.01-03): the charging transaction of a battery that was
+    /// put into slot `evse` (the connector is already occupied). It starts with
+    /// `CablePluggedIn`, `EVConnected` and `token`, whatever the start points say.
+    pub(super) fn begin_battery_transaction(
+        &mut self,
+        evse: u32,
+        token: IdTokenRef,
+        battery: crate::config::EvConfig,
+    ) -> Result<TxId2, StationError> {
+        self.tx.battery_start = Some(battery);
+        let spec = StartSpec {
+            token: Some(token),
+            remote_start_id: None,
+            trigger: TriggerReason::CablePluggedIn,
+            authorized: true,
+        };
+        let result = self.begin_inner(evse, spec, None, AuthorizationTariff::Default);
+        self.tx.battery_start = None;
+        result
+    }
+
+    /// The SoC of the swap battery charging on `evse`, in whole percent.
+    pub(super) fn battery_tx_soc(&self, evse: u32) -> Option<u8> {
+        self.active_tx(evse)
+            .filter(|tx| tx.battery.is_some())
+            .and_then(|tx| ev_charge(&self.config, tx))
+            .map(EvCharge::reported_soc)
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "transaction initialization and its Started event share the initial state"
@@ -1190,6 +1228,7 @@ impl Station2Actor {
                 iso15118: None,
                 export_wh: 0.0,
                 operation_mode: None,
+                battery: self.tx.battery_start.take(),
             },
         );
         if spec.authorized {
@@ -1546,10 +1585,9 @@ impl Station2Actor {
     ) {
         self.settle_tx_meters();
         let target_reached = self.ev_charge(evse).is_some_and(EvCharge::target_reached);
-        let state = if target_reached {
-            ChargingState::SuspendedEv
-        } else {
-            state
+        let (state, trigger) = match self.active_tx(evse) {
+            Some(tx) if target_reached => full_state(tx, trigger),
+            _ => (state, trigger),
         };
         if state == ChargingState::Charging
             && self
@@ -1863,6 +1901,9 @@ impl Station2Actor {
                 operation_mode: None,
             },
         );
+        if let Some(soc) = self.battery_tx_soc(evse) {
+            self.battery_charged_to(evse, soc);
+        }
         // The transaction is gone before the queue is written, so a saved state never holds
         // both the transaction and its `Ended` event.
         if let Some(tx) = self.tx.active.remove(&evse) {
@@ -2181,7 +2222,7 @@ impl Station2Actor {
         previous: ChargingState,
     ) -> ChargingState {
         if ev_charge(&self.config, tx).is_some_and(EvCharge::target_reached) {
-            ChargingState::SuspendedEv
+            full_state(tx, TriggerReason::ChargingStateChanged).0
         } else if !tx.authorized && previous == ChargingState::Charging {
             if tx.ev_connected {
                 ChargingState::EvConnected
@@ -2225,7 +2266,7 @@ impl Station2Actor {
 }
 
 fn ev_charge(config: &StationConfig, tx: &ActiveTx) -> Option<EvCharge> {
-    let mut ev = config.ev?;
+    let mut ev = tx.battery.or(config.ev)?;
     // K20.FR.01: the target the EV announced last.
     if let Some(target) = tx.iso15118.as_ref().and_then(|iso| iso.target_soc) {
         ev.target_soc = target;
@@ -2238,9 +2279,23 @@ fn ev_charge(config: &StationConfig, tx: &ActiveTx) -> Option<EvCharge> {
     ))
 }
 
+/// The state and trigger once the battery of `tx` is full: the EV stops itself
+/// (`SuspendedEV`); a battery swap station suspends the slot at `MaxSoc` with
+/// `EnergyLimitReached` (S04.FR.06).
+fn full_state(tx: &ActiveTx, trigger: TriggerReason) -> (ChargingState, TriggerReason) {
+    if tx.battery.is_some() {
+        (
+            ChargingState::SuspendedEvse,
+            TriggerReason::EnergyLimitReached,
+        )
+    } else {
+        (ChargingState::SuspendedEv, trigger)
+    }
+}
+
 fn ev_charging_state(config: &StationConfig, tx: &ActiveTx, state: ChargingState) -> ChargingState {
     if ev_charge(config, tx).is_some_and(EvCharge::target_reached) {
-        ChargingState::SuspendedEv
+        full_state(tx, TriggerReason::ChargingStateChanged).0
     } else {
         state
     }
@@ -2818,6 +2873,7 @@ mod tests {
             iso15118: None,
             export_wh: 0.0,
             operation_mode: None,
+            battery: None,
         }
     }
 

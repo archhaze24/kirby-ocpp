@@ -31,6 +31,7 @@ pub(super) mod device_model;
 pub(super) mod tx;
 
 use super::actor::Station2Actor;
+use super::battery_swap;
 use super::der;
 use super::event_streams;
 use super::link::sanitize;
@@ -270,6 +271,9 @@ impl Station2Actor {
                 self.on_notify_allowed_energy_transfer(&payload, reply);
             }
             v2x::AFRR_SIGNAL if self.protocol() == Protocol::V21 => self.on_afrr_signal(reply),
+            battery_swap::REQUEST_BATTERY_SWAP if self.protocol() == Protocol::V21 => {
+                self.on_request_battery_swap(&payload, reply);
+            }
             other => {
                 let code = unhandled_error_code_for(self.protocol(), other);
                 let text = if code == ErrorCode::NotSupported {

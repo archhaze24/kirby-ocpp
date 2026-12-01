@@ -15,6 +15,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::actor::{Station2Actor, TimerKey2};
+use super::battery_swap::CartridgeVar;
 use super::iso15118::ConnectedEvVar;
 use super::smart_charging::MAX_PROFILES;
 use super::snapshot::VariableView;
@@ -259,6 +260,8 @@ pub(super) const ISO15118: &str = "ISO15118Ctrlr";
 const CLOCK: &str = "ClockCtrlr";
 pub(super) const PAYMENT: &str = "PaymentCtrlr";
 pub(super) const WEB_PAYMENTS: &str = "WebPaymentsCtrlr";
+pub(super) const BATTERY_SWAP: &str = "BatterySwapCtrlr";
+const CARTRIDGE: &str = "BatteryCartridge";
 
 /// The members of `PaymentCtrlr.PaymentDetails` (part 2, 2.4.1).
 pub(super) const PAYMENT_DETAILS: &str = "PspRef,SessionRef,MerchantRef,PaymentBrand,ReadingMethod,PaymentRecognition,CardBin,CardLast4Digits,CardExpiryDate,HashedCardNr,WalletUserId";
@@ -861,6 +864,70 @@ pub(crate) static TABLE: &[VarSpec] = &[
         .lo(6)
         .hi(64)
         .v21_only(),
+    // BatterySwapCtrlr and BatteryCartridge (OCPP 2.1, S01-S04): the swap station mode.
+    flag(BATTERY_SWAP, "Available", "true").v21_only(),
+    flag(BATTERY_SWAP, "Enabled", "false").rw().v21_only(),
+    row(
+        BATTERY_SWAP,
+        Scope::Station,
+        "SwapOrder",
+        DataType::OptionList,
+        Fixed("In-Out"),
+    )
+    .opts("In-Out")
+    .v21_only(),
+    int(BATTERY_SWAP, "TargetSoc", Fixed("80"))
+        .rw()
+        .u("Percent")
+        .hi(100)
+        .v21_only(),
+    int(BATTERY_SWAP, "MaxSoc", Fixed("90"))
+        .rw()
+        .u("Percent")
+        .hi(100)
+        .v21_only(),
+    text(BATTERY_SWAP, "IdToken", "").rw().hi(255).v21_only(),
+    int(BATTERY_SWAP, "Timeout", Fixed("60"))
+        .at("In")
+        .rw()
+        .u("s")
+        .v21_only(),
+    int(BATTERY_SWAP, "Timeout", Fixed("60"))
+        .at("Out")
+        .rw()
+        .u("s")
+        .v21_only(),
+    row(
+        CARTRIDGE,
+        Scope::Evse,
+        "Available",
+        DataType::Boolean,
+        Fixed("false"),
+    )
+    .live(LiveVar::BatteryCartridge(CartridgeVar::Available, 0))
+    .v21_only(),
+    row(CARTRIDGE, Scope::Evse, "SoC", DataType::Integer, Fixed("0"))
+        .u("Percent")
+        .lo(0)
+        .hi(100)
+        .live(LiveVar::BatteryCartridge(CartridgeVar::Soc, 0))
+        .v21_only(),
+    row(CARTRIDGE, Scope::Evse, "SoH", DataType::Integer, Fixed("0"))
+        .u("Percent")
+        .lo(0)
+        .hi(100)
+        .live(LiveVar::BatteryCartridge(CartridgeVar::Soh, 0))
+        .v21_only(),
+    row(
+        CARTRIDGE,
+        Scope::Evse,
+        "WorkingMode",
+        DataType::OptionList,
+        Fixed("Standby"),
+    )
+    .opts("CC,CV,Full,Ready,Standby")
+    .live(LiveVar::BatteryCartridge(CartridgeVar::WorkingMode, 0))
+    .v21_only(),
 ];
 
 /// A table row addressed by a `GetVariables` or `SetVariables` item.
@@ -1142,6 +1209,8 @@ impl DeviceModel {
             } else {
                 EV_MEASURANDS
             })
+        } else if let Some(fixed) = self.swap_point_spec(spec) {
+            fixed
         } else {
             *spec
         }
@@ -1178,6 +1247,9 @@ impl DeviceModel {
     fn value_at(&self, spec: &VarSpec, evse: Option<u32>) -> String {
         if spec.variable == "SecurityProfile" && spec.component == SECURITY {
             return self.security_profile.to_string();
+        }
+        if let Some(fixed) = self.swap_point_spec(spec) {
+            return self.default_value(&fixed);
         }
         self.values
             .get(&Self::slot(spec, evse))
@@ -1281,6 +1353,7 @@ impl DeviceModel {
             }
             LiveVar::EvsePower(_) => LiveVar::EvsePower(evse),
             LiveVar::ConnectedEv(_, var) => LiveVar::ConnectedEv(evse, var),
+            LiveVar::BatteryCartridge(kind, _) => LiveVar::BatteryCartridge(kind, evse),
             other => other,
         }))
     }
@@ -1302,7 +1375,7 @@ impl DeviceModel {
             return Err(SetFailure::AttributeType);
         }
         let spec = target.spec;
-        if spec.mutability == Mutability::ReadOnly {
+        if self.effective_spec(spec).mutability == Mutability::ReadOnly {
             return Err(reject("ReadOnly", "the variable is read-only"));
         }
         if spec.mutability == Mutability::WriteOnly && is_web_payment_secret(spec) {
@@ -1337,6 +1410,7 @@ impl DeviceModel {
             });
         }
         let value = validate(&self.effective_spec(spec), text)?;
+        self.check_swap_soc(spec, &value)?;
         self.store_at(spec, target.evse, value);
         Ok(Applied {
             spec,
@@ -1410,7 +1484,12 @@ impl DeviceModel {
             }) else {
                 continue;
             };
-            if let Ok(value) = validate(&self.effective_spec(spec), text) {
+            // A start or stop point fixed by the battery swap mode keeps its own value.
+            let check = match self.swap_point_spec(spec) {
+                Some(_) => *spec,
+                None => self.effective_spec(spec),
+            };
+            if let Ok(value) = validate(&check, text) {
                 self.store_at(spec, evse, value);
             }
         }
@@ -1689,6 +1768,7 @@ impl Station2Actor {
             LiveVar::TariffProblem => self.tariffs.problem.to_string(),
             LiveVar::ActiveNetworkProfile => self.network_active_slot().to_string(),
             LiveVar::ConnectedEv(evse, var) => self.connected_ev_value(evse, var),
+            LiveVar::BatteryCartridge(kind, evse) => self.cartridge_value(kind, evse),
         }
     }
 
@@ -1718,6 +1798,8 @@ impl Station2Actor {
             {
                 self.rearm_running_cost();
             }
+            (BATTERY_SWAP, "MaxSoc") => self.swap_max_soc_changed(),
+            (BATTERY_SWAP, "Enabled") => self.swap_mode_changed(),
             _ => {}
         }
         self.flush_now();
@@ -1889,7 +1971,12 @@ impl Station2Actor {
 
     /// `SampledDataCtrlr.TxUpdatedMeasurands`.
     pub(super) fn tx_updated_measurands(&self) -> Vec<Measurand> {
-        self.dm.measurands(SAMPLED, "TxUpdatedMeasurands")
+        let mut measurands = self.dm.measurands(SAMPLED, "TxUpdatedMeasurands");
+        // S04.FR.04: a swap station reports the SoC of the batteries it charges.
+        if self.dm.swap_mode() && !measurands.contains(&Measurand::Soc) {
+            measurands.push(Measurand::Soc);
+        }
+        measurands
     }
 
     /// `SampledDataCtrlr.TxEndedMeasurands`.

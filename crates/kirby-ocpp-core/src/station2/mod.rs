@@ -20,10 +20,11 @@
 //! (scenario replies), `smart_charging` (charging profiles and external limits), `der`
 //! (OCPP 2.1 DER controls), `event_streams` (OCPP 2.1 periodic event streams), `iso15118`
 //! (the ISO 15118 charging needs of the EV), `v2x` (OCPP 2.1 V2X: operation modes, setpoints,
-//! discharging) and `persistence`.
+//! discharging), `battery_swap` (OCPP 2.1 battery swap stations) and `persistence`.
 
 mod actor;
 mod authorization;
+mod battery_swap;
 mod calls;
 mod certificates;
 mod command;
@@ -60,6 +61,10 @@ use std::sync::Arc;
 use tokio::sync::{broadcast, mpsc};
 
 pub use self::authorization::{AuthCachePersist, CacheEntry};
+pub use self::battery_swap::{
+    BatteryInput, BatterySwapPersist, BatterySwapView, BatteryView, OfferedSwap, StoredBattery,
+    SwapView,
+};
 pub use self::certificates::{
     CertificateKeys, CertificateRequestKind, CertificatesPersist, OcspEntry, PendingKey,
 };

@@ -125,4 +125,6 @@ pub enum LiveVar {
     ActiveNetworkProfile,
     /// A `ConnectedEV` variable of an EVSE (ISO 15118).
     ConnectedEv(u32, super::iso15118::ConnectedEvVar),
+    /// OCPP 2.1 `BatteryCartridge` of an EVSE (a battery slot).
+    BatteryCartridge(super::battery_swap::CartridgeVar, u32),
 }

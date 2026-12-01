@@ -38,6 +38,7 @@ impl Station2Actor {
             TimerKey2::EventStreamFlush(id) => self.on_stream_flush(id),
             TimerKey2::Payment => self.on_payment_timer(),
             TimerKey2::V2xMode => self.v2x_after_settle(),
+            TimerKey2::BatterySwap => self.on_battery_swap_timer(),
             TimerKey2::PersistFlush => self.on_persist_flush(),
         }
     }
@@ -133,5 +134,6 @@ impl Station2Actor {
         self.refresh_network_view();
         self.refresh_iso_views();
         self.refresh_v2x_views();
+        self.refresh_battery_swap_view();
     }
 }

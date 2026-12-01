@@ -89,6 +89,9 @@ pub struct Snapshot2 {
     /// (never a password).
     #[serde(default)]
     pub network: NetworkView,
+    /// OCPP 2.1 battery swap: the batteries in the slots and the swap in progress.
+    #[serde(default)]
+    pub battery_swap: super::BatterySwapView,
 }
 
 /// An OCPP 2.1 DER control as the snapshot shows it.
@@ -268,6 +271,7 @@ impl Snapshot2 {
             event_streams: Vec::new(),
             payment: PaymentView::default(),
             network: NetworkView::default(),
+            battery_swap: super::BatterySwapView::default(),
         }
     }
 
