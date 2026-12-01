@@ -1,0 +1,12 @@
+name = "TC_B_07_CSMS"
+ocpp_version = "2.0.1"
+description = "Get Variables - multiple values"
+tags = ["csms-check", "ocpp2.0.1", "manual"]
+
+[[steps]]
+name = "the CSMS reads two variables in one request"
+action = "manual_action"
+text = "At the CSMS, read the variables OCPPCommCtrlr.OfflineThreshold and AuthCtrlr.AuthorizeRemoteStart of station ${station_id} in one GetVariables request."
+call = "GetVariables"
+match = { getVariableData = { "$size" = 2, "$contains" = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" } }, { component = { name = "AuthCtrlr" }, variable = { name = "AuthorizeRemoteStart" } }] } }
+example = { getVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "AuthorizeRemoteStart" } }, { component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" } }] }

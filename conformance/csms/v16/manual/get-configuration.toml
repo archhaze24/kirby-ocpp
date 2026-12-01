@@ -1,0 +1,11 @@
+name = "csms-get-configuration"
+description = "GetConfiguration of one key"
+tags = ["csms-check", "ocpp1.6", "manual"]
+
+[[steps]]
+name = "the CSMS reads HeartbeatInterval"
+action = "manual_action"
+text = "At the central system, read the configuration key HeartbeatInterval of station ${station_id}."
+call = "GetConfiguration"
+match = { key = { "$contains" = ["HeartbeatInterval"] } }
+example = { key = ["HeartbeatInterval"] }

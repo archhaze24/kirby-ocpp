@@ -1,0 +1,12 @@
+name = "TC_E_34_CSMS"
+ocpp_version = "2.0.1"
+description = "Check Transaction status - Without transactionId - without message in queue"
+tags = ["csms-check", "ocpp2.0.1", "manual"]
+
+[[steps]]
+name = "the CSMS asks whether transaction messages are queued"
+action = "manual_action"
+text = "At the CSMS, ask station ${station_id} whether it has transaction messages queued (GetTransactionStatus without a transaction id)."
+call = "GetTransactionStatus"
+match = { transactionId = { "$exists" = false } }
+example = {}

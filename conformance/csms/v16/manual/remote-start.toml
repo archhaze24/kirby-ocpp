@@ -1,0 +1,54 @@
+name = "csms-remote-start"
+description = "RemoteStartTransaction: the transaction starts and the central system accepts it"
+tags = ["csms-check", "ocpp1.6", "manual"]
+
+# valid_tag must be an idTag the CSMS accepts.
+[vars]
+valid_tag = "KIRBY-OCPP-TAG"
+
+[[steps]]
+name = "before: plug in connector 1"
+action = "plug"
+connector = 1
+
+[[steps]]
+name = "the CSMS starts a transaction remotely"
+action = "manual_action"
+text = "At the central system, start a transaction remotely on connector 1 of station ${station_id} for idTag ${valid_tag}."
+call = "RemoteStartTransaction"
+match = { idTag = "${valid_tag}" }
+example = { connectorId = 1, idTag = "${valid_tag}" }
+
+[[steps]]
+name = "the station sends StartTransaction"
+action = "expect_call"
+call = "StartTransaction"
+direction = "out"
+match = { connectorId = 1, idTag = "${valid_tag}" }
+timeout_ms = 10000
+
+[[steps]]
+name = "the CSMS accepts the transaction and gives it an id"
+action = "expect_reply"
+call = "StartTransaction"
+match = { transactionId = { "$type" = "integer" }, idTagInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "the transaction runs"
+action = "wait_for"
+condition = { kind = "tx_active", connector = 1 }
+
+[[steps]]
+name = "clean up: stop the transaction"
+action = "stop_tx"
+connector = 1
+
+[[steps]]
+name = "clean up: unplug connector 1"
+action = "unplug"
+connector = 1
+
+[[steps]]
+name = "clean up: the CSMS took every transaction message"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

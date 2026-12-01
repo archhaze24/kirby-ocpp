@@ -1,0 +1,11 @@
+name = "csms-unlock-connector"
+description = "UnlockConnector for connector 1"
+tags = ["csms-check", "ocpp1.6", "manual"]
+
+[[steps]]
+name = "the CSMS unlocks connector 1"
+action = "manual_action"
+text = "At the central system, unlock connector 1 of station ${station_id}."
+call = "UnlockConnector"
+match = { connectorId = 1 }
+example = { connectorId = 1 }

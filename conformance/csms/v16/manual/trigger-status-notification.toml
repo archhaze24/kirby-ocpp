@@ -1,0 +1,25 @@
+name = "csms-trigger-status-notification"
+description = "TriggerMessage StatusNotification for connector 1: the central system answers it"
+tags = ["csms-check", "ocpp1.6", "manual"]
+
+# Takes the answer to the StatusNotification of the boot, so the last step checks the
+# triggered one.
+[[steps]]
+name = "before: the CSMS answered the StatusNotification of the boot"
+action = "expect_reply"
+call = "StatusNotification"
+request = { connectorId = 1 }
+
+[[steps]]
+name = "the CSMS triggers a StatusNotification of connector 1"
+action = "manual_action"
+text = "At the central system, trigger a StatusNotification message for connector 1 of station ${station_id}."
+call = "TriggerMessage"
+match = { requestedMessage = "StatusNotification", connectorId = 1 }
+example = { requestedMessage = "StatusNotification", connectorId = 1 }
+
+[[steps]]
+name = "the CSMS answers the StatusNotification"
+action = "expect_reply"
+call = "StatusNotification"
+request = { connectorId = 1 }

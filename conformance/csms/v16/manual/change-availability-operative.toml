@@ -1,0 +1,38 @@
+name = "csms-change-availability-operative"
+description = "ChangeAvailability Operative for an inoperative connector 1: the central system answers StatusNotification Available"
+tags = ["csms-check", "ocpp1.6", "manual"]
+
+[[steps]]
+name = "before: the CSMS answered the StatusNotification of the boot"
+action = "expect_reply"
+call = "StatusNotification"
+request = { connectorId = 1, status = "Available" }
+
+# The check starts with connector 1 inoperative: the operator sets that first.
+[[steps]]
+name = "before: the CSMS makes connector 1 inoperative"
+action = "manual_action"
+text = "Before the check, at the central system, change the availability of connector 1 of station ${station_id} to Inoperative."
+call = "ChangeAvailability"
+match = { connectorId = 1, type = "Inoperative" }
+example = { connectorId = 1, type = "Inoperative" }
+
+[[steps]]
+name = "before: the CSMS answered StatusNotification Unavailable"
+action = "expect_reply"
+call = "StatusNotification"
+request = { connectorId = 1, status = "Unavailable" }
+
+[[steps]]
+name = "the CSMS makes connector 1 operative"
+action = "manual_action"
+text = "At the central system, change the availability of connector 1 of station ${station_id} to Operative."
+call = "ChangeAvailability"
+match = { connectorId = 1, type = "Operative" }
+example = { connectorId = 1, type = "Operative" }
+
+[[steps]]
+name = "the CSMS answers StatusNotification Available"
+action = "expect_reply"
+call = "StatusNotification"
+request = { connectorId = 1, status = "Available" }

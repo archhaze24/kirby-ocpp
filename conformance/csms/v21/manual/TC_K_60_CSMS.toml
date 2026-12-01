@@ -1,0 +1,69 @@
+name = "TC_K_60_CSMS"
+ocpp_version = "2.1"
+description = "Set Charging Profile - TxProfile with ongoing transaction on the specified EVSE"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+# valid_token must be an ISO14443 token the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+# Reusable state EnergyTransferStarted, cable first.
+[[steps]]
+name = "before: plug in the cable"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "before: present the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "before: the CSMS accepts the token"
+action = "expect_reply"
+call = "Authorize"
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "before: energy transfer starts"
+action = "wait_for"
+condition = { kind = "charging_state", evse = 1, state = "Charging" }
+
+[[steps]]
+name = "before: the transaction started"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Started" }
+capture = { transaction_id = "/transactionInfo/transactionId" }
+
+# Main. A relative profile has no startSchedule, an absolute one has one.
+[[steps]]
+name = "the CSMS sets a TxProfile for the running transaction"
+action = "manual_action"
+text = "At the CSMS, set a TxProfile charging profile on EVSE 1 of station ${station_id} for its running transaction ${transaction_id}."
+call = "SetChargingProfile"
+match = { evseId = 1, chargingProfile = { "$or" = [{ chargingProfilePurpose = "TxProfile", transactionId = "${transaction_id}", chargingProfileKind = "Relative", chargingSchedule = { "$every" = { startSchedule = { "$exists" = false } } } }, { chargingProfilePurpose = "TxProfile", transactionId = "${transaction_id}", chargingProfileKind = "Absolute", chargingSchedule = { "$every" = { startSchedule = { "$datetime" = true } } } }] } }
+example = { evseId = 1, chargingProfile = { id = 360, stackLevel = 0, chargingProfilePurpose = "TxProfile", chargingProfileKind = "Relative", transactionId = "${transaction_id}", chargingSchedule = [{ id = 1, chargingRateUnit = "A", chargingSchedulePeriod = [{ startPeriod = 0, limit = 10.0 }] }] } }
+
+[[steps]]
+name = "clean up: stop the transaction with the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "clean up: unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "clean up: the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "clean up: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

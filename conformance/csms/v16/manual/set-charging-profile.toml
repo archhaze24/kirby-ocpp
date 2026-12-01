@@ -1,0 +1,11 @@
+name = "csms-set-charging-profile"
+description = "SetChargingProfile TxDefaultProfile for connector 1"
+tags = ["csms-check", "ocpp1.6", "manual"]
+
+[[steps]]
+name = "the CSMS sets a TxDefaultProfile"
+action = "manual_action"
+text = "At the central system, set a TxDefaultProfile on connector 1 of station ${station_id} with one period from 0 s and a limit of 6 A (or 6000 W)."
+call = "SetChargingProfile"
+match = { connectorId = 1, csChargingProfiles = { chargingProfilePurpose = "TxDefaultProfile", chargingSchedule = { chargingRateUnit = { "$in" = ["A", "W"] }, chargingSchedulePeriod = { "$contains" = [{ startPeriod = 0, limit = { "$in" = [6, 6.0, 6000, 6000.0] } }] } } } }
+example = { connectorId = 1, csChargingProfiles = { chargingProfileId = 1601, stackLevel = 0, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Relative", chargingSchedule = { chargingRateUnit = "A", chargingSchedulePeriod = [{ startPeriod = 0, limit = 6.0 }] } } }

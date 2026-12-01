@@ -1,0 +1,76 @@
+name = "TC_B_22_CSMS"
+ocpp_version = "2.1"
+description = "Reset Charging Station - With Ongoing Transaction - Immediate"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+# valid_token must be an ISO14443 token the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+# Reusable state EnergyTransferStarted, cable first.
+[[steps]]
+name = "before: plug in the cable"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "before: present the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "before: the CSMS accepts the token"
+action = "expect_reply"
+call = "Authorize"
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "before: energy transfer starts"
+action = "wait_for"
+condition = { kind = "charging_state", evse = 1, state = "Charging" }
+
+# Main.
+[[steps]]
+name = "the CSMS sends Reset Immediate for the whole station"
+action = "manual_action"
+text = "At the CSMS, reset station ${station_id} with type Immediate (the whole station, no EVSE), while its transaction runs."
+call = "Reset"
+match = { type = "Immediate", evseId = { "$exists" = false } }
+example = { type = "Immediate" }
+
+[[steps]]
+name = "TransactionEvent Ended (ResetCommand, ImmediateReset) was sent"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Ended", triggerReason = "ResetCommand", transactionInfo = { stoppedReason = "ImmediateReset" } }
+timeout_ms = 10000
+
+[[steps]]
+name = "the CSMS answers TransactionEvent Ended"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Ended" }
+timeout_ms = 15000
+
+[[steps]]
+name = "the station boots again with reason RemoteReset"
+action = "expect_call"
+call = "BootNotification"
+direction = "out"
+match = { reason = "RemoteReset" }
+timeout_ms = 15000
+
+[[steps]]
+name = "the CSMS accepts the boot"
+action = "expect_reply"
+call = "BootNotification"
+request = { reason = "RemoteReset" }
+match = { status = "Accepted" }
+timeout_ms = 15000
+
+[[steps]]
+name = "clean up: unplug the cable"
+action = "unplug"
+evse = 1

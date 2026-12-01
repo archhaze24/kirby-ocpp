@@ -1,0 +1,51 @@
+name = "TC_B_20_CSMS"
+ocpp_version = "2.0.1"
+description = "Reset Charging Station - Without ongoing transaction - OnIdle"
+tags = ["csms-check", "ocpp2.0.1", "manual"]
+
+# Takes the answer to the StatusNotification of the first boot, so the last step checks the
+# one sent after the reset.
+[[steps]]
+name = "before: the CSMS answered the StatusNotification of the first boot"
+action = "expect_reply"
+call = "StatusNotification"
+request = { connectorStatus = "Available" }
+
+[[steps]]
+name = "the CSMS sends Reset OnIdle for the whole station"
+action = "manual_action"
+text = "At the CSMS, reset station ${station_id} with type OnIdle (the whole station, no EVSE)."
+call = "Reset"
+match = { type = "OnIdle", evseId = { "$exists" = false } }
+example = { type = "OnIdle" }
+
+[[steps]]
+name = "the station boots again with reason RemoteReset"
+action = "expect_call"
+call = "BootNotification"
+direction = "out"
+match = { reason = "RemoteReset" }
+timeout_ms = 15000
+
+[[steps]]
+name = "the CSMS accepts the boot"
+action = "expect_reply"
+call = "BootNotification"
+request = { reason = "RemoteReset" }
+match = { status = "Accepted" }
+timeout_ms = 15000
+
+[[steps]]
+name = "the station reports connector 1 Available"
+action = "expect_call"
+call = "StatusNotification"
+direction = "out"
+match = { evseId = 1, connectorId = 1, connectorStatus = "Available" }
+timeout_ms = 10000
+
+[[steps]]
+name = "the CSMS answers the StatusNotification"
+action = "expect_reply"
+call = "StatusNotification"
+request = { evseId = 1, connectorId = 1, connectorStatus = "Available" }
+timeout_ms = 10000

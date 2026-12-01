@@ -1,0 +1,18 @@
+name = "TC_F_27_CSMS"
+ocpp_version = "2.1"
+description = "Trigger message - NotImplemented"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the station will answer the trigger NotImplemented"
+action = "reply"
+call = "TriggerMessage"
+result = { status = "NotImplemented" }
+must_fire = true
+
+[[steps]]
+name = "the CSMS sends a TriggerMessage"
+action = "manual_action"
+text = "At the CSMS, trigger any message of station ${station_id}, for example a Heartbeat. The station answers NotImplemented; the CSMS shows that."
+call = "TriggerMessage"
+example = { requestedMessage = "Heartbeat" }

@@ -1,0 +1,12 @@
+name = "TC_K_03_CSMS"
+ocpp_version = "2.1"
+description = "Set Charging Profile - ChargingStationMaxProfile"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the CSMS sets a ChargingStationMaxProfile"
+action = "manual_action"
+text = "At the CSMS, set an absolute ChargingStationMaxProfile on station ${station_id} (EVSE 0): one period from 0 s with a limit of 8 A (or 8000 W)."
+call = "SetChargingProfile"
+match = { evseId = 0, chargingProfile = { stackLevel = { "$type" = "integer" }, chargingProfilePurpose = "ChargingStationMaxProfile", chargingProfileKind = "Absolute", chargingSchedule = { "$every" = { startSchedule = { "$datetime" = true }, duration = { "$type" = "integer", "$gt" = 0 }, chargingRateUnit = { "$in" = ["A", "W"] }, chargingSchedulePeriod = { "$contains" = [{ startPeriod = 0, limit = { "$in" = [8, 8.0, 8000, 8000.0] } }] } } } } }
+example = { evseId = 0, chargingProfile = { id = 303, stackLevel = 0, chargingProfilePurpose = "ChargingStationMaxProfile", chargingProfileKind = "Absolute", chargingSchedule = [{ id = 1, startSchedule = "2026-01-01T00:00:00Z", duration = 86400, chargingRateUnit = "A", chargingSchedulePeriod = [{ startPeriod = 0, limit = 8.0 }] }] } }

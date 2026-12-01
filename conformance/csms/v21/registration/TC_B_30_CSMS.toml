@@ -1,0 +1,28 @@
+name = "TC_B_30_CSMS"
+ocpp_version = "2.1"
+description = "Cold Boot Charging Station - Pending/Rejected - SecurityError"
+tags = ["csms-check", "ocpp2.1", "registration"]
+wait_boot = "answered"
+
+# Set the CSMS up to answer the first BootNotification of this station id Pending or
+# Rejected, with an interval long enough for the run; run it with its own --id.
+
+[[steps]]
+name = "the CSMS answers the boot Pending or Rejected"
+action = "expect_reply"
+call = "BootNotification"
+match = { status = { "$in" = ["Pending", "Rejected"] } }
+
+[[steps]]
+name = "the station sends a StatusNotification before it is accepted"
+action = "send_raw"
+call = "StatusNotification"
+payload = { timestamp = "2026-01-01T00:00:00Z", connectorStatus = "Available", evseId = 1, connectorId = 1 }
+expect = { error = true }
+
+[[steps]]
+name = "the CSMS refuses it with SecurityError"
+action = "expect_reply"
+call = "StatusNotification"
+error = true
+error_code = "SecurityError"

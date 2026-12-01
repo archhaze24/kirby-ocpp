@@ -1,0 +1,37 @@
+name = "TC_B_31_CSMS"
+ocpp_version = "2.1"
+description = "Cold Boot Charging Station - Pending/Rejected - TriggerMessage"
+tags = ["csms-check", "ocpp2.1", "registration"]
+wait_boot = "answered"
+
+# Set the CSMS up to answer the first BootNotification of this station id Pending, with an
+# interval long enough for the run; run it with its own --id. The Rejected variant of the
+# test case cannot run: a rejected station answers every CSMS command with SecurityError.
+
+[[steps]]
+name = "the CSMS answers the boot Pending"
+action = "expect_reply"
+call = "BootNotification"
+match = { status = "Pending" }
+
+[[steps]]
+name = "the CSMS triggers a BootNotification"
+action = "manual_action"
+text = "At the CSMS, trigger a BootNotification message of the pending station ${station_id}, then accept it."
+call = "TriggerMessage"
+match = { requestedMessage = "BootNotification" }
+example = { requestedMessage = "BootNotification" }
+
+[[steps]]
+name = "the station sends BootNotification (Triggered)"
+action = "expect_call"
+call = "BootNotification"
+direction = "out"
+match = { reason = "Triggered" }
+
+[[steps]]
+name = "the CSMS accepts the triggered boot"
+action = "expect_reply"
+call = "BootNotification"
+request = { reason = "Triggered" }
+match = { status = "Accepted" }

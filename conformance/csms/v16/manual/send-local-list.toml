@@ -1,0 +1,15 @@
+name = "csms-send-local-list"
+description = "SendLocalList Full with at least one idTag"
+tags = ["csms-check", "ocpp1.6", "manual"]
+
+# valid_tag must be an idTag the CSMS accepts.
+[vars]
+valid_tag = "KIRBY-OCPP-TAG"
+
+[[steps]]
+name = "the CSMS sends a full local list"
+action = "manual_action"
+text = "At the central system, send a full local authorization list with at least one idTag (for example ${valid_tag}) to station ${station_id}."
+call = "SendLocalList"
+match = { updateType = "Full", listVersion = { "$gt" = 0 }, localAuthorizationList = { "$size" = { "$gt" = 0 }, "$every" = { idTagInfo = { "$exists" = true } } } }
+example = { listVersion = 1, updateType = "Full", localAuthorizationList = [{ idTag = "${valid_tag}", idTagInfo = { status = "Accepted" } }] }

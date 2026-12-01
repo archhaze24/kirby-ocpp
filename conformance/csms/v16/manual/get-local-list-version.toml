@@ -1,0 +1,10 @@
+name = "csms-get-local-list-version"
+description = "GetLocalListVersion"
+tags = ["csms-check", "ocpp1.6", "manual"]
+
+[[steps]]
+name = "the CSMS asks for the local list version"
+action = "manual_action"
+text = "At the central system, get the local authorization list version of station ${station_id}."
+call = "GetLocalListVersion"
+example = {}

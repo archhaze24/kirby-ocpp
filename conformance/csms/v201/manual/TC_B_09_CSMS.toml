@@ -1,0 +1,12 @@
+name = "TC_B_09_CSMS"
+ocpp_version = "2.0.1"
+description = "Set Variables - single value"
+tags = ["csms-check", "ocpp2.0.1", "manual"]
+
+[[steps]]
+name = "the CSMS sets OCPPCommCtrlr.OfflineThreshold to 123"
+action = "manual_action"
+text = "At the CSMS, set the variable OCPPCommCtrlr.OfflineThreshold of station ${station_id} to 123."
+call = "SetVariables"
+match = { setVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeValue = "123", attributeType = { "$or" = [{ "$exists" = false }, "Actual"] } }] }
+example = { setVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeValue = "123" }] }

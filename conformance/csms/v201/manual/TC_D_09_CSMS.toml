@@ -1,0 +1,12 @@
+name = "TC_D_09_CSMS"
+ocpp_version = "2.0.1"
+description = "Get Local List Version - No list available"
+tags = ["csms-check", "ocpp2.0.1", "manual"]
+
+# A fresh station has no local list: it reports version 0.
+[[steps]]
+name = "the CSMS asks for the local list version"
+action = "manual_action"
+text = "At the CSMS, get the Local Authorization List version of station ${station_id}. The station has no list and reports version 0."
+call = "GetLocalListVersion"
+example = {}

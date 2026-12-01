@@ -1,0 +1,27 @@
+name = "TC_F_23_CSMS"
+ocpp_version = "2.1"
+description = "Trigger message - StatusNotification - Specific EVSE - Available"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+# Takes the answer to the StatusNotification of the boot, so the last step checks the
+# triggered one.
+[[steps]]
+name = "before: the CSMS answered the StatusNotification of the boot"
+action = "expect_reply"
+call = "StatusNotification"
+request = { connectorStatus = "Available" }
+
+# Main.
+[[steps]]
+name = "the CSMS triggers a StatusNotification of EVSE 1"
+action = "manual_action"
+text = "At the CSMS, trigger a StatusNotification message for connector 1 of EVSE 1 of station ${station_id}."
+call = "TriggerMessage"
+match = { requestedMessage = "StatusNotification", evse = { id = 1 } }
+example = { requestedMessage = "StatusNotification", evse = { id = 1, connectorId = 1 } }
+
+[[steps]]
+name = "the CSMS answers StatusNotification Available"
+action = "expect_reply"
+call = "StatusNotification"
+request = { evseId = 1, connectorId = 1, connectorStatus = "Available" }

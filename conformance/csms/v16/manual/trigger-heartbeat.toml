@@ -1,0 +1,17 @@
+name = "csms-trigger-heartbeat"
+description = "TriggerMessage Heartbeat: the central system answers the triggered Heartbeat"
+tags = ["csms-check", "ocpp1.6", "manual"]
+
+[[steps]]
+name = "the CSMS triggers a Heartbeat"
+action = "manual_action"
+text = "At the central system, trigger a Heartbeat message of station ${station_id}."
+call = "TriggerMessage"
+match = { requestedMessage = "Heartbeat" }
+example = { requestedMessage = "Heartbeat" }
+
+[[steps]]
+name = "the CSMS answers the Heartbeat with its time"
+action = "expect_reply"
+call = "Heartbeat"
+match = { currentTime = { "$datetime" = true } }

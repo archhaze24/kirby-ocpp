@@ -1,0 +1,71 @@
+name = "TC_E_21_CSMS"
+ocpp_version = "2.0.1"
+description = "Stop transaction options - StopAuthorized - Remote"
+tags = ["csms-check", "ocpp2.0.1", "manual"]
+
+# valid_token must be an ISO14443 token the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+# Reusable state EnergyTransferStarted, cable first.
+[[steps]]
+name = "before: plug in the cable"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "before: present the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "before: the CSMS accepts the token"
+action = "expect_reply"
+call = "Authorize"
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "before: energy transfer starts"
+action = "wait_for"
+condition = { kind = "charging_state", evse = 1, state = "Charging" }
+
+[[steps]]
+name = "before: the transaction started"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Started" }
+capture = { transaction_id = "/transactionInfo/transactionId" }
+
+# Main.
+[[steps]]
+name = "the CSMS asks to stop the transaction"
+action = "manual_action"
+text = "At the CSMS, stop the running transaction ${transaction_id} of station ${station_id} remotely."
+call = "RequestStopTransaction"
+match = { transactionId = "${transaction_id}" }
+example = { transactionId = "${transaction_id}" }
+
+[[steps]]
+name = "TransactionEvent Ended (RemoteStop, Remote) was sent"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Ended", triggerReason = "RemoteStop", transactionInfo = { stoppedReason = "Remote" } }
+
+[[steps]]
+name = "the CSMS answers TransactionEvent Ended"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Ended" }
+
+[[steps]]
+name = "clean up: unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "clean up: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

@@ -1,0 +1,17 @@
+name = "TC_F_12_CSMS"
+ocpp_version = "2.1"
+description = "Trigger message - MeterValues - All EVSE"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the CSMS triggers MeterValues of every EVSE"
+action = "manual_action"
+text = "At the CSMS, trigger a MeterValues message for every EVSE of station ${station_id} (no EVSE given)."
+call = "TriggerMessage"
+match = { requestedMessage = "MeterValues", evse = { "$exists" = false } }
+example = { requestedMessage = "MeterValues" }
+
+[[steps]]
+name = "the CSMS answers the MeterValues"
+action = "expect_reply"
+call = "MeterValues"

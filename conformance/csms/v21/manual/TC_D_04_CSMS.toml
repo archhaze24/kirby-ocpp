@@ -1,0 +1,12 @@
+name = "TC_D_04_CSMS"
+ocpp_version = "2.1"
+description = "Send Local Authorization List - Full with empty list"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the CSMS sends a full local list without entries"
+action = "manual_action"
+text = "At the CSMS, send a full Local Authorization List without any entries to station ${station_id} (this empties the list)."
+call = "SendLocalList"
+match = { updateType = "Full", localAuthorizationList = { "$or" = [{ "$exists" = false }, { "$size" = 0 }] } }
+example = { versionNumber = 4, updateType = "Full" }

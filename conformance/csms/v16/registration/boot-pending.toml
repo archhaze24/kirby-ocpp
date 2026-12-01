@@ -1,0 +1,20 @@
+name = "csms-boot-pending"
+description = "A first boot answered Pending, then a later boot accepted"
+tags = ["csms-check", "ocpp1.6", "registration"]
+wait_boot = "answered"
+
+# Set the central system up to answer the first BootNotification of this station id Pending
+# (with an interval of a few seconds) and a later one Accepted; run it with its own --id.
+
+[[steps]]
+name = "the CSMS answers the first boot Pending"
+action = "expect_reply"
+call = "BootNotification"
+match = { status = "Pending", interval = { "$type" = "integer", "$gte" = 0 }, currentTime = { "$datetime" = true } }
+
+[[steps]]
+name = "the CSMS accepts a later boot"
+action = "expect_reply"
+call = "BootNotification"
+match = { status = "Accepted", interval = { "$type" = "integer", "$gte" = 0 }, currentTime = { "$datetime" = true } }
+timeout_ms = 300000

@@ -1,0 +1,12 @@
+name = "TC_F_06_CSMS"
+ocpp_version = "2.1"
+description = "Remote unlock Connector - Without ongoing transaction - Accepted"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the CSMS unlocks connector 1 of EVSE 1"
+action = "manual_action"
+text = "At the CSMS, unlock connector 1 of EVSE 1 of station ${station_id}."
+call = "UnlockConnector"
+match = { evseId = 1, connectorId = 1 }
+example = { evseId = 1, connectorId = 1 }

@@ -1,0 +1,18 @@
+name = "TC_G_05_CSMS"
+ocpp_version = "2.1"
+description = "Change Availability Charging Station - Operative to inoperative"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the CSMS makes the station inoperative"
+action = "manual_action"
+text = "At the CSMS, change the availability of the whole station ${station_id} to Inoperative (no EVSE)."
+call = "ChangeAvailability"
+match = { operationalStatus = "Inoperative", evse = { "$exists" = false } }
+example = { operationalStatus = "Inoperative" }
+
+[[steps]]
+name = "the CSMS answers StatusNotification Unavailable"
+action = "expect_reply"
+call = "StatusNotification"
+request = { connectorStatus = "Unavailable" }

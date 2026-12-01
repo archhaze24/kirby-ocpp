@@ -1,0 +1,63 @@
+name = "TC_G_17_CSMS"
+ocpp_version = "2.0.1"
+description = "Change Availability Connector - With ongoing transaction"
+tags = ["csms-check", "ocpp2.0.1", "manual"]
+
+# valid_token must be an ISO14443 token the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+# Reusable state EnergyTransferStarted, cable first.
+[[steps]]
+name = "before: plug in the cable"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "before: present the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "before: the CSMS accepts the token"
+action = "expect_reply"
+call = "Authorize"
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "before: energy transfer starts"
+action = "wait_for"
+condition = { kind = "charging_state", evse = 1, state = "Charging" }
+
+# Main.
+[[steps]]
+name = "the CSMS makes connector 1 of EVSE 1 inoperative"
+action = "manual_action"
+text = "At the CSMS, change the availability of connector 1 of EVSE 1 of station ${station_id} to Inoperative. A transaction runs, so the station schedules the change."
+call = "ChangeAvailability"
+match = { operationalStatus = "Inoperative", evse = { id = 1, connectorId = 1 } }
+example = { operationalStatus = "Inoperative", evse = { id = 1, connectorId = 1 } }
+
+[[steps]]
+name = "the driver stops the transaction with the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "the driver unplugs the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "the CSMS answers StatusNotification Unavailable"
+action = "expect_reply"
+call = "StatusNotification"
+request = { evseId = 1, connectorId = 1, connectorStatus = "Unavailable" }
+timeout_ms = 10000
+
+[[steps]]
+name = "clean up: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

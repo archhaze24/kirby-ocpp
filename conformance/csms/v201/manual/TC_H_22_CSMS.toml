@@ -1,0 +1,24 @@
+name = "TC_H_22_CSMS"
+ocpp_version = "2.0.1"
+description = "Reserve a specific EVSE - Configured to Reject"
+tags = ["csms-check", "ocpp2.0.1", "manual"]
+
+# valid_token must be a token of type token_type the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+token_type = "ISO14443"
+
+[[steps]]
+name = "the station will reject the reservation"
+action = "reply"
+call = "ReserveNow"
+result = { status = "Rejected" }
+must_fire = true
+
+[[steps]]
+name = "the CSMS reserves EVSE 1"
+action = "manual_action"
+text = "At the CSMS, reserve EVSE 1 of station ${station_id} for idToken ${valid_token} (type ${token_type}). The station answers Rejected; the CSMS shows that."
+call = "ReserveNow"
+match = { idToken = { idToken = "${valid_token}" } }
+example = { id = 222, expiryDateTime = "2099-01-01T00:00:00Z", evseId = 1, idToken = { idToken = "${valid_token}", type = "${token_type}" } }

@@ -1,0 +1,12 @@
+name = "TC_B_10_CSMS"
+ocpp_version = "2.1"
+description = "Set Variables - multiple values"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the CSMS sets two variables in one request"
+action = "manual_action"
+text = "At the CSMS, set the variables OCPPCommCtrlr.OfflineThreshold to 123 and AuthCtrlr.AuthorizeRemoteStart to false on station ${station_id}, in one SetVariables request."
+call = "SetVariables"
+match = { setVariableData = { "$size" = 2, "$contains" = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeValue = "123", attributeType = { "$or" = [{ "$exists" = false }, "Actual"] } }, { component = { name = "AuthCtrlr" }, variable = { name = "AuthorizeRemoteStart" }, attributeValue = "false", attributeType = { "$or" = [{ "$exists" = false }, "Actual"] } }] } }
+example = { setVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeValue = "123" }, { component = { name = "AuthCtrlr" }, variable = { name = "AuthorizeRemoteStart" }, attributeValue = "false", attributeType = "Actual" }] }

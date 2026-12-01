@@ -1,0 +1,11 @@
+name = "TC_C_37_CSMS"
+ocpp_version = "2.1"
+description = "Clear Authorization Data in Authorization Cache - Accepted"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the CSMS clears the authorization cache"
+action = "manual_action"
+text = "At the CSMS, clear the authorization cache of station ${station_id}."
+call = "ClearCache"
+example = {}

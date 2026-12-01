@@ -1,0 +1,10 @@
+name = "csms-clear-cache"
+description = "ClearCache"
+tags = ["csms-check", "ocpp1.6", "manual"]
+
+[[steps]]
+name = "the CSMS clears the authorization cache"
+action = "manual_action"
+text = "At the central system, clear the authorization cache of station ${station_id}."
+call = "ClearCache"
+example = {}

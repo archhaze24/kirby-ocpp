@@ -1,0 +1,17 @@
+name = "csms-change-availability-inoperative"
+description = "ChangeAvailability Inoperative for connector 1: the central system answers StatusNotification Unavailable"
+tags = ["csms-check", "ocpp1.6", "manual"]
+
+[[steps]]
+name = "the CSMS makes connector 1 inoperative"
+action = "manual_action"
+text = "At the central system, change the availability of connector 1 of station ${station_id} to Inoperative."
+call = "ChangeAvailability"
+match = { connectorId = 1, type = "Inoperative" }
+example = { connectorId = 1, type = "Inoperative" }
+
+[[steps]]
+name = "the CSMS answers StatusNotification Unavailable"
+action = "expect_reply"
+call = "StatusNotification"
+request = { connectorId = 1, status = "Unavailable" }

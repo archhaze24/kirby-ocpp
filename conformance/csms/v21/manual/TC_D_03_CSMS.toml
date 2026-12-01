@@ -1,0 +1,16 @@
+name = "TC_D_03_CSMS"
+ocpp_version = "2.1"
+description = "Send Local Authorization List - Differential Remove"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+# valid_token must be an ISO14443 token the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+[[steps]]
+name = "the CSMS removes idTokens with a differential update"
+action = "manual_action"
+text = "At the CSMS, remove some idTokens (for example ${valid_token}) from the Local Authorization List of station ${station_id} with a differential update (entries without idTokenInfo)."
+call = "SendLocalList"
+match = { updateType = "Differential", versionNumber = { "$gt" = 0 }, localAuthorizationList = { "$size" = { "$gt" = 0 }, "$every" = { idTokenInfo = { "$exists" = false } } } }
+example = { versionNumber = 3, updateType = "Differential", localAuthorizationList = [{ idToken = { idToken = "${valid_token}", type = "ISO14443" } }] }

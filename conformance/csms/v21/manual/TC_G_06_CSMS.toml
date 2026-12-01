@@ -1,0 +1,40 @@
+name = "TC_G_06_CSMS"
+ocpp_version = "2.1"
+description = "Change Availability Charging Station - Inoperative to operative"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "before: the CSMS answered the StatusNotification of the boot"
+action = "expect_reply"
+call = "StatusNotification"
+request = { connectorStatus = "Available" }
+
+# The test case starts with the station inoperative: the operator sets that first.
+[[steps]]
+name = "before: the CSMS makes the station inoperative"
+action = "manual_action"
+text = "Before the test, at the CSMS, change the availability of the whole station ${station_id} to Inoperative."
+call = "ChangeAvailability"
+match = { operationalStatus = "Inoperative", evse = { "$exists" = false } }
+example = { operationalStatus = "Inoperative" }
+
+[[steps]]
+name = "before: the CSMS answered StatusNotification Unavailable"
+action = "expect_reply"
+call = "StatusNotification"
+request = { connectorStatus = "Unavailable" }
+
+# Main.
+[[steps]]
+name = "the CSMS makes the station operative"
+action = "manual_action"
+text = "At the CSMS, change the availability of the whole station ${station_id} to Operative (no EVSE)."
+call = "ChangeAvailability"
+match = { operationalStatus = "Operative", evse = { "$exists" = false } }
+example = { operationalStatus = "Operative" }
+
+[[steps]]
+name = "the CSMS answers StatusNotification Available"
+action = "expect_reply"
+call = "StatusNotification"
+request = { connectorStatus = "Available" }

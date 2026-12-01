@@ -1,0 +1,12 @@
+name = "TC_K_43_CSMS"
+ocpp_version = "2.0.1"
+description = "Get Composite Schedule - Specific EVSE"
+tags = ["csms-check", "ocpp2.0.1", "manual"]
+
+[[steps]]
+name = "the CSMS asks for the composite schedule of EVSE 1"
+action = "manual_action"
+text = "At the CSMS, request the composite schedule of EVSE 1 of station ${station_id} for 300 seconds, in A or W."
+call = "GetCompositeSchedule"
+match = { evseId = 1, duration = { "$type" = "integer", "$gt" = 0 }, chargingRateUnit = { "$in" = ["A", "W"] } }
+example = { evseId = 1, duration = 300, chargingRateUnit = "A" }

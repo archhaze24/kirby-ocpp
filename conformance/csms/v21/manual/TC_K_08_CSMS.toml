@@ -1,0 +1,13 @@
+name = "TC_K_08_CSMS"
+ocpp_version = "2.1"
+description = "Clear Charging Profile - Without previous charging profile"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+# The station has no profile, so it answers Unknown.
+[[steps]]
+name = "the CSMS clears TxDefaultProfiles of EVSE 1 by criteria"
+action = "manual_action"
+text = "At the CSMS, clear the TxDefaultProfile of EVSE 1 of station ${station_id} by purpose, stack level and EVSE (no profile id). The station has none and answers Unknown."
+call = "ClearChargingProfile"
+match = { chargingProfileId = { "$exists" = false }, chargingProfileCriteria = { chargingProfilePurpose = "TxDefaultProfile", stackLevel = { "$type" = "integer" }, evseId = 1 } }
+example = { chargingProfileCriteria = { evseId = 1, chargingProfilePurpose = "TxDefaultProfile", stackLevel = 0 } }

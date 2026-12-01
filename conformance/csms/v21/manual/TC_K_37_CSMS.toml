@@ -1,0 +1,54 @@
+name = "TC_K_37_CSMS"
+ocpp_version = "2.1"
+description = "Remote start transaction with charging profile - Success"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+# valid_token must be a token of type token_type the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+token_type = "ISO14443"
+
+[[steps]]
+name = "before: start transactions on authorization"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStartPoint"
+value = "Authorized"
+
+# Main. A relative profile has no startSchedule, an absolute one has one.
+[[steps]]
+name = "the CSMS starts a transaction with a TxProfile"
+action = "manual_action"
+text = "At the CSMS, start a transaction remotely on EVSE 1 of station ${station_id} for idToken ${valid_token} (type ${token_type}), with a TxProfile charging profile (no transaction id)."
+call = "RequestStartTransaction"
+match = { evseId = 1, idToken = { idToken = "${valid_token}", type = "${token_type}" }, chargingProfile = { "$or" = [{ chargingProfilePurpose = "TxProfile", transactionId = { "$exists" = false }, chargingProfileKind = "Relative", chargingSchedule = { "$every" = { startSchedule = { "$exists" = false } } } }, { chargingProfilePurpose = "TxProfile", transactionId = { "$exists" = false }, chargingProfileKind = "Absolute", chargingSchedule = { "$every" = { startSchedule = { "$datetime" = true } } } }] } }
+example = { remoteStartId = 337, evseId = 1, idToken = { idToken = "${valid_token}", type = "${token_type}" }, chargingProfile = { id = 337, stackLevel = 0, chargingProfilePurpose = "TxProfile", chargingProfileKind = "Relative", chargingSchedule = [{ id = 1, chargingRateUnit = "A", chargingSchedulePeriod = [{ startPeriod = 0, limit = 10.0 }] }] } }
+
+[[steps]]
+name = "TransactionEvent (RemoteStart) with a remoteStartId was sent"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { triggerReason = "RemoteStart", transactionInfo = { remoteStartId = { "$exists" = true } } }
+
+[[steps]]
+name = "the CSMS answers TransactionEvent RemoteStart"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { triggerReason = "RemoteStart" }
+
+[[steps]]
+name = "clean up: stop the transaction with the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "clean up: the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "clean up: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

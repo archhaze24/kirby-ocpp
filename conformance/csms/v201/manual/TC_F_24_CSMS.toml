@@ -1,0 +1,42 @@
+name = "TC_F_24_CSMS"
+ocpp_version = "2.0.1"
+description = "Trigger message - StatusNotification - Specific EVSE - Occupied"
+tags = ["csms-check", "ocpp2.0.1", "manual"]
+
+[[steps]]
+name = "before: start transactions on authorization"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStartPoint"
+value = "Authorized"
+
+[[steps]]
+name = "before: plug in the cable"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "before: the CSMS answered StatusNotification Occupied"
+action = "expect_reply"
+call = "StatusNotification"
+request = { connectorStatus = "Occupied" }
+
+# Main.
+[[steps]]
+name = "the CSMS triggers a StatusNotification of EVSE 1"
+action = "manual_action"
+text = "At the CSMS, trigger a StatusNotification message for connector 1 of EVSE 1 of station ${station_id}. A cable is plugged in."
+call = "TriggerMessage"
+match = { requestedMessage = "StatusNotification", evse = { id = 1 } }
+example = { requestedMessage = "StatusNotification", evse = { id = 1, connectorId = 1 } }
+
+[[steps]]
+name = "the CSMS answers StatusNotification Occupied"
+action = "expect_reply"
+call = "StatusNotification"
+request = { evseId = 1, connectorId = 1, connectorStatus = "Occupied" }
+
+[[steps]]
+name = "clean up: unplug the cable"
+action = "unplug"
+evse = 1

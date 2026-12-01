@@ -1,0 +1,42 @@
+name = "csms-cancel-reservation"
+description = "CancelReservation with the id of the reservation: the central system answers StatusNotification Available"
+tags = ["csms-check", "ocpp1.6", "manual"]
+
+# valid_tag must be an idTag the CSMS accepts.
+[vars]
+valid_tag = "KIRBY-OCPP-TAG"
+
+[[steps]]
+name = "before: the CSMS answered the StatusNotification of the boot"
+action = "expect_reply"
+call = "StatusNotification"
+request = { connectorId = 1, status = "Available" }
+
+[[steps]]
+name = "the CSMS reserves connector 1"
+action = "manual_action"
+text = "At the central system, reserve connector 1 of station ${station_id} for idTag ${valid_tag}."
+call = "ReserveNow"
+match = { connectorId = 1, idTag = "${valid_tag}" }
+example = { connectorId = 1, expiryDate = "2099-01-01T00:00:00Z", idTag = "${valid_tag}", reservationId = 1602 }
+capture = { reservation_id = "/reservationId" }
+
+[[steps]]
+name = "the CSMS answers StatusNotification Reserved"
+action = "expect_reply"
+call = "StatusNotification"
+request = { connectorId = 1, status = "Reserved" }
+
+[[steps]]
+name = "the CSMS cancels the reservation"
+action = "manual_action"
+text = "At the central system, cancel the reservation ${reservation_id} of station ${station_id}."
+call = "CancelReservation"
+match = { reservationId = "${reservation_id}" }
+example = { reservationId = "${reservation_id}" }
+
+[[steps]]
+name = "the CSMS answers StatusNotification Available"
+action = "expect_reply"
+call = "StatusNotification"
+request = { connectorId = 1, status = "Available" }

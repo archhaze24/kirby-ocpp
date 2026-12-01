@@ -1,0 +1,46 @@
+name = "TC_H_20_CSMS"
+ocpp_version = "2.1"
+description = "Charging Station cancels reservation when Faulted"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+# valid_token must be a token of type token_type the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+token_type = "ISO14443"
+
+[[steps]]
+name = "the CSMS reserves EVSE 1"
+action = "manual_action"
+text = "At the CSMS, reserve EVSE 1 of station ${station_id} for idToken ${valid_token} (type ${token_type}), without a connector type."
+call = "ReserveNow"
+match = { evseId = 1, connectorType = { "$exists" = false }, idToken = { idToken = "${valid_token}", type = "${token_type}" } }
+example = { id = 220, expiryDateTime = "2099-01-01T00:00:00Z", evseId = 1, idToken = { idToken = "${valid_token}", type = "${token_type}" } }
+capture = { reservation_id = "/id" }
+
+[[steps]]
+name = "the CSMS answers StatusNotification Reserved"
+action = "expect_reply"
+call = "StatusNotification"
+request = { evseId = 1, connectorStatus = "Reserved" }
+
+[[steps]]
+name = "EVSE 1 becomes faulted"
+action = "fault"
+evse = 1
+
+[[steps]]
+name = "the CSMS answers StatusNotification Faulted"
+action = "expect_reply"
+call = "StatusNotification"
+request = { evseId = 1, connectorStatus = "Faulted" }
+
+[[steps]]
+name = "the CSMS answers ReservationStatusUpdate Removed"
+action = "expect_reply"
+call = "ReservationStatusUpdate"
+request = { reservationId = "${reservation_id}", reservationUpdateStatus = "Removed" }
+
+[[steps]]
+name = "clean up: clear the fault"
+action = "clear_fault"
+evse = 1

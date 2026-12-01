@@ -1,0 +1,13 @@
+name = "TC_K_02_CSMS"
+ocpp_version = "2.0.1"
+description = "Set Charging Profile - TxProfile without ongoing transaction on the specified EVSE"
+tags = ["csms-check", "ocpp2.0.1", "manual"]
+
+# No transaction runs, so the station rejects the profile.
+[[steps]]
+name = "the CSMS sets a relative TxProfile on EVSE 1"
+action = "manual_action"
+text = "At the CSMS, set a relative TxProfile on EVSE 1 of station ${station_id}: one period from 0 s with a limit of 7 A (or 7000 W). No transaction runs, so the station rejects it."
+call = "SetChargingProfile"
+match = { evseId = 1, chargingProfile = { chargingProfilePurpose = "TxProfile", chargingProfileKind = "Relative", chargingSchedule = { "$every" = { startSchedule = { "$exists" = false }, chargingRateUnit = { "$in" = ["A", "W"] }, chargingSchedulePeriod = { "$contains" = [{ startPeriod = 0, limit = { "$in" = [7, 7.0, 7000, 7000.0] } }] } } } } }
+example = { evseId = 1, chargingProfile = { id = 302, stackLevel = 0, chargingProfilePurpose = "TxProfile", chargingProfileKind = "Relative", chargingSchedule = [{ id = 1, chargingRateUnit = "A", chargingSchedulePeriod = [{ startPeriod = 0, limit = 7.0 }] }] } }

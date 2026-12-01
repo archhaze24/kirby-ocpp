@@ -1,0 +1,11 @@
+name = "csms-clear-charging-profile"
+description = "ClearChargingProfile of the TxDefaultProfiles of connector 1"
+tags = ["csms-check", "ocpp1.6", "manual"]
+
+[[steps]]
+name = "the CSMS clears the TxDefaultProfiles of connector 1"
+action = "manual_action"
+text = "At the central system, clear the TxDefaultProfile charging profiles of connector 1 of station ${station_id}."
+call = "ClearChargingProfile"
+match = { connectorId = 1, chargingProfilePurpose = "TxDefaultProfile" }
+example = { connectorId = 1, chargingProfilePurpose = "TxDefaultProfile" }

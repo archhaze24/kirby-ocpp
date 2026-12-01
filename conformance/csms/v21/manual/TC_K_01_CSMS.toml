@@ -1,0 +1,12 @@
+name = "TC_K_01_CSMS"
+ocpp_version = "2.1"
+description = "Set Charging Profile - TxDefaultProfile - Specific EVSE"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the CSMS sets a TxDefaultProfile on EVSE 1"
+action = "manual_action"
+text = "At the CSMS, set an absolute TxDefaultProfile on EVSE 1 of station ${station_id}: valid from now, starting now, one period from 0 s with a limit of 6 A (or 6000 W)."
+call = "SetChargingProfile"
+match = { evseId = 1, chargingProfile = { stackLevel = { "$type" = "integer" }, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Absolute", validFrom = { "$datetime" = true }, validTo = { "$datetime" = true }, chargingSchedule = { "$every" = { startSchedule = { "$datetime" = true }, duration = { "$type" = "integer", "$gt" = 0 }, chargingRateUnit = { "$in" = ["A", "W"] }, chargingSchedulePeriod = { "$contains" = [{ startPeriod = 0, limit = { "$in" = [6, 6.0, 6000, 6000.0] } }] } } } } }
+example = { evseId = 1, chargingProfile = { id = 301, stackLevel = 0, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Absolute", validFrom = "2026-01-01T00:00:00Z", validTo = "2099-01-01T00:00:00Z", chargingSchedule = [{ id = 1, startSchedule = "2026-01-01T00:00:00Z", duration = 86400, chargingRateUnit = "A", chargingSchedulePeriod = [{ startPeriod = 0, limit = 6.0 }] }] } }

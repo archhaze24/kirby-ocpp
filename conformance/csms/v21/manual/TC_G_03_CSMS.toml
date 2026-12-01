@@ -1,0 +1,18 @@
+name = "TC_G_03_CSMS"
+ocpp_version = "2.1"
+description = "Change Availability EVSE - Operative to inoperative"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the CSMS makes EVSE 1 inoperative"
+action = "manual_action"
+text = "At the CSMS, change the availability of EVSE 1 of station ${station_id} to Inoperative (the whole EVSE, no connector)."
+call = "ChangeAvailability"
+match = { operationalStatus = "Inoperative", evse = { id = 1, connectorId = { "$exists" = false } } }
+example = { operationalStatus = "Inoperative", evse = { id = 1 } }
+
+[[steps]]
+name = "the CSMS answers StatusNotification Unavailable"
+action = "expect_reply"
+call = "StatusNotification"
+request = { evseId = 1, connectorStatus = "Unavailable" }

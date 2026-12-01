@@ -1,0 +1,61 @@
+name = "TC_K_29_CSMS"
+ocpp_version = "2.1"
+description = "Get Charging Profile - EvseId 0"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+# valid_token must be an ISO14443 token the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+# Reusable state EnergyTransferStarted, cable first.
+[[steps]]
+name = "before: plug in the cable"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "before: present the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "before: the CSMS accepts the token"
+action = "expect_reply"
+call = "Authorize"
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "before: energy transfer starts"
+action = "wait_for"
+condition = { kind = "charging_state", evse = 1, state = "Charging" }
+
+# Main.
+[[steps]]
+name = "the CSMS asks for the profiles of EVSE 0 by purpose"
+action = "manual_action"
+text = "At the CSMS, request the charging profiles of station ${station_id} for EVSE 0 with one profile purpose (no stack level, limit source or profile id)."
+call = "GetChargingProfiles"
+match = { requestId = { "$type" = "integer" }, evseId = 0, chargingProfile = { chargingProfilePurpose = { "$type" = "string" }, stackLevel = { "$exists" = false }, chargingLimitSource = { "$exists" = false }, chargingProfileId = { "$exists" = false } } }
+example = { requestId = 329, evseId = 0, chargingProfile = { chargingProfilePurpose = "TxDefaultProfile" } }
+
+[[steps]]
+name = "clean up: stop the transaction with the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "clean up: unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "clean up: the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "clean up: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

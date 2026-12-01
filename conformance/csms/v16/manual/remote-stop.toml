@@ -1,0 +1,48 @@
+name = "csms-remote-stop"
+description = "RemoteStopTransaction with the id of the running transaction; the central system takes the stop"
+tags = ["csms-check", "ocpp1.6", "manual"]
+
+# valid_tag must be an idTag the CSMS accepts.
+[vars]
+valid_tag = "KIRBY-OCPP-TAG"
+
+[[steps]]
+name = "before: plug in connector 1"
+action = "plug"
+connector = 1
+
+[[steps]]
+name = "before: start a transaction"
+action = "start_tx"
+connector = 1
+id_tag = "${valid_tag}"
+
+[[steps]]
+name = "the CSMS stops the transaction remotely"
+action = "manual_action"
+text = "At the central system, stop the running transaction on connector 1 of station ${station_id} remotely."
+call = "RemoteStopTransaction"
+match = { transactionId = { "$type" = "integer" } }
+example = { transactionId = 1 }
+
+# The transaction stopped remotely; unplugging stops it otherwise.
+[[steps]]
+name = "unplug connector 1"
+action = "unplug"
+connector = 1
+
+[[steps]]
+name = "the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", connector = 1 }
+timeout_ms = 10000
+
+[[steps]]
+name = "the CSMS answers StopTransaction"
+action = "expect_reply"
+call = "StopTransaction"
+
+[[steps]]
+name = "clean up: the CSMS took every transaction message"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

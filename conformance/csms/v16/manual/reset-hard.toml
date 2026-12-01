@@ -1,0 +1,32 @@
+name = "csms-reset-hard"
+description = "Reset Hard: the station reboots and the central system accepts its boot"
+tags = ["csms-check", "ocpp1.6", "manual"]
+
+# Takes the answer to the first boot, so the last step checks the boot after the reset.
+[[steps]]
+name = "before: the CSMS accepted the first boot"
+action = "expect_reply"
+call = "BootNotification"
+match = { status = "Accepted" }
+
+[[steps]]
+name = "the CSMS sends Reset Hard"
+action = "manual_action"
+text = "At the central system, reset station ${station_id} with type Hard."
+call = "Reset"
+match = { type = "Hard" }
+example = { type = "Hard" }
+
+[[steps]]
+name = "the station boots again"
+action = "expect_call"
+call = "BootNotification"
+direction = "out"
+timeout_ms = 15000
+
+[[steps]]
+name = "the CSMS accepts the boot"
+action = "expect_reply"
+call = "BootNotification"
+match = { status = "Accepted", interval = { "$type" = "integer", "$gte" = 0 }, currentTime = { "$datetime" = true } }
+timeout_ms = 15000

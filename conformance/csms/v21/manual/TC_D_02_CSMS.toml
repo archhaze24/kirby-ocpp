@@ -1,0 +1,23 @@
+name = "TC_D_02_CSMS"
+ocpp_version = "2.1"
+description = "Send Local Authorization List - Differential Update"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+# valid_token must be an ISO14443 token the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+# A CSMS may ask for the version first; the station then reports version 1.
+[[steps]]
+name = "the station reports local list version 1 when asked"
+action = "reply"
+call = "GetLocalListVersion"
+result = { versionNumber = 1 }
+
+[[steps]]
+name = "the CSMS sends a differential update with idTokens"
+action = "manual_action"
+text = "At the CSMS, send a differential update of the Local Authorization List with some idTokens (for example ${valid_token}) to station ${station_id}. The station reports version 1."
+call = "SendLocalList"
+match = { updateType = "Differential", versionNumber = { "$gt" = 1 }, localAuthorizationList = { "$size" = { "$gt" = 0 } } }
+example = { versionNumber = 2, updateType = "Differential", localAuthorizationList = [{ idToken = { idToken = "${valid_token}", type = "ISO14443" }, idTokenInfo = { status = "Accepted" } }] }

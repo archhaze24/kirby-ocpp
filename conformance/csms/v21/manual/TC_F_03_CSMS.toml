@@ -1,0 +1,76 @@
+name = "TC_F_03_CSMS"
+ocpp_version = "2.1"
+description = "Remote start transaction - Remote start first - AuthorizeRemoteStart is false"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+# valid_token must be a token of type token_type the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+token_type = "ISO14443"
+
+[[steps]]
+name = "before: start transactions on authorization"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStartPoint"
+value = "Authorized"
+
+[[steps]]
+name = "before: the station starts remote transactions without Authorize"
+action = "set_variable"
+component = "AuthCtrlr"
+variable = "AuthorizeRemoteStart"
+value = false
+
+# Main.
+[[steps]]
+name = "the CSMS asks to start a transaction"
+action = "manual_action"
+text = "At the CSMS, start a transaction remotely on EVSE 1 of station ${station_id} for idToken ${valid_token} (type ${token_type}). No cable is plugged in yet."
+call = "RequestStartTransaction"
+match = { idToken = { idToken = "${valid_token}", type = "${token_type}" } }
+example = { remoteStartId = 103, evseId = 1, idToken = { idToken = "${valid_token}", type = "${token_type}" } }
+
+[[steps]]
+name = "TransactionEvent (RemoteStart) was sent"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { triggerReason = "RemoteStart", transactionInfo = { remoteStartId = { "$exists" = true } } }
+
+[[steps]]
+name = "the CSMS answers TransactionEvent RemoteStart"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { triggerReason = "RemoteStart" }
+
+[[steps]]
+name = "plug in the cable"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "energy transfer starts"
+action = "wait_for"
+condition = { kind = "charging_state", evse = 1, state = "Charging" }
+
+[[steps]]
+name = "clean up: stop the transaction with the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "clean up: unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "clean up: the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "clean up: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

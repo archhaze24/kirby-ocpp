@@ -1,0 +1,77 @@
+name = "TC_J_09_CSMS"
+ocpp_version = "2.1"
+description = "Sampled Meter Values - EventType Updated"
+tags = ["csms-check", "ocpp2.1"]
+
+# valid_token must be an ISO14443 token the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+# Reusable state EnergyTransferStarted, cable first.
+[[steps]]
+name = "plug in the cable"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "present the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "the CSMS accepts the token in TransactionEventResponse"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { idToken = { "$exists" = true } }
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "energy transfer starts"
+action = "wait_for"
+condition = { kind = "charging_state", evse = 1, state = "Charging" }
+
+[[steps]]
+name = "the CSMS answers TransactionEvent ChargingStateChanged"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { triggerReason = "ChargingStateChanged", transactionInfo = { chargingState = "Charging" } }
+
+# Main: three periodic samples.
+[[steps]]
+action = "repeat"
+count = 3
+var = "n"
+
+[[steps.steps]]
+name = "meter sample ${n}"
+action = "meter"
+evse = 1
+
+[[steps.steps]]
+name = "TransactionEvent Updated (MeterValuePeriodic) ${n} was sent"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Updated", triggerReason = "MeterValuePeriodic" }
+
+[[steps.steps]]
+name = "the CSMS answers sample ${n}"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { triggerReason = "MeterValuePeriodic" }
+
+[[steps]]
+name = "clean up: unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "clean up: the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "clean up: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

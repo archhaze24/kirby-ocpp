@@ -1,0 +1,24 @@
+name = "TC_H_01_CSMS"
+ocpp_version = "2.0.1"
+description = "Reserve a specific EVSE - Accepted - Valid idToken"
+tags = ["csms-check", "ocpp2.0.1", "manual"]
+
+# valid_token must be a token of type token_type the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+token_type = "ISO14443"
+
+# Reusable state Reserved for EVSE 1.
+[[steps]]
+name = "the CSMS reserves EVSE 1"
+action = "manual_action"
+text = "At the CSMS, reserve EVSE 1 of station ${station_id} for idToken ${valid_token} (type ${token_type}), without a connector type."
+call = "ReserveNow"
+match = { evseId = 1, connectorType = { "$exists" = false }, idToken = { idToken = "${valid_token}", type = "${token_type}" }, expiryDateTime = { "$datetime" = true } }
+example = { id = 201, expiryDateTime = "2099-01-01T00:00:00Z", evseId = 1, idToken = { idToken = "${valid_token}", type = "${token_type}" } }
+
+[[steps]]
+name = "the CSMS answers StatusNotification Reserved"
+action = "expect_reply"
+call = "StatusNotification"
+request = { evseId = 1, connectorStatus = "Reserved" }

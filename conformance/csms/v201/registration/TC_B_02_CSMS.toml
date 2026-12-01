@@ -1,0 +1,35 @@
+name = "TC_B_02_CSMS"
+ocpp_version = "2.0.1"
+description = "Cold Boot Charging Station - Pending"
+tags = ["csms-check", "ocpp2.0.1", "registration"]
+wait_boot = "answered"
+
+# Set the CSMS up to answer the first BootNotification of this station id Pending (with an
+# interval of a few seconds) and a later one Accepted; run it with its own --id.
+
+[[steps]]
+name = "the CSMS answers the first boot Pending"
+action = "expect_reply"
+call = "BootNotification"
+match = { status = "Pending", interval = { "$type" = "integer", "$gte" = 0 }, currentTime = { "$datetime" = true } }
+
+[[steps]]
+name = "the CSMS accepts a later boot"
+action = "expect_reply"
+call = "BootNotification"
+match = { status = "Accepted", interval = { "$type" = "integer", "$gte" = 0 }, currentTime = { "$datetime" = true } }
+timeout_ms = 300000
+
+[[steps]]
+name = "the station reports connector 1"
+action = "expect_call"
+call = "StatusNotification"
+direction = "out"
+match = { evseId = 1, connectorId = 1 }
+timeout_ms = 10000
+
+[[steps]]
+name = "the CSMS answers the StatusNotification"
+action = "expect_reply"
+call = "StatusNotification"
+timeout_ms = 10000

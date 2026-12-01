@@ -1,0 +1,67 @@
+name = "TC_F_13_CSMS"
+ocpp_version = "2.0.1"
+description = "Trigger message - TransactionEvent - Specific EVSE"
+tags = ["csms-check", "ocpp2.0.1", "manual"]
+
+# valid_token must be an ISO14443 token the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+# Reusable state EnergyTransferStarted, cable first.
+[[steps]]
+name = "before: plug in the cable"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "before: present the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "before: the CSMS accepts the token"
+action = "expect_reply"
+call = "Authorize"
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "before: energy transfer starts"
+action = "wait_for"
+condition = { kind = "charging_state", evse = 1, state = "Charging" }
+
+# Main.
+[[steps]]
+name = "the CSMS triggers a TransactionEvent of EVSE 1"
+action = "manual_action"
+text = "At the CSMS, trigger a TransactionEvent message for EVSE 1 of station ${station_id}."
+call = "TriggerMessage"
+match = { requestedMessage = "TransactionEvent", evse = { id = 1 } }
+example = { requestedMessage = "TransactionEvent", evse = { id = 1 } }
+
+[[steps]]
+name = "the CSMS answers the triggered TransactionEvent"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { triggerReason = "Trigger" }
+
+[[steps]]
+name = "clean up: stop the transaction with the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "clean up: unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "clean up: the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "clean up: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

@@ -1,0 +1,21 @@
+name = "csms-reserve-now"
+description = "ReserveNow for connector 1: the central system answers StatusNotification Reserved"
+tags = ["csms-check", "ocpp1.6", "manual"]
+
+# valid_tag must be an idTag the CSMS accepts.
+[vars]
+valid_tag = "KIRBY-OCPP-TAG"
+
+[[steps]]
+name = "the CSMS reserves connector 1"
+action = "manual_action"
+text = "At the central system, reserve connector 1 of station ${station_id} for idTag ${valid_tag}."
+call = "ReserveNow"
+match = { connectorId = 1, idTag = "${valid_tag}", expiryDate = { "$datetime" = true }, reservationId = { "$type" = "integer" } }
+example = { connectorId = 1, expiryDate = "2099-01-01T00:00:00Z", idTag = "${valid_tag}", reservationId = 1601 }
+
+[[steps]]
+name = "the CSMS answers StatusNotification Reserved"
+action = "expect_reply"
+call = "StatusNotification"
+request = { connectorId = 1, status = "Reserved" }
