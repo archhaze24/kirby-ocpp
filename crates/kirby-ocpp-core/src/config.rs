@@ -196,6 +196,40 @@ fn decode_hex(text: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+/// The ISO 15118 version the simulated EV speaks with the station (OCPP 2.x only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum EvIso15118 {
+    /// No high-level communication: the EV sends no charging needs.
+    #[default]
+    #[serde(rename = "none")]
+    None,
+    /// ISO 15118-2: AC charging parameters, scheduled charging only.
+    #[serde(rename = "2")]
+    Iso2,
+    /// ISO 15118-20: V2X charging parameters, scheduled or dynamic control mode.
+    #[serde(rename = "20")]
+    Iso20,
+}
+
+impl EvIso15118 {
+    /// Whether the EV speaks ISO 15118 at all.
+    #[must_use]
+    pub const fn is_on(self) -> bool {
+        !matches!(self, Self::None)
+    }
+}
+
+/// The ISO 15118-20 control mode the simulated EV asks for (OCPP 2.1 `controlMode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvControlMode {
+    /// `ScheduledControl` (K18).
+    #[default]
+    Scheduled,
+    /// `DynamicControl` (K19).
+    Dynamic,
+}
+
 /// Battery and charging limits of the simulated EV.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -206,6 +240,26 @@ pub struct EvConfig {
     #[serde(default = "EvConfig::default_target_soc")]
     pub target_soc: u8,
     pub max_power_w: Option<u32>,
+    /// ISO 15118 version of the EV (OCPP 2.x): with one, the EV sends its charging needs.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub iso15118: EvIso15118,
+    /// ISO 15118-20 control mode the EV asks for.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub control_mode: EvControlMode,
+    /// Seconds from the charging needs to the departure the EV announces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub departure_s: Option<u32>,
+    /// Most power the EV can give back in watts: with one, the EV is bidirectional.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_discharge_w: Option<u32>,
+    /// Lowest SoC in percent the EV accepts (the minimum energy request; never discharged
+    /// below), at most `initial_soc`.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub min_soc: u8,
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 impl EvConfig {
@@ -216,6 +270,11 @@ impl EvConfig {
             initial_soc: Self::default_initial_soc(),
             target_soc: Self::default_target_soc(),
             max_power_w: None,
+            iso15118: EvIso15118::None,
+            control_mode: EvControlMode::Scheduled,
+            departure_s: None,
+            max_discharge_w: None,
+            min_soc: 0,
         }
     }
 
@@ -239,6 +298,12 @@ impl EvConfig {
         }
         if self.max_power_w == Some(0) {
             return Err(ConfigError::EvMaxPower);
+        }
+        if self.max_discharge_w == Some(0) {
+            return Err(ConfigError::EvMaxDischarge);
+        }
+        if self.min_soc > self.initial_soc {
+            return Err(ConfigError::EvMinSoc);
         }
         Ok(())
     }
@@ -391,6 +456,10 @@ pub enum ConfigError {
     EvTargetSoc,
     #[error("ev.max_power_w must be at least 1")]
     EvMaxPower,
+    #[error("ev.max_discharge_w must be at least 1")]
+    EvMaxDischarge,
+    #[error("ev.min_soc must be at most ev.soc")]
+    EvMinSoc,
     #[error("response rule `{0}`: action is not an inbound CSMS command or count is zero")]
     InvalidResponseRule(String),
 }
@@ -895,6 +964,20 @@ mod tests {
                     ..defaults
                 },
                 "ev.max_power_w must be at least 1",
+            ),
+            (
+                EvConfig {
+                    max_discharge_w: Some(0),
+                    ..defaults
+                },
+                "ev.max_discharge_w must be at least 1",
+            ),
+            (
+                EvConfig {
+                    min_soc: 21,
+                    ..defaults
+                },
+                "ev.min_soc must be at most ev.soc",
             ),
         ] {
             config.ev = Some(ev);

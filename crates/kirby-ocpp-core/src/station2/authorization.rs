@@ -364,6 +364,7 @@ impl Station2Actor {
     ) -> AuthDecision {
         match result {
             Ok(response) => {
+                self.iso_note_allowed(token, response.allowed_energy_transfer.as_deref());
                 let tariff = response.tariff.filter(|_| self.local_tariffs_enabled());
                 self.cache_store(token, &response.id_token_info, tariff.as_ref());
                 let info = serde_json::to_value(&response.id_token_info).ok();

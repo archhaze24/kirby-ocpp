@@ -25,6 +25,8 @@ use crate::station2::types::{Origin2, Reply2};
 
 /// `operationMode` of a period whose limit the external system sets.
 const EXTERNAL_LIMITS: &str = "ExternalLimits";
+/// `operationMode` of a period whose setpoint the external system sets (OCPP 2.1 V2X, Q05).
+const EXTERNAL_SETPOINT: &str = "ExternalSetpoint";
 
 /// What `Command2::UpdateExternalLimit` asks for.
 #[derive(Debug, Clone, Copy)]
@@ -34,6 +36,8 @@ pub(in crate::station2) struct ExternalUpdate {
     pub limit: Option<f64>,
     pub unit: Option<ChargingRateUnit>,
     pub local_generation: bool,
+    /// OCPP 2.1 V2X (Q05): the setpoint of a profile with `operationMode` `ExternalSetpoint`.
+    pub setpoint: Option<f64>,
 }
 
 /// The `NotifyChargingLimit` an update calls for.
@@ -45,7 +49,8 @@ struct Notice {
 }
 
 /// A Dynamic `TxProfile` or `TxDefaultProfile` of the CSMS whose limit the external system
-/// sets (`operationMode` `ExternalLimits`, K29.FR.03).
+/// sets (`operationMode` `ExternalLimits`, K29.FR.03, or, on OCPP 2.1 V2X, its setpoint,
+/// `ExternalSetpoint`, Q05).
 fn takes_external_limits(entry: &Entry) -> bool {
     !entry.by_external_system()
         && entry.dynamic.is_some()
@@ -53,13 +58,20 @@ fn takes_external_limits(entry: &Entry) -> bool {
             entry.purpose(),
             ChargingProfilePurpose::TxProfile | ChargingProfilePurpose::TxDefaultProfile
         )
-        && entry
-            .typed
-            .charging_schedule
-            .first()
-            .and_then(|schedule| schedule.charging_schedule_period.first())
-            .and_then(|period| period.operation_mode.as_deref())
-            == Some(EXTERNAL_LIMITS)
+        && matches!(
+            dynamic_mode(entry),
+            Some(EXTERNAL_LIMITS | EXTERNAL_SETPOINT)
+        )
+}
+
+/// The `operationMode` of the single period of a Dynamic profile.
+fn dynamic_mode(entry: &Entry) -> Option<&str> {
+    entry
+        .typed
+        .charging_schedule
+        .first()
+        .and_then(|schedule| schedule.charging_schedule_period.first())
+        .and_then(|period| period.operation_mode.as_deref())
 }
 
 /// The `chargingSchedule` values of a profile as stored.
@@ -92,6 +104,18 @@ fn dynamic_limit(entry: &Entry) -> Option<f64> {
         .charging_schedule_period
         .first()?
         .limit
+}
+
+/// The schedule update of an external update: its `limit` and `setpoint`, `None` for a renewal.
+fn update_body(update: ExternalUpdate) -> Option<Value> {
+    let mut fields = serde_json::Map::new();
+    if let Some(limit) = update.limit {
+        fields.insert("limit".to_owned(), json!(limit));
+    }
+    if let Some(setpoint) = update.setpoint {
+        fields.insert("setpoint".to_owned(), json!(setpoint));
+    }
+    (!fields.is_empty()).then_some(Value::Object(fields))
 }
 
 fn invalid_state(reason: impl Into<String>) -> StationError {
@@ -374,6 +398,33 @@ impl Station2Actor {
         self.arm_dynamic_profiles();
     }
 
+    /// OCPP 2.1 V2X (Q05): a setpoint of the external system is a finite number (negative
+    /// discharges) for a Dynamic profile with `operationMode` `ExternalSetpoint`.
+    fn check_external_setpoint(
+        &self,
+        update: ExternalUpdate,
+        target: Option<usize>,
+    ) -> Result<(), StationError> {
+        let Some(setpoint) = update.setpoint else {
+            return Ok(());
+        };
+        if !setpoint.is_finite() {
+            return Err(StationError::InvalidArgument(
+                "the setpoint must be a finite number".to_owned(),
+            ));
+        }
+        let mode = target
+            .and_then(|index| self.charging.entries.get(index))
+            .and_then(dynamic_mode);
+        if mode != Some(EXTERNAL_SETPOINT) {
+            return Err(invalid_state(format!(
+                "no Dynamic profile on EVSE {} takes a setpoint (operationMode ExternalSetpoint)",
+                update.evse
+            )));
+        }
+        Ok(())
+    }
+
     /// Applies an update; returns what to notify when the limit changed by more than
     /// `LimitChangeSignificance` or came back into force.
     fn update_external_limit(
@@ -395,7 +446,9 @@ impl Station2Actor {
             ));
         }
         self.sc_prune(now);
-        let Some(index) = self.external_update_target(update)? else {
+        let target = self.external_update_target(update)?;
+        self.check_external_setpoint(update, target)?;
+        let Some(index) = target else {
             let Some(limit) = update.limit else {
                 return Err(invalid_state(format!(
                     "no Dynamic profile on EVSE {} takes limits of the external system",
@@ -438,7 +491,7 @@ impl Station2Actor {
         }
         let previous = dynamic_limit(entry);
         let lapsed = entry.dynamic_end().is_some_and(|end| end < now);
-        let body = update.limit.map(|limit| json!({ "limit": limit }));
+        let body = update_body(update);
         self.apply_dynamic_update(index, body.as_ref())
             .map_err(|rejection| {
                 StationError::InvalidArgument(format!(

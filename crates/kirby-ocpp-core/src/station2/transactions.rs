@@ -52,10 +52,12 @@ use uuid::Uuid;
 
 use super::actor::{Station2Actor, TimerKey2};
 use super::command::Outcome2;
+use super::smart_charging::Flow;
 use super::snapshot::TransactionSnapshot;
 use super::tariff::AuthorizationTariff;
 use super::tx_queue::QueuedEvent;
 use super::types::{IdTokenRef, Origin2, Reply2, StartStopPoint, TxId2};
+use super::v2x::TxSampling;
 use crate::config::StationConfig;
 use crate::error::StationError;
 use crate::ocpp::Protocol;
@@ -99,6 +101,8 @@ pub struct EventExtra {
     pub charging_state: Option<ChargingState>,
     pub remote_start_id: Option<i32>,
     pub transaction_limit: Option<TransactionLimit2>,
+    /// OCPP 2.1: `transactionInfo.operationMode` (K01.FR.110).
+    pub operation_mode: Option<String>,
 }
 
 /// A transaction in progress on an EVSE.
@@ -150,6 +154,16 @@ pub struct ActiveTx {
     pub cost_currency: Option<String>,
     #[serde(default)]
     pub tariff: Option<TransactionTariff>,
+    /// ISO 15118: the charging needs of the EV and their answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iso15118: Option<super::IsoTx>,
+    /// OCPP 2.1 V2X: the energy the EV gave back in this transaction, Wh. `energy_wh` stays
+    /// the import, which the energy limit and the cost count.
+    #[serde(default, skip_serializing_if = "super::v2x::is_zero")]
+    pub export_wh: f64,
+    /// OCPP 2.1 V2X: the operation mode last reported (K01.FR.110); `None` is `ChargingOnly`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation_mode: Option<String>,
 }
 
 /// What `GetTransactionStatus` needs to know about a transaction id.
@@ -167,6 +181,9 @@ pub struct TxPersist {
     /// The energy register of each EVSE in Wh, by EVSE id. A file without it restores the
     /// register of an EVSE with a transaction from the transaction and starts the others at 0.
     pub meters: BTreeMap<u32, f64>,
+    /// OCPP 2.1 V2X: the export register of each EVSE in Wh, by EVSE id.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub export_meters: BTreeMap<u32, f64>,
 }
 
 /// A token that was accepted before a start point could be reached.
@@ -230,6 +247,8 @@ impl IntervalSamples {
 #[derive(Debug, Default)]
 struct MeterRt {
     register_wh: f64,
+    /// OCPP 2.1 V2X: the export register.
+    export_wh: f64,
     last: Option<Instant>,
     /// The station clock at `last`: where the profiles of the next span are looked up.
     last_utc: Option<DateTime<Utc>>,
@@ -401,6 +420,14 @@ impl Station2Actor {
         ev_charge(&self.config, self.active_tx(evse)?)
     }
 
+    /// OCPP 2.1 V2X: the export register of `evse` in Wh.
+    pub(super) fn export_register_wh(&self, evse: u32) -> f64 {
+        self.tx
+            .meters
+            .get(&evse)
+            .map_or(0.0, |meter| meter.export_wh)
+    }
+
     /// The simulated power of `evse` in watts.
     pub(super) fn evse_power_w(&self, evse: u32) -> f64 {
         let charging = self
@@ -409,6 +436,10 @@ impl Station2Actor {
             .get(&evse)
             .is_some_and(|tx| tx.charging_state == ChargingState::Charging);
         if charging {
+            // OCPP 2.1 V2X: a setpoint or `Idle`; the export is `v2x_export_w`.
+            if let Some(power) = self.v2x_power_w(evse) {
+                return power.max(0.0);
+            }
             let offered = self.sc_offered_w(evse);
             self.ev_charge(evse)
                 .map_or(offered, |ev| ev.drawn_w(offered))
@@ -500,12 +531,14 @@ impl Station2Actor {
                 (meter.last, meter.charging, meter.idle, meter.last_utc)
             };
             let elapsed = last.map_or(Duration::ZERO, |last| now.saturating_duration_since(last));
-            // The energy follows the charging profiles in force during the span.
-            let mut wh = if was_charging {
-                self.sc_energy_wh(id, last_utc.unwrap_or(now_utc), elapsed)
+            // The energy follows the charging profiles in force during the span; on OCPP 2.1
+            // a V2X setpoint may make the EV give energy back.
+            let flow = if was_charging {
+                self.sc_energy_flow(id, last_utc.unwrap_or(now_utc), elapsed)
             } else {
-                0.0
+                Flow::default()
             };
+            let mut wh = flow.import_wh;
             // Hold energy at the cap until the limit check suspends charging.
             if v21
                 && let Some(tx) = self.tx.active.get(&id)
@@ -517,12 +550,14 @@ impl Station2Actor {
             }
             let meter = self.tx.meters.entry(id).or_default();
             meter.register_wh += wh;
+            meter.export_wh += flow.export_wh;
             meter.last = Some(now);
             meter.last_utc = Some(now_utc);
             meter.charging = charging_now;
             meter.idle = idle_now;
             if let Some(tx) = self.tx.active.get_mut(&id) {
                 tx.energy_wh += wh;
+                tx.export_wh += flow.export_wh;
                 let charging = if was_charging {
                     elapsed
                 } else {
@@ -536,7 +571,8 @@ impl Station2Actor {
             if self.active_tx(id).is_some_and(|tx| {
                 tx.charging_state != ChargingState::SuspendedEv
                     && ev_charge(&self.config, tx).is_some_and(EvCharge::target_reached)
-            }) {
+            }) && !self.v2x_discharging(id)
+            {
                 reached.push(id);
             }
         }
@@ -624,6 +660,14 @@ impl Station2Actor {
                     Measurand::CurrentImport => (decimal(model.watts_to_amps(power))?, "A"),
                     Measurand::Voltage => (decimal(model.voltage_v)?, "V"),
                     Measurand::Soc => (Number::from(ev?.reported_soc()), "Percent"),
+                    // OCPP 2.1 V2X: what the EV gives back.
+                    Measurand::EnergyActiveExportRegister => {
+                        (Number::from(whole_wh(self.export_register_wh(evse))), "Wh")
+                    }
+                    Measurand::PowerActiveExport => (decimal(self.v2x_export_w(evse))?, "W"),
+                    Measurand::CurrentExport => {
+                        (decimal(model.watts_to_amps(self.v2x_export_w(evse)))?, "A")
+                    }
                     _ => return None,
                 };
                 Some(SampledValue {
@@ -716,7 +760,7 @@ impl Station2Actor {
         if !self.tx.active.contains_key(&evse) {
             return;
         }
-        let measurands = self.tx_updated_measurands();
+        let measurands = self.tx_measurands_at(evse, TxSampling::Updated);
         if measurands.is_empty() {
             // J02: the event carries the configured measurands; without any it has no purpose.
             self.rearm_meter_timers();
@@ -774,7 +818,7 @@ impl Station2Actor {
     fn arm_tx_ended_sample(&mut self, evse: u32, keep: bool) {
         let interval = self.tx_ended_interval();
         let key = TimerKey2::TxEndedSample(evse);
-        if interval > 0 && !self.tx_ended_measurands().is_empty() {
+        if interval > 0 && !self.tx_measurands_at(evse, TxSampling::Ended).is_empty() {
             let delay = Duration::from_secs(u64::from(interval));
             if keep {
                 self.timers.set_if_idle(key, delay);
@@ -815,7 +859,7 @@ impl Station2Actor {
         self.settle_tx_meters();
         let sample = self.sample_value(
             evse,
-            &self.tx_ended_measurands(),
+            &self.tx_measurands_at(evse, TxSampling::Ended),
             ReadingContext::SamplePeriodic,
             self.clock.now_utc(),
         );
@@ -909,7 +953,7 @@ impl Station2Actor {
         {
             meter.extend(self.sample_value(
                 evse,
-                &self.tx_updated_measurands(),
+                &self.tx_measurands_at(evse, TxSampling::Updated),
                 ReadingContext::Trigger,
                 now,
             ));
@@ -917,6 +961,8 @@ impl Station2Actor {
         // H01.FR.15: the event after a reservation was used names it.
         let reservation_id = self.take_reservation_claim(evse);
         let running_cost = self.tariff_enabled("RunningCost");
+        // Q01.FR.02: the EVCCID of an ISO 15118-20 EV goes with the token, on the wire only.
+        let evccid = self.iso_token_info(evse);
         let tx = self.tx.active.get_mut(&evse)?;
         let seq_no = tx.next_seq_no;
         tx.next_seq_no = tx.next_seq_no.saturating_add(1);
@@ -927,6 +973,7 @@ impl Station2Actor {
                 meter.insert(0, begin);
             }
         }
+        let evccid = evccid.filter(|_| extra.id_token.is_none());
         let id_token = extra
             .id_token
             .or_else(|| tx.token.clone().filter(|_| tx.authorized && !tx.token_sent));
@@ -989,7 +1036,13 @@ impl Station2Actor {
                 connector_id: Some(1),
                 custom_data: None,
             }),
-            id_token: id_token.map(|token| token.to_wire()),
+            id_token: id_token.map(|token| {
+                let mut wire = token.to_wire();
+                if let Some(info) = evccid {
+                    wire.additional_info.get_or_insert_with(Vec::new).push(info);
+                }
+                wire
+            }),
             custom_data: None,
         };
         let mut payload = serde_json::to_value(&request).ok()?;
@@ -998,6 +1051,12 @@ impl Station2Actor {
                 .get_mut("transactionInfo")?
                 .as_object_mut()?
                 .insert("transactionLimit".to_owned(), limit.to_wire());
+        }
+        if let Some(mode) = extra.operation_mode {
+            payload
+                .get_mut("transactionInfo")?
+                .as_object_mut()?
+                .insert("operationMode".to_owned(), serde_json::Value::String(mode));
         }
         tx.write_tariff_fields(
             &mut payload,
@@ -1043,6 +1102,8 @@ impl Station2Actor {
                 format!("no transaction on EVSE {evse}: TransactionEvent not generated"),
             ),
         }
+        // ISO 15118: the EV hands over its charging needs once the token went out.
+        self.iso_after_tx_event(evse);
         self.sync_tx_snapshot();
     }
 
@@ -1126,6 +1187,9 @@ impl Station2Actor {
                 cost_currency: None,
                 tariff: None,
                 priority_charging: false,
+                iso15118: None,
+                export_wh: 0.0,
+                operation_mode: None,
             },
         );
         if spec.authorized {
@@ -1134,7 +1198,7 @@ impl Station2Actor {
         self.drop_pending_authorization(evse);
         let begin = self.sample_value(
             evse,
-            &self.tx_started_measurands(),
+            &self.tx_measurands_at(evse, TxSampling::Started),
             ReadingContext::TransactionBegin,
             now,
         );
@@ -1143,7 +1207,7 @@ impl Station2Actor {
         }
         let ended_begin = self.sample_value(
             evse,
-            &self.tx_ended_measurands(),
+            &self.tx_measurands_at(evse, TxSampling::Ended),
             ReadingContext::TransactionBegin,
             now,
         );
@@ -1770,7 +1834,7 @@ impl Station2Actor {
         let mut meter = self.ended_samples(evse);
         meter.extend(self.sample_value(
             evse,
-            &self.tx_ended_measurands(),
+            &self.tx_measurands_at(evse, TxSampling::Ended),
             ReadingContext::TransactionEnd,
             now,
         ));
@@ -1796,6 +1860,7 @@ impl Station2Actor {
                 charging_state: Some(state),
                 remote_start_id: None,
                 transaction_limit: None,
+                operation_mode: None,
             },
         );
         // The transaction is gone before the queue is written, so a saved state never holds
@@ -1973,6 +2038,13 @@ impl Station2Actor {
                 .iter()
                 .map(|(evse, meter)| (*evse, meter.register_wh))
                 .collect(),
+            export_meters: self
+                .tx
+                .meters
+                .iter()
+                .filter(|(_, meter)| meter.export_wh > 0.0)
+                .map(|(evse, meter)| (*evse, meter.export_wh))
+                .collect(),
         }
     }
 
@@ -1995,6 +2067,11 @@ impl Station2Actor {
             if self.evse(evse).is_some() && register.is_finite() && register >= 0.0 {
                 self.tx.meters.entry(evse).or_default().register_wh = register;
                 restored_registers.push(evse);
+            }
+        }
+        for (evse, register) in tx.export_meters {
+            if self.evse(evse).is_some() && register.is_finite() && register >= 0.0 {
+                self.tx.meters.entry(evse).or_default().export_wh = register;
             }
         }
         for mut active in tx.active {
@@ -2048,6 +2125,9 @@ impl Station2Actor {
 
     fn restore_running_tx(&mut self, mut tx: ActiveTx, reset_resume: bool) {
         let evse = tx.evse;
+        if let Some(iso) = tx.iso15118.as_mut() {
+            iso.resume_unanswered();
+        }
         if tx.ev_connected {
             if let Some(evse) = self.evse_mut(evse) {
                 for connector in &mut evse.connectors {
@@ -2145,10 +2225,16 @@ impl Station2Actor {
 }
 
 fn ev_charge(config: &StationConfig, tx: &ActiveTx) -> Option<EvCharge> {
+    let mut ev = config.ev?;
+    // K20.FR.01: the target the EV announced last.
+    if let Some(target) = tx.iso15118.as_ref().and_then(|iso| iso.target_soc) {
+        ev.target_soc = target;
+    }
+    // OCPP 2.1 V2X: the battery keeps the import minus the export.
     Some(EvCharge::new(
-        config.ev?,
+        ev,
         f64::from(config.nominal_power_w),
-        tx.energy_wh,
+        tx.energy_wh - tx.export_wh,
     ))
 }
 
@@ -2729,6 +2815,9 @@ mod tests {
             cost_currency: None,
             tariff: None,
             priority_charging: false,
+            iso15118: None,
+            export_wh: 0.0,
+            operation_mode: None,
         }
     }
 

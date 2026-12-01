@@ -37,6 +37,7 @@ impl Station2Actor {
             TimerKey2::EventStreamSample(id) => self.on_stream_sample(id),
             TimerKey2::EventStreamFlush(id) => self.on_stream_flush(id),
             TimerKey2::Payment => self.on_payment_timer(),
+            TimerKey2::V2xMode => self.v2x_after_settle(),
             TimerKey2::PersistFlush => self.on_persist_flush(),
         }
     }
@@ -50,6 +51,7 @@ impl Station2Actor {
     /// the start of every iteration and again before publishing.
     pub(super) fn settle_meters(&mut self) {
         self.settle_tx_meters();
+        self.v2x_after_settle();
     }
 
     /// Refreshes the reservation, limit and list rows of the snapshot from the live state.
@@ -129,5 +131,7 @@ impl Station2Actor {
         self.refresh_stream_view();
         self.refresh_payment_view();
         self.refresh_network_view();
+        self.refresh_iso_views();
+        self.refresh_v2x_views();
     }
 }

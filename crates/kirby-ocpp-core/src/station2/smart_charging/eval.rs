@@ -75,7 +75,10 @@ pub(super) fn legacy_of(stored: &StoredProfile2, typed: &ChargingProfile) -> Opt
         .map(|period| {
             Some(LegacyPeriod {
                 start_period: period.start_period,
-                limit: period.limit?,
+                limit: match period.limit {
+                    Some(limit) => limit,
+                    None => super::bidirectional::limit_without(period)?,
+                },
                 number_phases: period.number_phases,
             })
         })
@@ -116,6 +119,8 @@ pub(super) struct TxView<'a> {
     pub started_at: DateTime<Utc>,
     pub relative_start: Option<DateTime<Utc>>,
     pub priority_charging: bool,
+    /// The transaction negotiated bidirectional power transfer (OCPP 2.1, K01.FR.116).
+    pub bidirectional: bool,
 }
 
 /// Evaluates installed profiles with the 1.6 math (see the module docs).
@@ -128,14 +133,14 @@ pub(super) struct Eval<'a> {
 /// The classes of profiles evaluated apart: the regular ones are capped by the external
 /// constraints, and local generation is added on top (SC.01, K08.FR.04).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Class {
+pub(super) enum Class {
     Regular,
     External,
     LocalGeneration,
 }
 
 impl Class {
-    fn of(entry: &Entry) -> Self {
+    pub(super) fn of(entry: &Entry) -> Self {
         if entry.is_external() {
             Self::External
         } else if entry.is_local_generation() {
@@ -257,7 +262,7 @@ impl Eval<'_> {
     /// The 1.6 form of the profiles of one class that can apply: the regular ones, the
     /// external constraints or the local generation. A `TxProfile` stays only when it belongs
     /// to the running transaction.
-    fn legacy(
+    pub(super) fn legacy(
         &self,
         evse: u32,
         tx: Option<TxView<'_>>,
@@ -283,6 +288,9 @@ impl Eval<'_> {
                 continue;
             }
             let mut legacy = entry.legacy.clone();
+            if tx.is_some_and(|tx| !tx.bidirectional) {
+                super::bidirectional::without_idle(&mut legacy, &entry.typed);
+            }
             if entry.dynamic.is_some() {
                 // Dynamic duration expires strictly after its endpoint. Use the inclusive
                 // validity bound to express this in the legacy evaluator.
@@ -760,6 +768,9 @@ pub(super) fn wire_composite(
                 number_phases: period.number_phases,
                 phase_to_use: None,
                 operation_mode: None,
+                setpoint: None,
+                discharge_limit: None,
+                setpoint_reactive: None,
                 custom_data: None,
             })
             .collect(),

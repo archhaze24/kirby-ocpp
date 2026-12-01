@@ -10,6 +10,7 @@ use crate::ocpp::v2::messages::{
 };
 use crate::ocpp::v2::types::{StatusInfo, WireEnum};
 use crate::station::smart_charging::shape_error;
+use crate::station2::v2x;
 
 /// Why a profile is refused: the `reasonCode` and a short explanation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +59,12 @@ pub(super) struct Limits {
     pub units: Vec<String>,
     /// `SmartChargingCtrlr.SupportedAdditionalPurposes` (empty on 2.0.1).
     pub purposes: Vec<String>,
+    /// Most charging schedules of a `TxProfile`: 3 for an ISO 15118 transaction (K15.FR.07,
+    /// K18.FR.07), else 1.
+    pub tx_schedules: usize,
+    /// OCPP 2.1 V2X: the transaction on the EVSE negotiated bidirectional power transfer, or,
+    /// without one, `V2XChargingCtrlr.Enabled` (K01.FR.116).
+    pub bidirectional: bool,
 }
 
 /// What the admission of one profile depends on.
@@ -93,8 +100,8 @@ pub(super) fn install(entries: &mut Vec<Entry>, entry: Entry) {
     entries.push(entry);
 }
 
-/// Profile fields of OCPP 2.1 the station does not implement. The 2.0.1 schema rejects them
-/// before a payload gets here.
+/// Profile fields of OCPP 2.1 the station does not implement, and the V2X fields of each
+/// period ([`v2x::check_period`]). The 2.0.1 schema rejects them before a payload gets here.
 fn unsupported_fields(raw: &Value) -> Option<Rejection> {
     let has = |value: &Value, key: &str| value.get(key).is_some();
     if has(raw, "maxOfflineDuration") || has(raw, "invalidAfterOfflineDuration") {
@@ -103,102 +110,48 @@ fn unsupported_fields(raw: &Value) -> Option<Rejection> {
             "maxOfflineDuration is not supported",
         ));
     }
-    let schedule = raw.get("chargingSchedule")?.as_array()?.first()?;
-    if has(schedule, "limitAtSoC") {
-        return Some(reject("InvalidSchedule", "limitAtSoC is not supported"));
-    }
-    if schedule.get("useLocalTime").and_then(Value::as_bool) == Some(true) {
-        return Some(reject("InvalidSchedule", "useLocalTime is not supported"));
-    }
-    if schedule
-        .get("randomizedDelay")
-        .and_then(Value::as_i64)
-        .is_some_and(|delay| delay > 0)
-    {
-        return Some(reject(
-            "InvalidSchedule",
-            "randomizedDelay is not supported",
-        ));
-    }
-    for period in schedule.get("chargingSchedulePeriod")?.as_array()? {
-        if has(period, "limit_L2") || has(period, "limit_L3") {
+    for schedule in raw.get("chargingSchedule")?.as_array()? {
+        if has(schedule, "limitAtSoC") {
+            return Some(reject("InvalidSchedule", "limitAtSoC is not supported"));
+        }
+        if schedule.get("useLocalTime").and_then(Value::as_bool) == Some(true) {
+            return Some(reject("InvalidSchedule", "useLocalTime is not supported"));
+        }
+        if schedule
+            .get("randomizedDelay")
+            .and_then(Value::as_i64)
+            .is_some_and(|delay| delay > 0)
+        {
             return Some(reject(
-                "PhaseConflict",
-                "limits per phase are not supported",
+                "InvalidSchedule",
+                "randomizedDelay is not supported",
             ));
         }
-        if period.get("evseSleep").and_then(Value::as_bool) == Some(true) {
-            return Some(reject("InvalidSchedule", "evseSleep is not supported"));
-        }
-        for key in [
-            "dischargeLimit",
-            "dischargeLimit_L2",
-            "dischargeLimit_L3",
-            "setpoint",
-            "setpoint_L2",
-            "setpoint_L3",
-            "setpointReactive",
-            "setpointReactive_L2",
-            "setpointReactive_L3",
-            "v2xBaseline",
-            "v2xFreqWattCurve",
-            "v2xSignalWattCurve",
-            "preconditioningRequest",
-        ] {
-            if has(period, key) {
-                return Some(reject(
-                    "UnsupportedParam",
-                    format!("{key} is not supported"),
-                ));
+        let periods = schedule
+            .get("chargingSchedulePeriod")
+            .and_then(Value::as_array);
+        for period in periods.into_iter().flatten() {
+            if let Err((reason, info)) = v2x::check_period(period) {
+                return Some(reject(reason, info));
             }
         }
     }
     None
 }
 
-/// Rule 4 of [`admit`]: the operation modes of the periods (K01.FR.111 to FR.114, K29.FR.03).
-/// `ChargingOnly` is accepted everywhere; `ExternalLimits` in external constraints and local
-/// generation, and in a `Dynamic` `TxProfile` or `TxDefaultProfile` whose limit the external
-/// system sets. Every other mode is `InvalidOperationMode`.
-fn check_operation_mode(typed: &ChargingProfile) -> Result<(), Rejection> {
-    let purpose = typed.charging_profile_purpose;
-    let external_limits = match purpose {
-        ChargingProfilePurpose::ChargingStationExternalConstraints
-        | ChargingProfilePurpose::LocalGeneration => true,
-        ChargingProfilePurpose::TxProfile | ChargingProfilePurpose::TxDefaultProfile => {
-            typed.charging_profile_kind == ChargingProfileKind::Dynamic
-        }
-        _ => false,
+/// Rule 4 of [`admit`]: the operation modes of the periods ([`v2x::check_modes`], K01.FR.111
+/// to FR.116, K29.FR.03, Q09.FR.01).
+fn check_operation_mode(
+    typed: &ChargingProfile,
+    raw: &Value,
+    limits: &Limits,
+) -> Result<(), Rejection> {
+    let ctx = v2x::ModeContext {
+        purpose: typed.charging_profile_purpose,
+        dynamic: typed.charging_profile_kind == ChargingProfileKind::Dynamic,
+        bidirectional: limits.bidirectional,
     };
-    let modes = typed
-        .charging_schedule
-        .iter()
-        .flat_map(|schedule| &schedule.charging_schedule_period)
-        .filter_map(|period| period.operation_mode.as_deref());
-    for mode in modes {
-        match mode {
-            "ChargingOnly" => {}
-            "ExternalLimits" if external_limits => {}
-            "ExternalLimits" => {
-                return Err(reject(
-                    "InvalidOperationMode",
-                    format!(
-                        "ExternalLimits needs external constraints, local generation or a \
-                         Dynamic TxProfile or TxDefaultProfile, not a {} {}",
-                        typed.charging_profile_kind.as_str(),
-                        purpose.as_str()
-                    ),
-                ));
-            }
-            _ => {
-                return Err(reject(
-                    "InvalidOperationMode",
-                    "only the operation modes ChargingOnly and ExternalLimits are supported",
-                ));
-            }
-        }
-    }
-    Ok(())
+    v2x::check_modes(ctx, raw).map_err(|(reason, info)| reject(reason, info))
 }
 
 /// Rules 2 and 3 of [`admit`]: what purpose and kind the origin and the EVSE allow.
@@ -289,9 +242,12 @@ fn check_schedule(
     if schedule
         .charging_schedule_period
         .iter()
-        .any(|period| period.limit.is_none())
+        .any(|period| period.limit.is_none() && v2x::needs_limit(period.operation_mode.as_deref()))
     {
-        return Err(reject("InvalidSchedule", "every period needs a limit"));
+        return Err(reject(
+            "InvalidSchedule",
+            "every period needs a limit, unless its operation mode sets none",
+        ));
     }
     match (kind, schedule.start_schedule.is_some()) {
         (ChargingProfileKind::Absolute | ChargingProfileKind::Recurring, false) => {
@@ -340,6 +296,42 @@ fn check_schedule(
                 "phaseToUse is not supported (no phase switching)",
             ));
         }
+    }
+    Ok(())
+}
+
+/// Rule 5 of [`admit`]: one charging schedule (K01.FR.34), up to `tx_schedules` with distinct
+/// ids in a `TxProfile` of an ISO 15118 transaction (K15.FR.07, K18.FR.07), each checked by
+/// [`check_schedule`].
+fn check_schedules(typed: &ChargingProfile, limits: &Limits) -> Result<(), Rejection> {
+    let schedules = typed.charging_schedule.as_slice();
+    let most = if typed.charging_profile_purpose == ChargingProfilePurpose::TxProfile {
+        limits.tx_schedules.max(1)
+    } else {
+        1
+    };
+    if schedules.is_empty() || schedules.len() > most {
+        return Err(reject(
+            "InvalidSchedule",
+            if most == 1 {
+                "the profile needs exactly one charging schedule".to_owned()
+            } else {
+                format!("the profile needs one to {most} charging schedules")
+            },
+        ));
+    }
+    for (index, schedule) in schedules.iter().enumerate() {
+        if schedules
+            .iter()
+            .take(index)
+            .any(|other| other.id == schedule.id)
+        {
+            return Err(reject(
+                "InvalidSchedule",
+                "the charging schedules need distinct ids",
+            ));
+        }
+        check_schedule(typed, schedule, limits)?;
     }
     Ok(())
 }
@@ -406,13 +398,16 @@ fn prepare_profile(
             typed.charging_schedule.as_slice(),
             [schedule] if matches!(
                 schedule.charging_schedule_period.as_slice(),
-                [period] if period.start_period == 0 && period.limit.is_some()
+                [period] if period.start_period == 0
+                    && (period.limit.is_some()
+                        || !v2x::needs_limit(period.operation_mode.as_deref()))
             )
         )
     {
         return Err(reject(
             "InvalidSchedule",
-            "a Dynamic profile needs one schedule and one period at 0 with a limit",
+            "a Dynamic profile needs one schedule and one period at 0 with a limit (or a \
+             setpoint mode)",
         ));
     }
     Ok(profile)
@@ -430,11 +425,13 @@ fn prepare_profile(
 ///    only, of any kind (K27, K29).
 /// 3. A max profile belongs on EVSE 0 and is not `Relative` (K01.FR.38); a `TxProfile` on an
 ///    EVSE above 0 (K01.FR.16).
-/// 4. The operation modes ([`check_operation_mode`]) and the 2.1 fields the station does not
-///    implement ([`unsupported_fields`]).
-/// 5. One schedule only (K01.FR.34); a `Dynamic` schedule has one period (K28.FR.01);
+/// 4. The operation modes ([`check_operation_mode`]), the V2X fields of each period and the
+///    2.1 fields the station does not implement ([`unsupported_fields`]).
+/// 5. One schedule only (K01.FR.34; up to three with distinct ids in a `TxProfile` of an ISO
+///    15118 transaction, K15.FR.07, K18.FR.07); a `Dynamic` schedule has one period (K28.FR.01);
 ///    stack level within `ProfileStackLevel`; at most
-///    `PeriodsPerSchedule` periods (`TooManyElements`); every period has a limit; the first
+///    `PeriodsPerSchedule` periods (`TooManyElements`); every period has a limit unless its
+///    operation mode sets none (the setpoint modes and `Idle`); the first
 ///    starts at 0 and starts increase (K01.FR.31/35); `Absolute` and `Recurring` need
 ///    `startSchedule` (K01.FR.40), `Relative` has none (K01.FR.41); `Recurring` needs
 ///    `recurrencyKind` (K01.FR.60). `InvalidSchedule` unless named otherwise.
@@ -474,17 +471,11 @@ pub(super) fn admit(
         limits,
     )?;
     let profile = prepare_profile(raw, &mut typed, now)?;
-    check_operation_mode(&typed)?;
+    check_operation_mode(&typed, raw, limits)?;
     if let Some(rejection) = unsupported_fields(raw) {
         return Err(rejection);
     }
-    let [schedule] = typed.charging_schedule.as_slice() else {
-        return Err(reject(
-            "InvalidSchedule",
-            "the profile needs exactly one charging schedule",
-        ));
-    };
-    check_schedule(&typed, schedule, limits)?;
+    check_schedules(&typed, limits)?;
     check_transaction(&typed, ctx)?;
     let stored = StoredProfile2 {
         evse,

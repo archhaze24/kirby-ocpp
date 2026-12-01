@@ -200,6 +200,23 @@ pub enum Command2 {
         unit: Option<crate::ocpp::v2::messages::ChargingRateUnit>,
         #[serde(default)]
         local_generation: bool,
+        /// OCPP 2.1 V2X (Q05): the setpoint of a profile with `operationMode`
+        /// `ExternalSetpoint`, in its unit; negative discharges.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        setpoint: Option<f64>,
+    },
+    /// ISO 15118 (K20.FR.01): the EV on `evse` announces a new departure time (`departure_s`
+    /// from now) and/or target SoC and sends its charging needs again with
+    /// `NotifyEVChargingNeeds`. Needs `--ev-iso15118`, `ISO15118Ctrlr.Enabled` and a
+    /// transaction with the EV connected that has sent its token. Completes with the CSMS
+    /// answer, or with `Done` when
+    /// the needs wait for the connection or for queued events of the transaction.
+    EvChargingNeeds {
+        evse: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        departure_s: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_soc: Option<u8>,
     },
     /// Arm an answer for the next inbound CALLs of one action (a scenario `reply` step). See
     /// [`crate::station::scripted_reply`]; the action name is checked against the 2.0.1
@@ -272,6 +289,7 @@ impl Command2 {
             Self::ValidateVatNumber { .. } => "validate_vat_number",
             Self::WebPaymentUrl { .. } => "web_payment_url",
             Self::UpdateExternalLimit { .. } => "update_external_limit",
+            Self::EvChargingNeeds { .. } => "ev_charging_needs",
             Self::ArmScriptedReply { .. } => "arm_scripted_reply",
             Self::ClearScriptedReplies => "clear_scripted_replies",
             Self::RequestCertificate { .. } => "request_certificate",
@@ -304,7 +322,8 @@ impl Command2 {
             | Self::CloseEventStream { .. }
             | Self::PayByCard { .. }
             | Self::ValidateVatNumber { .. }
-            | Self::UpdateExternalLimit { .. } => true,
+            | Self::UpdateExternalLimit { .. }
+            | Self::EvChargingNeeds { .. } => true,
             Self::Connect
             | Self::Disconnect
             | Self::Reconnect

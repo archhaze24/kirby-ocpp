@@ -18,8 +18,9 @@
 //! connection profiles and the priority fallback), `payment` (OCPP 2.1 card,
 //! QR code and settlement), `remote`, `reservation` (reservations), `reset`, `security_events` (the security event outbox), `certificates` (installed certificates, certificate requests, OCSP and ISO 15118 contract certificates), `scripted`
 //! (scenario replies), `smart_charging` (charging profiles and external limits), `der`
-//! (OCPP 2.1 DER controls), `event_streams` (OCPP 2.1 periodic event streams) and
-//! `persistence`.
+//! (OCPP 2.1 DER controls), `event_streams` (OCPP 2.1 periodic event streams), `iso15118`
+//! (the ISO 15118 charging needs of the EV), `v2x` (OCPP 2.1 V2X: operation modes, setpoints,
+//! discharging) and `persistence`.
 
 mod actor;
 mod authorization;
@@ -34,6 +35,7 @@ mod evse;
 mod handle;
 mod handlers;
 mod hooks;
+mod iso15118;
 mod link;
 mod local_list;
 mod network;
@@ -51,6 +53,7 @@ mod tariff;
 mod transactions;
 mod tx_queue;
 mod types;
+mod v2x;
 
 use std::sync::Arc;
 
@@ -66,6 +69,7 @@ pub use self::device_model::DeviceModelPersist;
 pub(crate) use self::event_streams::{MAX_SAMPLE_S, MAX_VALUES};
 pub use self::evse::EvseAvail;
 pub use self::handle::Station2Handle;
+pub use self::iso15118::IsoTx;
 pub use self::local_list::{ListEntry, LocalListPersist};
 pub use self::network::{NetworkPersist, NetworkProfileView, NetworkSlot, NetworkView};
 pub use self::payment::{

@@ -19,6 +19,37 @@ use crate::platform::time;
 use crate::station::LogLevel;
 use crate::station2::actor::{Station2Actor, TimerKey2};
 use crate::station2::types::Origin2;
+use crate::station2::v2x;
+
+/// The fields of a `ChargingScheduleUpdateType` the station applies (K28.FR.06; Q04, Q07).
+const UPDATABLE: [&str; 4] = ["limit", "dischargeLimit", "setpoint", "setpointReactive"];
+
+/// The values of an update: finite numbers, `limit` not negative, `dischargeLimit` not
+/// positive.
+fn check_update_values(fields: &serde_json::Map<String, Value>) -> Result<(), Rejection> {
+    for key in UPDATABLE {
+        let Some(value) = fields.get(key) else {
+            continue;
+        };
+        let Some(value) = value.as_f64().filter(|value| value.is_finite()) else {
+            return Err(reject(
+                "InvalidValue",
+                format!("{key} must be a finite number"),
+            ));
+        };
+        if (key == "limit" && value < 0.0) || (key == "dischargeLimit" && value > 0.0) {
+            return Err(reject(
+                "InvalidValue",
+                if key == "limit" {
+                    "limit must be finite and non-negative"
+                } else {
+                    "dischargeLimit must be at most 0"
+                },
+            ));
+        }
+    }
+    Ok(())
+}
 
 impl Station2Actor {
     pub(super) fn dynamic_update(
@@ -36,7 +67,8 @@ impl Station2Actor {
     }
 
     /// Applies a schedule update to the Dynamic profile at `index` of the entries and sets its
-    /// `dynUpdateTime` (K28.FR.06, K29.FR.05/06). `update` holds `limit`, or nothing for an
+    /// `dynUpdateTime` (K28.FR.06, K29.FR.05/06). `update` holds `limit` and, on OCPP 2.1,
+    /// `dischargeLimit`, `setpoint` and `setpointReactive` (Q04, Q05, Q07), or nothing for an
     /// update that only renews the profile.
     pub(super) fn apply_dynamic_update(
         &mut self,
@@ -56,29 +88,28 @@ impl Station2Actor {
             let fields = update
                 .as_object()
                 .ok_or_else(|| reject("UnsupportedParam", "scheduleUpdate must be an object"))?;
-            if fields
-                .keys()
-                .any(|key| !matches!(key.as_str(), "limit" | "customData"))
-            {
-                return Err(reject("UnsupportedParam", "only the limit can be updated"));
+            if fields.keys().any(|key| {
+                !matches!(key.as_str(), "customData") && !UPDATABLE.contains(&key.as_str())
+            }) {
+                return Err(reject(
+                    "UnsupportedParam",
+                    "only limit, dischargeLimit, setpoint and setpointReactive can be updated",
+                ));
             }
-            if let Some(limit) = fields.get("limit") {
-                if !limit
-                    .as_f64()
-                    .is_some_and(|limit| limit.is_finite() && limit >= 0.0)
-                {
-                    return Err(reject(
-                        "InvalidValue",
-                        "limit must be finite and non-negative",
-                    ));
+            check_update_values(fields)?;
+            let period = stored
+                .profile
+                .pointer_mut("/chargingSchedule/0/chargingSchedulePeriod/0")
+                .and_then(Value::as_object_mut)
+                .ok_or_else(|| reject("InvalidProfile", "the Dynamic profile has no period"))?;
+            for key in UPDATABLE {
+                if let Some(value) = fields.get(key) {
+                    period.insert(key.to_owned(), value.clone());
                 }
-                let period = stored
-                    .profile
-                    .pointer_mut("/chargingSchedule/0/chargingSchedulePeriod/0")
-                    .and_then(Value::as_object_mut)
-                    .ok_or_else(|| reject("InvalidProfile", "the Dynamic profile has no period"))?;
-                period.insert("limit".to_owned(), limit.clone());
             }
+            // OCPP 2.1 V2X (Q04, Q07): the updated period obeys the rules of its mode (V2X.05).
+            v2x::check_period(&Value::Object(period.clone()))
+                .map_err(|(reason, info)| reject(reason, info))?;
         }
         let now = json!(self.clock.now_utc());
         stored

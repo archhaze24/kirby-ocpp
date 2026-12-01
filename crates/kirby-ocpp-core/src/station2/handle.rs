@@ -180,6 +180,22 @@ impl Station2Handle {
             limit,
             unit: None,
             local_generation: false,
+            setpoint: None,
+        })
+        .await
+    }
+
+    /// ISO 15118: the EV on `evse` announces new needs; see [`Command2::EvChargingNeeds`].
+    pub async fn ev_charging_needs(
+        &self,
+        evse: u32,
+        departure_s: Option<u32>,
+        target_soc: Option<u8>,
+    ) -> Result<Outcome2, StationError> {
+        self.send(Command2::EvChargingNeeds {
+            evse,
+            departure_s,
+            target_soc,
         })
         .await
     }

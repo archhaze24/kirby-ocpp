@@ -123,4 +123,6 @@ pub enum LiveVar {
     TariffProblem,
     /// `OCPPCommCtrlr.ActiveNetworkProfile`.
     ActiveNetworkProfile,
+    /// A `ConnectedEV` variable of an EVSE (ISO 15118).
+    ConnectedEv(u32, super::iso15118::ConnectedEvVar),
 }

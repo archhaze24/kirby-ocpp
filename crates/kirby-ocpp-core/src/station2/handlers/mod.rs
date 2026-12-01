@@ -41,6 +41,7 @@ use super::remote;
 use super::reservation;
 use super::smart_charging;
 use super::tariff;
+use super::v2x;
 use crate::ocpp::Protocol;
 use crate::ocpp::action::{Action, InboundAction};
 use crate::ocpp::frame::ErrorCode;
@@ -264,6 +265,11 @@ impl Station2Actor {
             payment::NOTIFY_WEB_PAYMENT_STARTED if self.protocol() == Protocol::V21 => {
                 self.on_notify_web_payment_started(&payload, reply);
             }
+            // OCPP 2.1 V2X.
+            v2x::NOTIFY_ALLOWED_ENERGY_TRANSFER if self.protocol() == Protocol::V21 => {
+                self.on_notify_allowed_energy_transfer(&payload, reply);
+            }
+            v2x::AFRR_SIGNAL if self.protocol() == Protocol::V21 => self.on_afrr_signal(reply),
             other => {
                 let code = unhandled_error_code_for(self.protocol(), other);
                 let text = if code == ErrorCode::NotSupported {

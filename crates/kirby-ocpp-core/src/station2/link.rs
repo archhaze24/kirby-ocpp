@@ -466,6 +466,7 @@ impl Station2Actor {
         self.flush_security_events();
         self.flush_der_notifications();
         self.flush_event_streams();
+        self.iso_flush_needs();
         self.send_heartbeat(Origin2::Station, None);
         self.arm_heartbeat();
         // A03.FR.02, M06.FR.10: a client certificate that expires soon, stale OCSP answers.
@@ -707,6 +708,7 @@ impl Station2Actor {
         self.flush_security_events();
         self.flush_der_notifications();
         self.flush_event_streams();
+        self.iso_flush_needs();
         self.arm_heartbeat();
         // A03.FR.02, M06.FR.10: a client certificate that expires soon, stale OCSP answers.
         self.certificates_after_registration();

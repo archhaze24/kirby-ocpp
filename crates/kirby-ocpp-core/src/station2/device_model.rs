@@ -15,6 +15,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::actor::{Station2Actor, TimerKey2};
+use super::iso15118::ConnectedEvVar;
 use super::smart_charging::MAX_PROFILES;
 use super::snapshot::VariableView;
 use super::snapshot::wire_protocol;
@@ -203,6 +204,42 @@ const fn members(c: &'static str, v: &'static str, d: &'static str, all: &'stati
 /// A station-level decimal, at least 0.
 const fn decimal(c: &'static str, v: &'static str, d: &'static str) -> VarSpec {
     row(c, Scope::Station, v, DataType::Decimal, Fixed(d)).lo(0)
+}
+/// `V2X`: the component of the OCPP 2.1 V2X settings.
+const V2X: &str = super::iso15118::V2X;
+/// The measurands the 2.x station produces on OCPP 2.1, export included.
+const V2X_MEASURANDS: &str = "Energy.Active.Import.Register,Energy.Active.Export.Register,\
+Power.Active.Import,Power.Active.Export,Current.Import,Current.Export,Voltage,Power.Offered,SoC";
+/// `OperationModeEnumType`.
+const OPERATION_MODES: &str = "Idle,ChargingOnly,CentralSetpoint,ExternalSetpoint,ExternalLimits,\
+CentralFrequency,LocalFrequency,LocalLoadBalancing";
+/// `EnergyTransferModeEnumType`.
+const ENERGY_TRANSFER_MODES: &str = "AC_single_phase,AC_two_phase,AC_three_phase,DC,AC_BPT,\
+AC_BPT_DER,AC_DER,DC_BPT,DC_ACDP,DC_ACDP_BPT,WPT";
+/// A `V2XChargingCtrlr` measurand list of each EVSE for one operation mode (Q01.FR.33 to FR.35).
+const fn v2x_measurands(variable: &'static str, mode: &'static str) -> VarSpec {
+    row(V2X, Scope::Evse, variable, DataType::MemberList, Fixed(""))
+        .opts(V2X_MEASURANDS)
+        .at(mode)
+        .rw()
+        .empty()
+        .v21_only()
+}
+/// A live `ConnectedEV` variable of each EVSE.
+const fn connected_ev(v: &'static str, data_type: DataType, var: ConnectedEvVar) -> VarSpec {
+    let default = if matches!(data_type, DataType::Boolean) {
+        "false"
+    } else {
+        ""
+    };
+    row(
+        super::iso15118::CONNECTED_EV,
+        Scope::Evse,
+        v,
+        data_type,
+        Fixed(default),
+    )
+    .live(LiveVar::ConnectedEv(0, var))
 }
 
 const CS: &str = "ChargingStation";
@@ -636,6 +673,89 @@ pub(crate) static TABLE: &[VarSpec] = &[
     flag(ISO15118, "PnCEnabled", "false").rw(),
     flag(ISO15118, "V2GCertificateInstallationEnabled", "true").rw(),
     flag(ISO15118, "ContractCertificateInstallationEnabled", "true").rw(),
+    // ISO15118Ctrlr: the charging needs of an ISO 15118 EV (K15, K18, K19).
+    flag(ISO15118, "Enabled", "false").rw(),
+    flag(ISO15118, "ServiceRenegotiationSupport", "false").v21_only(),
+    text(ISO15118, "ProtocolSupported", super::iso15118::PROTOCOL_2)
+        .at("1")
+        .v21_only(),
+    text(ISO15118, "ProtocolSupported", super::iso15118::PROTOCOL_20)
+        .at("2")
+        .v21_only(),
+    // V2XChargingCtrlr (OCPP 2.1, per EVSE, Q01): V2X on the EVSE (Q01.FR.02, K01.FR.116), what
+    // it supports (Q01.FR.30 to FR.32) and the extra measurands per operation mode (Q01.FR.33
+    // to FR.35).
+    row(
+        V2X,
+        Scope::Evse,
+        "Enabled",
+        DataType::Boolean,
+        Fixed("false"),
+    )
+    .rw()
+    .v21_only(),
+    row(
+        V2X,
+        Scope::Evse,
+        "SupportedEnergyTransferModes",
+        DataType::MemberList,
+        Fixed(super::v2x::SUPPORTED_ENERGY_TRANSFER_MODES),
+    )
+    .opts(ENERGY_TRANSFER_MODES)
+    .v21_only(),
+    row(
+        V2X,
+        Scope::Evse,
+        "SupportedOperationModes",
+        DataType::MemberList,
+        Fixed(super::v2x::SUPPORTED_OPERATION_MODES),
+    )
+    .opts(OPERATION_MODES)
+    .v21_only(),
+    v2x_measurands("TxStartedMeasurands", "ChargingOnly"),
+    v2x_measurands("TxStartedMeasurands", "CentralSetpoint"),
+    v2x_measurands("TxStartedMeasurands", "CentralFrequency"),
+    v2x_measurands("TxStartedMeasurands", "ExternalSetpoint"),
+    v2x_measurands("TxStartedMeasurands", "ExternalLimits"),
+    v2x_measurands("TxStartedMeasurands", "Idle"),
+    v2x_measurands("TxUpdatedMeasurands", "ChargingOnly"),
+    v2x_measurands("TxUpdatedMeasurands", "CentralSetpoint"),
+    v2x_measurands("TxUpdatedMeasurands", "CentralFrequency"),
+    v2x_measurands("TxUpdatedMeasurands", "ExternalSetpoint"),
+    v2x_measurands("TxUpdatedMeasurands", "ExternalLimits"),
+    v2x_measurands("TxUpdatedMeasurands", "Idle"),
+    v2x_measurands("TxEndedMeasurands", "ChargingOnly"),
+    v2x_measurands("TxEndedMeasurands", "CentralSetpoint"),
+    v2x_measurands("TxEndedMeasurands", "CentralFrequency"),
+    v2x_measurands("TxEndedMeasurands", "ExternalSetpoint"),
+    v2x_measurands("TxEndedMeasurands", "ExternalLimits"),
+    v2x_measurands("TxEndedMeasurands", "Idle"),
+    // ConnectedEV (per EVSE): the EV plugged in, when it speaks ISO 15118 (Q01.FR.36).
+    connected_ev("Available", DataType::Boolean, ConnectedEvVar::Available),
+    connected_ev("VehicleId", DataType::String, ConnectedEvVar::VehicleId),
+    connected_ev(
+        "VehicleCertificate",
+        DataType::String,
+        ConnectedEvVar::VehicleCertificate,
+    )
+    .at("Leaf"),
+    connected_ev(
+        "ProtocolAgreed",
+        DataType::String,
+        ConnectedEvVar::ProtocolAgreed,
+    ),
+    connected_ev(
+        "ProtocolSupportedByEV",
+        DataType::String,
+        ConnectedEvVar::ProtocolSupportedByEv(1),
+    )
+    .at("1"),
+    connected_ev(
+        "ProtocolSupportedByEV",
+        DataType::String,
+        ConnectedEvVar::ProtocolSupportedByEv(2),
+    )
+    .at("2"),
     // PaymentCtrlr (OCPP 2.1, C17-C23): the simulated payment terminal.
     flag(PAYMENT, "Enabled", "false").rw().v21_only(),
     flag(PAYMENT, "Problem", "false").v21_only(),
@@ -1016,7 +1136,12 @@ impl DeviceModel {
 
     fn effective_spec(&self, spec: &VarSpec) -> VarSpec {
         if self.ev_model && spec.values_list == Some(MEASURANDS) {
-            spec.opts(EV_MEASURANDS)
+            // OCPP 2.1: the EV may discharge, so the export measurands count too.
+            spec.opts(if self.protocol == Protocol::V21 {
+                V2X_MEASURANDS
+            } else {
+                EV_MEASURANDS
+            })
         } else {
             *spec
         }
@@ -1035,13 +1160,62 @@ impl DeviceModel {
 
     /// The stored value of a non-live variable.
     fn value(&self, spec: &VarSpec) -> String {
+        self.value_at(spec, None)
+    }
+
+    /// The key of the value of `spec`: a writable EVSE variable keeps one value per EVSE
+    /// (`EVSE<n>/Component.Variable`), every other variable one value.
+    fn slot(spec: &VarSpec, evse: Option<u32>) -> String {
+        match evse {
+            Some(evse) if spec.scope == Scope::Evse && spec.mutability == Mutability::ReadWrite => {
+                format!("EVSE{evse}/{}", spec.key())
+            }
+            _ => spec.key(),
+        }
+    }
+
+    /// The stored value of a non-live variable of `evse` (the station when `None`).
+    fn value_at(&self, spec: &VarSpec, evse: Option<u32>) -> String {
         if spec.variable == "SecurityProfile" && spec.component == SECURITY {
             return self.security_profile.to_string();
         }
         self.values
-            .get(&spec.key())
+            .get(&Self::slot(spec, evse))
             .cloned()
             .unwrap_or_else(|| self.default_value(spec))
+    }
+
+    /// The text of an EVSE-level variable of `evse`, empty for a name the table does not have.
+    pub(super) fn evse_text(
+        &self,
+        component: &str,
+        variable: &str,
+        instance: Option<&str>,
+        evse: u32,
+    ) -> String {
+        self.specs()
+            .find(|s| {
+                s.scope == Scope::Evse
+                    && s.component == component
+                    && s.variable == variable
+                    && s.instance == instance
+                    && s.live.is_none()
+            })
+            .map_or_else(String::new, |spec| self.value_at(spec, Some(evse)))
+    }
+
+    /// The measurands of an EVSE-level list of `evse`.
+    pub(super) fn evse_measurands(
+        &self,
+        component: &str,
+        variable: &str,
+        instance: Option<&str>,
+        evse: u32,
+    ) -> Vec<Measurand> {
+        self.evse_text(component, variable, instance, evse)
+            .split(',')
+            .filter_map(|item| Measurand::ALL.iter().find(|m| m.as_str() == item).copied())
+            .collect()
     }
 
     /// Resolves a component and variable to a table row (FR.14, FR.15: an instance must match
@@ -1097,7 +1271,7 @@ impl DeviceModel {
             return None;
         }
         let Some(live_var) = spec.live else {
-            return Some(self.value(spec));
+            return Some(self.value_at(spec, target.evse));
         };
         let evse = target.evse.unwrap_or(0);
         Some(live(match live_var {
@@ -1106,6 +1280,7 @@ impl DeviceModel {
                 LiveVar::ConnectorAvailability(evse, target.connector.unwrap_or(0))
             }
             LiveVar::EvsePower(_) => LiveVar::EvsePower(evse),
+            LiveVar::ConnectedEv(_, var) => LiveVar::ConnectedEv(evse, var),
             other => other,
         }))
     }
@@ -1162,7 +1337,7 @@ impl DeviceModel {
             });
         }
         let value = validate(&self.effective_spec(spec), text)?;
-        self.store(spec, value);
+        self.store_at(spec, target.evse, value);
         Ok(Applied {
             spec,
             weak_secret: false,
@@ -1171,7 +1346,12 @@ impl DeviceModel {
 
     /// Keeps `value` only when it differs from the default.
     fn store(&mut self, spec: &VarSpec, value: String) {
-        let key = spec.key();
+        self.store_at(spec, None, value);
+    }
+
+    /// Keeps `value` of `evse` (see [`Self::slot`]) only when it differs from the default.
+    fn store_at(&mut self, spec: &VarSpec, evse: Option<u32>, value: String) {
+        let key = Self::slot(spec, evse);
         if value == self.default_value(spec) {
             self.values.remove(&key);
         } else {
@@ -1210,16 +1390,28 @@ impl DeviceModel {
     /// values that no longer validate are ignored.
     pub(super) fn restore(&mut self, persisted: &DeviceModelPersist) {
         for (key, text) in &persisted.values {
+            // A writable EVSE variable is stored as `EVSE<n>/Component.Variable`.
+            let (scope, evse, key) = match key
+                .strip_prefix("EVSE")
+                .and_then(|rest| rest.split_once('/'))
+                .and_then(|(evse, key)| Some((evse.parse::<u32>().ok()?, key)))
+            {
+                Some((evse, key)) if (1..=self.evse_count).contains(&evse) => {
+                    (Scope::Evse, Some(evse), key)
+                }
+                Some(_) => continue,
+                None => (Scope::Station, None, key.as_str()),
+            };
             let Some(spec) = self.specs().find(|spec| {
-                spec.scope == Scope::Station
+                spec.scope == scope
                     && spec.mutability == Mutability::ReadWrite
                     && spec.live.is_none()
-                    && spec.key() == *key
+                    && spec.key() == key
             }) else {
                 continue;
             };
             if let Ok(value) = validate(&self.effective_spec(spec), text) {
-                self.store(spec, value);
+                self.store_at(spec, evse, value);
             }
         }
     }
@@ -1496,6 +1688,7 @@ impl Station2Actor {
             LiveVar::SmartChargingEntries => self.charging_profile_count().to_string(),
             LiveVar::TariffProblem => self.tariffs.problem.to_string(),
             LiveVar::ActiveNetworkProfile => self.network_active_slot().to_string(),
+            LiveVar::ConnectedEv(evse, var) => self.connected_ev_value(evse, var),
         }
     }
 
@@ -2511,6 +2704,57 @@ mod tests {
         );
         assert_eq!(dm.password(), None);
         assert_eq!(dm.persist().values.len(), 2);
+    }
+
+    #[test]
+    fn writable_evse_variables_keep_one_value_per_evse_across_a_restore() {
+        let mut v21 = config(2);
+        v21.protocol = Protocol::V21;
+        let mut dm = DeviceModel::new(&v21);
+        let enabled = |dm: &DeviceModel, evse| dm.evse_text(V2X, "Enabled", None, evse);
+        let result = set(
+            &mut dm,
+            evse_comp(V2X, 1, None),
+            var("Enabled", None),
+            "true",
+            None,
+        );
+        assert_eq!(result.attribute_status, SetVariableStatus::Accepted);
+        let result = set(
+            &mut dm,
+            evse_comp(V2X, 2, None),
+            var("TxUpdatedMeasurands", Some("CentralSetpoint")),
+            "Power.Active.Export",
+            None,
+        );
+        assert_eq!(result.attribute_status, SetVariableStatus::Accepted);
+        assert_eq!(
+            (enabled(&dm, 1).as_str(), enabled(&dm, 2).as_str()),
+            ("true", "false")
+        );
+        let persisted = dm.persist();
+        assert_eq!(persisted.values["EVSE1/V2XChargingCtrlr.Enabled"], "true");
+        let mut restored = DeviceModel::new(&v21);
+        let mut with_unknown = persisted.clone();
+        for key in [
+            "EVSE9/V2XChargingCtrlr.Enabled",
+            "EVSEx/V2XChargingCtrlr.Enabled",
+        ] {
+            with_unknown
+                .values
+                .insert(key.to_owned(), "true".to_owned());
+        }
+        restored.restore(&with_unknown);
+        assert_eq!(restored.persist(), persisted);
+        assert_eq!(enabled(&restored, 1), "true");
+        assert_eq!(
+            restored.evse_measurands(V2X, "TxUpdatedMeasurands", Some("CentralSetpoint"), 2),
+            [Measurand::PowerActiveExport]
+        );
+        assert_eq!(
+            restored.evse_measurands(V2X, "TxUpdatedMeasurands", Some("CentralSetpoint"), 1),
+            []
+        );
     }
 
     fn report_text(dm: &DeviceModel, base: ReportBase) -> Vec<ReportData> {

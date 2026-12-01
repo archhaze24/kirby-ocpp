@@ -15,7 +15,9 @@
 //!
 //! * the EVSE id is the connector id (EVSE 0 is the station);
 //!   `ChargingStationMaxProfile` is the 1.6 `ChargePointMaxProfile`;
-//! * only `chargingSchedule[0]` counts (a request with more schedules is rejected);
+//! * only `chargingSchedule[0]` counts (a request with more schedules is rejected, except a
+//!   `TxProfile` of an ISO 15118 transaction with up to three, of which the EV picks the
+//!   first);
 //! * `validTo` is exclusive in 2.x (K01.FR.37) and inclusive in 1.6, so the adapter hands
 //!   over `validTo` minus one nanosecond;
 //! * a `TxProfile` is evaluated only for the transaction it names; the 2.x transaction id is a
@@ -36,8 +38,13 @@
 //!
 //! See [`admit`]: the first rule that fails decides the `reasonCode` of the `Rejected` answer.
 //! Profiles that the station does not implement are refused with the code OCPP 2.1 names for
-//! them: any operation mode but `ChargingOnly` and `ExternalLimits`, the ISO 15118 and V2X
-//! fields.
+//! them: the operation modes and V2X fields the rules of `station2::v2x` refuse, the offline and
+//! the ISO 15118 fields.
+//!
+//! # V2X
+//!
+//! On OCPP 2.1 the leading period may carry a setpoint mode or `Idle`; `bidirectional`
+//! evaluates it next to the adapter, which keeps computing the charging limit.
 //!
 //! # State
 //!
@@ -48,11 +55,13 @@
 //! else survives a restart (K01.FR.27).
 
 mod admission;
+mod bidirectional;
 mod dynamic;
 mod eval;
 mod external;
 mod report;
 
+pub(super) use self::bidirectional::Flow;
 pub(super) use self::external::ExternalUpdate;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -319,6 +328,8 @@ impl Station2Actor {
             max_entries: usize::try_from(MAX_PROFILES).unwrap_or(usize::MAX),
             units: self.smart_rate_units(),
             purposes: self.smart_additional_purposes(),
+            tx_schedules: 1,
+            bidirectional: false,
         }
     }
 
@@ -346,6 +357,7 @@ impl Station2Actor {
                 Some(tx.started_at)
             },
             priority_charging: self.protocol() == Protocol::V21 && tx.priority_charging,
+            bidirectional: self.protocol() == Protocol::V21 && super::v2x::negotiated_bpt(tx),
         })
     }
 
@@ -381,6 +393,45 @@ impl Station2Actor {
             entry.is_external() && (entry.stored.evse == evse || entry.stored.evse == 0)
         });
         (limited.then_some(offered), external)
+    }
+
+    /// ISO 15118: the composite schedule of `evse` for `duration_s` in `unit`, which the EV
+    /// follows (K15.FR.19, K18.FR.19). It starts at the next whole second, so a profile that
+    /// started within the current second covers its first period.
+    pub(super) fn sc_ev_schedule(
+        &self,
+        evse: u32,
+        duration_s: i32,
+        unit: crate::ocpp::v2::messages::ChargingRateUnit,
+    ) -> Option<crate::ocpp::v2::messages::CompositeSchedule> {
+        use chrono::Timelike;
+        let now = self.clock.now_utc();
+        let start = if now.nanosecond() == 0 {
+            now
+        } else {
+            now.with_nanosecond(0)?
+                .checked_add_signed(TimeDelta::seconds(1))?
+        };
+        if let Some(schedule) = self.sc_v2x_composite(evse, duration_s, Some(unit), Some(start)) {
+            return Some(schedule);
+        }
+        let composite = self
+            .sc_eval()
+            .composite(
+                evse,
+                duration_s,
+                Some(legacy_unit(unit)),
+                start,
+                self.sc_tx_view(evse),
+            )
+            .ok()?;
+        let request = GetCompositeScheduleRequest {
+            duration: duration_s,
+            charging_rate_unit: Some(unit),
+            evse_id: i32::try_from(evse).ok()?,
+            custom_data: None,
+        };
+        Some(wire_composite(composite, &request))
     }
 
     /// Profiles installed.
@@ -501,7 +552,8 @@ impl Station2Actor {
         }
         let now = self.clock.now_utc();
         self.sc_prune(now);
-        let limits = self.sc_limits();
+        let mut limits = self.sc_limits();
+        limits.bidirectional = self.v2x_bidirectional(evse);
         let ctx = Admit {
             origin: Origin::RemoteStart,
             limits: &limits,
@@ -786,11 +838,13 @@ pub(super) fn set_charging_profile(
     };
     let now = actor.clock.now_utc();
     actor.sc_prune(now);
-    let limits = actor.sc_limits();
+    let mut limits = actor.sc_limits();
     let evse = u32::try_from(request.evse_id).ok();
     let active_tx = evse
         .and_then(|evse| actor.active_tx(evse))
         .map(|tx| tx.id.0.clone());
+    limits.tx_schedules = evse.map_or(1, |evse| actor.iso_tx_schedules(evse));
+    limits.bidirectional = evse.is_some_and(|evse| actor.v2x_bidirectional(evse));
     let ctx = Admit {
         origin: Origin::Csms,
         limits: &limits,
@@ -803,6 +857,7 @@ pub(super) fn set_charging_profile(
         now,
         CSMS_SOURCE,
     );
+    let mut tx_profile = None;
     let response = match outcome {
         Ok(entry) => {
             actor.log(
@@ -813,6 +868,9 @@ pub(super) fn set_charging_profile(
                     request.evse_id
                 ),
             );
+            if entry.purpose() == ChargingProfilePurpose::TxProfile {
+                tx_profile = Some((entry.stored.evse, entry.stored.profile.clone()));
+            }
             install(&mut actor.charging.entries, entry);
             actor.arm_dynamic_profiles();
             actor.mark_dirty();
@@ -838,6 +896,10 @@ pub(super) fn set_charging_profile(
         }
     };
     actor.respond(responder, response);
+    // ISO 15118: the EV reports the schedule it follows (K15.FR.10, K18.FR.10, K19.FR.10).
+    if let Some((evse, profile)) = tx_profile {
+        actor.iso_after_tx_profile(evse, &profile);
+    }
 }
 
 #[allow(
@@ -1013,6 +1075,11 @@ pub(super) fn get_composite_schedule(
         );
         return;
     }
+    // OCPP 2.1 V2X: a window with V2X profiles carries their fields (K08.FR.04, K08.FR.08).
+    if let Some(response) = actor.sc_v2x_composite_answer(evse, &request) {
+        actor.respond(responder, response);
+        return;
+    }
     let composite = actor.sc_eval().composite(
         evse,
         request.duration,
@@ -1086,6 +1153,8 @@ mod tests {
             max_entries: usize::try_from(MAX_PROFILES).expect("positive"),
             units: vec!["A".to_owned(), "W".to_owned()],
             purposes: vec!["PriorityCharging".to_owned(), "LocalGeneration".to_owned()],
+            tx_schedules: 1,
+            bidirectional: false,
         }
     }
 
@@ -1200,6 +1269,7 @@ mod tests {
             started_at: t0(),
             relative_start: Some(t0()),
             priority_charging: false,
+            bidirectional: false,
         }
     }
 
@@ -1594,6 +1664,7 @@ mod tests {
             started_at: at(1000),
             relative_start: Some(at(1000)),
             priority_charging: false,
+            bidirectional: false,
         };
         close(eval.limit_w(1, Some(started), 1, at(1030)), 6900.0);
         close(eval.limit_w(1, Some(started), 1, at(1060)), 4140.0);
@@ -1894,6 +1965,13 @@ mod tests {
             ),
         )
         .expect("local generation with ExternalLimits");
+        // Q05: a Dynamic TxDefaultProfile takes ExternalSetpoint too.
+        put(
+            &mut Vec::new(),
+            1,
+            &mode(dynamic("TxDefaultProfile"), "ExternalSetpoint"),
+        )
+        .expect("Dynamic with ExternalSetpoint");
         // Not an Absolute TxDefaultProfile, nor a max profile (K01.FR.111, FR.114).
         for raw in [
             mode(
@@ -1904,7 +1982,10 @@ mod tests {
                 profile(1, 0, "ChargingStationMaxProfile", "W", &[(0, 1.0)]),
                 "ExternalLimits",
             ),
-            mode(dynamic("TxDefaultProfile"), "ExternalSetpoint"),
+            mode(
+                profile(1, 0, "TxDefaultProfile", "W", &[(0, 1.0)]),
+                "ExternalSetpoint",
+            ),
         ] {
             // A max profile belongs on EVSE 0.
             let evse = i32::from(raw["chargingProfilePurpose"] != "ChargingStationMaxProfile");
@@ -2400,20 +2481,8 @@ mod tests {
             put(&mut Vec::new(), 1, &raw).expect("listed purposes are accepted");
         }
         assert_eq!(
-            refused(with_period(
-                base(),
-                "operationMode",
-                json!("CentralSetpoint")
-            )),
-            "InvalidOperationMode"
-        );
-        assert_eq!(
             refused(with_period(base(), "limit_L2", json!(5.0))),
             "PhaseConflict"
-        );
-        assert_eq!(
-            refused(with_period(base(), "dischargeLimit", json!(-5.0))),
-            "UnsupportedParam"
         );
         assert_eq!(
             refused(with_period(base(), "evseSleep", json!(true))),
@@ -2462,6 +2531,173 @@ mod tests {
             Some(accepted),
             "the stored profile is the one that arrived"
         );
+    }
+
+    #[test]
+    fn v2x_modes_and_fields_are_refused_with_the_code_of_ocpp_21() {
+        let base = || profile(1, 0, "TxDefaultProfile", "A", &[(0, 6.0)]);
+        let refused = |raw: Value| reason(put(&mut Vec::new(), 1, &raw));
+        // K01.FR.116: a bidirectional mode needs a bidirectional transaction.
+        assert_eq!(
+            refused(with_period(
+                with_period(base(), "operationMode", json!("CentralSetpoint")),
+                "setpoint",
+                json!(3.0)
+            )),
+            "InvalidOperationMode"
+        );
+        let bidirectional = Limits {
+            bidirectional: true,
+            ..limits()
+        };
+        let refused_v2x = |raw: Value| {
+            reason(put_with(
+                &mut Vec::new(),
+                1,
+                &raw,
+                Origin::Csms,
+                None,
+                &bidirectional,
+            ))
+        };
+        // K01.FR.115: not in SupportedOperationModes; Q09.FR.01.
+        assert_eq!(
+            refused_v2x(with_period(
+                base(),
+                "operationMode",
+                json!("LocalFrequency")
+            )),
+            "InvalidOperationMode"
+        );
+        assert_eq!(
+            refused_v2x(with_period(
+                base(),
+                "operationMode",
+                json!("LocalLoadBalancing")
+            )),
+            "UnsupportedParam"
+        );
+        assert_eq!(
+            refused_v2x(with_period(base(), "v2xSignalWattCurve", json!([]))),
+            "UnsupportedParam"
+        );
+        assert_eq!(
+            refused(with_period(base(), "setpoint_L2", json!(5.0))),
+            "PhaseConflict"
+        );
+        // A discharge limit caps discharging in any mode.
+        put(
+            &mut Vec::new(),
+            1,
+            &with_period(base(), "dischargeLimit", json!(-5.0)),
+        )
+        .expect("a discharge limit is accepted");
+    }
+
+    /// A V2X `TxDefaultProfile` on EVSE 1 with one period at 0.
+    fn v2x_profile(id: i32, stack: i32, period: Value) -> Value {
+        let mut raw = profile(id, stack, "TxDefaultProfile", "W", &[(0, 1.0)]);
+        raw["chargingSchedule"][0]["chargingSchedulePeriod"] = Value::Array(vec![period]);
+        raw
+    }
+
+    #[test]
+    fn a_setpoint_profile_without_limit_leaves_the_nominal_power() {
+        let bidirectional = Limits {
+            bidirectional: true,
+            ..limits()
+        };
+        let mut entries = Vec::new();
+        let raw = v2x_profile(
+            1,
+            0,
+            json!({"startPeriod": 0, "operationMode": "CentralSetpoint", "setpoint": -3000.0}),
+        );
+        put_with(&mut entries, 1, &raw, Origin::Csms, None, &bidirectional)
+            .expect("a setpoint profile needs no limit");
+        let eval = eval(&entries);
+        assert_eq!(
+            eval.model.effective_w(eval.limit_w(1, None, 1, at(10))),
+            11_000.0
+        );
+        let lead = eval.v2x_lead(1, None, at(10));
+        assert_eq!(
+            lead.mode,
+            crate::station2::v2x::OperationMode::CentralSetpoint
+        );
+        assert_eq!(lead.setpoint_w, Some(-3000.0));
+        let composite = eval.v2x_composite(1, 60, None, at(0), None);
+        let period = &composite.charging_schedule_period[0];
+        assert_eq!(period.limit, Some(11_000.0));
+        assert_eq!(period.setpoint, Some(-3000.0));
+        assert_eq!(period.operation_mode.as_deref(), Some("CentralSetpoint"));
+        assert_eq!(period.discharge_limit, None);
+        // An Idle profile allows nothing.
+        let mut idle = Vec::new();
+        let raw = v2x_profile(2, 0, json!({"startPeriod": 0, "operationMode": "Idle"}));
+        put_with(&mut idle, 1, &raw, Origin::Csms, None, &bidirectional).expect("Idle");
+        let eval_idle = super::Eval {
+            entries: &idle,
+            model: model(),
+            evse_count: 2,
+        };
+        assert_eq!(eval_idle.limit_w(1, None, 1, at(10)), Some(0.0));
+    }
+
+    #[test]
+    fn the_leading_period_supplies_the_setpoint_and_the_caps_merge_the_discharge_limit() {
+        let bidirectional = Limits {
+            bidirectional: true,
+            ..limits()
+        };
+        let mut entries = Vec::new();
+        let low = v2x_profile(
+            1,
+            0,
+            json!({"startPeriod": 0, "operationMode": "CentralSetpoint", "setpoint": -1000.0}),
+        );
+        let high = v2x_profile(
+            2,
+            5,
+            json!({"startPeriod": 0, "operationMode": "CentralSetpoint", "setpoint": -6000.0,
+                   "dischargeLimit": -8000.0, "limit": 4000.0}),
+        );
+        let mut cap = profile(3, 0, "ChargingStationMaxProfile", "W", &[(0, 9000.0)]);
+        cap["chargingSchedule"][0]["chargingSchedulePeriod"][0]["dischargeLimit"] = json!(-4000.0);
+        for (evse, raw) in [(1, &low), (1, &high), (0, &cap)] {
+            put_with(&mut entries, evse, raw, Origin::Csms, None, &bidirectional).expect("valid");
+        }
+        let eval = eval(&entries);
+        let lead = eval.v2x_lead(1, None, at(10));
+        assert_eq!(
+            lead.setpoint_w,
+            Some(-6000.0),
+            "the higher stack level leads"
+        );
+        assert_eq!(
+            lead.discharge_limit_w,
+            Some(-4000.0),
+            "the cap is closer to 0"
+        );
+        let discharge = crate::station2::v2x::discharge_cap_w(lead, 11_000.0, Some(10_000.0));
+        assert_eq!(
+            crate::station2::v2x::command_w(lead, 4000.0, discharge),
+            Some(-4000.0)
+        );
+        let composite = eval.v2x_composite(1, 60, None, at(0), None);
+        let period = &composite.charging_schedule_period[0];
+        assert_eq!(period.limit, Some(4000.0));
+        assert_eq!(period.setpoint, Some(-4000.0));
+        assert_eq!(period.discharge_limit, Some(-4000.0));
+        // In amperes (230 V, 3 phases: 690 W per A).
+        let amps = eval.v2x_composite(
+            1,
+            60,
+            Some(crate::ocpp::v2::messages::ChargingRateUnit::A),
+            at(0),
+            None,
+        );
+        assert_eq!(amps.charging_schedule_period[0].setpoint, Some(-5.8));
     }
 
     #[test]

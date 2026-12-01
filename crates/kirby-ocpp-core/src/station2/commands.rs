@@ -188,6 +188,7 @@ impl Station2Actor {
                 limit,
                 unit,
                 local_generation,
+                setpoint,
             } => self.cmd_update_external_limit(
                 super::smart_charging::ExternalUpdate {
                     evse,
@@ -195,6 +196,7 @@ impl Station2Actor {
                     limit,
                     unit,
                     local_generation,
+                    setpoint,
                 },
                 reply,
             ),
@@ -249,6 +251,11 @@ impl Station2Actor {
             Command2::CloseEventStream { id, remove_monitor } => {
                 self.cmd_close_event_stream(id, remove_monitor, reply);
             }
+            Command2::EvChargingNeeds {
+                evse,
+                departure_s,
+                target_soc,
+            } => self.cmd_ev_charging_needs(evse, departure_s, target_soc, reply),
             // `execute` handles every other command.
             other => {
                 let _ = reply.send(Err(crate::error::StationError::NotImplemented {

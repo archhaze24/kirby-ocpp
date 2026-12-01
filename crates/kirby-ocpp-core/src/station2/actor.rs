@@ -100,6 +100,8 @@ pub(crate) enum TimerKey2 {
     EventStreamFlush(u32),
     /// A web payment hold or a web payment URL request expires.
     Payment,
+    /// OCPP 2.1 V2X: a profile of a transaction may change its operation mode (K01.FR.110).
+    V2xMode,
 }
 
 /// Completions and log messages delivered to the actor loop.
@@ -169,6 +171,8 @@ pub(crate) struct Station2Actor {
     pub(super) payment: super::payment::PaymentState,
     /// Network connection profiles and the priority fallback (B09, B10).
     pub(super) network: super::network::NetworkState,
+    /// ISO 15118: the `allowedEnergyTransfer` lists of recent `Authorize` answers.
+    pub(super) iso: super::iso15118::IsoState,
     pub(super) reset: Option<ResetPlan>,
     pub(super) persistence: Persistence2,
     /// Answers armed by scenario `reply` steps (runtime only, see `scripted`).
@@ -228,6 +232,7 @@ impl Station2Actor {
             streams: super::event_streams::EventStreams::default(),
             payment: super::payment::PaymentState::default(),
             network: super::network::NetworkState::default(),
+            iso: super::iso15118::IsoState::default(),
             reset: None,
             persistence,
             scripted_replies: ReplyList::default(),

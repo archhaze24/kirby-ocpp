@@ -93,7 +93,10 @@ fn set_offline(payload: &mut Value) {
 /// The token a `TransactionEvent` payload carries, if any.
 fn event_token(payload: &Value) -> Option<IdTokenRef> {
     let token: IdToken = serde_json::from_value(payload.get("idToken")?.clone()).ok()?;
-    Some(IdTokenRef::from_wire(token))
+    // The EVCCID of an ISO 15118-20 EV (Q01.FR.02) is not part of the token.
+    Some(super::iso15118::without_evccid(IdTokenRef::from_wire(
+        token,
+    )))
 }
 
 /// Whether the payload carries a field that is sent only once per transaction: `evse`,
@@ -294,6 +297,8 @@ impl Station2Actor {
                     // C20, C21, C22: a card payment is settled once its transaction ended.
                     self.payment_on_ended(&done.transaction_id, &done.payload, &answer);
                 }
+                // ISO 15118: charging needs wait for the events of their transaction.
+                self.iso_flush_needs();
                 self.flush_now();
                 self.queue_pump();
             }
@@ -333,6 +338,7 @@ impl Station2Actor {
                 // The payment is settled all the same, with the cost the station knows.
                 self.payment_on_ended(&done.transaction_id, &done.payload, &Value::Null);
             }
+            self.iso_flush_needs();
             self.flush_now();
             self.queue_pump();
         } else {

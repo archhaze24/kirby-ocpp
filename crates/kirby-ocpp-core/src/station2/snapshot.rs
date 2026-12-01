@@ -182,6 +182,19 @@ pub struct EvseSnapshot {
     /// Priority charging is active for the ongoing transaction.
     #[serde(default)]
     pub priority_charging: bool,
+    /// ISO 15118: the answer of the CSMS to the last `NotifyEVChargingNeeds` of the ongoing
+    /// transaction (`Pending` while unanswered); `None` before the needs went out.
+    #[serde(default)]
+    pub ev_needs_status: Option<String>,
+    /// OCPP 2.1 V2X: the export register (the energy EVs gave back), Wh.
+    #[serde(default)]
+    pub export_wh: u64,
+    /// OCPP 2.1 V2X: the operation mode of the ongoing transaction; `None` outside one.
+    #[serde(default)]
+    pub operation_mode: Option<String>,
+    /// The power of the EVSE in watts; negative while the EV discharges.
+    #[serde(default)]
+    pub power_w: f64,
 }
 
 /// A reservation as the snapshot shows it.
