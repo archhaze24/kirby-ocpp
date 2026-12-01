@@ -660,12 +660,17 @@ async fn recording_2_0_1_replays_with_a_fresh_transaction_id() {
         text(&replay.stdout),
         stderr(&replay)
     );
-    let events: Vec<Value> = csms
-        .received()
-        .into_iter()
-        .filter(|call| call.action == "TransactionEvent")
-        .map(|call| call.payload)
-        .collect();
+    // The process can exit before the mock has recorded the last frame it read.
+    let events = csms
+        .wait_for_call_count_after(
+            0,
+            "TransactionEvent",
+            expected.len(),
+            |_| true,
+            Duration::from_secs(10),
+        )
+        .await
+        .unwrap();
     let new_id = events[0]["transactionInfo"]["transactionId"]
         .as_str()
         .unwrap();
@@ -674,6 +679,12 @@ async fn recording_2_0_1_replays_with_a_fresh_transaction_id() {
         event["transactionInfo"]["transactionId"] = json!(new_id);
     }
     assert_eq!(events, expected);
+    let sent = csms
+        .received()
+        .iter()
+        .filter(|call| call.action == "TransactionEvent")
+        .count();
+    assert_eq!(sent, expected.len());
     csms.shutdown().await;
 }
 
