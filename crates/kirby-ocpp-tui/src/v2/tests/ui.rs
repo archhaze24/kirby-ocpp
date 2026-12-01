@@ -98,6 +98,10 @@ fn evse(id: u32, status_name: &str, plugged: bool, tx: Option<&str>) -> EvseSnap
         tariff_id: None,
         default_tariff_id: None,
         priority_charging: false,
+        ev_needs_status: None,
+        export_wh: 0,
+        operation_mode: None,
+        power_w: 0.0,
     }
 }
 

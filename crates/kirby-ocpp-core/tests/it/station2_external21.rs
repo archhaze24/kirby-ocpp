@@ -430,7 +430,8 @@ async fn a_csms_profile_with_external_limits_takes_the_update_first() {
         reported[0].1["chargingSchedule"][0]["chargingSchedulePeriod"][0]["limit"],
         3000.0
     );
-    // An Absolute profile cannot take ExternalLimits; ExternalSetpoint is not supported.
+    // An Absolute profile cannot take ExternalLimits; a Dynamic one takes ExternalSetpoint
+    // (Q05).
     let mut absolute_mode = absolute(&rig.clock, 8, 2, "TxDefaultProfile", 1000.0);
     absolute_mode["chargingSchedule"][0]["chargingSchedulePeriod"][0]["operationMode"] =
         json!("ExternalLimits");
@@ -442,7 +443,7 @@ async fn a_csms_profile_with_external_limits_takes_the_update_first() {
             &dynamic(9, "TxDefaultProfile", 1000.0, Some("ExternalSetpoint")),
         )
         .await;
-    assert_eq!(reply["statusInfo"]["reasonCode"], "InvalidOperationMode");
+    assert_eq!(reply["status"], "Accepted", "{reply}");
     rig.stop().await;
 }
 
@@ -458,6 +459,7 @@ async fn an_update_in_another_unit_than_its_profile_is_refused() {
         limit: Some(limit),
         unit: Some(unit),
         local_generation: false,
+        setpoint: None,
     };
     assert!(matches!(
         rig.station.send(with_unit(16.0, ChargingRateUnit::A)).await,

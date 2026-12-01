@@ -168,10 +168,10 @@ impl Session {
 
 fn fast_ev(config: &mut StationConfig) {
     config.ev = Some(EvConfig {
-        battery_wh: 1000,
         initial_soc: 20,
         target_soc: 21,
         max_power_w: None,
+        ..EvConfig::new(1000)
     });
     config.nominal_power_w = 72_000;
 }

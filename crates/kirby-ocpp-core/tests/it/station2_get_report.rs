@@ -22,13 +22,14 @@ use crate::station2_support::{STEP, calls_of, v201_csms, wait_booted};
 const VERSIONS: [Protocol; 2] = [Protocol::V201, Protocol::V21];
 
 /// Every component of the device model, in report order.
-const ALL_COMPONENTS: [&str; 21] = [
+const ALL_COMPONENTS: [&str; 23] = [
     "ACDERCtrlr",
     "AlignedDataCtrlr",
     "AuthCacheCtrlr",
     "AuthCtrlr",
     "ChargingStation",
     "ClockCtrlr",
+    "ConnectedEV",
     "Connector",
     "DeviceDataCtrlr",
     "EVSE",
@@ -43,17 +44,22 @@ const ALL_COMPONENTS: [&str; 21] = [
     "SmartChargingCtrlr",
     "TariffCostCtrlr",
     "TxCtrlr",
+    "V2XChargingCtrlr",
     "WebPaymentsCtrlr",
 ];
 
 /// Components that exist only on an OCPP 2.1 station.
-const V21_COMPONENTS: [&str; 5] = [
+const V21_COMPONENTS: [&str; 6] = [
     "ACDERCtrlr",
     "NetworkConfiguration",
     "PaymentCtrlr",
     "TariffCostCtrlr",
+    "V2XChargingCtrlr",
     "WebPaymentsCtrlr",
 ];
+
+/// `ConnectedEV.Available` is `false` while no ISO 15118 EV is plugged in.
+const NO_EV: &str = "ConnectedEV";
 
 fn components(protocol: Protocol) -> impl Iterator<Item = &'static str> {
     ALL_COMPONENTS
@@ -345,11 +351,13 @@ async fn the_available_criterion_selects_components_with_available_true() {
         )
         .await;
         assert_eq!(status, "Accepted");
-        // `Available` is true where it exists, and a component without it meets the criterion
-        // too (B08.FR.08).
+        // `Available` is true where it exists (but `ConnectedEV` without an EV), and a
+        // component without it meets the criterion too (B08.FR.08).
         assert_eq!(
             names(&items, "component"),
-            components(protocol).collect::<Vec<_>>()
+            components(protocol)
+                .filter(|name| *name != NO_EV)
+                .collect::<Vec<_>>()
         );
         // Whole components are reported, not only the variable that matched.
         assert!(items.iter().any(
@@ -407,8 +415,13 @@ async fn the_enabled_criterion_follows_the_variable_value() {
         )
         .await;
         // Every component is enabled or has no instance-less `Enabled` variable (B08.FR.09),
-        // except the 2.1 payment components, which are off by default.
-        let disabled = ["PaymentCtrlr", "WebPaymentsCtrlr"];
+        // except ISO 15118, V2X and the 2.1 payment components, which are off by default.
+        let disabled = [
+            "ISO15118Ctrlr",
+            "PaymentCtrlr",
+            "V2XChargingCtrlr",
+            "WebPaymentsCtrlr",
+        ];
         let enabled = names(&items, "component");
         assert_eq!(
             enabled,
@@ -458,7 +471,11 @@ async fn criteria_combine_with_or_and_with_the_component_selection() {
     )
     .await;
     assert_eq!(status, "Accepted");
-    assert_eq!(either, available);
+    // `Active` lets `ConnectedEV` in, which `Available` leaves out without an EV.
+    let mut expected = names(&available, "component");
+    expected.push(NO_EV.to_owned());
+    expected.sort();
+    assert_eq!(names(&either, "component"), expected);
     // Criteria and component variables both limit the report.
     let (status, items) = report(
         &csms,
@@ -488,8 +505,13 @@ async fn criteria_combine_with_or_and_with_the_component_selection() {
     // No criteria and no component variables: the whole model.
     let (status, all) = report(&csms, json!({"requestId": 5})).await;
     assert_eq!(status, "Accepted");
-    // No component reports `Available` false, so the criterion keeps the whole model.
-    assert_eq!(all.len(), available.len());
+    // Only `ConnectedEV` reports `Available` false (no EV), so the criterion keeps the rest.
+    let connected_ev = all
+        .iter()
+        .filter(|item| item["component"]["name"] == json!(NO_EV))
+        .count();
+    assert!(connected_ev > 0);
+    assert_eq!(all.len(), available.len() + connected_ev);
     stop(&station, task).await;
 }
 

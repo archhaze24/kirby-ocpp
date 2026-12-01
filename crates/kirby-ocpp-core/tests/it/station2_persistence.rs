@@ -29,7 +29,7 @@ use tokio::time::timeout;
 
 use crate::station2_support::{STEP, calls_of, v201_csms, wait_booted, wait_snapshot};
 
-const ID: &str = "CP-S6";
+pub(crate) const ID: &str = "CP-S6";
 /// A password that must never appear in the main state file.
 const SENTINEL: &str = "s3ntinel-p4ssword-0042";
 
@@ -41,7 +41,7 @@ fn started_at() -> DateTime<Utc> {
     DateTime::<Utc>::UNIX_EPOCH
 }
 
-fn active_tx(evse: u32, id: &str, next_seq_no: i32) -> ActiveTx {
+pub(crate) fn active_tx(evse: u32, id: &str, next_seq_no: i32) -> ActiveTx {
     ActiveTx {
         id: TxId2(id.to_owned()),
         evse,
@@ -67,6 +67,9 @@ fn active_tx(evse: u32, id: &str, next_seq_no: i32) -> ActiveTx {
         cost_currency: None,
         tariff: None,
         priority_charging: false,
+        iso15118: None,
+        export_wh: 12.5,
+        operation_mode: Some("CentralSetpoint".to_owned()),
     }
 }
 
@@ -130,6 +133,7 @@ fn sample() -> PersistedStation2 {
         active: vec![active_tx(1, "11111111-1111-4111-8111-111111111111", 3)],
         stopped_ids: vec!["22222222-2222-4222-8222-222222222222".to_owned()],
         meters: BTreeMap::from([(1, 350.5), (2, 12.0)]),
+        export_meters: BTreeMap::from([(1, 20.0)]),
     };
     state.queue = QueuePersist {
         events: vec![queued(

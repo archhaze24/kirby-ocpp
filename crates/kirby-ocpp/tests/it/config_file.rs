@@ -532,6 +532,85 @@ fn json_print_config_applies_the_file_and_keeps_its_shape() {
 }
 
 #[test]
+fn ev_iso15118_flags_are_validated_and_round_trip_through_the_ev_table() {
+    const URL: &str = "ws://h:1/x";
+    for (args, needle) in [
+        (&["--ev-iso15118", "20"][..], "--ev-battery-wh"),
+        (&["--ev-min-soc", "10"], "--ev-battery-wh"),
+        (
+            &["--ev-battery-wh", "40000", "--ev-iso15118", "3"],
+            "--ev-iso15118",
+        ),
+        (
+            &["--ev-battery-wh", "40000", "--ev-control-mode", "fast"],
+            "--ev-control-mode",
+        ),
+        (
+            &["--ev-battery-wh", "40000", "--ev-max-discharge-w", "0"],
+            "--ev-max-discharge-w",
+        ),
+        (
+            &["--ev-battery-wh", "40000", "--ev-departure-s", "0"],
+            "--ev-departure-s",
+        ),
+        (
+            &[
+                "--ev-battery-wh",
+                "40000",
+                "--ev-soc",
+                "30",
+                "--ev-min-soc",
+                "40",
+            ],
+            "--ev-min-soc 40 must be at most --ev-soc 30",
+        ),
+    ] {
+        let mut all = vec!["--url", URL];
+        all.extend_from_slice(args);
+        let error = rejected(&all, &[]);
+        assert!(error.contains(needle), "{args:?}: {error}");
+    }
+    let text = print(
+        &[
+            "--url",
+            URL,
+            "--ev-battery-wh",
+            "40000",
+            "--ev-iso15118",
+            "20",
+            "--ev-control-mode",
+            "dynamic",
+            "--ev-departure-s",
+            "3600",
+            "--ev-max-discharge-w",
+            "5000",
+            "--ev-min-soc",
+            "10",
+        ],
+        &[],
+    );
+    assert!(
+        text.contains(
+            "ev_iso15118 = \"20\"\nev_control_mode = \"dynamic\"\nev_departure_s = 3600\nev_max_discharge_w = 5000\nev_min_soc = 10\n"
+        ),
+        "{text}"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let file = write(dir.path(), "station.toml", &text);
+    assert_eq!(print(&["--config", &file], &[]), text);
+    let json = run(&["--config", &file, "--print-config=json"], &[]);
+    let value: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(
+        value["ev"],
+        serde_json::json!({
+            "battery_wh": 40000, "initial_soc": 20, "target_soc": 100, "max_power_w": null,
+            "iso15118": "20", "control_mode": "dynamic", "departure_s": 3600,
+            "max_discharge_w": 5000, "min_soc": 10,
+        })
+    );
+}
+
+#[test]
 fn ev_model_flags_are_validated_and_round_trip_through_the_ev_table() {
     const URL: &str = "ws://h:1/x";
     for (args, needle) in [

@@ -83,9 +83,15 @@ async fn dynamic_push_updates_the_limit_timestamp_and_persisted_profile() {
     for (id, payload, reason) in [
         (99, json!({"limit": 1000}), "NotFound"),
         (1, json!({"limit": 1000}), "InvalidProfile"),
+        // A setpoint needs a setpoint operation mode (V2X); phase values are not supported.
         (
             2,
             json!({"limit": 1000, "setpoint": 500}),
+            "InvalidSchedule",
+        ),
+        (
+            2,
+            json!({"limit": 1000, "limit_L2": 500}),
             "UnsupportedParam",
         ),
         (2, json!({"limit": -1}), "InvalidValue"),

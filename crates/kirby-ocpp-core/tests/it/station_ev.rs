@@ -20,10 +20,10 @@ use crate::station2_transactions::{call, set_variables};
 
 const C1: ConnectorId = ConnectorId::new(1);
 const EV: EvConfig = EvConfig {
-    battery_wh: 1000,
     initial_soc: 20,
     target_soc: 21,
     max_power_w: None,
+    ..EvConfig::new(1000)
 };
 
 async fn v16_rig(ev: EvConfig) -> Rig {
