@@ -116,6 +116,49 @@ async fn actions_new_in_2_1_get_their_default_reply() {
 }
 
 #[tokio::test]
+async fn an_accepted_adjust_periodic_event_stream_of_the_csms_is_folded() {
+    let csms = start(|_| {}).await;
+    let mut station = Client::connect(&csms, "CP-1", V21).await;
+    let opened = station
+        .call(
+            "OpenPeriodicEventStream",
+            json!({ "constantStreamData": {
+                "id": 1,
+                "variableMonitoringId": 1,
+                "params": { "interval": 10 },
+            } }),
+        )
+        .await;
+    assert_eq!(result_of(opened), json!({ "status": "Accepted" }));
+    let interval = |state: &kirby_csms_core::StationState| {
+        state
+            .v2
+            .as_ref()
+            .and_then(|v2| v2.v21.event_streams.first())
+            .and_then(|stream| stream.interval)
+    };
+    station
+        .wait_state(&csms, |state| interval(state) == Some(10))
+        .await;
+
+    let mut events = csms.subscribe();
+    let (answer, (action, _)) = tokio::join!(
+        csms.call(
+            "CP-1",
+            "AdjustPeriodicEventStream",
+            json!({ "id": 1, "params": { "interval": 60 } }),
+        ),
+        station.serve_next_call(json!({ "status": "Accepted" }))
+    );
+    assert_eq!(action, "AdjustPeriodicEventStream");
+    assert_eq!(result_of(answer.unwrap())["status"], "Accepted");
+    // The fold happens before the call returns, and it is announced.
+    assert_eq!(interval(&csms.state("CP-1").unwrap()), Some(60));
+    wait_state_changed(&mut events, "CP-1").await;
+    csms.shutdown().await;
+}
+
+#[tokio::test]
 async fn actions_a_station_may_not_send_get_the_ocpp_j_codes() {
     let csms = start(|_| {}).await;
     let mut station = Client::connect(&csms, "CP-1", V21).await;

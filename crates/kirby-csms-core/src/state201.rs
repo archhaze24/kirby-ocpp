@@ -39,7 +39,7 @@ use serde_json::Value;
 
 use crate::signing::SignRequest;
 use crate::state::{
-    ActiveTransaction, BootInfo, CertificateRequest, InstalledCertificates,
+    ActiveTransaction, BootInfo, CertificateRequest, InferredStop, InstalledCertificates,
     MAX_ACTIVE_TRANSACTIONS, MAX_CONNECTORS, MAX_INSTALLED_CERTIFICATES, MAX_SECURITY_EVENTS,
     SecurityEventRecord, StationState, TransactionId, TransactionRow, TransactionStatus, cut_hash,
     decode_payload,
@@ -245,13 +245,65 @@ impl StationState2 {
         let latest = tx.status == TransactionStatus::Active
             && highest.is_none_or(|highest| req.seq_no >= highest);
         let was_active = tx.status == TransactionStatus::Active;
+        let evse_before = tx.evse;
         tx.fold_event(call, latest, max_token_len);
         let stopped = was_active && tx.status == TransactionStatus::Stopped;
+        // The EVSE may come with any event (2.0.1 requires it once the EVSE is known).
+        let arrived_on_evse = (tx.status == TransactionStatus::Active && tx.evse != evse_before)
+            .then_some(tx.evse)
+            .flatten();
         self.counters.transaction_events += 1;
+        if let Some(evse) = arrived_on_evse {
+            self.infer_stop_on_evse(evse);
+        }
         if created || stopped {
             self.trim_transactions(history_cap);
         }
         true
+    }
+
+    /// An EVSE holds one transaction: of those running on `evse`, the one that started last
+    /// stays and the older ones lost their `Ended` event (a station that restarted without
+    /// reporting it, say). They stop when the newest started.
+    fn infer_stop_on_evse(&mut self, evse: u32) {
+        let running_here =
+            |tx: &Tx2Record| tx.status == TransactionStatus::Active && tx.evse == Some(evse);
+        // The last of equal start times is the newest record.
+        let Some(newest) = self
+            .transactions
+            .iter()
+            .enumerate()
+            .filter(|(_, tx)| running_here(tx))
+            .max_by_key(|(_, tx)| tx.started_at)
+            .map(|(index, tx)| (index, tx.started_at))
+        else {
+            return;
+        };
+        let (keep, at) = newest;
+        for (_, tx) in self
+            .transactions
+            .iter_mut()
+            .enumerate()
+            .filter(|(index, tx)| *index != keep && running_here(tx))
+        {
+            tx.status = TransactionStatus::Stopped;
+            tx.stopped_at = Some(at);
+            tx.power_w = None;
+            tx.inferred_stop = Some(InferredStop::NewTransaction);
+        }
+    }
+
+    /// Drops the power readings of running transactions and of the EVSE meters. Returns
+    /// whether one was dropped.
+    pub(crate) fn forget_power(&mut self) -> bool {
+        let mut changed = false;
+        for tx in &mut self.transactions {
+            changed |= tx.power_w.take().is_some();
+        }
+        for meter in self.meters.values_mut() {
+            changed |= meter.power_w.take().is_some();
+        }
+        changed
     }
 
     /// Drops the oldest active transactions beyond [`MAX_ACTIVE_TRANSACTIONS`] and the
@@ -372,6 +424,9 @@ pub struct Tx2Record {
     pub cost: Option<TxCost>,
     pub priority_charging: bool,
     pub seq: SeqTracker,
+    /// Set when the engine took the transaction for stopped without an `Ended` event:
+    /// another transaction started on its EVSE. A late `Ended` completes it and clears this.
+    pub inferred_stop: Option<InferredStop>,
 }
 
 /// OCPP 2.1 limits reported for a transaction.
@@ -423,6 +478,7 @@ impl Tx2Record {
             cost: None,
             priority_charging: false,
             seq: SeqTracker::default(),
+            inferred_stop: None,
         }
     }
 
@@ -448,6 +504,7 @@ impl Tx2Record {
             transaction_limit: self.transaction_limit,
             cost: self.cost.clone(),
             priority_charging: self.priority_charging,
+            inferred_stop: self.inferred_stop,
         }
     }
 
@@ -524,7 +581,7 @@ impl Tx2Record {
             self.fold_meter(meter);
         }
         if req.event_type == TransactionEventKind::Ended {
-            if self.status == TransactionStatus::Active {
+            if self.status == TransactionStatus::Active || self.inferred_stop.take().is_some() {
                 self.status = TransactionStatus::Stopped;
                 self.stopped_at = Some(req.timestamp);
             }
@@ -1405,8 +1462,8 @@ mod tests {
         let status = json!({"connectorId": 1, "errorCode": "NoError", "status": "Charging",
             "timestamp": "2026-01-01T00:00:01.000Z"});
         state.apply("StatusNotification", &status, &json!({}), now, 5);
-        for (id, tag) in [(7, "TAG-A"), (8, "TAG-B")] {
-            let start = json!({"connectorId": 1, "idTag": tag, "meterStart": 10,
+        for (id, tag, connector) in [(7, "TAG-A", 1), (8, "TAG-B", 2)] {
+            let start = json!({"connectorId": connector, "idTag": tag, "meterStart": 10,
                 "timestamp": "2026-01-01T00:00:02.000Z"});
             let res = json!({"transactionId": id, "idTagInfo": {"status": "Accepted"}});
             state.apply("StartTransaction", &start, &res, now, 5);
@@ -1428,8 +1485,9 @@ mod tests {
 
     #[test]
     fn legacy_state_json_is_unchanged() {
-        // Captured from the 1.6 code before the 2.0.1 side state existed.
-        const GOLDEN: &str = r#"{"boot":{"vendor":"Acme","model":"C1","charge_point_serial_number":"SN-1","charge_box_serial_number":null,"firmware_version":"1.0","iccid":null,"imsi":null,"meter_type":null,"meter_serial_number":null,"booted_at":"2026-01-01T00:00:00Z","registration":"Accepted","interval":300},"connectors":{"1":{"status":"Charging","error_code":"NoError","info":null,"vendor_id":null,"vendor_error_code":null,"timestamp":"2026-01-01T00:00:01Z","received_at":"2026-01-01T00:00:00Z"}},"transactions":[{"id":7,"connector":1,"id_tag":"TAG-A","id_tag_status":"Accepted","meter_start":10,"started_at":"2026-01-01T00:00:02Z","status":"active","meter_stop":null,"stopped_at":null,"stop_reason":null,"energy_wh":1500.0,"power_w":7000.0,"last_meter_at":"2026-01-01T00:10:00Z"},{"id":8,"connector":1,"id_tag":"TAG-B","id_tag_status":"Accepted","meter_start":10,"started_at":"2026-01-01T00:00:02Z","status":"stopped","meter_stop":99,"stopped_at":"2026-01-01T01:00:00Z","stop_reason":"Remote","energy_wh":null,"power_w":null,"last_meter_at":null}],"last_heartbeat_at":"2026-01-01T00:00:00Z","diagnostics_status":null,"firmware_status":null,"failed_calls":0,"unknown_stops":0,"security_events":[{"event_type":"SettingSystemTime","timestamp":"2026-01-01T00:00:03Z","tech_info":"x","received_at":"2026-01-01T00:00:00Z"}],"security_events_total":1,"log_status":null,"signed_firmware_status":null,"certificate_request":null,"installed_certificates":{}}"#;
+        // Captured from the 1.6 code before the 2.0.1 side state existed; 0.9 added
+        // `inferred_stop` to the transactions.
+        const GOLDEN: &str = r#"{"boot":{"vendor":"Acme","model":"C1","charge_point_serial_number":"SN-1","charge_box_serial_number":null,"firmware_version":"1.0","iccid":null,"imsi":null,"meter_type":null,"meter_serial_number":null,"booted_at":"2026-01-01T00:00:00Z","registration":"Accepted","interval":300},"connectors":{"1":{"status":"Charging","error_code":"NoError","info":null,"vendor_id":null,"vendor_error_code":null,"timestamp":"2026-01-01T00:00:01Z","received_at":"2026-01-01T00:00:00Z"}},"transactions":[{"id":7,"connector":1,"id_tag":"TAG-A","id_tag_status":"Accepted","meter_start":10,"started_at":"2026-01-01T00:00:02Z","status":"active","meter_stop":null,"stopped_at":null,"stop_reason":null,"energy_wh":1500.0,"power_w":7000.0,"last_meter_at":"2026-01-01T00:10:00Z","inferred_stop":null},{"id":8,"connector":2,"id_tag":"TAG-B","id_tag_status":"Accepted","meter_start":10,"started_at":"2026-01-01T00:00:02Z","status":"stopped","meter_stop":99,"stopped_at":"2026-01-01T01:00:00Z","stop_reason":"Remote","energy_wh":null,"power_w":null,"last_meter_at":null,"inferred_stop":null}],"last_heartbeat_at":"2026-01-01T00:00:00Z","diagnostics_status":null,"firmware_status":null,"failed_calls":0,"unknown_stops":0,"security_events":[{"event_type":"SettingSystemTime","timestamp":"2026-01-01T00:00:03Z","tech_info":"x","received_at":"2026-01-01T00:00:00Z"}],"security_events_total":1,"log_status":null,"signed_firmware_status":null,"certificate_request":null,"installed_certificates":{}}"#;
         let state = legacy_state();
         assert!(state.v2.is_none());
         // The only addition is the 2.0.1 section, an explicit null on a 1.6 station.
@@ -1440,14 +1498,17 @@ mod tests {
     #[test]
     fn legacy_row_json_adds_defaults_to_the_old_record() {
         const OLD_ACTIVE: &str = r#"{"id":7,"connector":1,"id_tag":"TAG-A","id_tag_status":"Accepted","meter_start":10,"started_at":"2026-01-01T00:00:02Z","status":"active","meter_stop":null,"stopped_at":null,"stop_reason":null,"energy_wh":1500.0,"power_w":7000.0,"last_meter_at":"2026-01-01T00:10:00Z"}"#;
-        const OLD_STOPPED: &str = r#"{"id":8,"connector":1,"id_tag":"TAG-B","id_tag_status":"Accepted","meter_start":10,"started_at":"2026-01-01T00:00:02Z","status":"stopped","meter_stop":99,"stopped_at":"2026-01-01T01:00:00Z","stop_reason":"Remote","energy_wh":null,"power_w":null,"last_meter_at":null}"#;
+        const OLD_STOPPED: &str = r#"{"id":8,"connector":2,"id_tag":"TAG-B","id_tag_status":"Accepted","meter_start":10,"started_at":"2026-01-01T00:00:02Z","status":"stopped","meter_stop":99,"stopped_at":"2026-01-01T01:00:00Z","stop_reason":"Remote","energy_wh":null,"power_w":null,"last_meter_at":null}"#;
         let state = legacy_state();
         for (record, old) in state.transactions.iter().zip([OLD_ACTIVE, OLD_STOPPED]) {
-            assert_eq!(serde_json::to_string(record).unwrap(), old);
+            let old = old.strip_suffix('}').unwrap();
+            assert_eq!(
+                serde_json::to_string(record).unwrap(),
+                format!("{old},\"inferred_stop\":null}}")
+            );
             let row = serde_json::to_string(&TransactionRow::from(record)).unwrap();
             let expected = format!(
-                "{},\"evse\":null,\"tariff_id\":null,\"transaction_limit\":null,\"cost\":null,\"priority_charging\":false}}",
-                old.strip_suffix('}').unwrap()
+                "{old},\"evse\":null,\"tariff_id\":null,\"transaction_limit\":null,\"cost\":null,\"priority_charging\":false,\"inferred_stop\":null}}"
             );
             assert_eq!(row, expected);
         }
@@ -2235,6 +2296,112 @@ mod tests {
         assert_eq!(tx.trigger_reason, TriggerReason::ChargingStateChanged);
         assert_eq!(tx.status, TransactionStatus::Active);
         assert_eq!(tx.seq.out_of_order, 1);
+    }
+
+    #[test]
+    fn a_new_transaction_on_an_evse_ends_the_one_running_there() {
+        use TransactionStatus::{Active, Stopped};
+        let mut state = StationState::default();
+        let evse = |id: i32| json!({"evse": {"id": id, "connectorId": 1}});
+        assert!(send(
+            &mut state,
+            &event_for("a", "Started", 0, 10, &evse(1))
+        ));
+        assert!(send(
+            &mut state,
+            &event_for("b", "Started", 0, 20, &evse(2))
+        ));
+        // An event without an EVSE ends nothing.
+        assert!(send(
+            &mut state,
+            &event_for("c", "Started", 0, 25, &json!({}))
+        ));
+        // Another event of the running transaction ends nothing either.
+        assert!(send(
+            &mut state,
+            &event_for("a", "Updated", 1, 26, &evse(1))
+        ));
+        assert!(send(
+            &mut state,
+            &event_for("d", "Started", 0, 30, &evse(1))
+        ));
+        let summary: Vec<_> = v2(&state)
+            .transactions
+            .iter()
+            .map(|tx| (tx.id.as_str(), tx.status, tx.inferred_stop))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("a", Stopped, Some(InferredStop::NewTransaction)),
+                ("b", Active, None),
+                ("c", Active, None),
+                ("d", Active, None),
+            ]
+        );
+        assert_eq!(first_tx(&state).stopped_at, Some(time(30)));
+        assert_eq!(
+            first_tx(&state).row().inferred_stop,
+            Some(InferredStop::NewTransaction)
+        );
+        // Its late `Ended` completes the record.
+        let ended = json!({"transactionInfo": {"stoppedReason": "PowerLoss"}});
+        assert!(send(&mut state, &event_for("a", "Ended", 2, 28, &ended)));
+        let a = first_tx(&state);
+        assert_eq!(
+            (a.status, a.inferred_stop, a.stopped_at, a.stopped_reason),
+            (Stopped, None, Some(time(28)), Some(StopReason::PowerLoss))
+        );
+    }
+
+    #[test]
+    fn a_transaction_that_reports_its_evse_later_ends_the_older_one_there() {
+        use TransactionStatus::{Active, Stopped};
+        let mut state = StationState::default();
+        let evse = json!({"evse": {"id": 1, "connectorId": 1}});
+        assert!(send(&mut state, &event_for("a", "Started", 0, 10, &evse)));
+        // Authorized before the cable was plugged in: the EVSE comes with a later event.
+        assert!(send(
+            &mut state,
+            &event_for("b", "Started", 0, 20, &json!({}))
+        ));
+        assert!(send(&mut state, &event_for("b", "Updated", 1, 21, &evse)));
+        // A late event of an older transaction that ran there does not end the newer one.
+        assert!(send(
+            &mut state,
+            &event_for("o", "Started", 0, 5, &json!({}))
+        ));
+        assert!(send(&mut state, &event_for("o", "Updated", 1, 6, &evse)));
+        let summary: Vec<_> = v2(&state)
+            .transactions
+            .iter()
+            .map(|tx| (tx.id.as_str(), tx.status, tx.inferred_stop, tx.stopped_at))
+            .collect();
+        let inferred = Some(InferredStop::NewTransaction);
+        assert_eq!(
+            summary,
+            [
+                ("a", Stopped, inferred, Some(time(20))),
+                ("b", Active, None, None),
+                ("o", Stopped, inferred, Some(time(20))),
+            ]
+        );
+    }
+
+    #[test]
+    fn going_offline_forgets_the_power_readings() {
+        let mut state = StationState::default();
+        let power = json!({"meterValue": [{"timestamp": at(11), "sampledValue": [
+            {"value": 7.2, "measurand": "Power.Active.Import", "unitOfMeasure": {"unit": "kW"}}]}]});
+        assert!(send(&mut state, &event("Started", 0, 10, &power)));
+        let meter = json!({"evseId": 1, "meterValue": [{"timestamp": at(12), "sampledValue": [
+            {"value": 3.3, "measurand": "Power.Active.Import", "unitOfMeasure": {"unit": "kW"}}]}]});
+        assert!(fold(&mut state, "MeterValues", &meter));
+        assert!(state.went_offline());
+        assert_eq!(first_tx(&state).power_w, None);
+        assert_eq!(first_tx(&state).status, TransactionStatus::Active);
+        assert_eq!(v2(&state).meters[&1].power_w, None);
+        assert!(!state.went_offline());
     }
 
     #[test]

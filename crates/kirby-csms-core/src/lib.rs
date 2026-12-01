@@ -85,10 +85,10 @@ pub use rules::{
 };
 pub use server::{
     ConnectedSession, CsmsHandle, CsmsServer, HistoryPage, InitError, MAX_STATION_ID_LEN,
-    StartOptions, event_frame, station_id_from_path,
+    OutstandingCall, StartOptions, event_frame, station_id_from_path,
 };
 pub use signing::{DEFAULT_VALID_DAYS, MAX_VALID_DAYS, SignOptions, SigningCa};
-pub use state::{ActiveTransaction, TransactionId, TransactionRow};
+pub use state::{ActiveTransaction, InferredStop, TransactionId, TransactionRow};
 pub use state::{
     BootInfo, CertificateRequest, ConnectorState, InstalledCertificates, LogReport,
     MAX_ACTIVE_TRANSACTIONS, MAX_CONNECTORS, MAX_INSTALLED_CERTIFICATES, MAX_SECURITY_EVENTS,

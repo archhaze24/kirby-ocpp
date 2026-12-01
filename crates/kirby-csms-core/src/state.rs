@@ -227,6 +227,18 @@ pub enum TransactionStatus {
     Stopped,
 }
 
+/// Why the engine took a transaction for ended although the station has not reported its
+/// end (yet): a later report of the end completes the record and clears this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InferredStop {
+    /// Another transaction started on the same connector (OCPP 1.6) or EVSE (OCPP 2.x),
+    /// which holds one transaction at a time.
+    NewTransaction,
+    /// The connector reported `Available` (OCPP 1.6: no transaction runs on it).
+    Available,
+}
+
 /// One transaction, from `StartTransaction` to `StopTransaction`.
 ///
 /// Ids come from the engine's allocator. With the default `Fixed` policy several
@@ -246,16 +258,20 @@ pub struct TransactionRecord {
     pub started_at: DateTime<Utc>,
     pub status: TransactionStatus,
     pub meter_stop: Option<i64>,
-    /// The station's timestamp.
+    /// The station's timestamp; for an inferred stop the time of the message that implied it
+    /// (our clock when that message carries none).
     pub stopped_at: Option<DateTime<Utc>>,
     /// `None` while active, or when the station sent no reason.
     pub stop_reason: Option<StopReason>,
     /// Latest `Energy.Active.Import.Register` from `MeterValues`, Wh.
     pub energy_wh: Option<f64>,
-    /// Latest `Power.Active.Import` from `MeterValues`, W.
+    /// Latest `Power.Active.Import` from `MeterValues`, W; `None` once stopped and while the
+    /// station is offline.
     pub power_w: Option<f64>,
     /// The station's timestamp of the latest `MeterValues` entry that updated this record.
     pub last_meter_at: Option<DateTime<Utc>>,
+    /// Set when the engine took the transaction for stopped without a `StopTransaction`.
+    pub inferred_stop: Option<InferredStop>,
 }
 
 /// A transaction id: an integer in OCPP 1.6, a string in 2.0.1. Serializes as the bare
@@ -313,6 +329,8 @@ pub struct TransactionRow {
     pub transaction_limit: Option<TxLimit>,
     pub cost: Option<TxCost>,
     pub priority_charging: bool,
+    /// Set when the engine took the transaction for stopped without a report of its end.
+    pub inferred_stop: Option<InferredStop>,
 }
 
 impl From<&TransactionRecord> for TransactionRow {
@@ -336,6 +354,7 @@ impl From<&TransactionRecord> for TransactionRow {
             transaction_limit: None,
             cost: None,
             priority_charging: false,
+            inferred_stop: tx.inferred_stop,
         }
     }
 }
@@ -503,6 +522,8 @@ impl StationState {
         history_cap: usize,
     ) -> bool {
         match call {
+            // A boot ends no transaction: many stations boot again on every reconnect and
+            // keep charging; their status reports after the boot tell what still runs.
             DecodedCall::Boot(req, res) => self.on_boot(*req, res, now),
             DecodedCall::Heartbeat => {
                 // Recorded silently: a heartbeat is no state change worth an event (the
@@ -510,8 +531,8 @@ impl StationState {
                 self.last_heartbeat_at = Some(now);
                 return false;
             }
-            DecodedCall::Status(req) => return self.on_status(req, now),
-            DecodedCall::Start(req, res) => self.on_start(&req, &res),
+            DecodedCall::Status(req) => return self.on_status(req, now, history_cap),
+            DecodedCall::Start(req, res) => self.on_start(&req, &res, history_cap),
             DecodedCall::Stop(req) => self.on_stop(&req, history_cap),
             DecodedCall::Meter(req) => return self.on_meter(&req).is_some(),
             DecodedCall::Diagnostics(req) => {
@@ -558,6 +579,15 @@ impl StationState {
 
     /// Folds the answer of a CSMS-originated CALL into the state. `response` is the
     /// CALLRESULT payload. Returns whether the state changed.
+    /// Whether `apply_result` folds the answer of `action`; the request of such a call is
+    /// kept until the answer comes.
+    pub(crate) fn folds_result(action: &str) -> bool {
+        matches!(
+            action,
+            "GetInstalledCertificateIds" | "AdjustPeriodicEventStream"
+        )
+    }
+
     pub(crate) fn apply_result(
         &mut self,
         protocol: Protocol,
@@ -651,10 +681,20 @@ impl StationState {
         });
     }
 
-    fn on_status(&mut self, req: StatusNotificationRequest, now: DateTime<Utc>) -> bool {
+    fn on_status(
+        &mut self,
+        req: StatusNotificationRequest,
+        now: DateTime<Utc>,
+        history_cap: usize,
+    ) -> bool {
         let id = req.connector_id.get();
         if !self.connectors.contains_key(&id) && self.connectors.len() >= MAX_CONNECTORS {
             return false;
+        }
+        // An available connector runs no transaction (connector 0 is the charge point).
+        if id > 0 && req.status == ConnectorStatus::Available {
+            let at = req.timestamp.unwrap_or(now);
+            self.infer_stop(id, InferredStop::Available, at, history_cap);
         }
         self.connectors.insert(
             id,
@@ -673,7 +713,20 @@ impl StationState {
         true
     }
 
-    fn on_start(&mut self, req: &StartTransactionRequest, res: &StartTransactionResponse) {
+    fn on_start(
+        &mut self,
+        req: &StartTransactionRequest,
+        res: &StartTransactionResponse,
+        history_cap: usize,
+    ) {
+        // A connector holds one transaction: one still running there lost its stop.
+        let connector = req.connector_id.get();
+        self.infer_stop(
+            connector,
+            InferredStop::NewTransaction,
+            req.timestamp,
+            history_cap,
+        );
         self.transactions.push(TransactionRecord {
             id: res.transaction_id,
             connector: req.connector_id.get(),
@@ -688,6 +741,7 @@ impl StationState {
             energy_wh: None,
             power_w: None,
             last_meter_at: None,
+            inferred_stop: None,
         });
         let active = self
             .transactions
@@ -705,8 +759,17 @@ impl StationState {
     }
 
     fn on_stop(&mut self, req: &StopTransactionRequest, history_cap: usize) {
-        let Some(tx) = self.active_mut(req.transaction_id) else {
+        let id = req.transaction_id;
+        let Some(index) = self.active_index(id).or_else(|| {
+            // A stop the engine inferred earlier: the station's report completes it.
+            self.transactions
+                .iter()
+                .rposition(|tx| tx.id == id && tx.inferred_stop.is_some())
+        }) else {
             self.unknown_stops += 1;
+            return;
+        };
+        let Some(tx) = self.transactions.get_mut(index) else {
             return;
         };
         tx.status = TransactionStatus::Stopped;
@@ -714,6 +777,51 @@ impl StationState {
         tx.stopped_at = Some(req.timestamp);
         tx.stop_reason = req.reason;
         tx.power_w = None;
+        tx.inferred_stop = None;
+        self.trim_stopped(history_cap);
+    }
+
+    /// Takes the running transactions on `connector` for stopped.
+    fn infer_stop(
+        &mut self,
+        connector: u32,
+        cause: InferredStop,
+        at: DateTime<Utc>,
+        history_cap: usize,
+    ) -> bool {
+        let mut changed = false;
+        for tx in self
+            .transactions
+            .iter_mut()
+            .filter(|tx| tx.status == TransactionStatus::Active && tx.connector == connector)
+        {
+            tx.status = TransactionStatus::Stopped;
+            tx.stopped_at = Some(at);
+            tx.power_w = None;
+            tx.inferred_stop = Some(cause);
+            changed = true;
+        }
+        if changed {
+            self.trim_stopped(history_cap);
+        }
+        changed
+    }
+
+    /// The station went offline: its last power readings no longer describe anything. Returns
+    /// whether a reading was dropped.
+    pub(crate) fn went_offline(&mut self) -> bool {
+        let mut changed = false;
+        for tx in &mut self.transactions {
+            changed |= tx.power_w.take().is_some();
+        }
+        if let Some(v2) = self.v2.as_deref_mut() {
+            changed |= v2.forget_power();
+        }
+        changed
+    }
+
+    /// Drops the oldest stopped transactions beyond `history_cap`.
+    fn trim_stopped(&mut self, history_cap: usize) {
         let mut stopped = self
             .transactions
             .iter()
@@ -777,10 +885,15 @@ impl StationState {
     }
 
     fn active_mut(&mut self, id: i32) -> Option<&mut TransactionRecord> {
+        let index = self.active_index(id)?;
+        self.transactions.get_mut(index)
+    }
+
+    /// The position of the most recent active transaction with this id.
+    fn active_index(&self, id: i32) -> Option<usize> {
         self.transactions
-            .iter_mut()
-            .rev()
-            .find(|tx| tx.id == id && tx.status == TransactionStatus::Active)
+            .iter()
+            .rposition(|tx| tx.id == id && tx.status == TransactionStatus::Active)
     }
 }
 
@@ -817,8 +930,13 @@ mod tests {
     }
 
     fn start(state: &mut StationState, id: i32) {
-        let req = json!({"connectorId": 1, "idTag": "T", "meterStart": 10,
-            "timestamp": "2026-01-01T00:00:00.000Z"});
+        start_on(state, id, 1, 0);
+    }
+
+    /// A `StartTransaction` on `connector`, `minute` minutes into a fixed hour.
+    fn start_on(state: &mut StationState, id: i32, connector: u32, minute: u32) {
+        let req = json!({"connectorId": connector, "idTag": "T", "meterStart": 10,
+            "timestamp": format!("2026-01-01T00:{minute:02}:00.000Z")});
         let res = json!({"transactionId": id, "idTagInfo": {"status": "Accepted"}});
         assert!(state.apply("StartTransaction", &req, &res, now(), 2));
     }
@@ -829,10 +947,127 @@ mod tests {
         assert!(state.apply("StopTransaction", &req, &json!({}), now(), 2));
     }
 
+    fn power(state: &mut StationState, id: i32, watts: u32) {
+        let req = json!({"connectorId": 1, "transactionId": id, "meterValue": [{
+            "timestamp": "2026-01-01T00:30:00.000Z",
+            "sampledValue": [{"value": watts.to_string(), "measurand": "Power.Active.Import"}]}]});
+        assert!(state.apply("MeterValues", &req, &json!({}), now(), 2));
+    }
+
+    fn status(state: &mut StationState, connector: u32, status: &str) -> bool {
+        let req = json!({"connectorId": connector, "errorCode": "NoError", "status": status,
+            "timestamp": "2026-01-01T00:40:00.000Z"});
+        state.apply("StatusNotification", &req, &json!({}), now(), 2)
+    }
+
+    fn running(state: &StationState) -> Vec<(i32, u32)> {
+        state
+            .transactions
+            .iter()
+            .filter(|tx| tx.status == TransactionStatus::Active)
+            .map(|tx| (tx.id, tx.connector))
+            .collect()
+    }
+
+    #[test]
+    fn a_new_start_on_a_connector_ends_its_running_transaction() {
+        let mut state = StationState::default();
+        start_on(&mut state, 123, 1, 0);
+        power(&mut state, 123, 7200);
+        // Another connector may run a transaction with the same (fixed) id.
+        start_on(&mut state, 123, 2, 1);
+        start_on(&mut state, 123, 1, 2);
+        assert_eq!(running(&state), [(123, 2), (123, 1)]);
+        let first = &state.transactions[0];
+        assert_eq!(first.status, TransactionStatus::Stopped);
+        assert_eq!(first.inferred_stop, Some(InferredStop::NewTransaction));
+        assert_eq!(
+            first.stopped_at,
+            Some("2026-01-01T00:02:00Z".parse().unwrap())
+        );
+        assert_eq!(
+            (first.power_w, first.meter_stop, first.stop_reason),
+            (None, None, None)
+        );
+        let row = TransactionRow::from(first);
+        assert_eq!(row.inferred_stop, Some(InferredStop::NewTransaction));
+        let json = serde_json::to_value(&state.transactions[1]).unwrap();
+        assert_eq!(json["inferred_stop"], Value::Null, "always present");
+        assert_eq!(
+            serde_json::to_value(row).unwrap()["inferred_stop"],
+            "new_transaction"
+        );
+    }
+
+    #[test]
+    fn a_boot_ends_no_transaction() {
+        // Stations boot again on every reconnect and keep charging.
+        let mut state = StationState::default();
+        start_on(&mut state, 1, 1, 0);
+        start_on(&mut state, 2, 2, 0);
+        let boot = json!({"chargePointVendor": "V", "chargePointModel": "M"});
+        let answer = json!({"status": "Accepted", "currentTime": "2026-01-01T00:50:00Z",
+            "interval": 60});
+        assert!(state.apply("BootNotification", &boot, &answer, now(), 10));
+        assert_eq!(running(&state), [(1, 1), (2, 2)]);
+        assert!(
+            state
+                .transactions
+                .iter()
+                .all(|tx| tx.inferred_stop.is_none())
+        );
+    }
+
+    #[test]
+    fn available_ends_the_transaction_of_its_connector_only() {
+        let mut state = StationState::default();
+        start_on(&mut state, 1, 1, 0);
+        start_on(&mut state, 2, 2, 0);
+        assert!(status(&mut state, 1, "Charging"));
+        assert!(status(&mut state, 0, "Available"));
+        assert_eq!(running(&state), [(1, 1), (2, 2)]);
+        assert!(status(&mut state, 2, "Available"));
+        assert_eq!(running(&state), [(1, 1)]);
+        let ended = &state.transactions[1];
+        assert_eq!(ended.inferred_stop, Some(InferredStop::Available));
+        assert_eq!(
+            ended.stopped_at,
+            Some("2026-01-01T00:40:00Z".parse().unwrap())
+        );
+    }
+
+    #[test]
+    fn a_late_stop_completes_an_inferred_stop() {
+        let mut state = StationState::default();
+        start_on(&mut state, 5, 1, 0);
+        assert!(status(&mut state, 1, "Available"));
+        stop(&mut state, 5);
+        assert_eq!(state.unknown_stops, 0);
+        let tx = &state.transactions[0];
+        assert_eq!(tx.inferred_stop, None, "the station reported the stop");
+        assert_eq!(tx.meter_stop, Some(99));
+        assert_eq!(tx.stop_reason, Some(StopReason::Remote));
+        assert_eq!(tx.stopped_at, Some("2026-01-01T01:00:00Z".parse().unwrap()));
+        // A second stop for the id is unknown again.
+        stop(&mut state, 5);
+        assert_eq!(state.unknown_stops, 1);
+    }
+
+    #[test]
+    fn going_offline_forgets_the_power_of_running_transactions() {
+        let mut state = StationState::default();
+        start(&mut state, 1);
+        power(&mut state, 1, 7200);
+        assert!(state.went_offline());
+        assert_eq!(running(&state), [(1, 1)]);
+        assert_eq!(state.transactions[0].power_w, None);
+        assert!(!state.went_offline(), "nothing left to forget");
+    }
+
     #[test]
     fn history_is_capped_and_active_kept() {
         let mut state = StationState::default();
-        start(&mut state, 1);
+        start_on(&mut state, 1, 2, 0);
         for id in 2..=5 {
             start(&mut state, id);
             stop(&mut state, id);

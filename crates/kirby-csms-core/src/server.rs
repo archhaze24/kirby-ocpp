@@ -589,6 +589,17 @@ impl CsmsHandle {
         (found, more)
     }
 
+    /// The CALL that `station` owes an answer to and that further calls to it wait for
+    /// (including one whose caller gave up); `None` when nothing is outstanding or the station
+    /// is not connected. Upstream CALLs in relay mode are not reported.
+    pub fn outstanding_call(&self, station: &str) -> Option<OutstandingCall> {
+        let slots = {
+            let state = self.inner.lock();
+            Arc::clone(&state.stations.get(station)?.session.as_ref()?.slots)
+        };
+        slots.outstanding()
+    }
+
     /// Removes a station from the registry, closing its connection if it has one.
     /// Returns whether the station existed.
     pub fn forget(&self, id: &str) -> bool {
@@ -721,7 +732,7 @@ impl CsmsHandle {
         expected: Option<&ConnectedSession>,
     ) -> Result<Frame, CsmsError> {
         let timeout = timeout.min(MAX_CALL_TIMEOUT);
-        let tracked_payload = (action == "GetInstalledCertificateIds").then(|| payload.clone());
+        let tracked_payload = StationState::folds_result(action).then(|| payload.clone());
         let tracked_request;
         let deadline = Instant::now()
             .checked_add(timeout)
@@ -844,6 +855,25 @@ impl CsmsHandle {
             return Ok(String::new());
         }
         self.inner.lock().scripted.add_fault(fault, scope, true)
+    }
+
+    /// Like [`CsmsHandle::try_inject_scoped`], but the fault is listed with `kind` (see
+    /// [`FaultInfo::kind`]) instead of the name of its reply: a `result` fault answers with a
+    /// regular CALLRESULT, an `invalid_payload` one with a broken one, and both are a
+    /// [`Reply::Result`].
+    pub fn try_inject_scoped_as(
+        &self,
+        fault: Fault,
+        scope: Scope,
+        kind: &'static str,
+    ) -> Result<String, String> {
+        if fault.remaining == 0 {
+            return Ok(String::new());
+        }
+        self.inner
+            .lock()
+            .scripted
+            .add_fault_as(fault, scope, true, Some(kind))
     }
 
     /// Number of fault occurrences still waiting to be triggered, over all scopes.
@@ -1032,9 +1062,57 @@ struct CallSlots {
     used: AtomicUsize,
     /// A `Prune` command is on its way.
     prune: AtomicBool,
+    /// The CALL written to the station and not answered yet, as the session last saw it.
+    wire: Mutex<Option<WireCall>>,
+}
+
+/// What the session publishes about its outstanding CALL.
+#[derive(Clone)]
+struct WireCall {
+    action: String,
+    abandoned: bool,
+    /// When it stops holding the queue; `None`: only the station's answer releases it.
+    deadline: Option<Instant>,
+}
+
+/// The CALL a station owes an answer to, which every further CALL to it waits for (OCPP-J
+/// allows one outstanding CALL). See [`CsmsHandle::outstanding_call`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutstandingCall {
+    /// The action of the CALL.
+    pub action: String,
+    /// Its caller stopped waiting (a cancelled command, a timeout in relay mode): the CALL
+    /// still holds the queue until the station answers or `release_in` passes.
+    pub abandoned: bool,
+    /// How long it holds the queue at most; `None` when only the station's answer releases
+    /// it (relay mode, after a timeout).
+    pub release_in: Option<Duration>,
+    /// Calls accepted for the station that wait behind it.
+    pub queued: usize,
 }
 
 impl CallSlots {
+    fn set_wire(&self, wire: Option<WireCall>) {
+        *self.wire.lock().unwrap_or_else(PoisonError::into_inner) = wire;
+    }
+
+    fn outstanding(&self) -> Option<OutstandingCall> {
+        let wire = self
+            .wire
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()?;
+        let now = Instant::now();
+        Some(OutstandingCall {
+            action: wire.action,
+            abandoned: wire.abandoned,
+            release_in: wire
+                .deadline
+                .map(|deadline| deadline.saturating_duration_since(now)),
+            queued: self.used.load(Ordering::Acquire),
+        })
+    }
+
     /// Takes a slot, or `None` when [`MAX_QUEUED_CALLS`] are in use.
     fn reserve(self: &Arc<Self>) -> Option<CallSlot> {
         if self.used.fetch_add(1, Ordering::AcqRel) >= MAX_QUEUED_CALLS {
@@ -1364,6 +1442,8 @@ impl Inner {
         rec.session = None;
         rec.info.connected = false;
         rec.info.disconnected_at = Some(Utc::now());
+        // Power readings describe a live station; energy and transactions stay.
+        let power_dropped = rec.state.went_offline();
         self.observe(|| Observation::Ended {
             station: station.to_owned(),
             session: SessionId(session_id),
@@ -1372,6 +1452,11 @@ impl Inner {
             station: station.to_owned(),
             reason,
         });
+        if power_dropped {
+            self.emit(CsmsEvent::StateChanged {
+                station: station.to_owned(),
+            });
+        }
     }
 
     /// `subprotocol` is the one the writing session negotiated, not the registry's: a session
@@ -1846,7 +1931,7 @@ where
             });
             return Err(denied.response());
         }
-        let chosen = chosen_subprotocol(inner, peer, request, selection)?;
+        let chosen = chosen_subprotocol(inner, peer, request, &id, selection)?;
         if inner.station_limit_reached(&id) {
             return Err(unavailable("too many stations"));
         }
@@ -2067,6 +2152,7 @@ where
                         flight.abandoned = true;
                         flight.deadline = flight.deadline.min(Instant::now() + grace);
                     }
+                    self.publish_in_flight();
                     None
                 }
                 () = wait_until(deadline) => {
@@ -2200,10 +2286,8 @@ where
             let id = self.inner.next_message_id();
             self.gate.csms_call(&call.action, &call.payload);
             let frame = Frame::call(id.clone(), call.action.clone(), call.payload);
-            if let Some(reason) = self.send(&frame).await {
-                // `call.reply` is dropped here, which the caller sees as ConnectionClosed.
-                return Some(reason);
-            }
+            // Outstanding from before the write on, so whoever sees the CALL arrive also
+            // finds it reported.
             self.in_flight = Some(InFlight {
                 id,
                 action: call.action,
@@ -2212,8 +2296,24 @@ where
                 abandoned: false,
                 reply: call.reply,
             });
+            self.publish_in_flight();
+            if let Some(reason) = self.send(&frame).await {
+                // The reply is dropped with the session, which the caller sees as
+                // ConnectionClosed.
+                return Some(reason);
+            }
         }
         None
+    }
+
+    /// Publishes the outstanding CALL for [`CsmsHandle::outstanding_call`].
+    fn publish_in_flight(&self) {
+        self.slots
+            .set_wire(self.in_flight.as_ref().map(|flight| WireCall {
+                action: flight.action.clone(),
+                abandoned: flight.abandoned,
+                deadline: Some(flight.deadline),
+            }));
     }
 
     /// The earliest deadline of the outstanding CALL and of the queued ones.
@@ -2238,6 +2338,13 @@ where
                 // A timed-out caller is gone, but the station still owes the wire slot a
                 // reply. Wait for it before sending the next CALL.
                 relay.expired_local_id = Some(flight.id);
+                self.slots.set_wire(Some(WireCall {
+                    action: flight.action.clone(),
+                    abandoned: true,
+                    deadline: None,
+                }));
+            } else {
+                self.publish_in_flight();
             }
             self.fail_timeout(flight.reply, flight.action, flight.timeout);
         }
@@ -2296,57 +2403,11 @@ where
                 };
             }
         };
-        // A station CALL that this engine answers is published after it is folded into the
-        // state, so whoever sees the frame (a script's `wait_call`) also sees its effect.
-        let fold_first = self.relay.is_none() && matches!(frame, Frame::Call { .. });
-        if !fold_first {
-            self.record_inbound(&frame);
+        if matches!(frame, Frame::Call { .. }) {
+            return self.on_station_call(text, frame).await;
         }
+        self.record_inbound(&frame);
         match frame {
-            Frame::Call {
-                id,
-                action,
-                payload,
-            } => {
-                let reply = if let Some(relay) = self.relay.as_mut() {
-                    if let Some(reply) =
-                        self.inner
-                            .relay_reply(&self.station, self.subprotocol.as_deref(), &action)
-                    {
-                        reply
-                    } else {
-                        if !relay.remember_forwarded(id, action, text.clone()) {
-                            return Some(self.relay_queue_full().await);
-                        }
-                        return self.send_upstream(text).await;
-                    }
-                } else {
-                    self.decide_gated(&action, &payload)
-                };
-                if fold_first {
-                    self.record_and_fold(
-                        &Frame::Call {
-                            id: id.clone(),
-                            action,
-                            payload,
-                        },
-                        &reply,
-                    );
-                } else {
-                    self.fold_station_call(&action, &payload, &reply);
-                }
-                match reply {
-                    Reply::Result(payload) => self.send(&Frame::call_result(id, payload)).await,
-                    Reply::Error(code, description) => {
-                        self.send(&Frame::call_error(id, code, description)).await
-                    }
-                    Reply::Silence => None,
-                    Reply::Close => {
-                        self.close(CLOSE_CODE_ERROR, "injected close").await;
-                        Some(DisconnectReason::Injected)
-                    }
-                }
-            }
             Frame::CallResult { .. } | Frame::CallError { .. } => {
                 if self
                     .in_flight
@@ -2354,6 +2415,7 @@ where
                     .is_some_and(|flight| flight.id == frame.id())
                     && let Some(flight) = self.in_flight.take()
                 {
+                    self.publish_in_flight();
                     return self.complete_call(flight, frame).await;
                 }
                 self.relay_station_result(text, &frame).await
@@ -2379,6 +2441,60 @@ where
         }
     }
 
+    /// A station CALL. One this engine answers (also a fault or rule in relay mode) is
+    /// published after it is folded into the state, so whoever sees the frame (a script's
+    /// `wait_call`) also sees its effect. One forwarded to the upstream is recorded at once
+    /// and folded when the upstream answers.
+    async fn on_station_call(&mut self, text: Utf8Bytes, call: Frame) -> Option<DisconnectReason> {
+        let Frame::Call {
+            id,
+            action,
+            payload,
+        } = &call
+        else {
+            return None;
+        };
+        let reply = if self.relay.is_some() {
+            let local = self
+                .inner
+                .relay_reply(&self.station, self.subprotocol.as_deref(), action);
+            match local {
+                Some(reply) => reply,
+                None => return self.forward_call(text, &call).await,
+            }
+        } else {
+            self.decide_gated(action, payload)
+        };
+        self.record_and_fold(&call, &reply);
+        let id = id.clone();
+        match reply {
+            Reply::Result(payload) => self.send(&Frame::call_result(id, payload)).await,
+            Reply::Error(code, description) => {
+                self.send(&Frame::call_error(id, code, description)).await
+            }
+            Reply::Silence => None,
+            Reply::Close => {
+                self.close(CLOSE_CODE_ERROR, "injected close").await;
+                Some(DisconnectReason::Injected)
+            }
+        }
+    }
+
+    /// Hands a station CALL that no local fault or rule answers to the upstream.
+    async fn forward_call(&mut self, text: Utf8Bytes, call: &Frame) -> Option<DisconnectReason> {
+        self.record_inbound(call);
+        let Frame::Call { id, action, .. } = call else {
+            return None;
+        };
+        let remembered = self.relay.as_mut().is_some_and(|relay| {
+            relay.remember_forwarded(id.clone(), action.clone(), text.clone())
+        });
+        if !remembered {
+            return Some(self.relay_queue_full().await);
+        }
+        self.send_upstream(text).await
+    }
+
     /// The engine's reply to a station CALL, with the registration gate of a 2.x session; a
     /// `BootNotification` answer moves the gate.
     fn decide_gated(&mut self, action: &str, payload: &Value) -> Reply {
@@ -2401,7 +2517,9 @@ where
         reply
     }
 
-    fn fold_station_call(&self, action: &str, payload: &Value, reply: &Reply) {
+    /// Folds a station CALL that the upstream answered. Nothing is signed: the upstream owns
+    /// the answer, and its own `CertificateSigned` reaches the station unchanged.
+    fn fold_forwarded_call(&self, action: &str, payload: &Value, reply: &Reply) {
         self.inner.track(
             &self.station,
             self.link_id,
@@ -2410,7 +2528,8 @@ where
             payload,
             reply,
         );
-        self.after_station_call(action, payload, reply);
+        self.inner
+            .observe_inbound(&self.station, self.link_id, action, payload, reply);
     }
 
     /// Records an answered station CALL and folds it at once, then runs what follows the fold.
@@ -2769,17 +2888,18 @@ fn offered_protocols(request: &Request) -> Vec<String> {
 const MAX_OFFERED_TEXT: usize = 200;
 
 /// The negotiated subprotocol, or the HTTP 400 for a refused negotiation (after an
-/// `AuthFailed` event).
+/// `AuthFailed` event that names `station`, which passed the id rule and the credentials).
 #[allow(clippy::result_large_err)] // `ErrorResponse` is fixed by tungstenite's `Callback`.
 fn chosen_subprotocol(
     inner: &Inner,
     peer: SocketAddr,
     request: &Request,
+    station: &str,
     selection: Result<Option<String>, &str>,
 ) -> Result<Option<String>, ErrorResponse> {
     selection.map_err(|reason| {
         inner.emit(CsmsEvent::AuthFailed {
-            station: None,
+            station: Some(station.to_owned()),
             remote_addr: peer,
             reason: subprotocol_refusal(&offered_protocols(request), &inner.config.subprotocol),
         });

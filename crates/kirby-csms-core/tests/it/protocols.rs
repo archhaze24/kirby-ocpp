@@ -228,7 +228,8 @@ async fn a_refused_subprotocol_emits_an_auth_failed_event_with_a_capped_offer() 
             Err(broadcast::error::RecvError::Closed) => panic!("events closed"),
         }
     };
-    assert_eq!(event.0, None);
+    // The id in the URL passed the id rule and the credentials: the refusal names it.
+    assert_eq!(event.0.as_deref(), Some("CP-1"));
     assert_eq!(
         event.1,
         "refused: no acceptable subprotocol (offered: ocpp2.1; policy: require:ocpp1.6)"

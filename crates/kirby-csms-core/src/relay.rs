@@ -451,6 +451,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Session<S> {
         }
         if relay.expired_local_id.as_deref() == Some(frame.id()) {
             relay.expired_local_id = None;
+            self.slots.set_wire(None);
             return None;
         }
         call?;
@@ -530,7 +531,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Session<S> {
                         Frame::CallResult { payload, .. } => Reply::Result(payload.clone()),
                         _ => Reply::Silence,
                     };
-                    self.fold_station_call(&action, &payload, &reply);
+                    self.fold_forwarded_call(&action, &payload, &reply);
                 }
                 self.send_text(text, Some(&frame)).await
             }

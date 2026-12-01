@@ -366,6 +366,82 @@ async fn stop_and_meter_values_of_unknown_transactions_are_harmless() {
     csms.shutdown().await;
 }
 
+/// Sends a CALL on a raw 1.6 socket and returns the answer payload.
+async fn raw_call(socket: &mut Raw, id: &str, action: &str, payload: &str) -> Value {
+    raw_send(socket, &format!(r#"[2,"{id}","{action}",{payload}]"#)).await;
+    result_payload(raw_recv(socket).await)
+}
+
+const BOOT_16: &str = r#"{"chargePointVendor":"V","chargePointModel":"M"}"#;
+
+/// A 1.6 station that boots again on every reconnect keeps charging: its transaction stays
+/// running and metered after the new boot; only a new start on the connector (fixed
+/// transaction id) ends the abandoned one, so one transaction runs, not two with the same id,
+/// and the offline station shows no power.
+#[tokio::test]
+async fn a_reconnect_boot_keeps_the_transaction_and_the_next_start_ends_it() {
+    let csms = start(|c| c.transaction_ids = TransactionIds::Fixed(123)).await;
+    let mut events = csms.subscribe();
+    let start_tx =
+        r#"{"connectorId":1,"idTag":"TAG","meterStart":0,"timestamp":"2026-01-01T00:00:00Z"}"#;
+    let mut first = raw_connect(&csms, "/CP-DUP").await;
+    raw_call(&mut first, "b1", "BootNotification", BOOT_16).await;
+    let started = raw_call(&mut first, "t1", "StartTransaction", start_tx).await;
+    assert_eq!(started["transactionId"], 123);
+    raw_call(
+        &mut first,
+        "m1",
+        "MeterValues",
+        r#"{"connectorId":1,"transactionId":123,"meterValue":[{"timestamp":"2026-01-01T00:01:00Z","sampledValue":[{"value":"7200","measurand":"Power.Active.Import","unit":"W"}]}]}"#,
+    )
+    .await;
+    assert_eq!(
+        csms.state("CP-DUP").unwrap().transactions[0].power_w,
+        Some(7200.0)
+    );
+    drop(first);
+    wait_event(
+        &mut events,
+        "disconnect",
+        |e| matches!(e, CsmsEvent::Disconnected { station, .. } if station == "CP-DUP"),
+    )
+    .await;
+    let offline = csms.state("CP-DUP").unwrap();
+    assert_eq!(
+        offline.active_transaction_count(),
+        1,
+        "nothing said it ended"
+    );
+    assert_eq!(
+        offline.transactions[0].power_w, None,
+        "no live power offline"
+    );
+
+    let mut second = raw_connect(&csms, "/CP-DUP").await;
+    raw_call(&mut second, "b2", "BootNotification", BOOT_16).await;
+    raw_call(
+        &mut second,
+        "m2",
+        "MeterValues",
+        r#"{"connectorId":1,"transactionId":123,"meterValue":[{"timestamp":"2026-01-01T00:02:00Z","sampledValue":[{"value":"7100","measurand":"Power.Active.Import","unit":"W"}]}]}"#,
+    )
+    .await;
+    let reconnected = csms.state("CP-DUP").unwrap();
+    assert_eq!(reconnected.active_transaction_count(), 1, "still charging");
+    assert_eq!(reconnected.transactions[0].power_w, Some(7100.0), "metered");
+    assert_eq!(reconnected.transactions[0].inferred_stop, None);
+
+    raw_call(&mut second, "t2", "StartTransaction", start_tx).await;
+    let state = csms.state("CP-DUP").unwrap();
+    assert_eq!(state.active_transactions().len(), 1);
+    assert_eq!(
+        state.transactions[0].inferred_stop,
+        Some(kirby_csms_core::InferredStop::NewTransaction)
+    );
+    assert_eq!(state.transactions[0].status, TransactionStatus::Stopped);
+    csms.shutdown().await;
+}
+
 #[tokio::test]
 async fn state_survives_reconnect_and_forget_drops_it() {
     let csms = start(|_| {}).await;

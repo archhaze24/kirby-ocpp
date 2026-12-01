@@ -71,7 +71,9 @@ pub struct FaultInfo {
     pub scope: Scope,
     /// The action it applies to.
     pub action: String,
-    /// `call_error`, `silence`, `close` or `invalid_payload`.
+    /// `call_error`, `silence`, `close` or `invalid_payload`, or the kind it was stored
+    /// under with [`CsmsHandle::try_inject_scoped_as`](crate::CsmsHandle::try_inject_scoped_as)
+    /// (such as `result`).
     pub kind: &'static str,
     /// Occurrences left.
     pub remaining: usize,
@@ -117,6 +119,8 @@ struct StoredFault {
     scope: Scope,
     fault: Fault,
     bytes: usize,
+    /// The `kind` it is listed under.
+    kind: &'static str,
 }
 
 struct StoredRule {
@@ -156,6 +160,18 @@ impl Scripted {
         scope: Scope,
         capped: bool,
     ) -> Result<String, String> {
+        self.add_fault_as(fault, scope, capped, None)
+    }
+
+    /// Like [`Scripted::add_fault`]; `kind` names the fault in the list (the name of its reply
+    /// when `None`).
+    pub(crate) fn add_fault_as(
+        &mut self,
+        fault: Fault,
+        scope: Scope,
+        capped: bool,
+        kind: Option<&'static str>,
+    ) -> Result<String, String> {
         let added = fault_bytes(&fault);
         if capped {
             if self.faults.len() >= MAX_FAULTS {
@@ -183,11 +199,13 @@ impl Scripted {
         self.next_fault = self.next_fault.wrapping_add(1);
         let id = format!("f{}", self.next_fault);
         self.fault_bytes = self.fault_bytes.saturating_add(added);
+        let kind = kind.unwrap_or_else(|| reply_kind(&fault.reply));
         self.faults.push(StoredFault {
             id: id.clone(),
             scope,
             fault,
             bytes: added,
+            kind,
         });
         Ok(id)
     }
@@ -251,7 +269,7 @@ impl Scripted {
                 id: stored.id.clone(),
                 scope: stored.scope.clone(),
                 action: stored.fault.action.clone(),
-                kind: reply_kind(&stored.fault.reply),
+                kind: stored.kind,
                 remaining: stored.fault.remaining,
             })
             .collect()

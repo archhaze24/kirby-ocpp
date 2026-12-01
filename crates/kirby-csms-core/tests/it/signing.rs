@@ -21,7 +21,7 @@ use crate::v201_support::{Client, STEP, boot_payload, result_of, start};
 const CALL: Option<Duration> = Some(Duration::from_secs(10));
 
 /// A self-signed CA: the engine's signing CA and its certificate DER.
-fn signing_ca() -> (Arc<SigningCa>, Vec<u8>) {
+pub(crate) fn signing_ca() -> (Arc<SigningCa>, Vec<u8>) {
     let key = KeyPair::generate().unwrap();
     let mut params = CertificateParams::new(Vec::new()).unwrap();
     params
@@ -35,7 +35,7 @@ fn signing_ca() -> (Arc<SigningCa>, Vec<u8>) {
 }
 
 /// A P-256 CSR with this Common Name.
-fn csr(common_name: &str) -> String {
+pub(crate) fn csr(common_name: &str) -> String {
     let key = KeyPair::generate().unwrap();
     let mut params = CertificateParams::new(Vec::new()).unwrap();
     params

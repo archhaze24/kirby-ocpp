@@ -23,6 +23,8 @@ use tokio_tungstenite::tungstenite::http::header::{AUTHORIZATION, SEC_WEBSOCKET_
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, accept_hdr_async, connect_async};
 
+use crate::signing::{csr, signing_ca};
+
 const STEP: Duration = Duration::from_secs(5);
 const AUTH: &str = "Basic Q1AtQTprZXk=";
 type Station = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -253,6 +255,86 @@ async fn relay_fault_intercepts() {
         },
     )
     .await;
+}
+
+#[tokio::test]
+async fn relay_does_not_sign_a_request_the_upstream_accepted() {
+    let (listener, url) = listen().await;
+    let (ca, _) = signing_ca();
+    let relay = start(&url, "ocpp1.6", |config| config.signing_ca = Some(ca)).await;
+    let mut events = relay.subscribe();
+    let mut station = connect_station(&relay, "ocpp1.6", None).await;
+    let mut upstream = accept(&listener, "ocpp1.6", |_| {}).await;
+    // The local CA refuses this CSR (its common name is not the station id) before any
+    // await of the signing task: an attempt to sign emits `SigningRefused` at once. The task
+    // would be spawned before the answer is written to the station, so on this
+    // single-threaded test runtime it runs before the station reads the answer.
+    let call =
+        Frame::call("sign", "SignCertificate", json!({ "csr": csr("CP-OTHER") })).to_json_string();
+    send(&mut station, &call).await;
+    assert_eq!(text(&mut upstream).await, call);
+    let accepted = r#"[3,"sign",{"status":"Accepted"}]"#;
+    send(&mut upstream, accepted).await;
+    assert_eq!(text(&mut station).await, accepted);
+    // The request is still tracked, as if this server had answered it.
+    assert!(relay.state("CP-A").unwrap().certificate_request.is_some());
+    send(&mut upstream, "upstream barrier").await;
+    assert_eq!(text(&mut station).await, "upstream barrier");
+    while let Ok(event) = events.try_recv() {
+        assert!(
+            !matches!(
+                &event,
+                CsmsEvent::SigningRefused { .. }
+                    | CsmsEvent::Frame {
+                        frame: Frame::Call { .. },
+                        direction: Direction::Out,
+                        ..
+                    }
+            ),
+            "the relay tried to sign locally: {event:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn relay_folds_a_locally_answered_call_before_publishing_it_and_signs_it() {
+    let (listener, url) = listen().await;
+    let (ca, _) = signing_ca();
+    let relay = start(&url, "ocpp1.6", |config| config.signing_ca = Some(ca)).await;
+    let accepted = json!({ "status": "Accepted" });
+    relay
+        .respond_scoped(&Scope::station("CP-A"), "SignCertificate", accepted.clone())
+        .unwrap();
+    let mut events = relay.subscribe();
+    let mut station = connect_station(&relay, "ocpp1.6", None).await;
+    let _upstream = accept(&listener, "ocpp1.6", |_| {}).await;
+    let call = Frame::call("sign", "SignCertificate", json!({ "csr": csr("CP-A") }));
+    send(&mut station, &call.to_json_string()).await;
+    assert_eq!(
+        Frame::parse(&text(&mut station).await).unwrap(),
+        Frame::call_result("sign", accepted)
+    );
+    let Frame::Call { action, .. } = Frame::parse(&text(&mut station).await).unwrap() else {
+        panic!("expected the CertificateSigned of the local CA")
+    };
+    assert_eq!(action, "CertificateSigned");
+    // Whoever sees the CALL frame (a script's `wait_call`) also sees its effect.
+    let mut changed = false;
+    within(async {
+        loop {
+            match events.recv().await.unwrap() {
+                CsmsEvent::Connected { .. } => changed = false,
+                CsmsEvent::StateChanged { station } if station == "CP-A" => changed = true,
+                CsmsEvent::Frame {
+                    frame: Frame::Call { action, .. },
+                    ..
+                } if action == "SignCertificate" => break,
+                _ => {}
+            }
+        }
+    })
+    .await;
+    assert!(changed, "the state change comes before the CALL frame");
 }
 
 #[tokio::test]

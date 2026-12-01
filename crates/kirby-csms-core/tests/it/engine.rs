@@ -998,6 +998,85 @@ async fn heartbeat_updates_state_without_an_event() {
     csms.shutdown().await;
 }
 
+/// What holds a station's queue is reported, also after its caller gave up (a cancelled
+/// command), so a client can say why its next command waits.
+#[tokio::test]
+async fn the_outstanding_call_is_reported_also_after_its_caller_gave_up() {
+    let csms = start(|c| c.call_timeout = Duration::from_secs(30)).await;
+    let mut raw = raw_connect(&csms, "/CP-OUT").await;
+    assert_eq!(csms.outstanding_call("CP-OUT"), None);
+    assert_eq!(csms.outstanding_call("CP-NONE"), None);
+    let first = tokio::spawn({
+        let csms = csms.clone();
+        async move {
+            csms.call_timeout(
+                "CP-OUT",
+                "GetConfiguration",
+                json!({}),
+                Duration::from_secs(3600),
+            )
+            .await
+        }
+    });
+    let Frame::Call { id: first_id, .. } = raw_recv(&mut raw).await else {
+        panic!("expected a CALL");
+    };
+    let out = csms
+        .outstanding_call("CP-OUT")
+        .expect("the CALL is outstanding");
+    assert_eq!(
+        (out.action.as_str(), out.abandoned, out.queued),
+        ("GetConfiguration", false, 0)
+    );
+    assert!(
+        out.release_in.unwrap() > Duration::from_secs(3000),
+        "{out:?}"
+    );
+
+    first.abort();
+    let _ = first.await;
+    let next = tokio::spawn({
+        let csms = csms.clone();
+        async move { csms.call("CP-OUT", "ClearCache", json!({})).await }
+    });
+    // The cancelled CALL holds the queue for at most the default call timeout more.
+    let deadline = tokio::time::Instant::now() + STEP;
+    let out = loop {
+        match csms.outstanding_call("CP-OUT") {
+            Some(out) if out.abandoned && out.queued == 1 => break out,
+            _ => {}
+        }
+        assert!(tokio::time::Instant::now() < deadline, "not reported");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    assert_eq!(out.action, "GetConfiguration");
+    assert!(
+        out.release_in.unwrap() <= Duration::from_secs(30),
+        "{out:?}"
+    );
+
+    // A late answer releases it at once, and the queued command goes out.
+    raw_send(
+        &mut raw,
+        &Frame::call_result(first_id, json!({"configurationKey": []})).to_json_string(),
+    )
+    .await;
+    let Frame::Call { id, action, .. } = raw_recv(&mut raw).await else {
+        panic!("expected a CALL");
+    };
+    assert_eq!(action, "ClearCache");
+    let out = csms.outstanding_call("CP-OUT").expect("the next CALL");
+    assert_eq!((out.action.as_str(), out.abandoned), ("ClearCache", false));
+    raw_send(
+        &mut raw,
+        &Frame::call_result(id, json!({"status": "Accepted"})).to_json_string(),
+    )
+    .await;
+    next.await.unwrap().unwrap();
+    assert_eq!(csms.outstanding_call("CP-OUT"), None);
+    csms.shutdown().await;
+}
+
 #[tokio::test]
 async fn dropped_call_frees_the_queue_and_its_late_answer_is_ignored() {
     // The first call has a one hour timeout; once its caller is gone the session waits at most
