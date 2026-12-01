@@ -424,16 +424,18 @@ mod tests {
         let mut io = StallIo::new(
             near,
             Limits {
-                write_stall: Duration::from_millis(300),
+                write_stall: Duration::from_secs(1),
                 ..LONG
             },
             Arc::default(),
         );
+        // Eight gaps of 160 ms: the whole write outlasts the stall limit, while each gap
+        // leaves a wide margin for a loaded runner.
         let reader = tokio::spawn(async move {
             let mut got = 0;
             let mut chunk = [0_u8; 8];
             while got < 64 {
-                tokio::time::sleep(Duration::from_millis(40)).await;
+                tokio::time::sleep(Duration::from_millis(160)).await;
                 got += far.read(&mut chunk).await.unwrap();
             }
         });
