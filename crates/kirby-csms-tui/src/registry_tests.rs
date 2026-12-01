@@ -314,6 +314,7 @@ fn station_with(subprotocol: &str, transactions: Vec<Tx2Record>) -> App {
             meters: std::collections::BTreeMap::new(),
             counters: Counters2::default(),
             last_report: None,
+            v21: kirby_csms_core::State21::default(),
         })),
         ..StationState::default()
     };
@@ -1437,12 +1438,12 @@ fn a_raw_form_starts_with_a_valid_template_and_the_error_comes_with_the_edit() {
     let index = table21()
         .csms_actions
         .iter()
-        .position(|spec| spec.name == "SetDERControl")
-        .expect("SetDERControl");
+        .position(|spec| spec.name == "SetMonitoringBase")
+        .expect("SetMonitoringBase");
     let mut fx = Vec::new();
     app.run_action(ActionId::Call(index), &mut fx);
     let Mode::Form(form) = &mut app.mode else {
-        panic!("SetDERControl opened no form");
+        panic!("SetMonitoringBase opened no form");
     };
     assert_eq!(form.fields[1].error, None);
     assert_eq!(form.fields[1].hint, "empty sends {}");
@@ -1571,7 +1572,7 @@ fn raw_json_forms_start_with_a_template_and_required_reads_as_a_hint() {
 fn single_value_selectors_are_hidden_and_focus_skips_them() {
     let mut app = station21();
     // A raw-payload action names itself in the title: its action selector has one value.
-    let mut form = open_21(&mut app, "SetDERControl");
+    let mut form = open_21(&mut app, "SetMonitoringBase");
     assert!(form.fields[0].is_hidden());
     assert!(!form.fields[1].is_hidden());
     // Focus starts on the payload and stays there.
@@ -1582,6 +1583,52 @@ fn single_value_selectors_are_hidden_and_focus_skips_them() {
     let form = Form::raw_in("CP-1", V201, Some("Reset"));
     assert!(form.fields[0].options.len() > 1);
     assert!(!form.fields[0].is_hidden());
+}
+
+#[test]
+fn set_der_control_has_a_typed_form_that_fits_80x24() {
+    let mut app = station21();
+    let mut form = open_21(&mut app, "SetDERControl");
+    let labels: Vec<&str> = form.fields.iter().map(|f| f.label).collect();
+    assert_eq!(
+        labels[..3],
+        ["controlType", "isDefault", "controlId"],
+        "{labels:?}"
+    );
+    assert_eq!(form.fields.len(), 11);
+    let droop = form
+        .fields
+        .iter()
+        .position(|f| f.label == "freqDroop (optional)")
+        .expect("freqDroop");
+    form.fields[droop].input = TextInput::new(
+        r#"{"priority":1,"overFreq":50.5,"underFreq":49.5,"overDroop":5,"underDroop":5,"responseTime":1}"#,
+    );
+    assert_eq!(
+        form.spec_payload(),
+        Some(json!({
+            "controlType": "FreqDroop",
+            "isDefault": true,
+            "controlId": "DER-1",
+            "freqDroop": {"priority": 1, "overFreq": 50.5, "underFreq": 49.5,
+                "overDroop": 5, "underDroop": 5, "responseTime": 1},
+        }))
+    );
+    assert!(form.clone().submit().is_some(), "the request is valid");
+    app.mode = Mode::Form(Box::new(form));
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).expect("terminal");
+    terminal.draw(|f| crate::ui::draw(f, &app)).expect("draw");
+    let screen: String = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect();
+    for label in labels {
+        assert!(screen.contains(label), "{label} is cut off");
+    }
 }
 
 /// Runs the 2.1 table entry `name` and returns the form it opens.
@@ -1640,6 +1687,10 @@ fn typed_input_21(action: &str) -> Vec<(&'static str, &'static str)> {
         "AFRRSignal" => vec![("signal", "-5")],
         "AdjustPeriodicEventStream" => vec![("id", "1"), ("params.interval", "30")],
         "RequestBatterySwap" => vec![("idToken.idToken", "TAG1")],
+        "SetDERControl" => vec![(
+            "freqDroop",
+            r#"{"priority":1,"overFreq":50.5,"underFreq":49.5,"overDroop":5,"underDroop":5,"responseTime":1}"#,
+        )],
         "UpdateDynamicSchedule" => {
             vec![("chargingProfileId", "1"), ("scheduleUpdate.limit", "16.5")]
         }
@@ -1669,7 +1720,7 @@ fn every_2_1_only_form_builds_a_schema_valid_request() {
             spec.name
         );
     }
-    assert_eq!(forms, 13);
+    assert_eq!(forms, 14);
 }
 
 #[test]

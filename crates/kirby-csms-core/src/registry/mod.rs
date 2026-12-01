@@ -220,7 +220,8 @@ mod tests {
 
     #[test]
     fn raw_and_no_input_actions() {
-        assert_eq!(input("ocpp2.1", "SetDERControl"), ActionInput::Raw);
+        assert_eq!(input("ocpp2.1", "SetDERControl"), ActionInput::Form);
+        assert_eq!(input("ocpp2.1", "SetMonitoringBase"), ActionInput::Raw);
         assert_eq!(
             input("ocpp2.1", "GetPeriodicEventStream"),
             ActionInput::None

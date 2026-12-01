@@ -4,16 +4,15 @@
 //! OCPP 2.1 keeps every 2.0.1 action, so the table is the [2.0.1 one](super::ocpp201) with
 //! the entries (and their forms) reused as they are, except `Reset`, `CertificateSigned`,
 //! `InstallCertificate` and `SetNetworkProfile`, whose 2.1 requests take more values; plus 15
-//! central-system actions that
-//! only 2.1 has. Of those, `SetDERControl` has no form (its payload is sent raw) and
-//! `GetPeriodicEventStream` takes no input; the others have forms. The 12 station actions 2.1
+//! central-system actions that only 2.1 has. Of those, `GetPeriodicEventStream` takes no
+//! input; the others have forms (`SetDERControl` with one optional JSON field per control
+//! object). The 12 station actions 2.1
 //! added are 11 CALLs and the SEND message `NotifyPeriodicEventStream`, which is not a CALL
 //! and so has no entry in the list of actions a station sends.
 //! The names follow the payload layer (`kirby_ocpp_core::ocpp::v2::registry`).
 
 use super::ocpp201::{
-    self, ID_TOKEN_TYPES, action, choice, field, json, number, pem, raw, text, with_default,
-    with_hint,
+    self, ID_TOKEN_TYPES, action, choice, field, json, number, pem, text, with_default, with_hint,
 };
 use super::{ActionSpec, FieldSpec, FieldType, ProtocolActions};
 
@@ -60,6 +59,66 @@ const DER_CONTROL_TYPE: FieldSpec = choice(
     DER_CONTROL_TYPES,
     false,
 );
+/// One control object of `SetDERControl`; the hint names the members the schema requires
+/// besides `priority` (every object has it), and for `curve` the control types it serves.
+const fn der_object(name: &'static str, label: &'static str, hint: &'static str) -> FieldSpec {
+    with_hint(json(name, label, false), hint)
+}
+/// `SetDERControl`: the control and the object of its `controlType` (R04.FR.16): `curve` for
+/// the curve and trip types, else the object named after the type. The schema allows several
+/// objects; a station refuses a request with more than one or with one of another type.
+const SET_DER_CONTROL: [FieldSpec; 11] = [
+    with_default(
+        choice("controlType", "controlType", DER_CONTROL_TYPES, true),
+        "FreqDroop",
+    ),
+    with_default(
+        with_hint(
+            boolean("isDefault", "isDefault", true),
+            "false: scheduled; needs startTime, duration",
+        ),
+        "true",
+    ),
+    with_default(
+        with_hint(
+            text("controlId", "controlId", true),
+            "at most 36 characters",
+        ),
+        "DER-1",
+    ),
+    der_object(
+        "curve",
+        "curve (optional)",
+        "FreqWatt/Volt*/Watt*/trips: yUnit, curveData",
+    ),
+    der_object(
+        "enterService",
+        "enterService (optional)",
+        "high/lowVoltage, high/lowFreq",
+    ),
+    der_object(
+        "fixedPFAbsorb",
+        "fixedPFAbsorb (optional)",
+        "displacement, excitation",
+    ),
+    der_object(
+        "fixedPFInject",
+        "fixedPFInject (optional)",
+        "displacement, excitation",
+    ),
+    der_object("fixedVar", "fixedVar (optional)", "setpoint, unit"),
+    der_object(
+        "freqDroop",
+        "freqDroop (optional)",
+        "over/underFreq, over/underDroop, responseTime",
+    ),
+    der_object("gradient", "gradient (optional)", "gradient, softGradient"),
+    der_object(
+        "limitMaxDischarge",
+        "limitMaxDischarge (optional)",
+        "pctMaxDischargePower (optional)",
+    ),
+];
 /// A small valid tariff to start from: a price per kWh.
 const TARIFF_EXAMPLE: &str =
     r#"{"tariffId":"T1","currency":"EUR","energy":{"prices":[{"priceKwh":0.3}]}}"#;
@@ -72,7 +131,7 @@ const TARIFF: FieldSpec = with_default(
 );
 /// The EVSE of a tariff action, where 0 stands for every EVSE.
 const TARIFF_EVSE: FieldSpec = with_default(
-    with_hint(number("evseId", "evse (0 = all)", true), "0 for every EVSE"),
+    with_hint(number("evseId", "EVSE (0 = all)", true), "0 for every EVSE"),
     "0",
 );
 
@@ -195,7 +254,7 @@ const NEW_CSMS_ACTIONS: [ActionSpec; 15] = [
         "Web payment started",
         "NotifyWebPaymentStarted: tell the station a web payment began on an EVSE",
         &[
-            with_default(number("evseId", "evse", true), "1"),
+            with_default(number("evseId", "EVSE", true), "1"),
             with_default(
                 with_hint(
                     number("timeout", "timeout (s)", true),
@@ -221,10 +280,11 @@ const NEW_CSMS_ACTIONS: [ActionSpec; 15] = [
             number("requestId", "requestId", true),
         ],
     ),
-    raw(
+    action(
         "SetDERControl",
         "Set DER control",
-        "SetDERControl: install a DER control (raw payload)",
+        "SetDERControl: install a default or scheduled DER control",
+        &SET_DER_CONTROL,
     ),
     action(
         "SetDefaultTariff",
@@ -579,16 +639,10 @@ mod tests {
             Some(&["Immediate", "OnIdle"][..])
         );
         for spec in &NEW_CSMS_ACTIONS {
-            // Only SetDERControl is raw; the summary says so.
-            let is_raw = spec.name == "SetDERControl";
-            assert_eq!(
-                spec.summary.contains("raw payload"),
-                is_raw,
-                "{}",
-                spec.name
-            );
+            // None is raw; only GetPeriodicEventStream takes no input.
+            assert!(!spec.summary.contains("raw payload"), "{}", spec.name);
             let no_input = spec.name == "GetPeriodicEventStream";
-            assert_eq!(spec.fields.is_empty(), is_raw || no_input, "{}", spec.name);
+            assert_eq!(spec.fields.is_empty(), no_input, "{}", spec.name);
             assert!(
                 ocpp201::CSMS_ACTIONS
                     .iter()
@@ -606,9 +660,48 @@ mod tests {
             .copied()
             .filter(|spec| !spec.fields.is_empty())
             .collect();
-        // The 25 forms of 2.0.1 and 13 of the actions new in 2.1.
-        assert_eq!(forms.len(), 38);
+        // The 25 forms of 2.0.1 and 14 of the actions new in 2.1.
+        assert_eq!(forms.len(), 39);
         assert_forms_match_schemas(Protocol::V21, &forms);
+    }
+
+    #[test]
+    fn set_der_control_has_one_field_per_control_object() {
+        let spec = registry::csms_action("ocpp2.1", "SetDERControl").expect("registered");
+        let schemas = SchemaRegistry::for_protocol(Protocol::V21).unwrap();
+        let source = schemas
+            .schema_source("SetDERControl", kirby_ocpp_core::ocpp::PayloadKind::Request)
+            .expect("schema");
+        let schema: serde_json::Value = serde_json::from_str(source).unwrap();
+        let objects: BTreeSet<&str> = schema["properties"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(_, v)| {
+                v.get("$ref")
+                    .is_some_and(|r| r != "#/definitions/DERControlEnumType")
+            })
+            .map(|(k, _)| k.as_str())
+            .filter(|k| *k != "customData")
+            .collect();
+        let json_fields: BTreeSet<&str> = spec
+            .fields
+            .iter()
+            .filter(|f| f.ty == FieldType::Json)
+            .map(|f| f.name)
+            .collect();
+        assert_eq!(json_fields, objects);
+        // The defaults with the object of the default type make a valid request.
+        let payload = serde_json::json!({
+            "controlType": spec.field("controlType").and_then(|f| f.default),
+            "isDefault": spec.field("isDefault").and_then(|f| f.default) == Some("true"),
+            "controlId": spec.field("controlId").and_then(|f| f.default),
+            "freqDroop": {"priority": 1, "overFreq": 50.5, "underFreq": 49.5,
+                "overDroop": 5.0, "underDroop": 5.0, "responseTime": 1.0},
+        });
+        schemas
+            .validate_request("SetDERControl", &payload)
+            .expect("valid");
     }
 
     #[test]

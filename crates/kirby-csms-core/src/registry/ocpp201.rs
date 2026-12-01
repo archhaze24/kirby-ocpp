@@ -93,7 +93,7 @@ const EVSE_ID: FieldSpec = with_hint(
 );
 const EVSE_CONNECTOR: FieldSpec = with_hint(
     number("evse.connectorId", "connector (optional)", false),
-    "needs the evse",
+    "needs the EVSE",
 );
 const OPERATIONAL_STATUSES: &[&str] = &["Inoperative", "Operative"];
 const RESET_TYPES: &[&str] = &["Immediate", "OnIdle"];
@@ -533,7 +533,7 @@ pub(super) const CSMS_ACTIONS: &[ActionSpec] = &[
             with_default(number("duration", "duration (s)", true), "3600"),
             with_default(
                 with_hint(
-                    number("evseId", "evse (0 = station)", true),
+                    number("evseId", "EVSE (0 = station)", true),
                     "0 for the station as a whole",
                 ),
                 "0",
@@ -680,7 +680,7 @@ pub(super) const CSMS_ACTIONS: &[ActionSpec] = &[
         "Set charging profile",
         "SetChargingProfile from JSON, checked against the schema",
         &[
-            with_default(number("evseId", "evse (0 = station)", true), "0"),
+            with_default(number("evseId", "EVSE (0 = station)", true), "0"),
             with_default(
                 with_hint(
                     json("chargingProfile", "chargingProfile (JSON)", true),
@@ -741,7 +741,7 @@ pub(super) const CSMS_ACTIONS: &[ActionSpec] = &[
         "Unlock connector",
         "UnlockConnector of one connector of an EVSE",
         &[
-            with_hint(number("evseId", "evse", true), "1 or higher"),
+            with_hint(number("evseId", "EVSE", true), "1 or higher"),
             with_hint(number("connectorId", "connector", true), "1 or higher"),
         ],
     ),

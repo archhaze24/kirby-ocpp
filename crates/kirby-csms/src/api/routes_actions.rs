@@ -118,7 +118,7 @@ mod tests {
     #[test]
     fn input_kinds_follow_the_payload_rules() {
         let list = action_list("ocpp2.1").unwrap();
-        let raw = find(&list, "SetDERControl");
+        let raw = find(&list, "SetMonitoringBase");
         assert_eq!(raw["input"], "raw");
         assert_eq!(raw["fields"], json!([]));
         assert!(raw["template"].is_object(), "{raw}");

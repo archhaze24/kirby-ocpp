@@ -3832,7 +3832,7 @@ async fn actions_tell_forms_from_raw_and_no_input() {
             .find(|action| action["name"] == name)
             .unwrap_or_else(|| panic!("no {name}"))
     };
-    let raw = find("SetDERControl");
+    let raw = find("SetMonitoringBase");
     assert_eq!(raw["input"], "raw");
     assert_eq!(raw["fields"], json!([]));
     assert!(raw["template"].is_object(), "{raw}");
