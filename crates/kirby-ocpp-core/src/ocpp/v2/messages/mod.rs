@@ -18,6 +18,7 @@
 //! | `certificates` | `CertificateSigned`, `SignCertificate`, `InstallCertificate`, `DeleteCertificate`, `GetInstalledCertificateIds`, `GetCertificateStatus`, `Get15118EVCertificate` (marker `Get15118EvCertificate`), `GetCertificateChainStatus` (2.1) |
 //! | `der` (2.1) | `SetDERControl`, `GetDERControl`, `ClearDERControl`, `ReportDERControl`, `NotifyDERStartStop`, `NotifyDERAlarm` (markers spelled `SetDerControl` and so on) |
 //! | `event_streams` (2.1) | `OpenPeriodicEventStream`, `ClosePeriodicEventStream`, `GetPeriodicEventStream`, `AdjustPeriodicEventStream`, the SEND payload of `NotifyPeriodicEventStream` |
+//! | `network` | `SetNetworkProfile` |
 //!
 //! Each test block holds a table of fixtures that exercise every optional
 //! branch and `customData`, validate against the bundled 2.0.1 schema and
@@ -59,6 +60,8 @@ mod transactions;
 // OCPP 2.1 DER control and periodic event streams.
 mod der;
 mod event_streams;
+// B09: network connection profiles (2.0.1 and 2.1).
+mod network;
 
 pub use authorization::{
     Authorize, AuthorizeCertificateStatus, AuthorizeRequest, AuthorizeResponse, ClearCache,
@@ -133,6 +136,7 @@ pub use tariff::*;
 // OCPP 2.1 DER control and periodic event streams.
 pub use der::*;
 pub use event_streams::*;
+pub use network::*;
 pub use transactions::{
     CostUpdated, CostUpdatedRequest, CostUpdatedResponse, GetTransactionStatus,
     GetTransactionStatusRequest, GetTransactionStatusResponse, MeterValues, MeterValuesRequest,
