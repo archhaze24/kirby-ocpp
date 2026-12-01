@@ -14,6 +14,9 @@
 //!   connector statuses, transactions with meter readings); [`CsmsEvent::StateChanged`] tells
 //!   when it changed. [`CsmsHandle::call_typed`] and the command helpers (`reset`,
 //!   `remote_start_transaction`, ...) send typed, schema-checked commands.
+//! * With [`CsmsConfig::signing_ca`] the engine signs the CSR of every `SignCertificate` it
+//!   answers `Accepted` and sends `CertificateSigned` ([`SigningCa`]);
+//!   [`CsmsHandle::sign_certificate`] signs a station's last CSR again.
 //! * [`CsmsHandle::subscribe`] streams [`CsmsEvent`]s; [`CsmsHandle::stations`] and
 //!   [`CsmsHandle::history`] are the read model.
 //!
@@ -55,6 +58,7 @@ pub mod registry;
 mod rules;
 mod schemas;
 mod server;
+mod signing;
 mod state;
 mod state201;
 mod tls;
@@ -81,6 +85,7 @@ pub use server::{
     ConnectedSession, CsmsHandle, CsmsServer, HistoryPage, InitError, MAX_STATION_ID_LEN,
     StartOptions, event_frame, station_id_from_path,
 };
+pub use signing::{DEFAULT_VALID_DAYS, MAX_VALID_DAYS, SignOptions, SigningCa};
 pub use state::{ActiveTransaction, TransactionId, TransactionRow};
 pub use state::{
     BootInfo, CertificateRequest, ConnectorState, InstalledCertificates, LogReport,

@@ -10,6 +10,7 @@ mod redaction;
 mod registration_gate;
 mod relay;
 mod security;
+mod signing;
 mod state;
 mod v201_engine;
 mod v201_support;

@@ -32,6 +32,7 @@ use kirby_ocpp_core::ocpp::types::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::signing::SignRequest;
 use crate::state201::{DecodedCall201, StationState2, TxCost, TxLimit};
 
 /// Most connector ids (including 0) tracked per station; reports for further ids are ignored.
@@ -143,6 +144,36 @@ pub struct CertificateRequest {
     pub csr: String,
     /// Our clock.
     pub received_at: DateTime<Utc>,
+    /// OCPP 2.x `certificateType` as sent (`ChargingStationCertificate`, `V2GCertificate`,
+    /// ...); `None` (`null`) in 1.6 and when the station sent none.
+    pub certificate_type: Option<String>,
+    /// OCPP 2.1 `requestId`; `None` (`null`) otherwise.
+    pub request_id: Option<i32>,
+}
+
+/// Longest `certificateType` kept (the longest value of the 2.1 enum has 26 characters).
+const MAX_CERTIFICATE_TYPE_LEN: usize = 32;
+
+impl CertificateRequest {
+    pub(crate) fn from_request(request: SignRequest, now: DateTime<Utc>) -> Self {
+        Self {
+            csr: truncate(request.csr, MAX_CERTIFICATE_LEN),
+            received_at: now,
+            certificate_type: request
+                .certificate_type
+                .map(|kind| truncate(kind, MAX_CERTIFICATE_TYPE_LEN)),
+            request_id: request.request_id,
+        }
+    }
+
+    /// The request in the form the signing reads.
+    pub(crate) fn sign_request(&self) -> SignRequest {
+        SignRequest {
+            csr: self.csr.clone(),
+            certificate_type: self.certificate_type.clone(),
+            request_id: self.request_id,
+        }
+    }
 }
 
 /// A status the station reported, with the time we received it.
@@ -436,6 +467,14 @@ impl DecodedCall {
     }
 }
 
+/// Cuts the fields of a certificate hash to the schema limits.
+pub(crate) fn cut_hash(mut hash: CertificateHashData) -> CertificateHashData {
+    hash.issuer_name_hash = truncate(hash.issuer_name_hash, MAX_HASH_LEN);
+    hash.issuer_key_hash = truncate(hash.issuer_key_hash, MAX_HASH_LEN);
+    hash.serial_number = truncate(hash.serial_number, MAX_SERIAL_LEN);
+    hash
+}
+
 pub(crate) fn decode_payload<'de, T: Deserialize<'de>>(payload: &'de Value) -> Option<T> {
     #[cfg(test)]
     crate::server::count_locked_bytes(|| payload.to_string().len());
@@ -503,10 +542,12 @@ impl StationState {
                 });
             }
             DecodedCall::SignCertificate(req) => {
-                self.certificate_request = Some(CertificateRequest {
-                    csr: truncate(req.csr, MAX_CERTIFICATE_LEN),
-                    received_at: now,
-                });
+                let request = SignRequest {
+                    csr: req.csr,
+                    certificate_type: None,
+                    request_id: None,
+                };
+                self.certificate_request = Some(CertificateRequest::from_request(request, now));
             }
             DecodedCall::V2(protocol, call) => {
                 return self.apply_decoded_v2(protocol, call, now, history_cap);
@@ -519,13 +560,19 @@ impl StationState {
     /// CALLRESULT payload. Returns whether the state changed.
     pub(crate) fn apply_result(
         &mut self,
+        protocol: Protocol,
         action: &str,
         request: &Value,
         response: &Value,
         now: DateTime<Utc>,
     ) -> bool {
-        match action {
-            "GetInstalledCertificateIds" => self.on_installed_certificates(request, response, now),
+        match (protocol, action) {
+            (Protocol::V16, "GetInstalledCertificateIds") => {
+                self.on_installed_certificates(request, response, now)
+            }
+            (Protocol::V201 | Protocol::V21, "GetInstalledCertificateIds") => {
+                self.v2_installed_certificates(protocol, request, response, now)
+            }
             _ => None,
         }
         .is_some()
@@ -548,12 +595,7 @@ impl StationState {
         let certificates = sent
             .into_iter()
             .take(MAX_INSTALLED_CERTIFICATES)
-            .map(|mut hash| {
-                hash.issuer_name_hash = truncate(hash.issuer_name_hash, MAX_HASH_LEN);
-                hash.issuer_key_hash = truncate(hash.issuer_key_hash, MAX_HASH_LEN);
-                hash.serial_number = truncate(hash.serial_number, MAX_SERIAL_LEN);
-                hash
-            })
+            .map(cut_hash)
             .collect();
         self.installed_certificates.insert(
             key,
@@ -878,6 +920,20 @@ mod tests {
             state.certificate_request.as_ref().map(|r| r.csr.len()),
             Some(MAX_CERTIFICATE_LEN)
         );
+        // The 2.x fields are always present, null in 1.6.
+        let shape = serde_json::to_value(state.certificate_request.as_ref().unwrap()).unwrap();
+        let keys: Vec<&str> = shape
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            ["certificate_type", "csr", "received_at", "request_id"]
+        );
+        assert_eq!(shape["certificate_type"], Value::Null);
+        assert_eq!(shape["request_id"], Value::Null);
         // Bad payloads change nothing.
         assert!(!state.apply(
             "LogStatusNotification",

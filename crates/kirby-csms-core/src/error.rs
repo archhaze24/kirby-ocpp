@@ -54,4 +54,15 @@ pub enum CsmsError {
         action: String,
         reason: String,
     },
+    /// [`crate::CsmsHandle::sign_certificate`] without [`crate::CsmsConfig::signing_ca`].
+    #[error("no signing CA is configured")]
+    NoSigningCa,
+    /// [`crate::CsmsHandle::sign_certificate`] for a station that has sent no
+    /// `SignCertificate` (since it connected with its current protocol).
+    #[error("station {station} has sent no SignCertificate request")]
+    NoCertificateRequest { station: String },
+    /// The CSR of the station could not be signed; nothing was sent. `reason` may quote the
+    /// CSR's Common Name (station data: sanitise it before printing).
+    #[error("cannot sign the CSR of {station}: {reason}")]
+    SigningFailed { station: String, reason: String },
 }

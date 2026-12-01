@@ -35,8 +35,8 @@ pub(crate) fn default_reply(
             None => json!({}),
         },
         "DataTransfer" => crate::defaults::data_transfer_reply(payload),
-        // The CSMS never signs anything itself, but accepts the request (a test then
-        // scripts the `CertificateSigned` that follows).
+        // Accepted; with a signing CA the engine then sends the `CertificateSigned`,
+        // otherwise a test scripts it.
         "SignCertificate" => json!({ "status": "Accepted" }),
         // The CSMS has no ISO 15118 backend.
         "Get15118EVCertificate" => json!({ "status": "Failed", "exiResponse": "" }),

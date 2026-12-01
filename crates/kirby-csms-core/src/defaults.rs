@@ -102,8 +102,8 @@ pub fn default_reply_for(
             "idTagInfo": start_info(id_tag, now),
         }),
         "DataTransfer" => data_transfer_reply(payload),
-        // The CSMS never signs anything itself, but accepts the request (a test then
-        // scripts the `CertificateSigned` that follows).
+        // Accepted; with a signing CA the engine then sends the `CertificateSigned`,
+        // otherwise a test scripts it.
         "SignCertificate" => json!({ "status": "Accepted" }),
         // StopTransaction, MeterValues, StatusNotification, Diagnostics-, Firmware-, Log- and
         // SignedFirmwareStatusNotification, SecurityEventNotification and unknown actions: an

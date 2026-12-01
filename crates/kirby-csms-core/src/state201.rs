@@ -22,6 +22,7 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
 use kirby_ocpp_core::ocpp::Protocol;
+use kirby_ocpp_core::ocpp::messages::{CertificateHashData, GetInstalledCertificateStatus};
 use kirby_ocpp_core::ocpp::types::RegistrationStatus as LegacyRegistrationStatus;
 use kirby_ocpp_core::ocpp::v2::messages::{
     BootNotificationRequest, BootNotificationResponse, BootReason, ConnectorStatus,
@@ -33,14 +34,60 @@ use kirby_ocpp_core::ocpp::v2::types::{
     AuthorizationStatus, ChargingState, IdTokenType, Measurand, MeterValue, ReadingContext,
     SampledValue, StopReason, WireEnum,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::signing::SignRequest;
 use crate::state::{
-    ActiveTransaction, BootInfo, MAX_ACTIVE_TRANSACTIONS, MAX_CONNECTORS, MAX_SECURITY_EVENTS,
-    SecurityEventRecord, StationState, TransactionId, TransactionRow, TransactionStatus,
+    ActiveTransaction, BootInfo, CertificateRequest, InstalledCertificates,
+    MAX_ACTIVE_TRANSACTIONS, MAX_CONNECTORS, MAX_INSTALLED_CERTIFICATES, MAX_SECURITY_EVENTS,
+    SecurityEventRecord, StationState, TransactionId, TransactionRow, TransactionStatus, cut_hash,
     decode_payload,
 };
+
+/// The `GetCertificateIdUseEnumType` values of OCPP 2.1; 2.0.1 has all but the last.
+const CERTIFICATE_ID_TYPES_21: [&str; 6] = [
+    "V2GRootCertificate",
+    "MORootCertificate",
+    "CSMSRootCertificate",
+    "V2GCertificateChain",
+    "ManufacturerRootCertificate",
+    "OEMRootCertificate",
+];
+
+/// The static spelling of a known certificate type name.
+fn known_certificate_type(name: &str) -> Option<&'static str> {
+    CERTIFICATE_ID_TYPES_21
+        .iter()
+        .copied()
+        .find(|kind| *kind == name)
+}
+
+/// The parts of a 2.x `GetInstalledCertificateIds` request the fold reads.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InstalledIdsRequest2 {
+    #[serde(default)]
+    certificate_type: Option<Vec<String>>,
+}
+
+/// The parts of a 2.x `GetInstalledCertificateIds` answer the fold reads.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InstalledIdsResponse2 {
+    status: GetInstalledCertificateStatus,
+    #[serde(default)]
+    certificate_hash_data_chain: Option<Vec<HashDataChain2>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HashDataChain2 {
+    certificate_type: String,
+    certificate_hash_data: CertificateHashData,
+    #[serde(default)]
+    child_certificate_hash_data: Option<Vec<CertificateHashData>>,
+}
 
 /// Most EVSEs (0 is the station) with a tracked meter reading.
 pub const MAX_METER_EVSES: usize = 1024;
@@ -814,6 +861,7 @@ pub(crate) enum DecodedCall201 {
         seq_no: i32,
         tbc: bool,
     },
+    SignCertificate(SignRequest),
 }
 
 impl DecodedCall201 {
@@ -884,6 +932,11 @@ impl DecodedCall201 {
                     seq_no: req.seq_no,
                     tbc: req.tbc.unwrap_or(false),
                 }
+            }
+            "SignCertificate" => {
+                #[cfg(test)]
+                crate::server::count_locked_bytes(|| request.to_string().len());
+                Self::SignCertificate(SignRequest::decode(protocol, request)?)
             }
             _ => return None,
         })
@@ -972,7 +1025,79 @@ impl StationState {
                 seq_no,
                 tbc,
             } => self.v2_notify_report(request_id, seq_no, tbc, now),
+            DecodedCall201::SignCertificate(request) => {
+                self.certificate_request = Some(CertificateRequest::from_request(request, now));
+                true
+            }
         }
+    }
+
+    /// Folds a 2.x `GetInstalledCertificateIds` answer into `installed_certificates`, keyed by
+    /// certificate type: every requested type (every type of the protocol when the request
+    /// named none) gets an entry, `NotFound` with no hashes when the answer lists none of it.
+    /// A `V2GCertificateChain` lists its leaf first, then the sub-CA certificates. Unknown type
+    /// names are skipped, so the keys stay bounded.
+    pub(crate) fn v2_installed_certificates(
+        &mut self,
+        protocol: Protocol,
+        request: &Value,
+        response: &Value,
+        now: DateTime<Utc>,
+    ) -> Option<()> {
+        let request = InstalledIdsRequest2::deserialize(request).ok()?;
+        let response = InstalledIdsResponse2::deserialize(response).ok()?;
+        let requested: Vec<&str> = match &request.certificate_type {
+            Some(kinds) => kinds
+                .iter()
+                .filter_map(|kind| known_certificate_type(kind))
+                .collect(),
+            None => CERTIFICATE_ID_TYPES_21
+                .iter()
+                .copied()
+                .filter(|kind| *kind != "OEMRootCertificate" || protocol == Protocol::V21)
+                .collect(),
+        };
+        let mut found: BTreeMap<&'static str, InstalledCertificates> = requested
+            .iter()
+            .map(|kind| {
+                let entry = InstalledCertificates {
+                    status: GetInstalledCertificateStatus::NotFound,
+                    certificates: Vec::new(),
+                    total: 0,
+                    at: now,
+                };
+                (*kind, entry)
+            })
+            .collect();
+        if response.status == GetInstalledCertificateStatus::Accepted {
+            for chain in response.certificate_hash_data_chain.unwrap_or_default() {
+                let Some(kind) = known_certificate_type(&chain.certificate_type) else {
+                    continue;
+                };
+                let entry = found.entry(kind).or_insert_with(|| InstalledCertificates {
+                    status: GetInstalledCertificateStatus::NotFound,
+                    certificates: Vec::new(),
+                    total: 0,
+                    at: now,
+                });
+                entry.status = GetInstalledCertificateStatus::Accepted;
+                let hashes = std::iter::once(chain.certificate_hash_data)
+                    .chain(chain.child_certificate_hash_data.unwrap_or_default());
+                for hash in hashes {
+                    entry.total += 1;
+                    if entry.certificates.len() < MAX_INSTALLED_CERTIFICATES {
+                        entry.certificates.push(cut_hash(hash));
+                    }
+                }
+            }
+        }
+        if request.certificate_type.is_none() {
+            self.installed_certificates.clear();
+        }
+        for (kind, entry) in found {
+            self.installed_certificates.insert(kind.to_owned(), entry);
+        }
+        Some(())
     }
 
     fn v2_mut(&mut self) -> &mut StationState2 {
@@ -1470,6 +1595,149 @@ mod tests {
             Some(MAX_TECH_INFO_LEN)
         );
         assert!(state.v2.is_none());
+    }
+
+    #[test]
+    fn sign_certificate_is_shared_with_type_and_request_id() {
+        let mut state = StationState::default();
+        let req = json!({"csr": "C".repeat(6000), "certificateType": "V2GCertificate",
+            "requestId": 7});
+        assert!(fold(&mut state, "SignCertificate", &req));
+        let request = state.certificate_request.clone().unwrap();
+        // The 2.x CSR limit is the 1.6 one, 5500 characters.
+        assert_eq!(
+            request.csr.len(),
+            kirby_ocpp_core::ocpp::messages::MAX_CERTIFICATE_LEN
+        );
+        assert_eq!(request.certificate_type.as_deref(), Some("V2GCertificate"));
+        // 2.0.1 has no requestId.
+        assert_eq!(request.request_id, None);
+        assert_eq!(
+            serde_json::to_value(&request).unwrap(),
+            json!({"csr": request.csr, "received_at": "2026-01-01T00:00:00Z",
+                "certificate_type": "V2GCertificate", "request_id": null})
+        );
+        assert!(state.apply_v2(
+            Protocol::V21,
+            "SignCertificate",
+            &json!({"csr": "C", "requestId": 7}),
+            &json!({"status": "Accepted"}),
+            now(),
+            100
+        ));
+        let request = state.certificate_request.clone().unwrap();
+        assert_eq!(request.request_id, Some(7));
+        assert_eq!(request.certificate_type, None);
+        // A payload that does not decode changes nothing.
+        assert!(!fold(&mut state, "SignCertificate", &json!({"csr": 1})));
+        assert_eq!(state.certificate_request, Some(request));
+        assert!(state.v2.is_none());
+    }
+
+    fn hash(serial: &str) -> Value {
+        json!({"hashAlgorithm": "SHA256", "issuerNameHash": "a1", "issuerKeyHash": "b2",
+            "serialNumber": serial})
+    }
+
+    #[test]
+    fn installed_certificate_ids_fold_by_type() {
+        let mut state = StationState::default();
+        let answer = json!({"status": "Accepted", "certificateHashDataChain": [
+            {"certificateType": "CSMSRootCertificate", "certificateHashData": hash("01")},
+            {"certificateType": "V2GCertificateChain", "certificateHashData": hash("02"),
+                "childCertificateHashData": [hash("03"), hash("04")]},
+            {"certificateType": "NoSuchType", "certificateHashData": hash("05")},
+        ]});
+        assert!(state.apply_result(
+            Protocol::V201,
+            "GetInstalledCertificateIds",
+            &json!({}),
+            &answer,
+            now()
+        ));
+        let keys: Vec<&str> = state
+            .installed_certificates
+            .keys()
+            .map(String::as_str)
+            .collect();
+        // Every 2.0.1 type, without the 2.1-only OEM root; the unknown type is skipped.
+        assert_eq!(
+            keys,
+            [
+                "CSMSRootCertificate",
+                "MORootCertificate",
+                "ManufacturerRootCertificate",
+                "V2GCertificateChain",
+                "V2GRootCertificate"
+            ]
+        );
+        let chain = &state.installed_certificates["V2GCertificateChain"];
+        assert_eq!(chain.status, GetInstalledCertificateStatus::Accepted);
+        let serials: Vec<&str> = chain
+            .certificates
+            .iter()
+            .map(|h| h.serial_number.as_str())
+            .collect();
+        assert_eq!(serials, ["02", "03", "04"]);
+        assert_eq!(chain.total, 3);
+        let mo = &state.installed_certificates["MORootCertificate"];
+        assert_eq!(mo.status, GetInstalledCertificateStatus::NotFound);
+        assert_eq!(mo.certificates.len(), 0);
+
+        // A filtered request replaces only the types it names.
+        assert!(state.apply_result(
+            Protocol::V201,
+            "GetInstalledCertificateIds",
+            &json!({"certificateType": ["CSMSRootCertificate"]}),
+            &json!({"status": "NotFound"}),
+            now()
+        ));
+        assert_eq!(
+            state.installed_certificates["CSMSRootCertificate"].status,
+            GetInstalledCertificateStatus::NotFound
+        );
+        assert_eq!(state.installed_certificates["V2GCertificateChain"].total, 3);
+
+        // 2.1 adds the OEM root; a 1.6-shaped answer folds nothing on a 2.x session.
+        assert!(state.apply_result(
+            Protocol::V21,
+            "GetInstalledCertificateIds",
+            &json!({}),
+            &json!({"status": "NotFound"}),
+            now()
+        ));
+        assert_eq!(state.installed_certificates.len(), 6);
+        assert!(!state.apply_result(
+            Protocol::V201,
+            "GetInstalledCertificateIds",
+            &json!({"certificateType": "CentralSystemRootCertificate"}),
+            &json!({"status": "Accepted"}),
+            now()
+        ));
+    }
+
+    #[test]
+    fn installed_certificate_ids_are_bounded_and_cut() {
+        let mut state = StationState::default();
+        let mut long = hash(&"9".repeat(60));
+        long["issuerNameHash"] = json!("f".repeat(200));
+        let chains: Vec<Value> = (0..MAX_INSTALLED_CERTIFICATES + 3)
+            .map(|_| json!({"certificateType": "CSMSRootCertificate", "certificateHashData": long}))
+            .collect();
+        let answer = json!({"status": "Accepted", "certificateHashDataChain": chains});
+        assert!(state.apply_result(
+            Protocol::V201,
+            "GetInstalledCertificateIds",
+            &json!({"certificateType": ["CSMSRootCertificate"]}),
+            &answer,
+            now()
+        ));
+        let roots = &state.installed_certificates["CSMSRootCertificate"];
+        assert_eq!(roots.certificates.len(), MAX_INSTALLED_CERTIFICATES);
+        assert_eq!(roots.total, MAX_INSTALLED_CERTIFICATES + 3);
+        assert_eq!(roots.certificates[0].serial_number.len(), 40);
+        assert_eq!(roots.certificates[0].issuer_name_hash.len(), 128);
+        assert_eq!(state.installed_certificates.len(), 1);
     }
 
     #[test]

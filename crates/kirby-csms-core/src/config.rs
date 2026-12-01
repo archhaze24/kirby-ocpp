@@ -7,6 +7,7 @@ use std::time::Duration;
 use rustls::ServerConfig;
 
 use crate::policy::{SubprotocolPolicy, TransactionIds};
+use crate::signing::SigningCa;
 
 /// Configuration for relaying station connections to an upstream CSMS.
 #[derive(Clone)]
@@ -106,6 +107,10 @@ pub struct CsmsConfig {
     /// A station that sends nothing (no pong, no frame) this long after a ping is dropped
     /// with [`crate::DisconnectReason::PingTimeout`]. Default 10 seconds.
     pub pong_timeout: Duration,
+    /// Sign the CSR of every `SignCertificate` the engine answers with `Accepted` and send
+    /// `CertificateSigned` (see [`crate::SigningCa`]); also needed by
+    /// [`crate::CsmsHandle::sign_certificate`]. Default `None`: the engine signs nothing.
+    pub signing_ca: Option<Arc<SigningCa>>,
 }
 
 /// OCPP 1.6 Security Whitepaper connection security profile of the server.
@@ -225,6 +230,7 @@ impl Default for CsmsConfig {
             registration_gate: true,
             ping_interval: Duration::from_secs(30),
             pong_timeout: Duration::from_secs(10),
+            signing_ca: None,
         }
     }
 }
@@ -253,6 +259,7 @@ impl fmt::Debug for CsmsConfig {
             .field("registration_gate", &self.registration_gate)
             .field("ping_interval", &self.ping_interval)
             .field("pong_timeout", &self.pong_timeout)
+            .field("signing_ca", &self.signing_ca)
             .finish()
     }
 }

@@ -91,6 +91,11 @@ pub enum CsmsEvent {
         remote_addr: SocketAddr,
         reason: String,
     },
+    /// The engine answered a `SignCertificate` with `Accepted` but did not sign the CSR with
+    /// the [`crate::CsmsConfig::signing_ca`], so no `CertificateSigned` follows. `reason` is a
+    /// short phrase that may quote the CSR's Common Name (station data: sanitise it before
+    /// printing).
+    SigningRefused { station: String, reason: String },
 }
 
 /// What the registry knows about one station.

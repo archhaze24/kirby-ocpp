@@ -463,10 +463,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Session<S> {
             return None;
         };
         match frame {
-            Frame::CallResult { payload, .. } if self.protocol == Protocol::V16 => {
+            Frame::CallResult { payload, .. } => {
                 self.inner.track_result(
                     &self.station,
                     Some(self.link_id),
+                    self.protocol,
                     &action,
                     &request,
                     payload,

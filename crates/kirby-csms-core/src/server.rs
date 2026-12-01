@@ -37,6 +37,7 @@ use crate::observe::{self, MAX_OBSERVED_ID_TAG, Observation, ObserveSender, Obse
 use crate::policy::{SubprotocolPolicy, TransactionIdAllocator};
 use crate::rules::{FaultInfo, RuleInfo, Scope, Scripted};
 use crate::schemas::{EngineSchemas, session_protocol};
+use crate::signing::{SignOptions, SignRequest};
 use crate::state::{DecodedCall, StationState};
 
 #[path = "relay.rs"]
@@ -664,6 +665,53 @@ impl CsmsHandle {
             .await
     }
 
+    /// Signs the station's last `SignCertificate` CSR again with the
+    /// [`CsmsConfig::signing_ca`] and sends `CertificateSigned` (the leaf followed by the CA
+    /// certificate(s); 2.x echoes the `certificateType`, 2.1 the `requestId`). Fails with
+    /// [`CsmsError::NoSigningCa`], [`CsmsError::NoCertificateRequest`] or
+    /// [`CsmsError::SigningFailed`] before anything is sent; otherwise like
+    /// [`CsmsHandle::call_timeout`], with [`CsmsConfig::call_timeout`] when `timeout` is
+    /// `None`.
+    pub async fn sign_certificate(
+        &self,
+        station: &str,
+        options: SignOptions,
+        timeout: Option<Duration>,
+    ) -> Result<Frame, CsmsError> {
+        let (request, protocol) = {
+            let state = self.inner.lock();
+            let rec = state
+                .stations
+                .get(station)
+                .ok_or_else(|| CsmsError::UnknownStation {
+                    station: station.to_owned(),
+                })?;
+            let protocol = session_protocol(rec.info.subprotocol.as_deref());
+            (rec.state.certificate_request.clone(), protocol)
+        };
+        let ca = self
+            .inner
+            .config
+            .signing_ca
+            .clone()
+            .ok_or(CsmsError::NoSigningCa)?;
+        let request = request
+            .ok_or_else(|| CsmsError::NoCertificateRequest {
+                station: station.to_owned(),
+            })?
+            .sign_request();
+        let chain = ca
+            .chain_for(station, protocol, &request, options, Utc::now())
+            .map_err(|reason| CsmsError::SigningFailed {
+                station: station.to_owned(),
+                reason,
+            })?;
+        let payload = request.certificate_signed(protocol, chain);
+        let timeout = timeout.unwrap_or(self.inner.config.call_timeout);
+        self.call_timeout(station, "CertificateSigned", payload, timeout)
+            .await
+    }
+
     async fn call_inner(
         &self,
         station: &str,
@@ -673,7 +721,8 @@ impl CsmsHandle {
         expected: Option<&ConnectedSession>,
     ) -> Result<Frame, CsmsError> {
         let timeout = timeout.min(MAX_CALL_TIMEOUT);
-        let mut tracked_request = (action == "GetInstalledCertificateIds").then(|| payload.clone());
+        let tracked_payload = (action == "GetInstalledCertificateIds").then(|| payload.clone());
+        let tracked_request;
         let deadline = Instant::now()
             .checked_add(timeout)
             .unwrap_or_else(|| Instant::now() + MAX_CALL_TIMEOUT);
@@ -690,11 +739,9 @@ impl CsmsHandle {
                 station: station.to_owned(),
             };
             let session = rec.session.as_ref().ok_or_else(not_connected)?;
-            // The answer is folded with the 1.6 shape; 2.0.1 has an action of the same name
-            // with another one.
-            if session_protocol(rec.info.subprotocol.as_deref()) != Protocol::V16 {
-                tracked_request = None;
-            }
+            // The answer is folded with the shape of the session's protocol.
+            let protocol = session_protocol(rec.info.subprotocol.as_deref());
+            tracked_request = tracked_payload.map(|request| (session.id, protocol, request));
             if expected.is_some_and(|token| {
                 token.generation != session.id
                     || !Weak::ptr_eq(&token.server, &Arc::downgrade(&self.inner))
@@ -729,10 +776,11 @@ impl CsmsHandle {
                 action: action.to_owned(),
             }),
         };
-        if let (Some(request), Ok(Frame::CallResult { payload, .. })) = (&tracked_request, &result)
+        if let (Some((session, protocol, request)), Ok(Frame::CallResult { payload, .. })) =
+            (&tracked_request, &result)
         {
             self.inner
-                .track_result(station, None, action, request, payload);
+                .track_result(station, Some(*session), *protocol, action, request, payload);
         }
         if matches!(
             result,
@@ -1477,6 +1525,7 @@ impl Inner {
         &self,
         station: &str,
         session_id: Option<u64>,
+        protocol: Protocol,
         action: &str,
         request: &Value,
         response: &Value,
@@ -1488,7 +1537,7 @@ impl Inner {
         if session_id.is_none_or(|id| rec.session.as_ref().is_some_and(|link| link.id == id))
             && rec
                 .state
-                .apply_result(action, request, response, Utc::now())
+                .apply_result(protocol, action, request, response, Utc::now())
         {
             self.emit(CsmsEvent::StateChanged {
                 station: station.to_owned(),
@@ -2253,6 +2302,59 @@ where
         );
         self.inner
             .observe_inbound(&self.station, self.link_id, action, payload, reply);
+        if action == "SignCertificate" {
+            self.sign_if_accepted(payload, reply);
+        }
+    }
+
+    /// With a signing CA, a `SignCertificate` answered with `Accepted` gets its
+    /// `CertificateSigned`. The CALL goes through this session's queue, which the session
+    /// reads only after it wrote the reply, so the reply always comes first.
+    fn sign_if_accepted(&self, payload: &Value, reply: &Reply) {
+        let Some(ca) = self.inner.config.signing_ca.clone() else {
+            return;
+        };
+        let Reply::Result(answer) = reply else {
+            return;
+        };
+        if answer.get("status").and_then(Value::as_str) != Some("Accepted") {
+            return;
+        }
+        let Some(request) = SignRequest::decode(self.protocol, payload) else {
+            return;
+        };
+        let token = ConnectedSession {
+            station: self.station.clone(),
+            protocol: self.subprotocol.clone(),
+            generation: self.link_id,
+            server: Arc::downgrade(&self.inner),
+        };
+        let handle = CsmsHandle {
+            inner: Arc::clone(&self.inner),
+        };
+        let protocol = self.protocol;
+        tokio::spawn(async move {
+            match ca.chain_for(
+                &token.station,
+                protocol,
+                &request,
+                SignOptions::default(),
+                Utc::now(),
+            ) {
+                Ok(chain) => {
+                    let payload = request.certificate_signed(protocol, chain);
+                    let timeout = handle.inner.config.call_timeout;
+                    // The outcome is in the frames and the failed-call counter.
+                    let _ = handle
+                        .call_session_timeout(&token, "CertificateSigned", payload, timeout)
+                        .await;
+                }
+                Err(reason) => handle.inner.emit(CsmsEvent::SigningRefused {
+                    station: token.station,
+                    reason,
+                }),
+            }
+        });
     }
 
     /// Hands the station's reply to the caller. OCPP 2.1: a CALLRESULT that violates the
