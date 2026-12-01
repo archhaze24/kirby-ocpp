@@ -128,6 +128,8 @@ pub struct StationState2 {
     pub counters: Counters2,
     /// The last `NotifyReport`; its content is not kept.
     pub last_report: Option<ReportInfo>,
+    /// OCPP 2.1 payment, DER and event stream reports; empty for 2.0.1.
+    pub v21: crate::state21::State21,
 }
 
 impl StationState2 {
@@ -140,6 +142,7 @@ impl StationState2 {
             meters: BTreeMap::new(),
             counters: Counters2::default(),
             last_report: None,
+            v21: crate::state21::State21::default(),
         }
     }
 
@@ -862,6 +865,8 @@ pub(crate) enum DecodedCall201 {
         tbc: bool,
     },
     SignCertificate(SignRequest),
+    /// OCPP 2.1 payment, DER and event stream reports (see [`crate::state21`]).
+    V21(Box<crate::state21::Call21>),
 }
 
 impl DecodedCall201 {
@@ -937,6 +942,18 @@ impl DecodedCall201 {
                 #[cfg(test)]
                 crate::server::count_locked_bytes(|| request.to_string().len());
                 Self::SignCertificate(SignRequest::decode(protocol, request)?)
+            }
+            "NotifySettlement"
+            | "VatNumberValidation"
+            | "NotifyDERAlarm"
+            | "NotifyDERStartStop"
+            | "OpenPeriodicEventStream"
+            | "ClosePeriodicEventStream"
+                if protocol == Protocol::V21 =>
+            {
+                Self::V21(Box::new(crate::state21::Call21::decode(
+                    action, request, response,
+                )?))
             }
             _ => return None,
         })
@@ -1029,6 +1046,7 @@ impl StationState {
                 self.certificate_request = Some(CertificateRequest::from_request(request, now));
                 true
             }
+            DecodedCall201::V21(call) => self.v2_mut().v21.fold(*call, now),
         }
     }
 

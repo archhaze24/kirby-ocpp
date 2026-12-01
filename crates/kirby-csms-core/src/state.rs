@@ -573,6 +573,10 @@ impl StationState {
             (Protocol::V201 | Protocol::V21, "GetInstalledCertificateIds") => {
                 self.v2_installed_certificates(protocol, request, response, now)
             }
+            (Protocol::V21, "AdjustPeriodicEventStream") => self
+                .v2
+                .as_deref_mut()
+                .and_then(|v2| v2.v21.adjust_stream(request, response)),
             _ => None,
         }
         .is_some()

@@ -61,6 +61,7 @@ mod server;
 mod signing;
 mod state;
 mod state201;
+mod state21;
 mod tls;
 mod typed;
 
@@ -92,6 +93,10 @@ pub use state::{
     MAX_ACTIVE_TRANSACTIONS, MAX_CONNECTORS, MAX_INSTALLED_CERTIFICATES, MAX_SECURITY_EVENTS,
     Reported, SecurityEventRecord, SignedFirmwareReport, StationState, TransactionRecord,
     TransactionStatus,
+};
+pub use state21::{
+    DerAlarm21, EventStream21, MAX_DER_RECORDS, MAX_EVENT_STREAMS, MAX_PAYMENT_RECORDS,
+    Settlement21, State21, VatNumber21,
 };
 pub use state201::{
     Connector2State, Counters2, EvseState, MAX_METER_EVSES, MAX_SEQ_RANGES, MeterReading,
