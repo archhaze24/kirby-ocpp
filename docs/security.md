@@ -187,6 +187,8 @@ The emulator keeps secrets out of its main state file `<state dir>/<id>.station.
 - the private key of the charge point certificate, the key of the previous certificate and the key of a pending certificate request;
 - the `AuthorizationKey`.
 
+The 2.x station keeps its secrets in `<id>.station2.secrets.json` the same way: `SecurityCtrlr.BasicAuthPassword`, the certificate keys, the 2.1 `WebPaymentsCtrlr.SharedSecret` and the Basic Auth passwords of the network profiles (the profiles themselves, with URLs stripped of credentials, are in the state file).
+
 Certificates (public) are in the main file. The secrets file is never part of logs or snapshots (the snapshot shows `********`). `--no-persist` disables both loading and saving; `--state-dir` moves both files. The file format changes only together with a `STORE_VERSION` bump (9 now). Persistence details: [emulator.md](emulator.md).
 
 The CSMS keeps its keys in memory. They come from flags, the environment or key files; keep those files private.
