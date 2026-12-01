@@ -195,8 +195,34 @@ impl EventLog {
     /// that are `global` always pass). The read covers every entry up to `Batch::next`,
     /// whether it passed or not.
     pub fn read(&self, next: u64, filter: Option<&str>, max: usize) -> Batch {
+        self.lock().read(next, filter, max)
+    }
+
+    /// The id after which only entries newer than now follow: the newest held entry that
+    /// passes `filter` (as in [`EventLog::read`]), or the newest entry of all (the seed while
+    /// the ring is empty) when none passes. As a `since` or a resume id it misses nothing of
+    /// `filter`.
+    pub fn latest(&self, filter: Option<&str>) -> u64 {
+        self.lock().latest(filter)
+    }
+
+    /// [`EventLog::read`] and [`EventLog::latest`] under one lock, so `latest` is never older
+    /// than the last entry of the page.
+    pub fn read_with_latest(&self, next: u64, filter: Option<&str>, max: usize) -> (Batch, u64) {
         let ring = self.lock();
-        let oldest = ring.oldest();
+        (ring.read(next, filter, max), ring.latest(filter))
+    }
+
+    /// The id of the newest entry.
+    #[cfg(test)]
+    fn head(&self) -> u64 {
+        self.lock().head
+    }
+}
+
+impl Ring {
+    fn read(&self, next: u64, filter: Option<&str>, max: usize) -> Batch {
+        let oldest = self.oldest();
         let mut next = next;
         let mut lagged = None;
         if next < oldest {
@@ -206,11 +232,10 @@ impl EventLog {
         let mut entries = Vec::new();
         let mut index = usize::try_from(next - oldest).unwrap_or(usize::MAX);
         while entries.len() < max {
-            let Some(entry) = ring.entries.get(index) else {
+            let Some(entry) = self.entries.get(index) else {
                 break;
             };
-            if entry.global || filter.is_none_or(|wanted| entry.station.as_deref() == Some(wanted))
-            {
+            if passes(entry, filter) {
                 entries.push(Arc::clone(entry));
             }
             index += 1;
@@ -220,15 +245,22 @@ impl EventLog {
             entries,
             next,
             lagged,
-            done: ring.closed && next > ring.head,
+            done: self.closed && next > self.head,
         }
     }
 
-    /// The id of the newest entry.
-    #[cfg(test)]
-    fn head(&self) -> u64 {
-        self.lock().head
+    fn latest(&self, filter: Option<&str>) -> u64 {
+        self.entries
+            .iter()
+            .rev()
+            .find(|entry| passes(entry, filter))
+            .map_or(self.head, |entry| entry.id)
     }
+}
+
+/// Whether `entry` passes the station `filter`; a `global` entry always does.
+fn passes(entry: &Entry, filter: Option<&str>) -> bool {
+    entry.global || filter.is_none_or(|wanted| entry.station.as_deref() == Some(wanted))
 }
 
 #[cfg(test)]
@@ -327,6 +359,48 @@ mod tests {
         let batch = log.read(5, None, 2);
         assert!(batch.entries.is_empty());
         assert_eq!(batch.next, 5);
+    }
+
+    #[test]
+    fn latest_is_the_newest_held_entry_of_the_filter_or_the_head() {
+        let log = EventLog::with_caps(10, 3, usize::MAX);
+        // Empty ring: the seed, which resumes a stream and is a valid `since`.
+        assert_eq!(log.latest(None), 10);
+        assert_eq!(log.start(Resume::From(log.latest(None))).resync, None);
+        push(&log, "A");
+        push(&log, "B");
+        assert_eq!(log.latest(None), 12);
+        assert_eq!(log.latest(Some("A")), 11);
+        // A station with no held entry: the newest entry of all, so a later read or stream
+        // from it misses nothing of that station.
+        assert_eq!(log.latest(Some("GHOST")), 12);
+        log.push_global("note", r#"{"text":"x","type":"note"}"#);
+        assert_eq!(log.latest(Some("GHOST")), 13);
+        // Entry 11 of A is evicted: A holds nothing any more but the global note.
+        push(&log, "B");
+        assert_eq!(log.latest(Some("A")), 13);
+        push(&log, "B");
+        push(&log, "B");
+        let since = log.latest(Some("A"));
+        assert_eq!(since, 16);
+        assert_eq!(log.start(Resume::From(since)).resync, None);
+        push(&log, "A");
+        assert_eq!(ids(&log.read(since + 1, Some("A"), 10)), [17]);
+    }
+
+    #[test]
+    fn a_page_and_its_latest_come_from_one_read() {
+        let log = EventLog::new(0);
+        push(&log, "A");
+        push(&log, "B");
+        push(&log, "A");
+        push(&log, "B");
+        let (batch, latest) = log.read_with_latest(1, Some("A"), 1);
+        assert_eq!(ids(&batch), [1]);
+        assert_eq!(latest, 3);
+        let (batch, latest) = log.read_with_latest(1, Some("A"), 10);
+        assert_eq!(ids(&batch), [1, 3]);
+        assert_eq!(latest, 3);
     }
 
     #[test]

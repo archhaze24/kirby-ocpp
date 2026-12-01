@@ -1,5 +1,7 @@
 //! Protocol-neutral JSON representations for controlling a live station.
 
+pub mod steps;
+
 use serde_json::{Value, json};
 
 use crate::Snapshot2;

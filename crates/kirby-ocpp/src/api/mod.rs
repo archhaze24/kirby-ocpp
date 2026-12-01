@@ -14,7 +14,7 @@ use axum::middleware;
 use axum::response::Response;
 use axum::routing::{get, post};
 use kirby_ocpp_core::control::{
-    StationSnapshot, StepError, event_json, station_summary, step_from_json,
+    StationSnapshot, StepError, event_json, station_summary, step_from_json, steps,
 };
 use kirby_ocpp_core::ocpp::Protocol;
 use kirby_ocpp_core::ocpp::frame::redact_malformed_text;
@@ -50,6 +50,7 @@ const ROUTES: Routes = &[
     ("/v1/stations/{id}", &["GET"]),
     ("/v1/stations/{id}/steps", &["POST"]),
     ("/v1/stations/{id}/log", &["GET"]),
+    ("/v1/steps", &["GET"]),
     ("/v1/events", &["GET"]),
 ];
 
@@ -310,6 +311,7 @@ fn router(state: ApiState) -> Router {
         .route("/v1/stations/{id}", get(get_station))
         .route("/v1/stations/{id}/steps", post(run_step))
         .route("/v1/stations/{id}/log", get(station_log))
+        .route("/v1/steps", get(list_steps))
         .route("/v1/events", get(events));
     // The web UI is not part of `/v1`: its pages are not in the route table or the OpenAPI
     // document. Without `--web` these paths stay unknown (`404`).
@@ -463,7 +465,10 @@ async fn station_log(
             None => return bad_request("`since` must be an event id (ASCII digits)"),
         },
     };
-    let batch = state.http.event_log().read(next, Some(&station.id), limit);
+    let (batch, latest) = state
+        .http
+        .event_log()
+        .read_with_latest(next, Some(&station.id), limit);
     let entries: Vec<_> = batch
         .entries
         .iter()
@@ -479,8 +484,25 @@ async fn station_log(
             "entries": entries,
             "next_cursor": batch.entries.last().map(|entry| entry.id.to_string()),
             "gap": since.is_some() && batch.lagged.is_some(),
+            "latest": latest.to_string(),
         }),
     )
+}
+
+/// `GET /v1/steps?protocol=`: the steps a station of the protocol accepts, with their keys.
+async fn list_steps(uri: Uri) -> Response {
+    let protocol = match query_param(&uri, "protocol") {
+        Ok(Some(protocol)) => protocol,
+        Ok(None) => return bad_request("the query parameter `protocol` is required"),
+        Err(message) => return bad_request(&message),
+    };
+    match Protocol::from_token(&protocol) {
+        Some(protocol) => reply(StatusCode::OK, &steps::catalog_json(protocol)),
+        None => bad_request(&format!(
+            "no step catalog for protocol {}; supported: ocpp1.6, ocpp2.0.1, ocpp2.1",
+            sanitize(&protocol)
+        )),
+    }
 }
 
 async fn events(

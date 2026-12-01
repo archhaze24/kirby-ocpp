@@ -1,0 +1,1031 @@
+//! The steps a live station accepts one at a time, per protocol: name, title, group, summary,
+//! the keys of each step with their types, defaults and hints, and a minimal valid step. The
+//! catalog follows `docs/scenarios.md` (the 1.6 actions and the OCPP 2.x steps) and leaves out
+//! the steps that only make sense inside a scenario (`expect_call`, `expect_reply`, `repeat`).
+
+use serde_json::{Value, json};
+
+use crate::ocpp::Protocol;
+
+/// How a key is typed and checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldType {
+    /// Free text.
+    Text,
+    /// A whole number of at least `min`.
+    Integer {
+        /// The smallest value.
+        min: u64,
+    },
+    /// One of the listed values.
+    Choice(&'static [&'static str]),
+    /// Any JSON value.
+    Json,
+    /// A JSON object.
+    Object,
+    /// `true` or `false`.
+    Boolean,
+}
+
+impl FieldType {
+    /// The name in the catalog: `text`, `integer`, `choice`, `json`, `object` or `boolean`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Integer { .. } => "integer",
+            Self::Choice(_) => "choice",
+            Self::Json => "json",
+            Self::Object => "object",
+            Self::Boolean => "boolean",
+        }
+    }
+}
+
+/// One key of a step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StepField {
+    /// The key in the step object.
+    pub name: &'static str,
+    /// The form label.
+    pub label: &'static str,
+    /// The type of the value.
+    pub kind: FieldType,
+    /// Whether the step is invalid without it.
+    pub required: bool,
+    /// The initial value as text (empty: none).
+    pub default: &'static str,
+    /// A short note (empty: none).
+    pub hint: &'static str,
+}
+
+/// One step of the catalog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StepSpec {
+    /// The `action` of the step.
+    pub name: &'static str,
+    /// The menu title.
+    pub title: &'static str,
+    /// The group in the menu.
+    pub group: &'static str,
+    /// A one-line description.
+    pub summary: &'static str,
+    /// The keys besides `action`, in form order.
+    pub fields: &'static [StepField],
+    /// A minimal valid step as JSON text.
+    pub template: &'static str,
+}
+
+impl StepSpec {
+    /// The minimal valid step.
+    #[must_use]
+    pub fn template(&self) -> Value {
+        serde_json::from_str(self.template).unwrap_or(Value::Null)
+    }
+}
+
+const fn text(
+    name: &'static str,
+    label: &'static str,
+    required: bool,
+    hint: &'static str,
+) -> StepField {
+    StepField {
+        name,
+        label,
+        kind: FieldType::Text,
+        required,
+        default: "",
+        hint,
+    }
+}
+
+const fn number(
+    name: &'static str,
+    label: &'static str,
+    min: u64,
+    default: &'static str,
+    required: bool,
+    hint: &'static str,
+) -> StepField {
+    StepField {
+        name,
+        label,
+        kind: FieldType::Integer { min },
+        required,
+        default,
+        hint,
+    }
+}
+
+const fn choice(
+    name: &'static str,
+    label: &'static str,
+    values: &'static [&'static str],
+    default: &'static str,
+    required: bool,
+) -> StepField {
+    StepField {
+        name,
+        label,
+        kind: FieldType::Choice(values),
+        required,
+        default,
+        hint: "",
+    }
+}
+
+const fn step(
+    name: &'static str,
+    title: &'static str,
+    group: &'static str,
+    summary: &'static str,
+    fields: &'static [StepField],
+    template: &'static str,
+) -> StepSpec {
+    StepSpec {
+        name,
+        title,
+        group,
+        summary,
+        fields,
+        template,
+    }
+}
+
+// ---- value sets -------------------------------------------------------------------------------
+
+const CONNECTOR_STATUSES: &[&str] = &[
+    "Available",
+    "Preparing",
+    "Charging",
+    "SuspendedEVSE",
+    "SuspendedEV",
+    "Finishing",
+    "Reserved",
+    "Unavailable",
+    "Faulted",
+];
+
+const ERROR_CODES: &[&str] = &[
+    "ConnectorLockFailure",
+    "EVCommunicationError",
+    "GroundFailure",
+    "HighTemperature",
+    "InternalError",
+    "LocalListConflict",
+    "NoError",
+    "OtherError",
+    "OverCurrentFailure",
+    "PowerMeterFailure",
+    "PowerSwitchFailure",
+    "ReaderFailure",
+    "ResetFailure",
+    "UnderVoltage",
+    "OverVoltage",
+    "WeakSignal",
+];
+
+const REASONS_V16: &[&str] = &[
+    "EmergencyStop",
+    "EVDisconnected",
+    "HardReset",
+    "Local",
+    "Other",
+    "PowerLoss",
+    "Reboot",
+    "Remote",
+    "SoftReset",
+    "UnlockCommand",
+    "DeAuthorized",
+];
+
+const REASONS_V201: &[&str] = &[
+    "DeAuthorized",
+    "EmergencyStop",
+    "EnergyLimitReached",
+    "EVDisconnected",
+    "GroundFault",
+    "ImmediateReset",
+    "Local",
+    "LocalOutOfCredit",
+    "MasterPass",
+    "Other",
+    "OvercurrentFault",
+    "PowerLoss",
+    "PowerQuality",
+    "Reboot",
+    "Remote",
+    "SOCLimitReached",
+    "StoppedByEV",
+    "TimeLimitReached",
+    "Timeout",
+];
+
+const REASONS_V21: &[&str] = &[
+    "DeAuthorized",
+    "EmergencyStop",
+    "EnergyLimitReached",
+    "EVDisconnected",
+    "GroundFault",
+    "ImmediateReset",
+    "Local",
+    "LocalOutOfCredit",
+    "MasterPass",
+    "Other",
+    "OvercurrentFault",
+    "PowerLoss",
+    "PowerQuality",
+    "Reboot",
+    "Remote",
+    "ReqEnergyTransferRejected",
+    "SOCLimitReached",
+    "StoppedByEV",
+    "TimeLimitReached",
+    "Timeout",
+];
+
+const TOKEN_TYPES: &[&str] = &[
+    "Central",
+    "eMAID",
+    "ISO14443",
+    "ISO15693",
+    "KeyCode",
+    "Local",
+    "MacAddress",
+    "NoAuthorization",
+];
+
+const CHARGING_STATES: &[&str] = &[
+    "Charging",
+    "EVConnected",
+    "SuspendedEV",
+    "SuspendedEVSE",
+    "Idle",
+];
+
+/// The token type a form starts with.
+const DEFAULT_TOKEN_TYPE: &str = "ISO14443";
+
+// ---- fields -----------------------------------------------------------------------------------
+
+const CONNECTOR: StepField = number("connector", "Connector", 1, "1", true, "");
+const EVSE: StepField = number("evse", "EVSE", 1, "1", true, "");
+const ID_TAG: StepField = text("id_tag", "Token (idTag)", true, "");
+const ID_TOKEN: StepField = text("id_token", "Token (idToken)", true, "");
+const TOKEN_TYPE: StepField = choice("type", "Token type", TOKEN_TYPES, DEFAULT_TOKEN_TYPE, true);
+const WH_DELTA: StepField = number(
+    "wh_delta",
+    "Energy to add (Wh)",
+    0,
+    "1000",
+    false,
+    "Advances the meter by this much and sends a sample",
+);
+const SEND_RAW: [StepField; 3] = [
+    text(
+        "call",
+        "Call",
+        true,
+        "The action to send, for example Heartbeat",
+    ),
+    StepField {
+        name: "payload",
+        label: "Payload",
+        kind: FieldType::Object,
+        required: false,
+        default: "{}",
+        hint: "A JSON object; empty sends {}",
+    },
+    StepField {
+        name: "validate",
+        label: "Check the payload against the schema",
+        kind: FieldType::Boolean,
+        required: false,
+        default: "true",
+        hint: "Switch off to send a malformed request on purpose",
+    },
+];
+const SLEEP: [StepField; 1] = [number(
+    "ms",
+    "Wait (ms)",
+    0,
+    "1000",
+    true,
+    "At most 86400000",
+)];
+const WAIT_FOR: [StepField; 2] = [
+    StepField {
+        name: "condition",
+        label: "Condition",
+        kind: FieldType::Object,
+        required: true,
+        default: "{\"kind\": \"connected\"}",
+        hint: "For example {\"kind\": \"tx_active\", \"connector\": 1}; kinds are listed in the scenario reference",
+    },
+    number(
+        "timeout_ms",
+        "Give up after (ms)",
+        1,
+        "5000",
+        false,
+        "Default 5000",
+    ),
+];
+const REPLY: [StepField; 5] = [
+    text(
+        "call",
+        "Command to answer",
+        true,
+        "A command the CSMS sends, for example Reset",
+    ),
+    StepField {
+        name: "result",
+        label: "Answer (CALLRESULT payload)",
+        kind: FieldType::Object,
+        required: false,
+        default: "",
+        hint: "Fill in this or the error, not both",
+    },
+    StepField {
+        name: "error",
+        label: "Error (CALLERROR)",
+        kind: FieldType::Object,
+        required: false,
+        default: "",
+        hint: "For example {\"code\": \"NotSupported\", \"description\": \"no lock\"}",
+    },
+    number("times", "Answer this many commands", 1, "1", false, ""),
+    number("delay_ms", "Hold each answer back (ms)", 0, "0", false, ""),
+];
+
+// ---- steps shared by every protocol -----------------------------------------------------------
+
+const CONNECTION: &str = "Connection";
+const UNITS: &str = "Charging";
+const MESSAGES: &str = "Messages";
+const WAITING: &str = "Waiting";
+const SCRIPTED: &str = "Scripted answers";
+
+const SHARED_HEAD: [StepSpec; 5] = [
+    step(
+        "connect",
+        "Connect",
+        CONNECTION,
+        "Open the WebSocket to the CSMS",
+        &[],
+        r#"{"action":"connect"}"#,
+    ),
+    step(
+        "disconnect",
+        "Disconnect",
+        CONNECTION,
+        "Close the WebSocket",
+        &[],
+        r#"{"action":"disconnect"}"#,
+    ),
+    step(
+        "reconnect",
+        "Reconnect",
+        CONNECTION,
+        "Close the WebSocket and open it again",
+        &[],
+        r#"{"action":"reconnect"}"#,
+    ),
+    step(
+        "boot",
+        "Boot",
+        CONNECTION,
+        "Send BootNotification",
+        &[],
+        r#"{"action":"boot"}"#,
+    ),
+    step(
+        "heartbeat",
+        "Heartbeat",
+        CONNECTION,
+        "Send Heartbeat",
+        &[],
+        r#"{"action":"heartbeat"}"#,
+    ),
+];
+
+const SEND_RAW_STEP: StepSpec = step(
+    "send_raw",
+    "Send any call",
+    MESSAGES,
+    "Send any CALL with a payload as written",
+    &SEND_RAW,
+    r#"{"action":"send_raw","call":"Heartbeat","payload":{}}"#,
+);
+const SLEEP_STEP: StepSpec = step(
+    "sleep",
+    "Wait",
+    WAITING,
+    "Wait a fixed time",
+    &SLEEP,
+    r#"{"action":"sleep","ms":1000}"#,
+);
+const WAIT_FOR_STEP: StepSpec = step(
+    "wait_for",
+    "Wait for a condition",
+    WAITING,
+    "Wait until the station state satisfies a condition",
+    &WAIT_FOR,
+    r#"{"action":"wait_for","condition":{"kind":"connected"}}"#,
+);
+const REPLY_STEP: StepSpec = step(
+    "reply",
+    "Script an answer",
+    SCRIPTED,
+    "Answer the next CSMS command with a CALLRESULT or CALLERROR of your own",
+    &REPLY,
+    r#"{"action":"reply","call":"Reset","result":{"status":"Accepted"}}"#,
+);
+
+// ---- OCPP 1.6 ---------------------------------------------------------------------------------
+
+const V16_CONNECTOR: [StepField; 1] = [CONNECTOR];
+const V16_AUTHORIZE: [StepField; 1] = [ID_TAG];
+const V16_START: [StepField; 2] = [CONNECTOR, ID_TAG];
+const V16_STOP: [StepField; 3] = [
+    CONNECTOR,
+    choice("reason", "Reason", REASONS_V16, "Local", false),
+    text(
+        "id_tag",
+        "Token (idTag)",
+        false,
+        "Leave empty to stop with the starting token",
+    ),
+];
+const V16_METER: [StepField; 2] = [CONNECTOR, WH_DELTA];
+const V16_STATUS: [StepField; 2] = [
+    CONNECTOR,
+    choice("status", "Status", CONNECTOR_STATUSES, "Available", true),
+];
+const V16_FAULT: [StepField; 3] = [
+    CONNECTOR,
+    choice("error_code", "Error code", ERROR_CODES, "OtherError", true),
+    text("info", "Info", false, ""),
+];
+const V16_DATA_TRANSFER: [StepField; 3] = [
+    text("vendor_id", "Vendor id", true, ""),
+    text("message_id", "Message id", false, ""),
+    text("data", "Data", false, "Text"),
+];
+const V16_SECURITY_EVENT: [StepField; 2] = [
+    text(
+        "event_type",
+        "Event type",
+        true,
+        "One of the 21 names of the security whitepaper, for example FirmwareUpdated",
+    ),
+    text("tech_info", "Technical info", false, ""),
+];
+const V16_RULE: [StepField; 1] = [text(
+    "rule",
+    "Rule",
+    true,
+    "ACTION=BEHAVIOR[*COUNT], for example Reset=reject*2",
+)];
+const V16_CLEAR_RULES: [StepField; 1] = [text(
+    "call",
+    "Command",
+    false,
+    "Leave empty to remove every rule",
+)];
+
+const V16_STEPS: [StepSpec; 23] = [
+    SHARED_HEAD[0],
+    SHARED_HEAD[1],
+    SHARED_HEAD[2],
+    SHARED_HEAD[3],
+    SHARED_HEAD[4],
+    step(
+        "plug",
+        "Plug in",
+        UNITS,
+        "The EV plugs in",
+        &V16_CONNECTOR,
+        r#"{"action":"plug","connector":1}"#,
+    ),
+    step(
+        "unplug",
+        "Unplug",
+        UNITS,
+        "The EV plugs out",
+        &V16_CONNECTOR,
+        r#"{"action":"unplug","connector":1}"#,
+    ),
+    step(
+        "authorize",
+        "Authorize",
+        UNITS,
+        "Send Authorize; the token must be accepted",
+        &V16_AUTHORIZE,
+        r#"{"action":"authorize","id_tag":"TAG1"}"#,
+    ),
+    step(
+        "start_tx",
+        "Start transaction",
+        UNITS,
+        "Send StartTransaction; the token must be accepted",
+        &V16_START,
+        r#"{"action":"start_tx","connector":1,"id_tag":"TAG1"}"#,
+    ),
+    step(
+        "stop_tx",
+        "Stop transaction",
+        UNITS,
+        "Send StopTransaction",
+        &V16_STOP,
+        r#"{"action":"stop_tx","connector":1}"#,
+    ),
+    step(
+        "meter",
+        "Meter sample",
+        UNITS,
+        "Advance the meter and send MeterValues",
+        &V16_METER,
+        r#"{"action":"meter","connector":1}"#,
+    ),
+    step(
+        "status",
+        "Set status",
+        UNITS,
+        "Set the connector status",
+        &V16_STATUS,
+        r#"{"action":"status","connector":1,"status":"Available"}"#,
+    ),
+    step(
+        "fault",
+        "Inject fault",
+        UNITS,
+        "The connector goes Faulted",
+        &V16_FAULT,
+        r#"{"action":"fault","connector":1,"error_code":"OtherError"}"#,
+    ),
+    step(
+        "clear_fault",
+        "Clear fault",
+        UNITS,
+        "Clear the fault of the connector",
+        &V16_CONNECTOR,
+        r#"{"action":"clear_fault","connector":1}"#,
+    ),
+    SEND_RAW_STEP,
+    step(
+        "data_transfer",
+        "Data transfer",
+        MESSAGES,
+        "Send DataTransfer",
+        &V16_DATA_TRANSFER,
+        r#"{"action":"data_transfer","vendor_id":"Vendor"}"#,
+    ),
+    step(
+        "security_event",
+        "Security event",
+        MESSAGES,
+        "Send SecurityEventNotification",
+        &V16_SECURITY_EVENT,
+        r#"{"action":"security_event","event_type":"FirmwareUpdated"}"#,
+    ),
+    step(
+        "request_certificate",
+        "Request certificate",
+        MESSAGES,
+        "Make a key pair and a CSR and send SignCertificate",
+        &[],
+        r#"{"action":"request_certificate"}"#,
+    ),
+    SLEEP_STEP,
+    WAIT_FOR_STEP,
+    step(
+        "set_rule",
+        "Add a response rule",
+        SCRIPTED,
+        "Make the station misbehave when the CSMS sends a command",
+        &V16_RULE,
+        r#"{"action":"set_rule","rule":"Reset=reject*2"}"#,
+    ),
+    step(
+        "clear_rules",
+        "Remove response rules",
+        SCRIPTED,
+        "Remove the rule of one command, or all rules",
+        &V16_CLEAR_RULES,
+        r#"{"action":"clear_rules"}"#,
+    ),
+    REPLY_STEP,
+];
+
+// ---- OCPP 2.x ---------------------------------------------------------------------------------
+
+const V2_EVSE: [StepField; 1] = [EVSE];
+const V2_AUTHORIZE: [StepField; 2] = [ID_TOKEN, TOKEN_TYPE];
+const V2_START: [StepField; 3] = [EVSE, ID_TOKEN, TOKEN_TYPE];
+const V2_PRESENT: [StepField; 3] = [
+    StepField {
+        required: false,
+        hint: "Leave empty to present the token on the station",
+        ..EVSE
+    },
+    ID_TOKEN,
+    TOKEN_TYPE,
+];
+const V201_STOP: [StepField; 2] = [
+    EVSE,
+    choice("reason", "Reason", REASONS_V201, "Local", false),
+];
+const V21_STOP: [StepField; 2] = [
+    EVSE,
+    choice("reason", "Reason", REASONS_V21, "Local", false),
+];
+const V2_METER: [StepField; 2] = [EVSE, WH_DELTA];
+const V2_CHARGING_STATE: [StepField; 2] = [
+    EVSE,
+    choice("state", "Charging state", CHARGING_STATES, "Charging", true),
+];
+const V2_FAULT: [StepField; 2] = [
+    EVSE,
+    number(
+        "connector",
+        "Connector",
+        1,
+        "",
+        false,
+        "Leave empty for the whole EVSE",
+    ),
+];
+const V2_STATUS_NOTIFICATION: [StepField; 2] =
+    [EVSE, number("connector", "Connector", 1, "1", true, "")];
+const V2_SET_VARIABLE: [StepField; 3] = [
+    StepField {
+        name: "component",
+        label: "Component",
+        kind: FieldType::Json,
+        required: true,
+        default: "",
+        hint: "A name, or an object like {\"name\": \"EVSE\", \"evse\": 1}",
+    },
+    text("variable", "Variable", true, ""),
+    text(
+        "value",
+        "Value",
+        true,
+        "Numbers and booleans are sent as text",
+    ),
+];
+const V2_SECURITY_EVENT: [StepField; 2] = [
+    text(
+        "event_type",
+        "Event type",
+        true,
+        "1 to 50 characters; use a name of the OCPP security event list when one fits",
+    ),
+    text("tech_info", "Technical info", false, ""),
+];
+const V2_DATA_TRANSFER: [StepField; 3] = [
+    text("vendor_id", "Vendor id", true, ""),
+    text("message_id", "Message id", false, ""),
+    StepField {
+        name: "data",
+        label: "Data",
+        kind: FieldType::Json,
+        required: false,
+        default: "",
+        hint: "Any JSON value; text that is not JSON is sent as a string",
+    },
+];
+
+#[allow(clippy::too_many_lines, reason = "a table")]
+const fn v2_steps(stop_fields: &'static [StepField]) -> [StepSpec; 23] {
+    [
+        SHARED_HEAD[0],
+        SHARED_HEAD[1],
+        SHARED_HEAD[2],
+        SHARED_HEAD[3],
+        SHARED_HEAD[4],
+        step(
+            "plug",
+            "Plug in",
+            UNITS,
+            "The EV plugs in",
+            &V2_EVSE,
+            r#"{"action":"plug","evse":1}"#,
+        ),
+        step(
+            "unplug",
+            "Unplug",
+            UNITS,
+            "The EV plugs out",
+            &V2_EVSE,
+            r#"{"action":"unplug","evse":1}"#,
+        ),
+        step(
+            "authorize",
+            "Authorize",
+            UNITS,
+            "Send Authorize; the token must be accepted",
+            &V2_AUTHORIZE,
+            r#"{"action":"authorize","id_token":"TAG1","type":"ISO14443"}"#,
+        ),
+        step(
+            "start_tx",
+            "Start transaction",
+            UNITS,
+            "Present the token on the EVSE and start a transaction",
+            &V2_START,
+            r#"{"action":"start_tx","evse":1,"id_token":"TAG1","type":"ISO14443"}"#,
+        ),
+        step(
+            "present_token",
+            "Present token",
+            UNITS,
+            "Present a token with no expected outcome; it may also stop a transaction",
+            &V2_PRESENT,
+            r#"{"action":"present_token","evse":1,"id_token":"TAG1","type":"ISO14443"}"#,
+        ),
+        step(
+            "stop_tx",
+            "Stop transaction",
+            UNITS,
+            "Stop the transaction of the EVSE",
+            stop_fields,
+            r#"{"action":"stop_tx","evse":1}"#,
+        ),
+        step(
+            "meter",
+            "Meter sample",
+            UNITS,
+            "Advance the meter and send a sample",
+            &V2_METER,
+            r#"{"action":"meter","evse":1}"#,
+        ),
+        step(
+            "charging_state",
+            "Set charging state",
+            UNITS,
+            "Set the charging state of the transaction",
+            &V2_CHARGING_STATE,
+            r#"{"action":"charging_state","evse":1,"state":"Charging"}"#,
+        ),
+        step(
+            "fault",
+            "Inject fault",
+            UNITS,
+            "Fault an EVSE or one connector",
+            &V2_FAULT,
+            r#"{"action":"fault","evse":1}"#,
+        ),
+        step(
+            "clear_fault",
+            "Clear fault",
+            UNITS,
+            "Clear the fault of an EVSE or one connector",
+            &V2_FAULT,
+            r#"{"action":"clear_fault","evse":1}"#,
+        ),
+        step(
+            "status_notification",
+            "Send status again",
+            UNITS,
+            "Send the StatusNotification of a connector again",
+            &V2_STATUS_NOTIFICATION,
+            r#"{"action":"status_notification","evse":1,"connector":1}"#,
+        ),
+        step(
+            "set_variable",
+            "Set device-model variable",
+            UNITS,
+            "Change a device-model variable locally",
+            &V2_SET_VARIABLE,
+            r#"{"action":"set_variable","component":"OCPPCommCtrlr","variable":"HeartbeatInterval","value":"30"}"#,
+        ),
+        SEND_RAW_STEP,
+        step(
+            "data_transfer",
+            "Data transfer",
+            MESSAGES,
+            "Send DataTransfer",
+            &V2_DATA_TRANSFER,
+            r#"{"action":"data_transfer","vendor_id":"Vendor"}"#,
+        ),
+        step(
+            "security_event",
+            "Security event",
+            MESSAGES,
+            "Send SecurityEventNotification",
+            &V2_SECURITY_EVENT,
+            r#"{"action":"security_event","event_type":"FirmwareUpdated"}"#,
+        ),
+        SLEEP_STEP,
+        WAIT_FOR_STEP,
+        REPLY_STEP,
+    ]
+}
+
+const V201_STEPS: [StepSpec; 23] = v2_steps(&V201_STOP);
+const V21_STEPS: [StepSpec; 23] = v2_steps(&V21_STOP);
+
+/// The steps of a protocol, in menu order.
+#[must_use]
+pub fn steps(protocol: Protocol) -> &'static [StepSpec] {
+    match protocol {
+        Protocol::V16 => &V16_STEPS,
+        Protocol::V201 => &V201_STEPS,
+        Protocol::V21 => &V21_STEPS,
+    }
+}
+
+/// One step of a protocol by name.
+#[must_use]
+pub fn find(protocol: Protocol, name: &str) -> Option<&'static StepSpec> {
+    steps(protocol).iter().find(|step| step.name == name)
+}
+
+/// The catalog of a protocol as served by `GET /v1/steps`:
+/// `{"protocol","steps":[{"name","title","summary","group","fields","template"}]}`.
+#[must_use]
+pub fn catalog_json(protocol: Protocol) -> Value {
+    let steps: Vec<Value> = steps(protocol)
+        .iter()
+        .map(|step| {
+            json!({
+                "name": step.name,
+                "title": step.title,
+                "summary": step.summary,
+                "group": step.group,
+                "fields": step.fields.iter().map(field_json).collect::<Vec<_>>(),
+                "template": step.template(),
+            })
+        })
+        .collect();
+    json!({"protocol": protocol.token(), "steps": steps})
+}
+
+fn field_json(field: &StepField) -> Value {
+    let choices: &[&str] = match field.kind {
+        FieldType::Choice(values) => values,
+        _ => &[],
+    };
+    json!({
+        "name": field.name,
+        "label": field.label,
+        "type": field.kind.name(),
+        "choices": choices,
+        "default": (!field.default.is_empty()).then_some(field.default),
+        "required": field.required,
+        "hint": field.hint,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+    use crate::control::step_from_json;
+
+    const PROTOCOLS: [Protocol; 3] = [Protocol::V16, Protocol::V201, Protocol::V21];
+
+    #[test]
+    fn every_template_is_a_valid_step_of_its_protocol() {
+        for protocol in PROTOCOLS {
+            for step in steps(protocol) {
+                let template = step.template();
+                assert_eq!(template["action"], step.name, "{}", step.template);
+                let parsed = step_from_json(&template, protocol)
+                    .unwrap_or_else(|error| panic!("{protocol:?} {}: {error}", step.name));
+                assert_eq!(parsed.action.name(), step.name);
+                // Only keys of the step appear in its template.
+                for key in template.as_object().unwrap().keys() {
+                    assert!(
+                        key == "action" || step.fields.iter().any(|field| field.name == key),
+                        "{protocol:?} {}: {key}",
+                        step.name
+                    );
+                }
+                for field in step.fields.iter().filter(|field| field.required) {
+                    assert!(
+                        template.get(field.name).is_some(),
+                        "{protocol:?} {}: required {} missing",
+                        step.name,
+                        field.name
+                    );
+                }
+            }
+        }
+    }
+
+    /// The action names the scenario parser knows for a protocol, read from its message for
+    /// an unknown action.
+    fn parser_actions(protocol: Protocol) -> BTreeSet<String> {
+        let error = step_from_json(&json!({"action": "no_such_step"}), protocol)
+            .unwrap_err()
+            .to_string();
+        let list = error
+            .split("expected one of ")
+            .nth(1)
+            .unwrap_or_else(|| panic!("no action list in: {error}"));
+        list.split(", ")
+            .filter_map(|item| {
+                let name = item.split('`').nth(1)?;
+                Some(name.to_owned())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_catalog_holds_every_parser_action_but_the_scenario_only_ones() {
+        for protocol in PROTOCOLS {
+            let mut expected = parser_actions(protocol);
+            for scenario_only in ["expect_call", "expect_reply", "repeat"] {
+                expected.remove(scenario_only);
+            }
+            // Aliases of `start_tx` and `stop_tx`.
+            for alias in ["start_session", "stop_session"] {
+                expected.remove(alias);
+            }
+            let catalog: BTreeSet<String> = steps(protocol)
+                .iter()
+                .map(|step| step.name.to_owned())
+                .collect();
+            assert_eq!(catalog, expected, "{protocol:?}");
+            assert_eq!(catalog.len(), steps(protocol).len(), "names are unique");
+        }
+    }
+
+    #[test]
+    fn fields_are_unique_and_choice_defaults_are_members() {
+        for protocol in PROTOCOLS {
+            for step in steps(protocol) {
+                let mut names = BTreeSet::new();
+                for field in step.fields {
+                    assert!(names.insert(field.name), "{}.{}", step.name, field.name);
+                    if let FieldType::Choice(values) = field.kind {
+                        assert!(
+                            field.default.is_empty() || values.contains(&field.default),
+                            "{}.{}",
+                            step.name,
+                            field.name
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_json_shape_is_stable() {
+        let catalog = catalog_json(Protocol::V201);
+        assert_eq!(catalog["protocol"], "ocpp2.0.1");
+        let keys = |value: &Value| {
+            value
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<BTreeSet<_>>()
+        };
+        let step_keys: BTreeSet<String> =
+            ["name", "title", "summary", "group", "fields", "template"]
+                .map(str::to_owned)
+                .into();
+        let field_keys: BTreeSet<String> = [
+            "name", "label", "type", "choices", "default", "required", "hint",
+        ]
+        .map(str::to_owned)
+        .into();
+        for step in catalog["steps"].as_array().unwrap() {
+            assert_eq!(keys(step), step_keys);
+            for field in step["fields"].as_array().unwrap() {
+                assert_eq!(keys(field), field_keys);
+            }
+        }
+        let start = catalog["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|step| step["name"] == "start_tx")
+            .unwrap();
+        assert_eq!(
+            start["fields"][2],
+            json!({
+                "name": "type", "label": "Token type", "type": "choice",
+                "choices": TOKEN_TYPES, "default": "ISO14443", "required": true, "hint": ""
+            })
+        );
+        assert_eq!(start["fields"][1]["default"], Value::Null);
+        assert_eq!(start["fields"][1]["choices"], json!([]));
+        let reasons = |protocol| {
+            find(protocol, "stop_tx").unwrap().fields[1].kind == FieldType::Choice(REASONS_V21)
+        };
+        assert!(reasons(Protocol::V21) && !reasons(Protocol::V201));
+        assert_eq!(
+            find(Protocol::V16, "plug").unwrap().fields[0].name,
+            "connector"
+        );
+        assert_eq!(find(Protocol::V21, "plug").unwrap().fields[0].name, "evse");
+    }
+}

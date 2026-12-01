@@ -24,7 +24,7 @@ const LOG: &str = "/v1/stations/CP-1/log";
 const BOOT: &str = "BootNotification";
 const TIME: &str = "2026-01-01T12:00:00Z";
 
-fn command() -> Command {
+pub(crate) fn command() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_kirby-ocpp"));
     for key in [
         "KIRBY_OCPP_CONFIG",
@@ -43,7 +43,7 @@ fn command() -> Command {
     command
 }
 
-async fn mock(protocol: &str) -> MockCsms {
+pub(crate) async fn mock(protocol: &str) -> MockCsms {
     MockCsms::start(CsmsOptions {
         subprotocol: SubprotocolPolicy::Require(protocol.to_owned()),
         heartbeat_interval: 3600,
@@ -53,7 +53,7 @@ async fn mock(protocol: &str) -> MockCsms {
     .unwrap()
 }
 
-async fn start(csms: &MockCsms, args: &[&str]) -> (ChildGuard, SocketAddr) {
+pub(crate) async fn start(csms: &MockCsms, args: &[&str]) -> (ChildGuard, SocketAddr) {
     let scheme = if args.contains(&"--api-tls-cert") {
         "https"
     } else {
@@ -267,11 +267,22 @@ async fn station_shapes_and_steps_keep_the_live_connection_and_transaction() {
     );
 
     let log = get(addr, &format!("{LOG}?limit=1"), 200).await;
-    assert_keys(&log, &["station", "entries", "next_cursor", "gap"]);
+    assert_keys(
+        &log,
+        &["station", "entries", "next_cursor", "gap", "latest"],
+    );
     assert_eq!(log["station"], "CP-1");
     assert_eq!(log["gap"], false);
     assert_keys(&log["entries"][0], &["id", "event", "data"]);
     assert_eq!(log["next_cursor"], log["entries"][0]["id"]);
+    // `latest` is the station's newest entry, beyond the page of one.
+    let latest = |log: &Value| log["latest"].as_str().unwrap().parse::<u64>().unwrap();
+    assert!(latest(&log) > log["next_cursor"].as_str().unwrap().parse().unwrap());
+    let full = get(addr, &format!("{LOG}?limit=1000"), 200).await;
+    let entries = full["entries"].as_array().unwrap();
+    assert!(entries.len() > 1 && entries.len() < 1000, "{full}");
+    assert_eq!(full["next_cursor"], full["latest"]);
+    assert!(latest(&full) >= latest(&log));
     let next = get(
         addr,
         &format!(
@@ -283,6 +294,60 @@ async fn station_shapes_and_steps_keep_the_live_connection_and_transaction() {
     .await;
     assert_ne!(next["next_cursor"], log["next_cursor"]);
     assert_eq!(get(addr, &format!("{LOG}?since=0"), 200).await["gap"], true);
+}
+
+#[tokio::test]
+async fn step_catalog_shape_and_errors() {
+    let csms = mock("ocpp1.6").await;
+    let (_child, addr) = start(&csms, &[]).await;
+    for (protocol, count, unit) in [
+        ("ocpp1.6", 23, "connector"),
+        ("ocpp2.0.1", 23, "evse"),
+        ("ocpp2.1", 23, "evse"),
+    ] {
+        let catalog = get(addr, &format!("/v1/steps?protocol={protocol}"), 200).await;
+        assert_keys(&catalog, &["protocol", "steps"]);
+        assert_eq!(catalog["protocol"], protocol);
+        let steps = catalog["steps"].as_array().unwrap();
+        assert_eq!(steps.len(), count);
+        for step in steps {
+            assert_keys(
+                step,
+                &["name", "title", "summary", "group", "fields", "template"],
+            );
+            assert_eq!(step["template"]["action"], step["name"]);
+            for field in step["fields"].as_array().unwrap() {
+                assert_keys(
+                    field,
+                    &[
+                        "name", "label", "type", "choices", "default", "required", "hint",
+                    ],
+                );
+            }
+        }
+        let plug = steps.iter().find(|step| step["name"] == "plug").unwrap();
+        assert_eq!(plug["fields"][0]["name"], unit);
+        assert!(!steps.iter().any(|step| step["name"] == "expect_call"));
+    }
+    // The 1.6 station runs the 1.6 template as it is.
+    let catalog = get(addr, "/v1/steps?protocol=ocpp1.6", 200).await;
+    let plug = catalog["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|step| step["name"] == "plug")
+        .unwrap();
+    let result = step(addr, STEPS, plug["template"].clone(), 200).await;
+    assert_eq!(result["ok"], true, "{result}");
+    for query in [
+        "",
+        "?protocol=ocpp1.5",
+        "?protocol=ocpp1.6&protocol=ocpp1.6",
+        "?protocol=ocpp1.6&x=1",
+    ] {
+        let rejected = get(addr, &format!("/v1/steps{query}"), 400).await;
+        assert_eq!(rejected["error"]["code"], "bad_request", "{query}");
+    }
 }
 
 #[tokio::test]

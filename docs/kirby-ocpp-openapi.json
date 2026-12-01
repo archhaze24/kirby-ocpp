@@ -207,6 +207,31 @@
         }
       }
     },
+    "/v1/steps": {
+      "get": {
+        "operationId": "listSteps",
+        "parameters": [
+          {
+            "name": "protocol",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string", "enum": ["ocpp1.6", "ocpp2.0.1", "ocpp2.1"] }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The steps a station of the protocol accepts, in menu order",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StepCatalog" } } }
+          },
+          "400": {
+            "description": "Missing, repeated or unknown `protocol`, or another query parameter (`bad_request`).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
     "/v1/events": {
       "get": {
         "operationId": "streamEvents",
@@ -357,9 +382,60 @@
           "gap": {
             "type": "boolean",
             "description": "The requested cursor precedes the available portion of the event ring."
+          },
+          "latest": {
+            "type": "string",
+            "pattern": "^[0-9]+$",
+            "description": "ID of the station's newest event still held, or the newest event ID of the API when none of the station is held. Use it as `since` or `Last-Event-ID` to read only what comes next."
           }
         },
-        "required": ["station", "entries", "next_cursor", "gap"],
+        "required": ["station", "entries", "next_cursor", "gap", "latest"],
+        "additionalProperties": false
+      },
+      "StepCatalog": {
+        "type": "object",
+        "properties": {
+          "protocol": { "type": "string", "enum": ["ocpp1.6", "ocpp2.0.1", "ocpp2.1"] },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string", "description": "The `action` of the step." },
+                "title": { "type": "string" },
+                "summary": { "type": "string" },
+                "group": { "type": "string" },
+                "fields": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": { "type": "string" },
+                      "label": { "type": "string" },
+                      "type": {
+                        "type": "string",
+                        "enum": ["text", "integer", "choice", "json", "object", "boolean"]
+                      },
+                      "choices": { "type": "array", "items": { "type": "string" } },
+                      "default": { "type": ["string", "null"] },
+                      "required": { "type": "boolean" },
+                      "hint": { "type": "string" }
+                    },
+                    "required": ["name", "label", "type", "choices", "default", "required", "hint"],
+                    "additionalProperties": false
+                  }
+                },
+                "template": {
+                  "type": "object",
+                  "description": "A minimal valid step for POST /v1/stations/{id}/steps."
+                }
+              },
+              "required": ["name", "title", "summary", "group", "fields", "template"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["protocol", "steps"],
         "additionalProperties": false
       }
     }
