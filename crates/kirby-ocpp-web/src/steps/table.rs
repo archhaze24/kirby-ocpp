@@ -1179,17 +1179,94 @@ const V21_PAYMENT_STEPS: [Step; 3] = [
     ),
 ];
 
+const BATTERY_SWAP: &str = "Battery swap";
+const V21_BATTERY_IN: [Field; 5] = [
+    Field {
+        hint: "An empty slot",
+        ..EVSE
+    },
+    text(
+        "serial",
+        "Serial number",
+        true,
+        "1 to 50 characters, unique in the station",
+    ),
+    number("soc", "SoC (%)", 0, "20", true, "0 to 100"),
+    number("soh", "SoH (%)", 0, "", false, "0 to 100; 100 when empty"),
+    number(
+        "capacity_wh",
+        "Capacity (Wh)",
+        1,
+        "",
+        false,
+        "Empty: --ev-battery-wh, else 2000",
+    ),
+];
+const V21_BATTERY_OUT: [Field; 1] = [Field {
+    hint: "A slot with a battery",
+    ..EVSE
+}];
+const V21_BATTERY_SWAP: [Field; 4] = [
+    text(
+        "id_token",
+        "Driver token (idToken)",
+        false,
+        "Authorizes the swap at the station; leave empty to go on with the swap the station waits for",
+    ),
+    choice("type", "Token type", TOKEN_TYPES, DEFAULT_TOKEN_TYPE, false),
+    Field {
+        name: "batteries",
+        label: "Returned batteries",
+        kind: Kind::Value,
+        required: false,
+        default: "",
+        hint: "Like [{\"serial\": \"BAT-0100\", \"soc\": 10, \"soh\": 95}]; they go into empty slots",
+    },
+    Field {
+        name: "take",
+        label: "Take the offered batteries",
+        kind: Kind::Bool,
+        required: false,
+        default: "true",
+        hint: "Otherwise BatteryOutTimeout follows after Timeout[Out]",
+    },
+];
+const V21_BATTERY_STEPS: [Step; 3] = [
+    step(
+        "battery_in",
+        "Battery in",
+        BATTERY_SWAP,
+        "Put a battery into an empty slot; it charges in a transaction of its own",
+        &V21_BATTERY_IN,
+    ),
+    step(
+        "battery_out",
+        "Battery out",
+        BATTERY_SWAP,
+        "Take the battery out of a slot; its transaction ends",
+        &V21_BATTERY_OUT,
+    ),
+    step(
+        "battery_swap",
+        "Battery swap",
+        BATTERY_SWAP,
+        "A driver swaps batteries: authorize, put the returned ones in, take charged ones out",
+        &V21_BATTERY_SWAP,
+    ),
+];
+
 /// The 2.x steps that close the menu: `sleep`, `wait_for` and `reply`.
 const V2_TAIL: usize = 3;
 
 /// The 2.x steps with the OCPP 2.1 steps (external limit update, payment, DER alarms, event
-/// streams) before the waiting and scripted ones.
-const fn v21_steps() -> [Step; 36] {
+/// streams, battery swap) before the waiting and scripted ones.
+const fn v21_steps() -> [Step; 39] {
     let base = v2_steps(&V21_STOP, &V21_EXTERNAL_LIMIT);
-    let rest: [Step; 6] = joined(V21_PAYMENT_STEPS, V21_DER_STREAM_STEPS);
-    let extras: [Step; 7] = joined(V21_ONLY_STEPS, rest);
+    let streams: [Step; 6] = joined(V21_DER_STREAM_STEPS, V21_BATTERY_STEPS);
+    let rest: [Step; 9] = joined(V21_PAYMENT_STEPS, streams);
+    let extras: [Step; 10] = joined(V21_ONLY_STEPS, rest);
     let head = base.len() - V2_TAIL;
-    let mut out = [base[0]; 36];
+    let mut out = [base[0]; 39];
     let mut index = 0;
     while index < head {
         out[index] = base[index];
@@ -1208,7 +1285,7 @@ const fn v21_steps() -> [Step; 36] {
 }
 
 const V201_STEPS: [Step; 29] = v2_steps(&V201_STOP, &V201_EXTERNAL_LIMIT);
-const V21_STEPS: [Step; 36] = v21_steps();
+const V21_STEPS: [Step; 39] = v21_steps();
 
 /// The steps of a protocol, in the order the picker shows them.
 pub fn table(proto: Proto) -> &'static [Step] {
@@ -1343,13 +1420,24 @@ mod tests {
     }
 
     #[test]
+    fn the_battery_swap_steps_are_offered_on_2_1_only() {
+        for step in ["battery_in", "battery_out", "battery_swap"] {
+            assert_eq!(
+                find(Proto::V21, step).map(|s| s.group),
+                Some("Battery swap")
+            );
+            assert!(find(Proto::V201, step).is_none(), "{step}");
+        }
+    }
+
+    #[test]
     fn the_2_1_steps_come_before_the_waiting_steps() {
         // The rest of the order is that of 2.0.1.
         let names = |proto| table(proto).iter().map(|s| s.name).collect::<Vec<_>>();
         let mut v21 = names(Proto::V21);
         let head = names(Proto::V201).len() - V2_TAIL;
         assert_eq!(
-            v21[head..head + 7],
+            v21[head..head + 10],
             [
                 "update_external_limit",
                 "pay_by_card",
@@ -1357,10 +1445,13 @@ mod tests {
                 "web_payment_url",
                 "der_alarm",
                 "open_event_stream",
-                "close_event_stream"
+                "close_event_stream",
+                "battery_in",
+                "battery_out",
+                "battery_swap"
             ]
         );
-        v21.drain(head..head + 7);
+        v21.drain(head..head + 10);
         assert_eq!(v21, names(Proto::V201));
     }
 
