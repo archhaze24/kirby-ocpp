@@ -18,7 +18,10 @@ use crate::ui::{Empty, ErrorLine, Flash, Time, sentence_case};
 use crate::util::{clean, focus_form, now_rfc3339, pretty};
 use answers::{AnswerView, from_envelope, from_refusal, status_chip};
 pub use form::json_object;
-use form::{ANY, build_payload, field_value, transaction_label};
+use form::{
+    ANY, FOLDING_ACTION, build_payload, der_object_for, field_value, foldable, folded_label, folds,
+    transaction_label,
+};
 
 /// The key of the "custom call" entry of the list.
 const CUSTOM: &str = "\u{0}custom";
@@ -590,11 +593,113 @@ fn ActionForm(
                     </label>
                 }.into_any()
             } else {
-                fields.iter().cloned().map(|field| view! { <FieldInput field=field txs=txs tokens=tokens/> }).collect_view().into_any()
+                view! { <FormFields action=spec.name.clone() fields=fields.clone() txs=txs tokens=tokens/> }.into_any()
             }}
             <ErrorLine text=form_error/>
             <SendRow online=online blocked=blocked label=label armed=Signal::derive(move || armed.is_on())/>
         </form>
+    }
+}
+
+/// The fields of a form. The `SetDERControl` form lists its optional control objects last,
+/// each as a closed line with its hint; the one the chosen DER control type needs opens by
+/// itself.
+#[component]
+fn FormFields(
+    action: String,
+    fields: Vec<FieldState>,
+    txs: Memo<Vec<ActiveTx>>,
+    tokens: Memo<HashMap<String, String>>,
+) -> impl IntoView {
+    let specs: Vec<FieldSpec> = fields.iter().map(|f| f.spec.clone()).collect();
+    let fold = folds(&action, &specs);
+    let control_type = (action == FOLDING_ACTION)
+        .then(|| {
+            fields
+                .iter()
+                .find(|f| f.spec.name == "controlType")
+                .map(|f| f.value)
+        })
+        .flatten();
+    let (folded, plain): (Vec<FieldState>, Vec<FieldState>) =
+        fields.into_iter().partition(|f| fold && foldable(&f.spec));
+    view! {
+        {plain.into_iter().map(|field| view! { <FieldInput field=field txs=txs tokens=tokens/> }).collect_view()}
+        {(!folded.is_empty()).then(|| view! {
+            <fieldset class="folds">
+                <legend class="field-label">"Optional JSON fields"</legend>
+                <p class="hint">"Open a field to fill it in; an empty one is left out."</p>
+                {folded.into_iter().map(|field| {
+                    let name = field.spec.name.clone();
+                    let needed = Memo::new(move |_| {
+                        let chosen = control_type?.get();
+                        (der_object_for(&chosen) == Some(name.as_str())).then_some(chosen)
+                    });
+                    view! { <FoldedField field=field needed=needed/> }
+                }).collect_view()}
+            </fieldset>
+        })}
+    }
+}
+
+/// An optional JSON field as one closed line: its name and hint, the editor when opened. It
+/// opens for a value, for a problem and while the chosen control type needs it.
+#[component]
+fn FoldedField(field: FieldState, needed: Memo<Option<String>>) -> impl IntoView {
+    let FieldState {
+        spec,
+        value,
+        touched,
+    } = field;
+    let problem = {
+        let spec = spec.clone();
+        Memo::new(move |_| {
+            let text = value.get();
+            if !touched.get() {
+                return None;
+            }
+            field_value(&spec, &text, &|t| t.to_owned()).err()
+        })
+    };
+    let open = RwSignal::new(!value.get_untracked().trim().is_empty());
+    Effect::new(move |_| {
+        if needed.with(Option::is_some) {
+            open.set(true);
+        } else if value.get_untracked().trim().is_empty() {
+            open.set(false);
+        }
+    });
+    Effect::new(move |_| {
+        if problem.with(Option::is_some) {
+            open.set(true);
+        }
+    });
+    // The label is the JSON key (`curve`, `freqDroop`): shown as the payload spells it.
+    let label = clean(folded_label(&spec.label));
+    let hint = sentence_case(&spec.hint);
+    view! {
+        <details
+            class="fold"
+            prop:open=move || open.get()
+            on:toggle=move |e| open.set(event_target::<web_sys::Element>(&e).has_attribute("open"))
+        >
+            <summary class="fold-head">
+                <span class="fold-label">{label.clone()}</span>
+                {move || needed.get().map(|chosen| view! {
+                    <span class="badge active">{format!("Needed for {}", clean(&chosen))}</span>
+                })}
+                {move || (!open.get() && !value.with(|v| v.trim().is_empty())).then(|| view! {
+                    <span class="badge">"Filled in"</span>
+                })}
+                {(!hint.is_empty()).then(|| view! { <span class="hint fold-hint">{hint}</span> })}
+            </summary>
+            <div class="fold-body">
+                <textarea class="input mono" rows="4" spellcheck="false" aria-label=label
+                    prop:value=move || value.get()
+                    on:input=move |e| { value.set(event_target_value(&e)); touched.set(true); }></textarea>
+                <span class="field-error" role="alert">{move || problem.get().unwrap_or_default()}</span>
+            </div>
+        </details>
     }
 }
 

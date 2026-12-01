@@ -99,6 +99,71 @@
   color: var(--muted);
 }
 
+/* Optional JSON fields of a long form: one closed line each, the editor when opened. */
+.folds {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+  margin: 0 0 12px;
+  padding: 0;
+  border: 0;
+}
+
+.folds > legend {
+  padding: 0;
+}
+
+.folds > .hint {
+  margin: 2px 0 6px;
+}
+
+.fold {
+  min-width: 0;
+  border-top: 1px solid var(--border);
+}
+
+.fold:last-child {
+  border-bottom: 1px solid var(--border);
+}
+
+/* The summary stays a list item, so the browser keeps its disclosure marker. */
+.fold-head {
+  padding: 7px 2px;
+  line-height: 22px;
+  cursor: pointer;
+}
+
+.fold-head > * + * {
+  margin-left: 8px;
+}
+
+.fold-head:hover .fold-label {
+  color: var(--accent-fg);
+}
+
+.fold-head::marker {
+  color: var(--faint);
+}
+
+.fold-label {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.fold-head .badge {
+  vertical-align: 1px;
+}
+
+.fold-hint {
+  overflow-wrap: anywhere;
+}
+
+.fold-body {
+  display: grid;
+  gap: 4px;
+  padding: 0 0 10px;
+}
+
 .outcome {
   display: grid;
   gap: 6px;

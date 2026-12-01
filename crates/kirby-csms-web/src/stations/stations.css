@@ -351,3 +351,78 @@
   font-size: 13px;
   font-weight: 500;
 }
+
+/* Station reports: EV needs, DER, event streams, settlements, VAT checks and battery swaps side by side. */
+.v21-parts {
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+  gap: 16px 24px;
+}
+
+.v21-part {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.v21-title {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.v21-rows {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.v21-row,
+.v21-alarm {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.v21-alarm {
+  padding: 8px 10px;
+  border: 1px solid var(--bad-line);
+  border-radius: var(--radius);
+  background: var(--bad-soft);
+}
+
+.v21-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.v21-name {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.v21-name.mono {
+  font-size: 12.5px;
+}
+
+.v21-amount {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+.v21-text {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.v21-meta {
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}

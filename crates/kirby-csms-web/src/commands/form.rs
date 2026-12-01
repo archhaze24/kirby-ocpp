@@ -154,6 +154,42 @@ pub fn transaction_label(
     label
 }
 
+/// The action whose form shows each optional JSON field as one closed line: `SetDERControl`
+/// carries one control object of many, picked by its control type. Other forms keep their
+/// optional JSON fields open (in `UpdateDynamicSchedule` they are the values to send).
+pub const FOLDING_ACTION: &str = "SetDERControl";
+
+/// An optional JSON field: the kind a folding form folds.
+pub fn foldable(spec: &FieldSpec) -> bool {
+    !spec.required && spec.ty == "json"
+}
+
+/// Whether the optional JSON fields of the form of `action` fold.
+pub fn folds(action: &str, fields: &[FieldSpec]) -> bool {
+    action == FOLDING_ACTION && fields.iter().any(foldable)
+}
+
+/// The label of a folded field: the group says "optional" already.
+pub fn folded_label(label: &str) -> &str {
+    label.strip_suffix(" (optional)").unwrap_or(label)
+}
+
+/// The control object a `SetDERControl` of `control_type` carries (R04.FR.16): the object
+/// named after the type, `gradient` for `Gradients`, `curve` for the curve and trip types.
+pub fn der_object_for(control_type: &str) -> Option<&'static str> {
+    Some(match control_type {
+        "" => return None,
+        "EnterService" => "enterService",
+        "FixedPFAbsorb" => "fixedPFAbsorb",
+        "FixedPFInject" => "fixedPFInject",
+        "FixedVar" => "fixedVar",
+        "FreqDroop" => "freqDroop",
+        "Gradients" => "gradient",
+        "LimitMaxDischarge" => "limitMaxDischarge",
+        _ => "curve",
+    })
+}
+
 /// The payload of a form: one entry per field value, nested by dotted names.
 pub fn build_payload(
     entries: &[(FieldSpec, String)],
@@ -265,6 +301,54 @@ mod tests {
             "42 · Connector 2"
         );
         assert_eq!(transaction_label("42", None, None, Some("")), "42 · -");
+    }
+
+    #[test]
+    fn many_optional_json_fields_fold() {
+        let der = [
+            spec("controlType", "choice", true),
+            spec("isDefault", "boolean", true),
+            spec("curve", "json", false),
+            spec("enterService", "json", false),
+            spec("freqDroop", "json", false),
+        ];
+        assert!(folds("SetDERControl", &der));
+        assert!(!foldable(&der[0]) && foldable(&der[2]));
+        // UpdateDynamicSchedule: its optional JSON fields are single numbers, the main input of
+        // the form; they stay open.
+        let update = [
+            spec("chargingProfileId", "number", true),
+            spec("scheduleUpdate.limit", "json", false),
+            spec("scheduleUpdate.setpoint", "json", false),
+            spec("scheduleUpdate.dischargeLimit", "json", false),
+            spec("scheduleUpdate.setpointReactive", "json", false),
+        ];
+        assert!(!folds("UpdateDynamicSchedule", &update));
+        // GetReport and a form with only required JSON stay open too.
+        let report = [
+            spec("componentCriteria", "json", false),
+            spec("componentVariable", "json", false),
+            spec("setVariableData", "json", true),
+        ];
+        assert!(!folds("GetReport", &report));
+        assert!(!folds("SetDERControl", &report[2..]));
+        assert_eq!(folded_label("curve (optional)"), "curve");
+        assert_eq!(folded_label("curve"), "curve");
+    }
+
+    #[test]
+    fn each_der_control_type_names_its_object() {
+        assert_eq!(der_object_for("FreqDroop"), Some("freqDroop"));
+        assert_eq!(der_object_for("Gradients"), Some("gradient"));
+        assert_eq!(
+            der_object_for("LimitMaxDischarge"),
+            Some("limitMaxDischarge")
+        );
+        assert_eq!(der_object_for("FixedPFInject"), Some("fixedPFInject"));
+        for curve in ["FreqWatt", "VoltVar", "HVMustTrip", "LFMustTrip", "WattPF"] {
+            assert_eq!(der_object_for(curve), Some("curve"), "{curve}");
+        }
+        assert_eq!(der_object_for(""), None);
     }
 
     #[test]

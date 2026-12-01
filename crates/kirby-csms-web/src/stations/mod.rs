@@ -2,6 +2,7 @@
 
 mod overview;
 mod quick;
+mod v21;
 
 use leptos::prelude::*;
 

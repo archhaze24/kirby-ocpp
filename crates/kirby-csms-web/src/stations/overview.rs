@@ -5,6 +5,7 @@ use leptos::prelude::*;
 use serde_json::Value;
 
 use super::quick::{self, QuickButton};
+use super::v21::{self, V21Section};
 use crate::api::{StationDetail, Transaction, TransactionList, encode};
 use crate::route::{Route, Tab};
 use crate::store::{Prefill, use_fetch, use_store, use_tx_fetch};
@@ -272,6 +273,13 @@ pub fn OverviewTab(id: String) -> impl IntoView {
         active.with(|list| with_running(tiles, list))
     });
     let boot = Memo::new(move |_| detail.data.with(|d| d.as_ref().map_or_default(boot_rows)));
+    let reports = Memo::new(move |_| {
+        detail.data.with(|d| {
+            d.as_ref()
+                .and_then(|d| d.state.as_ref())
+                .map_or_default(v21::read)
+        })
+    });
     let recent = Memo::new(move |_| {
         transactions.data.with(|d| {
             d.as_ref().map_or_default(|list| {
@@ -462,6 +470,7 @@ pub fn OverviewTab(id: String) -> impl IntoView {
                     <TxTable rows=recent columns=Columns { station: false, stopped: true, status: true }/>
                 </Section>
             </Show>
+            <V21Section reports=reports/>
             // The facts of the station come last: connection on the left, boot data on the right.
             <Section title="Station details">
                 <div class="details">

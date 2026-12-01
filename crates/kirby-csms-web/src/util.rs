@@ -168,7 +168,13 @@ pub fn focus_form(form: &web_sys::Element) {
                 .and_then(|v| v.as_string())
                 .is_some_and(|v| v.is_empty());
             let disabled = field.has_attribute("disabled");
-            if empty && !disabled {
+            // A field of a closed fold cannot take the focus.
+            let folded = field
+                .closest("details:not([open])")
+                .ok()
+                .flatten()
+                .is_some();
+            if empty && !disabled && !folded {
                 let _ = field.focus();
                 return;
             }
