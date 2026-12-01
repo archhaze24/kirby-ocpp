@@ -445,7 +445,10 @@ pub(super) async fn run(
             call_timeout
         ));
         let answer = loop {
+            // The answer first: a station may end its connection right after answering the
+            // last CALL, and that end must not be taken before the answer is counted.
             tokio::select! {
+                biased;
                 answer = &mut call => break answer,
                 result = tracker.pump() => result?,
             }
