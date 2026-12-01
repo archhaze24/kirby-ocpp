@@ -84,6 +84,7 @@ tag as the GitHub release notes.
 ### 🐛 Fixed
 
 - Recordings and logs mask `connectionData.basicAuthPassword` of an OCPP 2.1 `SetNetworkProfile`, like the other network profile secrets.
+- `kirby-csms`: a station CALL is published (log, events, a script's `wait_call`) after it changed the station state, so a script step right after `wait_call SignCertificate` finds the request (`sign_certificate` could fail with "has sent no SignCertificate request").
 - Scenarios: a cancelled run (`--timeout`, a signal, the terminal UI) withdraws a step's station command that had not been sent yet, and the reason says whether the command was withdrawn or already sent; scripted replies are always disarmed when a scenario ends (before, the clear could be dropped after 2 s).
 - OCPP 1.6 emulator: `CertSigningRepeatTimes` counts doublings of the `CertSigningWaitMinimum` wait, so the station resends `SignCertificate` `CertSigningRepeatTimes + 1` times (with 1: after the wait and after twice the wait), as test case TC_A_23 expects; before, it sent one resend fewer.
 - OCPP 2.x emulator: with `TxStopPoint` `EnergyTransfer`, a stop token or `RequestStopTransaction` ends a transaction that is `SuspendedEVSE` (or `SuspendedEV`) instead of leaving it open without authorization.
