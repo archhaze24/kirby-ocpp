@@ -304,7 +304,7 @@ async fn step_catalog_shape_and_errors() {
     for (protocol, count, unit) in [
         ("ocpp1.6", 23, "connector"),
         ("ocpp2.0.1", 26, "evse"),
-        ("ocpp2.1", 26, "evse"),
+        ("ocpp2.1", 29, "evse"),
     ] {
         let catalog = get(addr, &format!("/v1/steps?protocol={protocol}"), 200).await;
         assert_keys(&catalog, &["protocol", "steps"]);

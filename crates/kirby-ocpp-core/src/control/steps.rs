@@ -888,8 +888,154 @@ const fn v2_steps(stop_fields: &'static [StepField]) -> [StepSpec; 26] {
     ]
 }
 
+// ---- OCPP 2.1 DER alarms and periodic event streams ------------------------------------------
+
+const V21_DER_ALARM: [StepField; 4] = [
+    choice(
+        "control_type",
+        "DER control type",
+        &crate::station2::DER_CONTROL_TYPES,
+        "FreqDroop",
+        true,
+    ),
+    choice(
+        "grid_event_fault",
+        "Grid event fault",
+        &crate::station2::GRID_EVENT_FAULTS,
+        "OverFrequency",
+        true,
+    ),
+    StepField {
+        name: "ended",
+        label: "The alarm ended",
+        kind: FieldType::Boolean,
+        required: false,
+        default: "false",
+        hint: "Reports the end of the alarm in force for this control type",
+    },
+    text("extra_info", "Extra info", false, "Up to 200 characters"),
+];
+const V21_OPEN_EVENT_STREAM: [StepField; 8] = [
+    text(
+        "component",
+        "Component",
+        true,
+        "For example EVSE or ChargingStation",
+    ),
+    text(
+        "variable",
+        "Variable",
+        true,
+        "For example Power or AvailabilityState",
+    ),
+    number(
+        "evse",
+        "EVSE",
+        1,
+        "",
+        false,
+        "For a component of an EVSE; leave empty for the station",
+    ),
+    number(
+        "connector",
+        "Connector",
+        1,
+        "",
+        false,
+        "For a component of a connector; needs the EVSE",
+    ),
+    text("instance", "Variable instance", false, ""),
+    number(
+        "sample_s",
+        "Read every (s)",
+        1,
+        "5",
+        true,
+        "The monitor reads the variable this often",
+    ),
+    number(
+        "interval",
+        "Flush every (s)",
+        0,
+        "60",
+        false,
+        "Give this, values, or both",
+    ),
+    number(
+        "values",
+        "Flush at values",
+        0,
+        "",
+        false,
+        "At most 1000; also the most values in one message",
+    ),
+];
+const V21_CLOSE_EVENT_STREAM: [StepField; 2] = [
+    number(
+        "id",
+        "Stream id",
+        0,
+        "1",
+        true,
+        "The station numbers streams from 1",
+    ),
+    StepField {
+        name: "remove_monitor",
+        label: "Remove the monitor",
+        kind: FieldType::Boolean,
+        required: false,
+        default: "false",
+        hint: "Otherwise the monitor goes on with NotifyEvent",
+    },
+];
+const V21_DER_STREAM_STEPS: [StepSpec; 3] = [
+    step(
+        "der_alarm",
+        "DER alarm",
+        MESSAGES,
+        "Send NotifyDERAlarm for the active DER control of a type",
+        &V21_DER_ALARM,
+        r#"{"action":"der_alarm","control_type":"FreqDroop","grid_event_fault":"OverFrequency"}"#,
+    ),
+    step(
+        "open_event_stream",
+        "Open event stream",
+        MESSAGES,
+        "Monitor a variable and stream its values with NotifyPeriodicEventStream",
+        &V21_OPEN_EVENT_STREAM,
+        r#"{"action":"open_event_stream","component":"EVSE","evse":1,"variable":"Power","sample_s":5,"interval":60}"#,
+    ),
+    step(
+        "close_event_stream",
+        "Close event stream",
+        MESSAGES,
+        "Flush a periodic event stream and send ClosePeriodicEventStream",
+        &V21_CLOSE_EVENT_STREAM,
+        r#"{"action":"close_event_stream","id":1}"#,
+    ),
+];
+
+/// `head` followed by `tail`.
+const fn joined<const H: usize, const T: usize, const N: usize>(
+    head: [StepSpec; H],
+    tail: [StepSpec; T],
+) -> [StepSpec; N] {
+    assert!(H + T == N, "the lengths add up");
+    let mut out = [head[0]; N];
+    let mut index = 0;
+    while index < N {
+        out[index] = if index < H {
+            head[index]
+        } else {
+            tail[index - H]
+        };
+        index += 1;
+    }
+    out
+}
+
 const V201_STEPS: [StepSpec; 26] = v2_steps(&V201_STOP);
-const V21_STEPS: [StepSpec; 26] = v2_steps(&V21_STOP);
+const V21_STEPS: [StepSpec; 29] = joined(v2_steps(&V21_STOP), V21_DER_STREAM_STEPS);
 
 /// The steps of a protocol, in menu order.
 #[must_use]

@@ -810,8 +810,190 @@ const fn v2_steps(stop_fields: &'static [Field]) -> [Step; 26] {
     ]
 }
 
+// ---- OCPP 2.1 DER alarms and periodic event streams ------------------------------------------
+
+pub const DER_CONTROL_TYPES: &[&str] = &[
+    "EnterService",
+    "FreqDroop",
+    "FreqWatt",
+    "FixedPFAbsorb",
+    "FixedPFInject",
+    "FixedVar",
+    "Gradients",
+    "HFMustTrip",
+    "HFMayTrip",
+    "HVMustTrip",
+    "HVMomCess",
+    "HVMayTrip",
+    "LimitMaxDischarge",
+    "LFMustTrip",
+    "LVMustTrip",
+    "LVMomCess",
+    "LVMayTrip",
+    "PowerMonitoringMustTrip",
+    "VoltVar",
+    "VoltWatt",
+    "WattPF",
+    "WattVar",
+];
+
+pub const GRID_EVENT_FAULTS: &[&str] = &[
+    "CurrentImbalance",
+    "LocalEmergency",
+    "LowInputPower",
+    "OverCurrent",
+    "OverFrequency",
+    "OverVoltage",
+    "PhaseRotation",
+    "RemoteEmergency",
+    "UnderFrequency",
+    "UnderVoltage",
+    "VoltageImbalance",
+];
+
+const V21_DER_ALARM: [Field; 4] = [
+    choice(
+        "control_type",
+        "DER control type",
+        DER_CONTROL_TYPES,
+        "FreqDroop",
+        true,
+    ),
+    choice(
+        "grid_event_fault",
+        "Grid event fault",
+        GRID_EVENT_FAULTS,
+        "OverFrequency",
+        true,
+    ),
+    Field {
+        name: "ended",
+        label: "The alarm ended",
+        kind: Kind::Bool,
+        required: false,
+        default: "false",
+        hint: "Reports the end of the alarm in force for this control type",
+    },
+    text("extra_info", "Extra info", false, "Up to 200 characters"),
+];
+const V21_OPEN_EVENT_STREAM: [Field; 8] = [
+    text(
+        "component",
+        "Component",
+        true,
+        "For example EVSE or ChargingStation",
+    ),
+    text(
+        "variable",
+        "Variable",
+        true,
+        "For example Power or AvailabilityState",
+    ),
+    number(
+        "evse",
+        "EVSE",
+        1,
+        "",
+        false,
+        "For a component of an EVSE; leave empty for the station",
+    ),
+    number(
+        "connector",
+        "Connector",
+        1,
+        "",
+        false,
+        "For a component of a connector; needs the EVSE",
+    ),
+    text("instance", "Variable instance", false, ""),
+    number(
+        "sample_s",
+        "Read every (s)",
+        1,
+        "5",
+        true,
+        "The monitor reads the variable this often",
+    ),
+    number(
+        "interval",
+        "Flush every (s)",
+        0,
+        "60",
+        false,
+        "Give this, values, or both",
+    ),
+    number(
+        "values",
+        "Flush at values",
+        0,
+        "",
+        false,
+        "At most 1000; also the most values in one message",
+    ),
+];
+const V21_CLOSE_EVENT_STREAM: [Field; 2] = [
+    number(
+        "id",
+        "Stream id",
+        0,
+        "1",
+        true,
+        "The station numbers streams from 1",
+    ),
+    Field {
+        name: "remove_monitor",
+        label: "Remove the monitor",
+        kind: Kind::Bool,
+        required: false,
+        default: "false",
+        hint: "Otherwise the monitor goes on with NotifyEvent",
+    },
+];
+const V21_DER_STREAM_STEPS: [Step; 3] = [
+    step(
+        "der_alarm",
+        "DER alarm",
+        MESSAGES,
+        "Send NotifyDERAlarm for the active DER control of a type",
+        &V21_DER_ALARM,
+    ),
+    step(
+        "open_event_stream",
+        "Open event stream",
+        MESSAGES,
+        "Monitor a variable and stream its values with NotifyPeriodicEventStream",
+        &V21_OPEN_EVENT_STREAM,
+    ),
+    step(
+        "close_event_stream",
+        "Close event stream",
+        MESSAGES,
+        "Flush a periodic event stream and send ClosePeriodicEventStream",
+        &V21_CLOSE_EVENT_STREAM,
+    ),
+];
+
+/// `head` followed by `tail`.
+const fn joined<const H: usize, const T: usize, const N: usize>(
+    head: [Step; H],
+    tail: [Step; T],
+) -> [Step; N] {
+    assert!(H + T == N, "the lengths add up");
+    let mut out = [head[0]; N];
+    let mut index = 0;
+    while index < N {
+        out[index] = if index < H {
+            head[index]
+        } else {
+            tail[index - H]
+        };
+        index += 1;
+    }
+    out
+}
+
 const V201_STEPS: [Step; 26] = v2_steps(&V201_STOP);
-const V21_STEPS: [Step; 26] = v2_steps(&V21_STOP);
+const V21_STEPS: [Step; 29] = joined(v2_steps(&V21_STOP), V21_DER_STREAM_STEPS);
 
 /// The steps of a protocol, in the order the picker shows them.
 pub fn table(proto: Proto) -> &'static [Step] {
@@ -926,6 +1108,16 @@ mod tests {
             start16.fields.iter().map(|f| f.name).collect::<Vec<_>>(),
             ["connector", "id_tag"]
         );
+    }
+
+    #[test]
+    fn der_alarms_and_event_streams_are_2_1_only() {
+        for step in ["der_alarm", "open_event_stream", "close_event_stream"] {
+            assert!(find(Proto::V21, step).is_some(), "{step}");
+            assert!(find(Proto::V201, step).is_none(), "{step}");
+            assert!(find(Proto::V16, step).is_none(), "{step}");
+        }
+        assert_eq!(table(Proto::V21).len(), table(Proto::V201).len() + 3);
     }
 
     #[test]

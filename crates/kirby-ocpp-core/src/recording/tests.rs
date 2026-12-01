@@ -1083,6 +1083,47 @@ fn conversion_2_x_maps_recorded_commands() {
 }
 
 #[test]
+fn conversion_2_1_maps_der_alarms_and_event_streams() {
+    let body = [
+        cmd(json!({"command": "der_alarm", "control_type": "FreqDroop",
+            "grid_event_fault": "OverFrequency", "ended": false, "extra_info": null})),
+        cmd(json!({"command": "open_event_stream",
+            "component": {"name": "EVSE", "evse": {"id": 1}},
+            "variable": {"name": "Power", "instance": "x"},
+            "sample_s": 5, "interval": null, "values": 10})),
+        cmd(json!({"command": "close_event_stream", "id": 1, "remove_monitor": true})),
+    ];
+    let converted = to_scenario(&lines("emulator", "2.1", &body)).unwrap();
+    let scenario = Scenario::from_toml(&converted.toml).unwrap();
+    let expected = Scenario::from_toml(
+        r#"name = "x"
+ocpp_version = "2.1"
+[[steps]]
+action = "der_alarm"
+control_type = "FreqDroop"
+grid_event_fault = "OverFrequency"
+[[steps]]
+action = "open_event_stream"
+component = "EVSE"
+evse = 1
+variable = "Power"
+instance = "x"
+sample_s = 5
+values = 10
+[[steps]]
+action = "close_event_stream"
+id = 1
+remove_monitor = true
+"#,
+    )
+    .unwrap();
+    assert_eq!(scenario.steps, expected.steps);
+    assert_eq!(converted.warnings, Vec::<String>::new());
+    // A 2.0.1 station refused these commands; they have no 2.0.1 step.
+    assert!(to_scenario(&lines("emulator", "2.0.1", &body)).is_err());
+}
+
+#[test]
 fn replay_maps_transaction_ids_and_skips_the_boot() {
     let plan = plan_replay(
         &session_with_transaction(),

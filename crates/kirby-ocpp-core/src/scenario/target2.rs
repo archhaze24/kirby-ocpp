@@ -335,6 +335,9 @@ fn v201_commands(action: &Action2) -> Result<Vec<Command2>, String> {
             message_id,
             data,
         }],
+        action @ (Action2::DerAlarm { .. }
+        | Action2::OpenEventStream { .. }
+        | Action2::CloseEventStream { .. }) => der_stream_commands(action)?,
         Action2::WaitFor { .. } => return Err("not a command".to_owned()),
         Action2::RequestCertificate { certificate_type } => {
             vec![Command2::RequestCertificate { certificate_type }]
@@ -351,6 +354,65 @@ fn v201_commands(action: &Action2) -> Result<Vec<Command2>, String> {
             schema_version,
             max_chains,
         }],
+    })
+}
+
+/// The commands of the OCPP 2.1 DER alarm and event stream steps.
+fn der_stream_commands(action: Action2) -> Result<Vec<Command2>, String> {
+    Ok(match action {
+        Action2::DerAlarm {
+            control_type,
+            grid_event_fault,
+            ended,
+            extra_info,
+        } => vec![Command2::DerAlarm {
+            control_type,
+            grid_event_fault,
+            ended,
+            extra_info,
+        }],
+        Action2::OpenEventStream {
+            component,
+            variable,
+            evse,
+            connector,
+            instance,
+            sample_s,
+            interval,
+            values,
+        } => {
+            let evse = evse
+                .map(|id| {
+                    let mut evse = evse_ref(id)?;
+                    evse.connector_id = connector
+                        .map(|c| {
+                            i32::try_from(c).map_err(|_| format!("`connector` {c} is out of range"))
+                        })
+                        .transpose()?;
+                    Ok::<_, String>(evse)
+                })
+                .transpose()?;
+            vec![Command2::OpenEventStream {
+                component: Component {
+                    evse,
+                    name: component,
+                    instance: None,
+                    custom_data: None,
+                },
+                variable: crate::ocpp::v2::types::Variable {
+                    name: variable,
+                    instance,
+                    custom_data: None,
+                },
+                sample_s,
+                interval,
+                values,
+            }]
+        }
+        Action2::CloseEventStream { id, remove_monitor } => {
+            vec![Command2::CloseEventStream { id, remove_monitor }]
+        }
+        _ => return Err("not a DER or event stream step".to_owned()),
     })
 }
 

@@ -444,6 +444,11 @@ impl<'a> Converter<'a> {
             "fault" | "clear_fault" | "status_notification" => (tag, &["evse", "connector"]),
             "send_security_event" => ("security_event", &["event_type", "tech_info"]),
             "set_variable" => return self.set_variable2(command, at),
+            "der_alarm" | "open_event_stream" | "close_event_stream"
+                if self.recording.header.ocpp_version == Protocol::V21.ocpp_version() =>
+            {
+                return self.der_stream_step(command, tag, at);
+            }
             other => {
                 let label = format!("`{}` (no scenario step for it)", clean(other, 40));
                 self.skip(&label, at);
@@ -492,6 +497,37 @@ impl<'a> Converter<'a> {
             }),
             at,
         );
+    }
+
+    /// The OCPP 2.1 `der_alarm`, `open_event_stream` and `close_event_stream` steps.
+    fn der_stream_step(&mut self, command: &Map<String, Value>, tag: &str, at: &str) {
+        let keys: &[&str] = match tag {
+            "der_alarm" => &["control_type", "grid_event_fault", "ended", "extra_info"],
+            "close_event_stream" => &["id", "remove_monitor"],
+            _ => &["sample_s", "interval", "values"],
+        };
+        let mut fields = json!({"action": tag});
+        for &key in keys {
+            if let Some(value) = command.get(key).filter(|value| !value.is_null()) {
+                fields[key] = value.clone();
+            }
+        }
+        if tag == "open_event_stream" {
+            let pointers = [
+                ("component", "/component/name"),
+                ("evse", "/component/evse/id"),
+                ("connector", "/component/evse/connectorId"),
+                ("variable", "/variable/name"),
+                ("instance", "/variable/instance"),
+            ];
+            let command = Value::Object(command.clone());
+            for (key, pointer) in pointers {
+                if let Some(value) = command.pointer(pointer).filter(|value| !value.is_null()) {
+                    fields[key] = value.clone();
+                }
+            }
+        }
+        self.push(fields, at);
     }
 
     fn wait_registered(&mut self, at: &str) {

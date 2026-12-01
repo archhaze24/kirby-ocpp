@@ -138,6 +138,39 @@ pub enum Action2 {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         data: Option<Value>,
     },
+    /// OCPP 2.1: send `NotifyDERAlarm` for the active DER control of `control_type` (a
+    /// simulated grid event); `ended` reports the end of the alarm.
+    DerAlarm {
+        control_type: String,
+        grid_event_fault: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ended: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        extra_info: Option<String>,
+    },
+    /// OCPP 2.1: a hardwired monitor of one device-model variable and a periodic event stream
+    /// for it. `instance` is the variable instance.
+    OpenEventStream {
+        component: String,
+        variable: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        evse: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        connector: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instance: Option<String>,
+        sample_s: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        interval: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        values: Option<u32>,
+    },
+    /// OCPP 2.1: flush and close a periodic event stream.
+    CloseEventStream {
+        id: u32,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        remove_monitor: bool,
+    },
     /// Wait until the station snapshot satisfies `condition`.
     WaitFor {
         condition: Condition2,
@@ -260,6 +293,19 @@ fn known_tags() -> impl Iterator<Item = &'static str> {
     NEUTRAL_TAGS.into_iter().chain(["repeat"]).chain(V201_TAGS)
 }
 
+/// Steps typed by [`Action2`] that only OCPP 2.1 has: DER alarms and periodic event streams.
+const V21_DER_STREAM_TAGS: [&str; 3] = ["der_alarm", "open_event_stream", "close_event_stream"];
+
+/// Every step name a file of `protocol` may use.
+fn known_tags_for(protocol: Protocol) -> impl Iterator<Item = &'static str> {
+    let v21 = if protocol == Protocol::V21 {
+        &V21_DER_STREAM_TAGS[..]
+    } else {
+        &[]
+    };
+    known_tags().chain(v21.iter().copied())
+}
+
 /// The load error for a step that exists in 1.6 only.
 fn refused(tag: &str, hint: &str) -> String {
     format!("action `{tag}`: not available for OCPP 2.0.1 ({hint})")
@@ -305,8 +351,11 @@ pub(super) fn parse_action(
             .try_into::<Action>()
             .map_err(|e| value_error(e.message().to_owned()));
     }
-    if !V201_TAGS.contains(&tag) {
-        let list = known_tags()
+    if V21_DER_STREAM_TAGS.contains(&tag) && protocol != Protocol::V21 {
+        return Err(refused(tag, "it needs `ocpp_version = \"2.1\"`"));
+    }
+    if !V201_TAGS.contains(&tag) && !V21_DER_STREAM_TAGS.contains(&tag) {
+        let list = known_tags_for(protocol)
             .map(|name| format!("`{name}`"))
             .collect::<Vec<_>>()
             .join(", ");
@@ -511,6 +560,9 @@ impl Action2 {
             Self::SetVariable { .. } => "set_variable",
             Self::SecurityEvent { .. } => "security_event",
             Self::DataTransfer { .. } => "data_transfer",
+            Self::DerAlarm { .. } => "der_alarm",
+            Self::OpenEventStream { .. } => "open_event_stream",
+            Self::CloseEventStream { .. } => "close_event_stream",
             Self::WaitFor { .. } => "wait_for",
             Self::RequestCertificate { .. } => "request_certificate",
             Self::CertificateStatus {} => "certificate_status",
@@ -535,7 +587,76 @@ impl Action2 {
     /// A message naming the offending key.
     pub fn validate_for(&self, protocol: Protocol) -> Result<(), String> {
         self.validate_numbers()?;
+        self.validate_der_streams()?;
         self.validate_texts(protocol)
+    }
+
+    /// The keys of the OCPP 2.1 DER alarm and event stream steps.
+    fn validate_der_streams(&self) -> Result<(), String> {
+        use crate::station2::{DER_CONTROL_TYPES, GRID_EVENT_FAULTS, MAX_SAMPLE_S, MAX_VALUES};
+        let one_of = |key: &str, text: &str, known: &[&str]| {
+            if known.contains(&text) {
+                return Ok(());
+            }
+            let list = known
+                .iter()
+                .map(|name| format!("`{name}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            Err(super::with_suggestion(format!(
+                "`{key}`: unknown variant `{text}`, expected one of {list}"
+            )))
+        };
+        match self {
+            Self::DerAlarm {
+                control_type,
+                grid_event_fault,
+                extra_info,
+                ..
+            } => {
+                one_of("control_type", control_type, &DER_CONTROL_TYPES)?;
+                one_of("grid_event_fault", grid_event_fault, &GRID_EVENT_FAULTS)?;
+                extra_info
+                    .as_deref()
+                    .map_or(Ok(()), |text| check_len("extra_info", text, 0, 200))
+            }
+            Self::OpenEventStream {
+                component,
+                variable,
+                evse,
+                connector,
+                instance,
+                sample_s,
+                interval,
+                values,
+            } => {
+                check_len("component", component, 1, 50)?;
+                check_len("variable", variable, 1, 50)?;
+                if let Some(instance) = instance {
+                    check_len("instance", instance, 1, 50)?;
+                }
+                if *evse == Some(0) {
+                    return Err("`evse` must be 1 or more".to_owned());
+                }
+                if *connector == Some(0) {
+                    return Err("`connector` must be 1 or more".to_owned());
+                }
+                if connector.is_some() && evse.is_none() {
+                    return Err("`connector` needs `evse`".to_owned());
+                }
+                if !(1..=MAX_SAMPLE_S).contains(sample_s) {
+                    return Err(format!("`sample_s` must be 1 to {MAX_SAMPLE_S}"));
+                }
+                if interval.unwrap_or(0) == 0 && values.unwrap_or(0) == 0 {
+                    return Err("give `interval` or `values` (or both) above 0".to_owned());
+                }
+                if values.is_some_and(|values| values > MAX_VALUES) {
+                    return Err(format!("`values` must be at most {MAX_VALUES}"));
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
     }
 
     /// A token `type` outside the 2.0.1 list (OCPP 2.1 allows other kinds) has at most 20
