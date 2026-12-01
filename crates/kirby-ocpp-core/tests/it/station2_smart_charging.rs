@@ -1719,11 +1719,9 @@ async fn an_ocpp_21_station_keeps_the_profile_with_its_21_fields() {
             .as_str()
             .map(str::to_owned)
     };
+    // `LocalGeneration` is listed in `SupportedAdditionalPurposes` (K27).
     let local_generation = profile(now, 2, 0, "LocalGeneration", "W", 4000.0);
-    assert_eq!(
-        reason(&install(1, &local_generation).await).as_deref(),
-        Some("UnsupportedPurpose")
-    );
+    assert_eq!(install(1, &local_generation).await["status"], "Accepted");
     let mut mode = profile(now, 3, 1, "TxDefaultProfile", "W", 4000.0);
     mode["chargingSchedule"][0]["chargingSchedulePeriod"][0]["operationMode"] =
         json!("CentralSetpoint");

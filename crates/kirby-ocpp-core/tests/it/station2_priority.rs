@@ -349,7 +349,10 @@ async fn priority_and_dynamic_capabilities_are_21_only() {
         ]})).await;
         let results = reply["getVariableResult"].as_array().unwrap();
         if protocol == Protocol::V21 {
-            assert_eq!(results[0]["attributeValue"], "PriorityCharging");
+            assert_eq!(
+                results[0]["attributeValue"],
+                "PriorityCharging,LocalGeneration"
+            );
             assert_eq!(results[1]["attributeValue"], "true");
             set_variables(&csms, &[("SmartChargingCtrlr", "Enabled", None, "false")]).await;
         } else {

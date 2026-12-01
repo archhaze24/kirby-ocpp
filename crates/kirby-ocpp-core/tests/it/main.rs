@@ -22,6 +22,7 @@ mod station2_der;
 mod station2_device_model;
 mod station2_dynamic;
 mod station2_event_streams;
+mod station2_external21;
 mod station2_get_report;
 mod station2_lifecycle;
 mod station2_local_list;
