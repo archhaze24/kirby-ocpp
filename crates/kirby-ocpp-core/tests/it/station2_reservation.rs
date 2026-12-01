@@ -1158,10 +1158,7 @@ async fn a_restored_list_stays_within_the_evses() {
         received_at: None,
         evse,
         connector_type: None,
-        id_token: IdTokenRef {
-            id_token: format!("T{id}"),
-            kind: IdTokenType::Central,
-        },
+        id_token: IdTokenRef::new(format!("T{id}"), IdTokenType::Central),
         group_id_token: None,
         lost: false,
     };

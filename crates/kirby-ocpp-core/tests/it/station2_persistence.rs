@@ -49,10 +49,7 @@ fn active_tx(evse: u32, id: &str, next_seq_no: i32) -> ActiveTx {
         started_at: started_at(),
         ready_at: None,
         charging_state: ChargingState::Charging,
-        token: Some(IdTokenRef {
-            id_token: "TAG-1".to_owned(),
-            kind: IdTokenType::Iso14443,
-        }),
+        token: Some(IdTokenRef::new("TAG-1", IdTokenType::Iso14443)),
         remote_start_id: Some(7),
         remote_sent: false,
         authorized: true,

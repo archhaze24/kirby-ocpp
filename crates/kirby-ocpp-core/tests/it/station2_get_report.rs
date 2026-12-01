@@ -22,7 +22,7 @@ use crate::station2_support::{STEP, calls_of, v201_csms, wait_booted};
 const VERSIONS: [Protocol; 2] = [Protocol::V201, Protocol::V21];
 
 /// Every component of the device model, in report order.
-const ALL_COMPONENTS: [&str; 18] = [
+const ALL_COMPONENTS: [&str; 20] = [
     "ACDERCtrlr",
     "AlignedDataCtrlr",
     "AuthCacheCtrlr",
@@ -35,18 +35,28 @@ const ALL_COMPONENTS: [&str; 18] = [
     "ISO15118Ctrlr",
     "LocalAuthListCtrlr",
     "OCPPCommCtrlr",
+    "PaymentCtrlr",
     "ReservationCtrlr",
     "SampledDataCtrlr",
     "SecurityCtrlr",
     "SmartChargingCtrlr",
     "TariffCostCtrlr",
     "TxCtrlr",
+    "WebPaymentsCtrlr",
+];
+
+/// Components that exist only on an OCPP 2.1 station.
+const V21_COMPONENTS: [&str; 4] = [
+    "ACDERCtrlr",
+    "PaymentCtrlr",
+    "TariffCostCtrlr",
+    "WebPaymentsCtrlr",
 ];
 
 fn components(protocol: Protocol) -> impl Iterator<Item = &'static str> {
-    ALL_COMPONENTS.into_iter().filter(move |name| {
-        protocol == Protocol::V21 || !matches!(*name, "TariffCostCtrlr" | "ACDERCtrlr")
-    })
+    ALL_COMPONENTS
+        .into_iter()
+        .filter(move |name| protocol == Protocol::V21 || !V21_COMPONENTS.contains(name))
 }
 
 async fn csms_for(protocol: Protocol) -> MockCsms {
@@ -394,9 +404,16 @@ async fn the_enabled_criterion_follows_the_variable_value() {
             json!({"requestId": 6, "componentCriteria": ["Enabled"]}),
         )
         .await;
-        // Every component is enabled or has no instance-less `Enabled` variable (B08.FR.09).
+        // Every component is enabled or has no instance-less `Enabled` variable (B08.FR.09),
+        // except the 2.1 payment components, which are off by default.
+        let disabled = ["PaymentCtrlr", "WebPaymentsCtrlr"];
         let enabled = names(&items, "component");
-        assert_eq!(enabled, components(protocol).collect::<Vec<_>>());
+        assert_eq!(
+            enabled,
+            components(protocol)
+                .filter(|name| !disabled.contains(name))
+                .collect::<Vec<_>>()
+        );
         let set = call(
             &csms,
             "SetVariables",
@@ -417,7 +434,7 @@ async fn the_enabled_criterion_follows_the_variable_value() {
         )
         .await;
         let without: Vec<&str> = components(protocol)
-            .filter(|name| *name != "SampledDataCtrlr")
+            .filter(|name| *name != "SampledDataCtrlr" && !disabled.contains(name))
             .collect();
         assert_eq!(names(&items, "component"), without);
         stop(&station, task).await;
