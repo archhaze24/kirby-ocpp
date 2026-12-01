@@ -22,7 +22,8 @@ use crate::station2_support::{STEP, calls_of, v201_csms, wait_booted};
 const VERSIONS: [Protocol; 2] = [Protocol::V201, Protocol::V21];
 
 /// Every component of the device model, in report order.
-const ALL_COMPONENTS: [&str; 17] = [
+const ALL_COMPONENTS: [&str; 18] = [
+    "ACDERCtrlr",
     "AlignedDataCtrlr",
     "AuthCacheCtrlr",
     "AuthCtrlr",
@@ -43,9 +44,9 @@ const ALL_COMPONENTS: [&str; 17] = [
 ];
 
 fn components(protocol: Protocol) -> impl Iterator<Item = &'static str> {
-    ALL_COMPONENTS
-        .into_iter()
-        .filter(move |name| protocol == Protocol::V21 || *name != "TariffCostCtrlr")
+    ALL_COMPONENTS.into_iter().filter(move |name| {
+        protocol == Protocol::V21 || !matches!(*name, "TariffCostCtrlr" | "ACDERCtrlr")
+    })
 }
 
 async fn csms_for(protocol: Protocol) -> MockCsms {
