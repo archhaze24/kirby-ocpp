@@ -281,6 +281,7 @@ fn state2_json(state: &PersistedStation2) -> Value {
         },
         "reservations": state.reservations.reservations.iter().map(reservation_json).collect::<Vec<_>>(),
         "default_tariffs": state.default_tariffs.iter().map(tariff_json).collect::<Vec<_>>(),
+        "der_controls": state.der_controls.iter().map(der_json).collect::<Vec<_>>(),
         "charging_profiles": state.charging_profiles.profiles.iter().map(profile_json).collect::<Vec<_>>(),
         "device_model": device_model,
     })
@@ -406,6 +407,71 @@ fn tariff_line(entry: &Value) -> String {
     line
 }
 
+/// The control object of a stored DER control entry (`{"request": SetDERControlRequest, ..}`).
+fn der_body(entry: &Value) -> &Value {
+    let request = entry.get("request").unwrap_or(&Value::Null);
+    [
+        "curve",
+        "enterService",
+        "fixedPFAbsorb",
+        "fixedPFInject",
+        "fixedVar",
+        "freqDroop",
+        "gradient",
+        "limitMaxDischarge",
+    ]
+    .into_iter()
+    .find_map(|key| request.get(key))
+    .unwrap_or(&Value::Null)
+}
+
+fn der_json(entry: &Value) -> Value {
+    let request = entry.get("request").unwrap_or(&Value::Null);
+    let body = der_body(entry);
+    json!({
+        "id": text_field(request, "controlId"),
+        "control_type": text_field(request, "controlType"),
+        "is_default": request.get("isDefault").and_then(Value::as_bool),
+        "is_superseded": entry.get("isSuperseded").and_then(Value::as_bool),
+        "priority": body.get("priority"),
+        "start_time": body.get("startTime"),
+        "duration": body.get("duration"),
+        "request": request,
+    })
+}
+
+fn der_line(entry: &Value) -> String {
+    let request = entry.get("request").unwrap_or(&Value::Null);
+    let body = der_body(entry);
+    let sanitize = |text: Option<&str>| kirby_ocpp_tui::text::sanitize(text.unwrap_or("-"));
+    let kind = if request.get("isDefault").and_then(Value::as_bool) == Some(true) {
+        "default"
+    } else {
+        "scheduled"
+    };
+    let mut line = format!(
+        "id {}, {}, {kind}, priority {}",
+        sanitize(text_field(request, "controlId")),
+        sanitize(text_field(request, "controlType")),
+        body.get("priority")
+            .map_or_else(|| "-".to_owned(), Value::to_string)
+    );
+    if let Some(start) = body.get("startTime").and_then(Value::as_str) {
+        let duration = body
+            .get("duration")
+            .map_or_else(|| "-".to_owned(), Value::to_string);
+        let _ = write!(
+            line,
+            ", from {} for {duration} s",
+            kirby_ocpp_tui::text::sanitize(start)
+        );
+    }
+    if entry.get("isSuperseded").and_then(Value::as_bool) == Some(true) {
+        line.push_str(", superseded");
+    }
+    line
+}
+
 fn profile_line(p: &StoredProfile2) -> String {
     let field =
         |key: &str| kirby_ocpp_tui::text::sanitize(text_field(&p.profile, key).unwrap_or("-"));
@@ -456,6 +522,12 @@ fn write_settings2(out: &mut String, state: &PersistedStation2) {
         );
         for entry in &state.default_tariffs {
             let _ = writeln!(out, "  {}", tariff_line(entry));
+        }
+    }
+    if !state.der_controls.is_empty() {
+        let _ = writeln!(out, "DER controls:   {}", state.der_controls.len());
+        for entry in &state.der_controls {
+            let _ = writeln!(out, "  {}", der_line(entry));
         }
     }
     let _ = writeln!(

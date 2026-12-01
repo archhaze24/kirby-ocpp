@@ -655,6 +655,15 @@ fn write_v21_with_settings(dir: &Path, id: &str) {
         "tariff": {"tariffId": "T-1", "currency": "EUR", "energy": {"prices": [{"priceKwh": 0.3}]}},
         "validFrom": "2030-02-01T00:00:00Z"
     }));
+    state.der_controls.push(serde_json::json!({
+        "request": {"isDefault": false, "controlId": "D-1", "controlType": "FreqDroop",
+            "freqDroop": {"priority": 4, "overFreq": 50.5, "underFreq": 49.5, "overDroop": 0.05,
+                "underDroop": 0.05, "responseTime": 10, "startTime": "2030-03-01T00:00:00Z",
+                "duration": 900}},
+        "isSuperseded": true,
+        "started": false,
+        "supersedesAtStart": []
+    }));
     state.charging_profiles.profiles.push(
         serde_json::from_value(serde_json::json!({
             "evse": 1,
@@ -728,6 +737,12 @@ fn v21_show_lists_reservations_tariffs_profiles_and_the_local_list() {
         ),
         "{printed}"
     );
+    assert!(
+        printed.contains(
+            "DER controls:   1\n  id D-1, FreqDroop, scheduled, priority 4, from 2030-03-01T00:00:00Z for 900 s, superseded\n"
+        ),
+        "{printed}"
+    );
     assert!(!printed.contains('\u{202e}'), "{printed}");
 
     let value = json(&run(&[&base[..], &["--json"]].concat()));
@@ -746,6 +761,12 @@ fn v21_show_lists_reservations_tariffs_profiles_and_the_local_list() {
     assert_eq!(state["charging_profiles"][0]["purpose"], "TxDefaultProfile");
     assert_eq!(state["charging_profiles"][0]["source"], "CSO");
     assert_eq!(state["charging_profiles"][0]["profile"]["stackLevel"], 2);
+    assert_eq!(state["der_controls"][0]["id"], "D-1");
+    assert_eq!(state["der_controls"][0]["control_type"], "FreqDroop");
+    assert_eq!(state["der_controls"][0]["is_default"], false);
+    assert_eq!(state["der_controls"][0]["is_superseded"], true);
+    assert_eq!(state["der_controls"][0]["priority"], 4);
+    assert_eq!(state["der_controls"][0]["duration"], 900);
 }
 
 #[test]
@@ -773,9 +794,11 @@ fn v201_show_prints_empty_sections_and_no_tariffs_line() {
         "{printed}"
     );
     assert!(!printed.contains("Tariffs:"), "{printed}");
+    assert!(!printed.contains("DER controls:"), "{printed}");
     let value = json(&run(&[&args[..], &["--json"]].concat()));
     assert_eq!(value["state"]["reservations"], serde_json::json!([]));
     assert_eq!(value["state"]["default_tariffs"], serde_json::json!([]));
+    assert_eq!(value["state"]["der_controls"], serde_json::json!([]));
     assert_eq!(value["state"]["charging_profiles"], serde_json::json!([]));
 }
 
