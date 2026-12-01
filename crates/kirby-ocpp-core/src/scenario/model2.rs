@@ -11,6 +11,8 @@
 //! start at 1, tokens are `id_token` plus `type`, and `StopReason` / `ChargingState` use the
 //! 2.0.1 names.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -18,7 +20,7 @@ use super::model::{Action, MAX_WAIT_MS, Step, default_timeout_ms, default_wh_del
 use crate::ocpp::Protocol;
 use crate::ocpp::v2::messages::{CertificateAction, ConnectorStatus, RegistrationStatus};
 use crate::ocpp::v2::types::{ChargingState, IdTokenType, StopReason, WireEnum};
-use crate::station2::CertificateRequestKind;
+use crate::station2::{CertificateRequestKind, SettlementOutcome};
 
 fn default_token_type() -> IdTokenType {
     IdTokenType::Iso14443
@@ -171,6 +173,34 @@ pub enum Action2 {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         remove_monitor: bool,
     },
+    /// OCPP 2.1: the driver pays with a card at the integrated payment terminal (C18). Expects
+    /// `status = "Accepted"` unless the step says otherwise.
+    PayByCard {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        evse: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        psp_ref: Option<String>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        details: BTreeMap<String, String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        settlement: Option<SettlementOutcome>,
+    },
+    /// OCPP 2.1: send `VatNumberValidation` (C18.FR.08).
+    ValidateVatNumber {
+        vat_number: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        evse: Option<u32>,
+    },
+    /// OCPP 2.1: build the URL of the dynamic QR code of an EVSE (C25).
+    WebPaymentUrl {
+        evse: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_energy_wh: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_time_s: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_cost: Option<f64>,
+    },
     /// Wait until the station snapshot satisfies `condition`.
     WaitFor {
         condition: Condition2,
@@ -288,22 +318,45 @@ const V201_TAGS: [&str; 20] = [
     "ev_certificate",
 ];
 
-/// Every step name a 2.0.1 file may use, for the "unknown variant" message and its suggestion.
-fn known_tags() -> impl Iterator<Item = &'static str> {
-    NEUTRAL_TAGS.into_iter().chain(["repeat"]).chain(V201_TAGS)
-}
+/// The members of `PaymentCtrlr.PaymentDetails`, the keys of `pay_by_card` `details`.
+const PAYMENT_DETAILS: [&str; 11] = [
+    "PspRef",
+    "SessionRef",
+    "MerchantRef",
+    "PaymentBrand",
+    "ReadingMethod",
+    "PaymentRecognition",
+    "CardBin",
+    "CardLast4Digits",
+    "CardExpiryDate",
+    "HashedCardNr",
+    "WalletUserId",
+];
 
-/// Steps typed by [`Action2`] that only OCPP 2.1 has: DER alarms and periodic event streams.
-const V21_DER_STREAM_TAGS: [&str; 3] = ["der_alarm", "open_event_stream", "close_event_stream"];
+/// Steps typed by [`Action2`] that only an OCPP 2.1 file may use: payments, DER alarms and
+/// periodic event streams.
+const V21_TAGS: [&str; 6] = [
+    "pay_by_card",
+    "validate_vat_number",
+    "web_payment_url",
+    "der_alarm",
+    "open_event_stream",
+    "close_event_stream",
+];
 
-/// Every step name a file of `protocol` may use.
-fn known_tags_for(protocol: Protocol) -> impl Iterator<Item = &'static str> {
-    let v21 = if protocol == Protocol::V21 {
-        &V21_DER_STREAM_TAGS[..]
+/// Every step name a file of `protocol` may use, for the "unknown variant" message and its
+/// suggestion.
+fn known_tags(protocol: Protocol) -> impl Iterator<Item = &'static str> {
+    let v21: &[&str] = if protocol == Protocol::V21 {
+        &V21_TAGS
     } else {
         &[]
     };
-    known_tags().chain(v21.iter().copied())
+    NEUTRAL_TAGS
+        .into_iter()
+        .chain(["repeat"])
+        .chain(V201_TAGS)
+        .chain(v21.iter().copied())
 }
 
 /// The load error for a step that exists in 1.6 only.
@@ -351,11 +404,14 @@ pub(super) fn parse_action(
             .try_into::<Action>()
             .map_err(|e| value_error(e.message().to_owned()));
     }
-    if V21_DER_STREAM_TAGS.contains(&tag) && protocol != Protocol::V21 {
-        return Err(refused(tag, "it needs `ocpp_version = \"2.1\"`"));
+    if V21_TAGS.contains(&tag) && protocol != Protocol::V21 {
+        return Err(format!(
+            "action `{tag}`: not available for OCPP {} (an OCPP 2.1 step)",
+            protocol.ocpp_version()
+        ));
     }
-    if !V201_TAGS.contains(&tag) && !V21_DER_STREAM_TAGS.contains(&tag) {
-        let list = known_tags_for(protocol)
+    if !V201_TAGS.contains(&tag) && !V21_TAGS.contains(&tag) {
+        let list = known_tags(protocol)
             .map(|name| format!("`{name}`"))
             .collect::<Vec<_>>()
             .join(", ");
@@ -508,6 +564,9 @@ pub(super) fn retarget_steps(steps: &mut [Step], evse: Option<u32>, id_token: Op
                 | Action2::Fault { evse: e, .. }
                 | Action2::ClearFault { evse: e, .. }
                 | Action2::StatusNotification { evse: e, .. }
+                | Action2::WebPaymentUrl { evse: e, .. }
+                | Action2::PayByCard { evse: Some(e), .. }
+                | Action2::ValidateVatNumber { evse: Some(e), .. }
                 | Action2::WaitFor {
                     condition:
                         Condition2::ConnectorStatus { evse: e, .. }
@@ -563,6 +622,9 @@ impl Action2 {
             Self::DerAlarm { .. } => "der_alarm",
             Self::OpenEventStream { .. } => "open_event_stream",
             Self::CloseEventStream { .. } => "close_event_stream",
+            Self::PayByCard { .. } => "pay_by_card",
+            Self::ValidateVatNumber { .. } => "validate_vat_number",
+            Self::WebPaymentUrl { .. } => "web_payment_url",
             Self::WaitFor { .. } => "wait_for",
             Self::RequestCertificate { .. } => "request_certificate",
             Self::CertificateStatus {} => "certificate_status",
@@ -677,6 +739,33 @@ impl Action2 {
         }
     }
 
+    /// The texts of the OCPP 2.1 payment steps.
+    fn validate_payment_texts(&self) -> Result<(), String> {
+        match self {
+            Self::PayByCard {
+                psp_ref, details, ..
+            } => {
+                if let Some(psp_ref) = psp_ref {
+                    check_len("psp_ref", psp_ref, 1, 255)?;
+                }
+                for (kind, value) in details {
+                    if !PAYMENT_DETAILS.contains(&kind.as_str()) {
+                        return Err(format!(
+                            "`details`: unknown payment detail `{kind}`, expected one of {}",
+                            PAYMENT_DETAILS.join(", ")
+                        ));
+                    }
+                    check_len(&format!("details.{kind}"), value, 1, 255)?;
+                }
+                Ok(())
+            }
+            Self::ValidateVatNumber { vat_number, .. } => {
+                check_len("vat_number", vat_number, 1, 20)
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn validate_texts(&self, protocol: Protocol) -> Result<(), String> {
         let max_token = if protocol == Protocol::V21 { 255 } else { 36 };
         let token = |id_token: &str, token_type: &IdTokenType| {
@@ -765,6 +854,9 @@ impl Action2 {
                     super::vars::clip_text(certificate_type)
                 ))
             }
+            Self::PayByCard { .. } | Self::ValidateVatNumber { .. } => {
+                self.validate_payment_texts()
+            }
             _ => Ok(()),
         }
     }
@@ -827,6 +919,29 @@ impl Action2 {
             && *chains < 0
         {
             return Err("`max_chains` must be 0 or more".to_owned());
+        }
+        match self {
+            Self::PayByCard { evse: Some(0), .. }
+            | Self::ValidateVatNumber { evse: Some(0), .. }
+            | Self::WebPaymentUrl { evse: 0, .. } => {
+                return Err("`evse` must be 1 or more".to_owned());
+            }
+            Self::WebPaymentUrl {
+                max_energy_wh,
+                max_time_s,
+                max_cost,
+                ..
+            } => {
+                for (key, value) in [("max_energy_wh", max_energy_wh), ("max_cost", max_cost)] {
+                    if value.is_some_and(|value| !value.is_finite() || value <= 0.0) {
+                        return Err(format!("`{key}` must be a positive number"));
+                    }
+                }
+                if max_time_s.is_some_and(|value| value <= 0) {
+                    return Err("`max_time_s` must be 1 or more".to_owned());
+                }
+            }
+            _ => {}
         }
         if let Self::WaitFor { timeout_ms, .. } = self {
             if *timeout_ms == 0 {

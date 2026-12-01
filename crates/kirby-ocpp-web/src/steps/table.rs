@@ -992,8 +992,121 @@ const fn joined<const H: usize, const T: usize, const N: usize>(
     out
 }
 
+// OCPP 2.1 only.
+const PAYMENT: &str = "Payment";
+const SETTLEMENTS: &[&str] = &["Settled", "Rejected", "Failed"];
+const V21_PAY_BY_CARD: [Field; 4] = [
+    Field {
+        required: false,
+        default: "",
+        hint: "Leave empty for the first free EVSE",
+        ..EVSE
+    },
+    text(
+        "psp_ref",
+        "PSP reference",
+        false,
+        "The idToken of the card payment; leave empty to generate one",
+    ),
+    Field {
+        name: "details",
+        label: "Payment details",
+        kind: Kind::Object,
+        required: false,
+        default: "",
+        hint: "Values by PaymentCtrlr.PaymentDetails name, like {\"CardLast4Digits\": \"1234\"}; missing ones are simulated",
+    },
+    choice("settlement", "Settlement", SETTLEMENTS, "Settled", false),
+];
+const V21_VAT_NUMBER: [Field; 2] = [
+    text("vat_number", "VAT number", true, "1 to 20 characters"),
+    Field {
+        required: false,
+        default: "",
+        hint: "Leave empty for any EVSE",
+        ..EVSE
+    },
+];
+const V21_WEB_PAYMENT_URL: [Field; 4] = [
+    EVSE,
+    number(
+        "max_energy_wh",
+        "Maximum energy (Wh)",
+        1,
+        "",
+        false,
+        "Added as maxenergy",
+    ),
+    number(
+        "max_time_s",
+        "Maximum time (s)",
+        1,
+        "",
+        false,
+        "Added as maxtime",
+    ),
+    Field {
+        name: "max_cost",
+        label: "Maximum cost",
+        kind: Kind::Value,
+        required: false,
+        default: "",
+        hint: "A number in the currency of the tariff; added as maxcost",
+    },
+];
+const V21_PAYMENT_STEPS: [Step; 3] = [
+    step(
+        "pay_by_card",
+        "Pay by card",
+        PAYMENT,
+        "Pay at the payment terminal; the card acts as a DirectPayment token",
+        &V21_PAY_BY_CARD,
+    ),
+    step(
+        "validate_vat_number",
+        "Validate VAT number",
+        PAYMENT,
+        "Send VatNumberValidation; an accepted number goes on the settlement",
+        &V21_VAT_NUMBER,
+    ),
+    step(
+        "web_payment_url",
+        "Web payment URL",
+        PAYMENT,
+        "Build the URL of the dynamic QR code of the EVSE",
+        &V21_WEB_PAYMENT_URL,
+    ),
+];
+
+/// The 2.x steps that close the menu: `sleep`, `wait_for` and `reply`.
+const V2_TAIL: usize = 3;
+
+/// The 2.x steps with the OCPP 2.1 steps (payment, DER alarms, event streams) before the
+/// waiting and scripted ones.
+const fn v21_steps() -> [Step; 32] {
+    let base = v2_steps(&V21_STOP);
+    let extras: [Step; 6] = joined(V21_PAYMENT_STEPS, V21_DER_STREAM_STEPS);
+    let head = base.len() - V2_TAIL;
+    let mut out = [base[0]; 32];
+    let mut index = 0;
+    while index < head {
+        out[index] = base[index];
+        index += 1;
+    }
+    let mut extra = 0;
+    while extra < extras.len() {
+        out[head + extra] = extras[extra];
+        extra += 1;
+    }
+    while index < base.len() {
+        out[index + extras.len()] = base[index];
+        index += 1;
+    }
+    out
+}
+
 const V201_STEPS: [Step; 26] = v2_steps(&V201_STOP);
-const V21_STEPS: [Step; 29] = joined(v2_steps(&V21_STOP), V21_DER_STREAM_STEPS);
+const V21_STEPS: [Step; 32] = v21_steps();
 
 /// The steps of a protocol, in the order the picker shows them.
 pub fn table(proto: Proto) -> &'static [Step] {
@@ -1117,7 +1230,35 @@ mod tests {
             assert!(find(Proto::V201, step).is_none(), "{step}");
             assert!(find(Proto::V16, step).is_none(), "{step}");
         }
-        assert_eq!(table(Proto::V21).len(), table(Proto::V201).len() + 3);
+    }
+
+    #[test]
+    fn the_payment_steps_are_offered_on_2_1_only() {
+        for step in ["pay_by_card", "validate_vat_number", "web_payment_url"] {
+            assert_eq!(find(Proto::V21, step).map(|s| s.group), Some("Payment"));
+            assert!(find(Proto::V201, step).is_none(), "{step}");
+        }
+    }
+
+    #[test]
+    fn the_2_1_steps_come_before_the_waiting_steps() {
+        // The rest of the order is that of 2.0.1.
+        let names = |proto| table(proto).iter().map(|s| s.name).collect::<Vec<_>>();
+        let mut v21 = names(Proto::V21);
+        let head = names(Proto::V201).len() - V2_TAIL;
+        assert_eq!(
+            v21[head..head + 6],
+            [
+                "pay_by_card",
+                "validate_vat_number",
+                "web_payment_url",
+                "der_alarm",
+                "open_event_stream",
+                "close_event_stream"
+            ]
+        );
+        v21.drain(head..head + 6);
+        assert_eq!(v21, names(Proto::V201));
     }
 
     #[test]

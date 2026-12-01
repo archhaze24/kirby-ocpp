@@ -298,13 +298,52 @@ async fn station_shapes_and_steps_keep_the_live_connection_and_transaction() {
 }
 
 #[tokio::test]
+async fn payment_steps_run_on_a_2_1_station_only() {
+    let csms = mock("ocpp2.1").await;
+    let (_child, addr) = start(&csms, &["--protocol", "ocpp2.1"]).await;
+    for body in [
+        json!({"action": "set_variable", "component": "WebPaymentsCtrlr", "variable": "Enabled", "value": "true"}),
+        json!({"action": "set_variable", "component": "WebPaymentsCtrlr", "variable": "URLTemplate",
+               "value": "https://pay.example.com/{chargingstationid}/{evse}/{totp}/{version}"}),
+        json!({"action": "web_payment_url", "evse": 1, "max_time_s": 600}),
+        json!({"action": "validate_vat_number", "vat_number": "NL123456789B01"}),
+    ] {
+        let result = step(addr, STEPS, body.clone(), 200).await;
+        assert_eq!(result["ok"], true, "{body}: {result}");
+    }
+    let detail = settled(addr, STATION, |station| {
+        station["state"]["payment"]["web_payments"][0]["url"].is_string()
+    })
+    .await;
+    let url = detail["state"]["payment"]["web_payments"][0]["url"]
+        .as_str()
+        .unwrap();
+    assert!(url.starts_with("https://pay.example.com/CP-1/1/"), "{url}");
+    assert!(url.ends_with("/v1?maxtime=600"), "{url}");
+    // A 2.0.1 station does not know the steps.
+    let csms = mock("ocpp2.0.1").await;
+    let (_child, addr) = start(&csms, &["--protocol", "ocpp2.0.1"]).await;
+    let refused = step(
+        addr,
+        STEPS,
+        json!({"action": "web_payment_url", "evse": 1}),
+        400,
+    )
+    .await;
+    assert!(
+        refused.to_string().contains("not available for OCPP 2.0.1"),
+        "{refused}"
+    );
+}
+
+#[tokio::test]
 async fn step_catalog_shape_and_errors() {
     let csms = mock("ocpp1.6").await;
     let (_child, addr) = start(&csms, &[]).await;
     for (protocol, count, unit) in [
         ("ocpp1.6", 23, "connector"),
         ("ocpp2.0.1", 26, "evse"),
-        ("ocpp2.1", 29, "evse"),
+        ("ocpp2.1", 32, "evse"),
     ] {
         let catalog = get(addr, &format!("/v1/steps?protocol={protocol}"), 200).await;
         assert_keys(&catalog, &["protocol", "steps"]);

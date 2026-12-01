@@ -477,6 +477,9 @@ impl Action {
                     | Action2::Authorize { .. }
                     | Action2::StartTx { .. }
                     | Action2::PresentToken { .. }
+                    | Action2::PayByCard { .. }
+                    | Action2::ValidateVatNumber { .. }
+                    | Action2::WebPaymentUrl { .. }
             ),
             _ => false,
         }
@@ -1569,6 +1572,12 @@ fn contains_null(value: &Value) -> bool {
     }
 }
 
+/// The steps that take `capture`, per grammar, for the load error.
+const CAPTURE_STEPS_V16: &str = "send_raw, data_transfer and expect_call";
+const CAPTURE_STEPS_V2: &str =
+    "send_raw, data_transfer, expect_call, authorize, start_tx and present_token";
+const CAPTURE_STEPS_V21: &str = "send_raw, data_transfer, expect_call, authorize, start_tx, present_token, pay_by_card, validate_vat_number and web_payment_url";
+
 /// `open_loops` is the number of `repeat` steps around this one; `mode` is the version the
 /// file declares (`Protocol::V16` without a declaration). 2.0.1 and 2.1 share the 2.x grammar.
 fn parse_step(mut table: toml::Table, open_loops: usize, mode: Protocol) -> Result<Step, String> {
@@ -1646,15 +1655,14 @@ fn parse_step(mut table: toml::Table, open_loops: usize, mode: Protocol) -> Resu
     validate_manual_action(&mut action, mode)?;
     super::matcher::validate_patterns(&action, expect.as_ref(), true)?;
     if !capture.is_empty() && !action.accepts_capture() {
-        return Err(if v2 {
-            format!(
-                "action `{tag}`: `capture` is only valid on send_raw, data_transfer, expect_call, authorize, start_tx and present_token steps"
-            )
-        } else {
-            format!(
-                "action `{tag}`: `capture` is only valid on send_raw, data_transfer and expect_call steps"
-            )
-        });
+        let steps = match mode {
+            Protocol::V21 => CAPTURE_STEPS_V21,
+            _ if v2 => CAPTURE_STEPS_V2,
+            _ => CAPTURE_STEPS_V16,
+        };
+        return Err(format!(
+            "action `{tag}`: `capture` is only valid on {steps} steps"
+        ));
     }
     if let Action::SetRule { rule } = &mut action
         && let Some(text) = static_text(rule)

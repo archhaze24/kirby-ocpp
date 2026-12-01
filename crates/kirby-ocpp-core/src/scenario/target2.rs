@@ -254,6 +254,7 @@ fn to_commands(step: &Step, protocol: Protocol) -> Result<Vec<Command2>, String>
     Ok(vec![action])
 }
 
+#[allow(clippy::too_many_lines, reason = "one arm per step")]
 fn v201_commands(action: &Action2) -> Result<Vec<Command2>, String> {
     Ok(match action.clone() {
         Action2::Plug { evse } => vec![Command2::PlugIn { evse }],
@@ -338,6 +339,31 @@ fn v201_commands(action: &Action2) -> Result<Vec<Command2>, String> {
         action @ (Action2::DerAlarm { .. }
         | Action2::OpenEventStream { .. }
         | Action2::CloseEventStream { .. }) => der_stream_commands(action)?,
+        Action2::PayByCard {
+            evse,
+            psp_ref,
+            details,
+            settlement,
+        } => vec![Command2::PayByCard {
+            evse,
+            psp_ref,
+            details,
+            settlement: settlement.unwrap_or_default(),
+        }],
+        Action2::ValidateVatNumber { vat_number, evse } => {
+            vec![Command2::ValidateVatNumber { vat_number, evse }]
+        }
+        Action2::WebPaymentUrl {
+            evse,
+            max_energy_wh,
+            max_time_s,
+            max_cost,
+        } => vec![Command2::WebPaymentUrl {
+            evse,
+            max_energy_wh,
+            max_time_s,
+            max_cost,
+        }],
         Action2::WaitFor { .. } => return Err("not a command".to_owned()),
         Action2::RequestCertificate { certificate_type } => {
             vec![Command2::RequestCertificate { certificate_type }]
@@ -485,7 +511,7 @@ fn check(
         Action::V201(action) => (
             matches!(
                 **action,
-                Action2::Authorize { .. } | Action2::StartTx { .. }
+                Action2::Authorize { .. } | Action2::StartTx { .. } | Action2::PayByCard { .. }
             ),
             matches!(**action, Action2::StartTx { .. }),
         ),
