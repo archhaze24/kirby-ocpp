@@ -384,6 +384,10 @@ pub fn help_sections2(app: &App2) -> Vec<HelpSection> {
             "",
             "The station connects and boots at startup; the header shows the state.",
         )),
+        Tab2::Evse if app.snapshot.battery_swap.enabled => lines.push(row(
+            "",
+            "Battery swap is on: each EVSE is a battery slot, so p does not apply. i puts a battery into a slot, o takes it out, s runs a driver's swap.",
+        )),
         Tab2::Evse => lines.push(row(
             "",
             "Plug and faults of the selected EVSE ([ ] picks another). The connector status follows the EVSE state and cannot be set by hand.",

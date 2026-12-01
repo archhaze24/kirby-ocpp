@@ -76,7 +76,7 @@ fn names<T: WireEnum>() -> Vec<String> {
 }
 
 /// The `IdTokenEnumType` select, on `ISO14443` (the default of the CSMS forms too).
-fn token_type_field() -> Field {
+pub(super) fn token_type_field() -> Field {
     let options = IdTokenType::KNOWN
         .iter()
         .map(|t| t.as_str().to_owned())
@@ -91,7 +91,7 @@ fn token_type_field() -> Field {
     field
 }
 
-fn token_type(value: &str) -> Option<IdTokenType> {
+pub(super) fn token_type(value: &str) -> Option<IdTokenType> {
     IdTokenType::KNOWN
         .iter()
         .find(|t| t.as_str() == value)

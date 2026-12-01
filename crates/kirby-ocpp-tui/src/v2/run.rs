@@ -100,6 +100,7 @@ pub async fn run2(handle: Station2Handle, options: TuiOptions) -> Result<(), Tui
     );
     app.mono = options.monochrome;
     app.time = options.time;
+    app.ev_iso15118 = config.ev.is_some_and(|ev| ev.iso15118.is_on());
     if let Ok(size) = guard.terminal().size() {
         app.size = (size.width, size.height);
     }

@@ -175,6 +175,8 @@ pub struct App2 {
     pub zoom: bool,
     /// Scroll of the details pane.
     pub details: DetailsView,
+    /// The simulated EV speaks ISO 15118 (`--ev-iso15118`; the snapshot does not say).
+    pub ev_iso15118: bool,
 }
 
 impl App2 {
@@ -189,8 +191,8 @@ impl App2 {
             }
         } else {
             // Transaction limits, priority charging, DER alarms, dynamic external limits,
-            // payment and event streams exist only in 2.1; without an entry the keys and the
-            // palette do nothing for them.
+            // payment, event streams and battery swap exist only in 2.1; without an entry the
+            // keys and the palette do nothing for them.
             catalog.retain(|def| !is_v21_only(def.id));
         }
         let evse = snapshot.evses.first().map_or(0, |e| e.id);
@@ -223,6 +225,7 @@ impl App2 {
             last_token: String::new(),
             zoom: false,
             details: DetailsView::new(),
+            ev_iso15118: false,
         }
     }
 
@@ -289,6 +292,7 @@ impl App2 {
                 scenario_running: self.scenario.running,
                 log_has_selection: self.log.selected().is_some(),
                 log_visible: self.log.visible_count(),
+                ev_iso15118: self.ev_iso15118,
             },
         )
     }

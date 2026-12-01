@@ -270,11 +270,13 @@ pub async fn run_fleet2(stations: &[Station2Handle], options: TuiOptions) -> Res
         .iter()
         .map(|handle| {
             let config = handle.config();
-            App2::new(
+            let mut app = App2::new(
                 handle.snapshot(),
                 text::redact_url(&config.url),
                 config.vendor.clone(),
-            )
+            );
+            app.ev_iso15118 = config.ev.is_some_and(|ev| ev.iso15118.is_on());
+            app
         })
         .collect();
     let mut model = FleetApp2::new(apps);

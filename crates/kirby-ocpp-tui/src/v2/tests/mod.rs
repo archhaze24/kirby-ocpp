@@ -1,7 +1,9 @@
-//! Tests of the OCPP 2.x UI: `app.rs` (model), `ui.rs` (render) and `features.rs` (the
-//! certificate, DER, event stream, payment and dynamic external limit actions).
+//! Tests of the OCPP 2.x UI: `app.rs` (model), `ui.rs` (render), `features.rs` (the
+//! certificate, DER, event stream, payment and dynamic external limit actions) and
+//! `ev_features.rs` (battery swap, ISO 15118 charging needs, V2X, network profiles).
 
 mod app;
+mod ev_features;
 mod features;
 mod ui;
 

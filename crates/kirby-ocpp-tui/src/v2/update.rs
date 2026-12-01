@@ -376,7 +376,11 @@ impl App2 {
             | ActionId2::ValidateVatNumber
             | ActionId2::WebPaymentUrl
             | ActionId2::OpenEventStream
-            | ActionId2::CloseEventStream => super::feature_forms::run(self, id, fx),
+            | ActionId2::CloseEventStream
+            | ActionId2::BatteryIn
+            | ActionId2::BatteryOut
+            | ActionId2::BatterySwap
+            | ActionId2::EvChargingNeeds => super::feature_forms::run(self, id, fx),
             ActionId2::LogCopySelected => {
                 if let Some(e) = self.log.selected() {
                     fx.push(Effect2::Copy {

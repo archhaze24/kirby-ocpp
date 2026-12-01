@@ -204,6 +204,10 @@ pub fn done_text2(commands: &[Command2], snapshot: &Snapshot2) -> Option<String>
         Command2::SetTransactionLimit { evse, .. } => {
             format!("Set the transaction limit on EVSE {evse}")
         }
+        // An answered `NotifyEVChargingNeeds` has its own text; `Done` means they wait.
+        Command2::EvChargingNeeds { evse, .. } => {
+            format!("EV charging needs of EVSE {evse} wait for the connection or the queued events")
+        }
         // Authorize and PresentToken have their own outcome texts.
         _ => return None,
     })

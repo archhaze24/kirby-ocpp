@@ -307,13 +307,17 @@ fn palette(app: &mut App2, mut p: Palette, key: KeyEvent, fx: &mut Vec<Effect2>)
 }
 
 fn form(app: &mut App2, mut f: Form, key: KeyEvent, fx: &mut Vec<Effect2>) {
+    let before = f.fields.first().map(|field| field.option);
     match f.handle_key(key) {
         FormEvent::Cancel => {}
         FormEvent::Submit => match f.submit() {
             Some(done) => apply_form(app, f, done, fx),
             None => app.mode = Mode2::Form(f),
         },
-        FormEvent::None => app.mode = Mode2::Form(f),
+        FormEvent::None => {
+            super::feature_forms::follow_pick(&mut f, &app.snapshot, before);
+            app.mode = Mode2::Form(f);
+        }
     }
 }
 

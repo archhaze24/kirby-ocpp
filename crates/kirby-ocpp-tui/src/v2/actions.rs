@@ -118,6 +118,15 @@ pub enum ActionId2 {
     OpenEventStream,
     /// Data: flush and close a periodic event stream (2.1).
     CloseEventStream,
+    // Battery swap and ISO 15118 charging needs; their forms are in `ev_forms.rs`.
+    /// EVSE: the operator puts a battery into an empty slot (2.1 battery swap).
+    BatteryIn,
+    /// EVSE: the operator takes the battery out of a slot (2.1 battery swap).
+    BatteryOut,
+    /// EVSE: a driver swaps batteries (2.1 battery swap).
+    BatterySwap,
+    /// Transaction: the ISO 15118 EV sends its charging needs again.
+    EvChargingNeeds,
     // Logs
     LogCopySelected,
     LogCopyVisible,
@@ -426,6 +435,34 @@ pub fn catalog2(scenarios: &[Scenario]) -> Vec<ActionDef2> {
             "Send the buffered values of a periodic event stream, then ClosePeriodicEventStream (2.1).",
         ),
         def(
+            A::BatteryIn,
+            T::Evse,
+            'i',
+            "Battery in...",
+            "Put a battery into an empty slot (2.1 battery swap): serial number, SoC, SoH; it charges in a transaction of its own.",
+        ),
+        def(
+            A::BatteryOut,
+            T::Evse,
+            'o',
+            "Battery out...",
+            "Take the battery out of a slot (2.1 battery swap); its transaction ends.",
+        ),
+        def(
+            A::BatterySwap,
+            T::Evse,
+            's',
+            "Battery swap...",
+            "A driver swaps batteries (2.1): authorizes with an idToken, returns a battery and takes a charged one.",
+        ),
+        def(
+            A::EvChargingNeeds,
+            T::Transaction,
+            'n',
+            "EV charging needs...",
+            "The ISO 15118 EV announces a new departure time or target SoC and sends NotifyEVChargingNeeds again.",
+        ),
+        def(
             A::LogCopySelected,
             T::Logs,
             'y',
@@ -524,7 +561,60 @@ pub fn is_v21_only(id: ActionId2) -> bool {
             | A::WebPaymentUrl
             | A::OpenEventStream
             | A::CloseEventStream
+            | A::BatteryIn
+            | A::BatteryOut
+            | A::BatterySwap
     )
+}
+
+/// Why the battery swap actions are dimmed while the mode is off.
+pub(super) const SWAP_OFF: &str = "battery swap is off (BatterySwapCtrlr.Enabled)";
+
+/// Why plug / unplug is dimmed on a battery swap station: the engine refuses cables there.
+pub(super) const SWAP_ON: &str =
+    "battery swap is on: the slots take batteries (i puts one in, o takes it out)";
+
+/// Why a battery swap action cannot run: the mode is off, or no slot to act on.
+fn swap_reason(id: ActionId2, snap: &Snapshot2) -> Option<String> {
+    let mode = &snap.battery_swap;
+    if !mode.enabled {
+        return Some(SWAP_OFF.to_owned());
+    }
+    match id {
+        ActionId2::BatteryIn if super::ev_forms::empty_slots(snap).is_empty() => {
+            Some(super::ev_forms::NO_EMPTY_SLOT.to_owned())
+        }
+        ActionId2::BatteryOut if mode.batteries.is_empty() => {
+            Some("no slot has a battery".to_owned())
+        }
+        _ => None,
+    }
+}
+
+/// Why `EvChargingNeeds` cannot run on an EVSE with a transaction: no EV is plugged in, the
+/// EV does not speak ISO 15118 or the station does not take part. Once needs went out
+/// (`ev_needs_status`) the EV takes part; the engine names a missing token itself.
+fn needs_reason(cx: &Context2<'_>) -> Option<String> {
+    let snap = cx.snapshot;
+    let evse = snap.evse(cx.evse)?;
+    // A transaction started by a token before the cable has no EV to speak for it yet.
+    if !evse.connectors.iter().any(|c| c.ev_connected) {
+        return Some(format!("no EV plugged in at EVSE {}", cx.evse));
+    }
+    if evse.ev_needs_status.is_some() {
+        return None;
+    }
+    if !cx.ev_iso15118 {
+        return Some("the EV does not speak ISO 15118 (--ev-iso15118)".to_owned());
+    }
+    let enabled = snap
+        .variables
+        .iter()
+        .find(|v| v.component == "ISO15118Ctrlr" && v.variable == "Enabled" && v.instance.is_none())
+        .and_then(|v| v.value.as_deref());
+    enabled
+        .is_some_and(|v| v.eq_ignore_ascii_case("false"))
+        .then(|| "ISO15118Ctrlr.Enabled is off".to_owned())
 }
 
 /// Why a DER alarm or an event stream close cannot run: nothing in the snapshot to act on.
@@ -583,6 +673,8 @@ pub(super) struct Context2<'a> {
     pub scenario_running: bool,
     pub log_has_selection: bool,
     pub log_visible: usize,
+    /// The simulated EV speaks ISO 15118 (`--ev-iso15118`).
+    pub ev_iso15118: bool,
 }
 
 /// Why `id` cannot run right now; `None` when it can.
@@ -618,11 +710,20 @@ pub(super) fn disabled_reason2(id: ActionId2, cx: &Context2<'_>) -> Option<Strin
         },
         A::Disconnect => (snap.connection == ConnectionState::Disconnected)
             .then(|| "already disconnected".to_owned()),
-        // A token may come before the cable: `TxStartPoint` decides what it starts (E01, E02).
-        A::PlugToggle | A::FaultToggle | A::Meter120 | A::MeterCustom | A::PresentToken => {
-            need_evse()
+        // A battery swap station refuses cables: its slots take batteries.
+        A::PlugToggle => {
+            need_evse().or_else(|| snap.battery_swap.enabled.then(|| SWAP_ON.to_owned()))
         }
+        // A token may come before the cable: `TxStartPoint` decides what it starts (E01, E02).
+        A::FaultToggle
+        | A::Meter120
+        | A::MeterCustom
+        | A::PresentToken
+        | A::PayByCard
+        | A::WebPaymentUrl => need_evse(),
         A::StopTransaction | A::ChargingState | A::PriorityCharging => need_evse().or_else(need_tx),
+        A::BatteryIn | A::BatteryOut | A::BatterySwap => swap_reason(id, snap),
+        A::EvChargingNeeds => need_evse().or_else(need_tx).or_else(|| needs_reason(cx)),
         A::RequestCertificate
         | A::CertificateStatus
         | A::EvCertificate
@@ -630,7 +731,6 @@ pub(super) fn disabled_reason2(id: ActionId2, cx: &Context2<'_>) -> Option<Strin
         | A::ValidateVatNumber
         | A::OpenEventStream
         | A::CloseEventStream => need_conn().or_else(|| feature_reason(id, snap)),
-        A::PayByCard | A::WebPaymentUrl => need_evse(),
         A::LogCopySelected if !cx.log_has_selection => {
             Some("the log has no selected row".to_owned())
         }

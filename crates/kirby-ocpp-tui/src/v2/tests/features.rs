@@ -30,7 +30,7 @@ use crate::v2::feature_forms::GRID_EVENT_FAULTS;
 use crate::v2::feature_panes::{evse_lines, station_lines};
 use crate::v2::{App2, Effect2, Mode2, Msg2, Tab2, draw2, update2};
 
-fn evse(id: u32) -> EvseSnapshot {
+pub(super) fn evse(id: u32) -> EvseSnapshot {
     EvseSnapshot {
         id,
         operative: true,
@@ -69,11 +69,11 @@ fn snapshot(protocol: &str) -> Snapshot2 {
     snap
 }
 
-fn app(protocol: &str) -> App2 {
+pub(super) fn app(protocol: &str) -> App2 {
     App2::new(snapshot(protocol), "ws://localhost/ocpp", "vendor")
 }
 
-fn app21() -> App2 {
+pub(super) fn app21() -> App2 {
     app("ocpp2.1")
 }
 
@@ -90,7 +90,7 @@ fn control(control_type: &str, active: bool) -> DerControlView {
     }
 }
 
-fn stream(id: u32, state: &str) -> EventStreamView {
+pub(super) fn stream(id: u32, state: &str) -> EventStreamView {
     EventStreamView {
         id,
         variable_monitoring_id: id + 100,
@@ -111,7 +111,7 @@ fn key(code: KeyCode) -> Msg2 {
     Msg2::Key(KeyEvent::new(code, KeyModifiers::NONE))
 }
 
-fn press(app: &mut App2, text: &str) -> Vec<Effect2> {
+pub(super) fn press(app: &mut App2, text: &str) -> Vec<Effect2> {
     let mut all = Vec::new();
     for c in text.chars() {
         all.extend(update2(app, key(KeyCode::Char(c))));
@@ -119,12 +119,12 @@ fn press(app: &mut App2, text: &str) -> Vec<Effect2> {
     all
 }
 
-fn press_code(app: &mut App2, code: KeyCode) -> Vec<Effect2> {
+pub(super) fn press_code(app: &mut App2, code: KeyCode) -> Vec<Effect2> {
     update2(app, key(code))
 }
 
 /// The commands of the only send among `effects`, with its label and `show_response`.
-fn sent(effects: &[Effect2]) -> (String, Vec<Command2>, bool) {
+pub(super) fn sent(effects: &[Effect2]) -> (String, Vec<Command2>, bool) {
     let sends: Vec<_> = effects
         .iter()
         .filter_map(|e| match e {
@@ -140,26 +140,26 @@ fn sent(effects: &[Effect2]) -> (String, Vec<Command2>, bool) {
     sends.into_iter().next().expect("one send")
 }
 
-fn form_title(app: &App2) -> String {
+pub(super) fn form_title(app: &App2) -> String {
     match &app.mode {
         Mode2::Form(f) => f.title.clone(),
         other => panic!("expected a form, found {}", other.name()),
     }
 }
 
-fn form_error(app: &App2) -> Option<String> {
+pub(super) fn form_error(app: &App2) -> Option<String> {
     match &app.mode {
         Mode2::Form(f) => f.fields.iter().find_map(|x| x.error.clone()),
         _ => None,
     }
 }
 
-fn notice(app: &App2) -> (String, NoticeLevel) {
+pub(super) fn notice(app: &App2) -> (String, NoticeLevel) {
     let n = app.notice.as_ref().expect("a notice");
     (n.text.clone(), n.level)
 }
 
-fn done(app: &mut App2, label: &str, payload: serde_json::Value) {
+pub(super) fn done(app: &mut App2, label: &str, payload: serde_json::Value) {
     update2(
         app,
         Msg2::CommandDone {
@@ -170,7 +170,7 @@ fn done(app: &mut App2, label: &str, payload: serde_json::Value) {
     );
 }
 
-fn render(app: &App2, w: u16, h: u16) -> String {
+pub(super) fn render(app: &App2, w: u16, h: u16) -> String {
     let mut term = Terminal::new(TestBackend::new(w, h)).expect("terminal");
     term.draw(|f| draw2(f, app)).expect("draw");
     let buf = term.backend().buffer().clone();
@@ -759,16 +759,39 @@ fn close_event_stream_picks_a_stream_and_removes_a_lone_monitor() {
             remove_monitor: true,
         }]
     );
+    // The monitor choice follows the picked stream: an open one is kept by default.
     press(&mut a, "O");
     press_code(&mut a, KeyCode::Right);
-    press_code(&mut a, KeyCode::Down);
-    press_code(&mut a, KeyCode::Left);
     let (_, commands, _) = sent(&press_code(&mut a, KeyCode::Enter));
     assert_eq!(
         commands,
         vec![Command2::CloseEventStream {
             id: 5,
             remove_monitor: false,
+        }]
+    );
+    // ... and may still be changed after the pick; picking back the lone monitor removes it.
+    press(&mut a, "O");
+    press_code(&mut a, KeyCode::Right);
+    press_code(&mut a, KeyCode::Down);
+    press_code(&mut a, KeyCode::Right);
+    let (_, commands, _) = sent(&press_code(&mut a, KeyCode::Enter));
+    assert_eq!(
+        commands,
+        vec![Command2::CloseEventStream {
+            id: 5,
+            remove_monitor: true,
+        }]
+    );
+    a.snapshot.event_streams = vec![stream(5, "open"), stream(3, "monitor")];
+    press(&mut a, "O");
+    press_code(&mut a, KeyCode::Right);
+    let (_, commands, _) = sent(&press_code(&mut a, KeyCode::Enter));
+    assert_eq!(
+        commands,
+        vec![Command2::CloseEventStream {
+            id: 3,
+            remove_monitor: true,
         }]
     );
 }
@@ -846,7 +869,7 @@ fn evse_details_show_the_card_payment_and_the_qr_code_url() {
     assert!(!text.contains('\u{1b}'), "{text}");
 }
 
-fn text_of(lines: &[ratatui::text::Line<'_>]) -> Vec<String> {
+pub(super) fn text_of(lines: &[ratatui::text::Line<'_>]) -> Vec<String> {
     lines
         .iter()
         .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())

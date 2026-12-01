@@ -19,7 +19,7 @@ use super::forms::{
     selected, text,
 };
 use crate::app::{Detail, NoticeLevel};
-use crate::forms::{Field, FieldKind, FieldValue, Form};
+use crate::forms::{Field, FieldKind, FieldValue, Form, FormKind};
 use crate::text::{sanitize, truncate};
 
 /// Names of the generic forms (the `kind` of [`crate::forms::Submitted::Generic`]).
@@ -207,6 +207,12 @@ pub(super) fn update_external_limit_form(max_evse: u32) -> Form {
             ])),
             Field::new("local generation", FieldKind::Select, "")
                 .with_options(options(&["no", "yes"])),
+            // For a profile with `operationMode` `ExternalSetpoint`, in its unit.
+            Field::new(
+                "setpoint (optional, <0 discharges)",
+                FieldKind::OptionalText,
+                "",
+            ),
         ],
         max_evse,
     )
@@ -305,8 +311,47 @@ fn stream_option(id: u32, component: &str, variable: &str, state: &str) -> Strin
     )
 }
 
-/// Flush and close a periodic event stream; when the first listed monitor has no open
-/// stream the form opens on "remove it", the only choice that works for it.
+/// The `monitor` choice that fits stream `pick` of the close form: "remove it" for a
+/// monitor without an open stream (the only choice that works for it), else "keep it".
+fn monitor_choice(snap: &Snapshot2, id: u32) -> usize {
+    usize::from(
+        snap.event_streams
+            .iter()
+            .any(|s| s.id == id && s.state == "monitor"),
+    )
+}
+
+/// The stream id of an option of [`stream_option`].
+fn stream_id(option: &str) -> Option<u32> {
+    option
+        .split_once(':')
+        .and_then(|(id, _)| id.parse::<u32>().ok())
+}
+
+/// Keeps the fields of a form that depend on another one in step after a key: the `monitor`
+/// choice of the close form follows the picked stream, looked up by id (the snapshot may
+/// have changed since the form opened). `before` is the option of the first field before
+/// the key.
+pub(super) fn follow_pick(form: &mut Form, snap: &Snapshot2, before: Option<usize>) {
+    if form.kind != FormKind::Generic(CLOSE_EVENT_STREAM) {
+        return;
+    }
+    let Some(field) = form.fields.first() else {
+        return;
+    };
+    if Some(field.option) == before {
+        return;
+    }
+    let Some(id) = field.options.get(field.option).and_then(|o| stream_id(o)) else {
+        return;
+    };
+    if let Some(monitor) = form.fields.get_mut(1) {
+        monitor.option = monitor_choice(snap, id);
+    }
+}
+
+/// Flush and close a periodic event stream; the `monitor` choice opens on (and follows) the
+/// one that works for the picked stream.
 pub(super) fn close_event_stream_form(snap: &Snapshot2) -> Form {
     let streams: Vec<String> = snap
         .event_streams
@@ -317,12 +362,8 @@ pub(super) fn close_event_stream_form(snap: &Snapshot2) -> Form {
         "keep it (reports with NotifyEvent)",
         "remove it",
     ]));
-    if snap
-        .event_streams
-        .first()
-        .is_some_and(|s| s.state == "monitor")
-    {
-        monitor.option = 1;
+    if let Some(first) = snap.event_streams.first() {
+        monitor.option = monitor_choice(snap, first.id);
     }
     Form::generic(
         CLOSE_EVENT_STREAM,
@@ -335,8 +376,12 @@ pub(super) fn close_event_stream_form(snap: &Snapshot2) -> Form {
     )
 }
 
-/// Runs one of the actions of this module: opens its form or sends its command.
+/// Runs one of the actions of this module (or of [`super::ev_forms`]): opens its form or
+/// sends its command.
 pub(super) fn run(app: &mut App2, id: ActionId2, fx: &mut Vec<Effect2>) {
+    if super::ev_forms::run(app, id) {
+        return;
+    }
     let evse = app.evse;
     let max_evse = app.snapshot.evses.last().map_or(1, |e| e.id);
     let form = match id {
@@ -379,7 +424,7 @@ pub(super) fn pending_action(command: &Command2) -> Option<&'static str> {
             "NotifyChargingLimit"
         }
         Command2::ClearExternalLimit { .. } => "ClearedChargingLimit",
-        _ => return None,
+        _ => return super::ev_forms::pending_action(command),
     })
 }
 
@@ -476,6 +521,19 @@ fn plan_update_external_limit(values: &[FieldValue]) -> Result<Planned, FieldPro
         2 => Some(ChargingRateUnit::A),
         _ => None,
     };
+    // Signed: a setpoint below 0 asks the EV to discharge.
+    let setpoint = match text(values, 5).trim() {
+        "" => None,
+        raw => match raw.parse::<f64>() {
+            Ok(n) if n.is_finite() => Some(n),
+            _ => {
+                return Err((
+                    5,
+                    "setpoint must be a number (below 0 discharges)".to_owned(),
+                ));
+            }
+        },
+    };
     Ok(Planned::one(
         "update external limit",
         Command2::UpdateExternalLimit {
@@ -484,7 +542,7 @@ fn plan_update_external_limit(values: &[FieldValue]) -> Result<Planned, FieldPro
             limit,
             unit,
             local_generation: selected(values, 4).0 == 1,
-            setpoint: None,
+            setpoint,
         },
         false,
     ))
@@ -580,10 +638,7 @@ fn plan_open_event_stream(values: &[FieldValue]) -> Result<Planned, FieldProblem
 }
 
 fn plan_close_event_stream(values: &[FieldValue]) -> Result<Planned, FieldProblem> {
-    let id = selected(values, 0)
-        .1
-        .split_once(':')
-        .and_then(|(id, _)| id.parse::<u32>().ok())
+    let id = stream_id(selected(values, 0).1)
         .ok_or_else(|| (0, "no event stream is open".to_owned()))?;
     Ok(Planned::one(
         "close event stream",
@@ -629,7 +684,8 @@ pub(super) fn plan(
         WEB_PAYMENT_URL => plan_web_payment_url(values),
         OPEN_EVENT_STREAM => plan_open_event_stream(values),
         CLOSE_EVENT_STREAM => plan_close_event_stream(values),
-        _ => Err((0, "unknown form".to_owned())),
+        _ => super::ev_forms::plan(kind, values)
+            .unwrap_or_else(|| Err((0, "unknown form".to_owned()))),
     }
 }
 
@@ -715,6 +771,6 @@ pub(super) fn response(app: &mut App2, label: &str, payload: &Value) -> bool {
             }
             None => false,
         },
-        _ => false,
+        _ => super::ev_forms::response(app, label, payload),
     }
 }

@@ -6,14 +6,16 @@
 //! ([`crate::palette`]), the log view ([`crate::logview`]) and the terminal guard.
 //!
 //! File ownership: `app.rs`, `actions.rs`, `keys.rs`, `forms.rs`, `feature_forms.rs`
-//! (certificates, DER, event streams, payment, dynamic external limits), `update.rs` and
-//! `tests/app.rs` are the model; `ui.rs`, `panes.rs`, `feature_panes.rs`, `browser.rs`,
-//! `run.rs` and `tests/ui.rs` are the view and the loop; `tests/features.rs` covers both
-//! for the feature actions.
+//! (certificates, DER, event streams, payment, dynamic external limits), `ev_forms.rs`
+//! (battery swap, ISO 15118 charging needs), `update.rs` and `tests/app.rs` are the model;
+//! `ui.rs`, `panes.rs`, `feature_panes.rs`, `browser.rs`, `run.rs` and `tests/ui.rs` are the
+//! view and the loop; `tests/features.rs` and `tests/ev_features.rs` cover both for the
+//! feature actions.
 
 mod actions;
 mod app;
 mod browser;
+mod ev_forms;
 mod feature_forms;
 mod feature_panes;
 mod fleet;
