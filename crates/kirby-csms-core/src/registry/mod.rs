@@ -29,24 +29,104 @@ mod template;
 
 pub use template::payload_template;
 
-/// Where an action comes from, for grouping in menus.
+/// The menu group of an action. OCPP 1.6 has two: the base specification (`Core`) and the
+/// security whitepaper (`Security`). The OCPP 2.x actions are grouped by the functional
+/// blocks of the specification, a few small blocks merged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ActionGroup {
-    /// Part of the base specification of the protocol.
+    /// Part of the base specification of OCPP 1.6.
     Core,
-    /// An extension of the security whitepaper (OCPP 1.6 only; 2.0.1 includes security in
-    /// the base specification).
+    /// Certificates and security: the OCPP 1.6 security whitepaper, blocks A and M of 2.x.
     Security,
+    /// Device model, reports, reset and network profiles (2.x block B).
+    Provisioning,
+    /// The authorization cache and the local list (2.x blocks C and D).
+    Authorization,
+    /// Remote start and stop, transaction status, triggers, unlock and availability (2.x
+    /// blocks E, F and G).
+    RemoteControl,
+    /// Reservations (2.x block H).
+    Reservation,
+    /// Tariffs, cost and payment (2.x block I).
+    TariffAndCost,
+    /// Charging profiles and schedules (2.x block K).
+    SmartCharging,
+    /// Bidirectional power transfer (2.1 block Q).
+    Bidirectional,
+    /// DER control (2.1 block R).
+    DerControl,
+    /// Battery swapping (2.1 block S).
+    BatterySwap,
+    /// Firmware updates and the local firmware repository (2.x block L).
+    Firmware,
+    /// Logs, monitoring, customer information and event streams (2.x block N).
+    Diagnostics,
+    /// Display messages (2.x block O).
+    Display,
+    /// Vendor-specific data transfer (2.x block P).
+    DataTransfer,
 }
 
 impl ActionGroup {
-    /// A stable lowercase name: `core` or `security`.
+    /// A stable lowercase name: `core`, `security`, `provisioning`, `authorization`,
+    /// `remote_control`, `reservation`, `tariff_and_cost`, `smart_charging`, `bidirectional`,
+    /// `der_control`, `battery_swap`, `firmware`, `diagnostics`, `display` or `data_transfer`.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Core => "core",
             Self::Security => "security",
+            Self::Provisioning => "provisioning",
+            Self::Authorization => "authorization",
+            Self::RemoteControl => "remote_control",
+            Self::Reservation => "reservation",
+            Self::TariffAndCost => "tariff_and_cost",
+            Self::SmartCharging => "smart_charging",
+            Self::Bidirectional => "bidirectional",
+            Self::DerControl => "der_control",
+            Self::BatterySwap => "battery_swap",
+            Self::Firmware => "firmware",
+            Self::Diagnostics => "diagnostics",
+            Self::Display => "display",
+            Self::DataTransfer => "data_transfer",
         }
+    }
+
+    /// The heading of the group in a menu, in sentence case.
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Core => "Core",
+            Self::Security => "Security",
+            Self::Provisioning => "Provisioning",
+            Self::Authorization => "Authorization",
+            Self::RemoteControl => "Remote control",
+            Self::Reservation => "Reservation",
+            Self::TariffAndCost => "Tariffs and cost",
+            Self::SmartCharging => "Smart charging",
+            Self::Bidirectional => "Bidirectional power",
+            Self::DerControl => "DER control",
+            Self::BatterySwap => "Battery swap",
+            Self::Firmware => "Firmware",
+            Self::Diagnostics => "Diagnostics",
+            Self::Display => "Display messages",
+            Self::DataTransfer => "Data transfer",
+        }
+    }
+}
+
+/// When a form field applies: while the field named `field` holds one of `values`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Condition {
+    /// The JSON key of the field the condition reads (a choice field of the same action).
+    pub field: &'static str,
+    /// The values of that field for which the condition holds.
+    pub values: &'static [&'static str],
+}
+
+impl Condition {
+    /// Whether the condition holds while its field has the value `value`.
+    pub fn holds(&self, value: &str) -> bool {
+        self.values.contains(&value)
     }
 }
 
@@ -86,10 +166,46 @@ pub struct FieldSpec {
     pub choices: &'static [&'static str],
     /// The initial value, when there is a fixed one.
     pub default: Option<&'static str>,
-    /// Whether the request is invalid without a value.
+    /// Whether the request is invalid without a value; for a field with a condition, while
+    /// the condition holds (the station may need it although the schema allows leaving it
+    /// out).
     pub required: bool,
     /// A short note for the person filling the form.
     pub hint: &'static str,
+    /// When the field applies; `None` for always. A field whose condition does not hold is
+    /// hidden and left out of the payload. One JSON key can have a field per condition (a
+    /// required, prefilled one for some values of the other field and an optional one for
+    /// the rest); their conditions never hold together.
+    pub when: Option<Condition>,
+}
+
+impl FieldSpec {
+    /// The default as a JSON value of the type the payload takes: a number for an
+    /// `Integer`, `true` or `false` for a `Boolean`, the parsed value for a `Json` field and a
+    /// string otherwise. `None` without a default.
+    pub fn default_value(&self) -> Option<Value> {
+        let text = self.default?;
+        let parsed = match self.ty {
+            FieldType::Integer => text.parse::<i64>().ok().map(Value::from),
+            FieldType::Boolean => text.parse::<bool>().ok().map(Value::Bool),
+            FieldType::Json => serde_json::from_str(text).ok(),
+            _ => None,
+        };
+        Some(parsed.unwrap_or_else(|| Value::String(text.to_owned())))
+    }
+
+    /// Whether the field is required while the other fields hold `value_of` (the value of a
+    /// field by JSON key): when `required` and the field applies.
+    pub fn required_with<'a>(&self, value_of: impl Fn(&str) -> Option<&'a str>) -> bool {
+        self.required && self.applies_with(value_of)
+    }
+
+    /// Whether the field applies while the other fields hold `value_of`: always without a
+    /// condition.
+    pub fn applies_with<'a>(&self, value_of: impl Fn(&str) -> Option<&'a str>) -> bool {
+        self.when
+            .is_none_or(|when| value_of(when.field).is_some_and(|value| when.holds(value)))
+    }
 }
 
 /// One action a central system can send.
@@ -108,7 +224,7 @@ pub struct ActionSpec {
 }
 
 impl ActionSpec {
-    /// The field whose JSON key is `name`.
+    /// The (first) field whose JSON key is `name`.
     pub fn field(&self, name: &str) -> Option<&'static FieldSpec> {
         self.fields.iter().find(|field| field.name == name)
     }

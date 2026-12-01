@@ -3,18 +3,45 @@
 //!
 //! OCPP 2.1 keeps every 2.0.1 action, so the table is the [2.0.1 one](super::ocpp201) with
 //! the entries (and their forms) reused as they are, except `Reset`, `CertificateSigned`,
-//! `InstallCertificate` and `SetNetworkProfile`, whose 2.1 requests take more values; plus 15
-//! central-system actions that only 2.1 has. Of those, `GetPeriodicEventStream` takes no
-//! input; the others have forms (`SetDERControl` with one optional JSON field per control
-//! object). The 12 station actions 2.1
+//! `InstallCertificate`, `SetNetworkProfile`, `RequestStartTransaction` and `ReserveNow`,
+//! whose 2.1 requests take more values; plus 15 central-system actions that only 2.1 has. Of
+//! those, `GetPeriodicEventStream` takes no input; the others have forms (`SetDERControl` with
+//! one JSON field per control object, each applying only to its control types). The 12
+//! station actions 2.1
 //! added are 11 CALLs and the SEND message `NotifyPeriodicEventStream`, which is not a CALL
 //! and so has no entry in the list of actions a station sends.
 //! The names follow the payload layer (`kirby_ocpp_core::ocpp::v2::registry`).
 
 use super::ocpp201::{
-    self, ID_TOKEN_TYPES, action, choice, field, json, number, pem, text, with_default, with_hint,
+    self, action, choice, field, json, number, pem, text, with_default, with_hint,
 };
-use super::{ActionSpec, FieldSpec, FieldType, ProtocolActions};
+use super::{ActionSpec, Condition, FieldSpec, FieldType, ProtocolActions};
+
+/// The id token types of 2.1 (`IdTokenEnumStringType` of the appendix). The schema takes any
+/// string of at most 20 characters; these are the values the specification defines.
+const ID_TOKEN_TYPES_21: &[&str] = &[
+    "Central",
+    "DirectPayment",
+    "eMAID",
+    "EVCCID",
+    "ISO14443",
+    "ISO15693",
+    "KeyCode",
+    "Local",
+    "MacAddress",
+    "NEVI",
+    "NoAuthorization",
+    "VIN",
+];
+/// The id token of a 2.1 request: up to 255 characters, a 2.1 token type.
+const ID_TOKEN_21: FieldSpec = with_hint(
+    text("idToken.idToken", "idToken", true),
+    "at most 255 characters",
+);
+const ID_TOKEN_TYPE_21: FieldSpec = with_default(
+    choice("idToken.type", "idToken type", ID_TOKEN_TYPES_21, true),
+    "ISO14443",
+);
 
 const fn boolean(name: &'static str, label: &'static str, required: bool) -> FieldSpec {
     field(name, label, FieldType::Boolean, required)
@@ -59,14 +86,44 @@ const DER_CONTROL_TYPE: FieldSpec = choice(
     DER_CONTROL_TYPES,
     false,
 );
-/// One control object of `SetDERControl`; the hint names the members the schema requires
-/// besides `priority` (every object has it), and for `curve` the control types it serves.
-const fn der_object(name: &'static str, label: &'static str, hint: &'static str) -> FieldSpec {
-    with_hint(json(name, label, false), hint)
+/// The control types whose control object is `curve`: the curve and trip types.
+const DER_CURVE_TYPES: &[&str] = &[
+    "FreqWatt",
+    "HFMustTrip",
+    "HFMayTrip",
+    "HVMustTrip",
+    "HVMomCess",
+    "HVMayTrip",
+    "LFMustTrip",
+    "LVMustTrip",
+    "LVMomCess",
+    "LVMayTrip",
+    "PowerMonitoringMustTrip",
+    "VoltVar",
+    "VoltWatt",
+    "WattPF",
+    "WattVar",
+];
+/// One control object of `SetDERControl`: shown (and required) only while `controlType` is
+/// one of `types`, prefilled with a valid default control. The hint names the members.
+const fn der_object(
+    name: &'static str,
+    types: &'static [&'static str],
+    hint: &'static str,
+    default: &'static str,
+) -> FieldSpec {
+    FieldSpec {
+        when: Some(Condition {
+            field: "controlType",
+            values: types,
+        }),
+        ..with_default(with_hint(json(name, name, true), hint), default)
+    }
 }
 /// `SetDERControl`: the control and the object of its `controlType` (R04.FR.16): `curve` for
 /// the curve and trip types, else the object named after the type. The schema allows several
-/// objects; a station refuses a request with more than one or with one of another type.
+/// objects; a station refuses a request with more than one or with one of another type, so
+/// the form shows only the one the chosen type needs.
 const SET_DER_CONTROL: [FieldSpec; 11] = [
     with_default(
         choice("controlType", "controlType", DER_CONTROL_TYPES, true),
@@ -75,7 +132,7 @@ const SET_DER_CONTROL: [FieldSpec; 11] = [
     with_default(
         with_hint(
             boolean("isDefault", "isDefault", true),
-            "false: scheduled; needs startTime, duration",
+            "true: a default control; false: scheduled, with startTime and duration in the control object",
         ),
         "true",
     ),
@@ -88,35 +145,51 @@ const SET_DER_CONTROL: [FieldSpec; 11] = [
     ),
     der_object(
         "curve",
-        "curve (optional)",
-        "FreqWatt/Volt*/Watt*/trips: yUnit, curveData",
+        DER_CURVE_TYPES,
+        "JSON object: priority, yUnit, curveData (1 to 10 points {x, y})",
+        r#"{"priority":1,"yUnit":"PctMaxW","curveData":[{"x":50.2,"y":100},{"x":51.5,"y":0}]}"#,
     ),
     der_object(
         "enterService",
-        "enterService (optional)",
-        "high/lowVoltage, high/lowFreq",
+        &["EnterService"],
+        "JSON object: priority, highVoltage, lowVoltage, highFreq, lowFreq",
+        r#"{"priority":1,"highVoltage":253,"lowVoltage":207,"highFreq":50.1,"lowFreq":49.9}"#,
     ),
     der_object(
         "fixedPFAbsorb",
-        "fixedPFAbsorb (optional)",
-        "displacement, excitation",
+        &["FixedPFAbsorb"],
+        "JSON object: priority, displacement, excitation",
+        r#"{"priority":1,"displacement":0.95,"excitation":false}"#,
     ),
     der_object(
         "fixedPFInject",
-        "fixedPFInject (optional)",
-        "displacement, excitation",
+        &["FixedPFInject"],
+        "JSON object: priority, displacement, excitation",
+        r#"{"priority":1,"displacement":0.95,"excitation":true}"#,
     ),
-    der_object("fixedVar", "fixedVar (optional)", "setpoint, unit"),
+    der_object(
+        "fixedVar",
+        &["FixedVar"],
+        "JSON object: priority, setpoint, unit",
+        r#"{"priority":1,"setpoint":10,"unit":"PctMaxVar"}"#,
+    ),
     der_object(
         "freqDroop",
-        "freqDroop (optional)",
-        "over/underFreq, over/underDroop, responseTime",
+        &["FreqDroop"],
+        "JSON object: priority, overFreq, underFreq, overDroop, underDroop, responseTime",
+        r#"{"priority":1,"overFreq":50.2,"underFreq":49.8,"overDroop":5,"underDroop":5,"responseTime":1}"#,
     ),
-    der_object("gradient", "gradient (optional)", "gradient, softGradient"),
+    der_object(
+        "gradient",
+        &["Gradients"],
+        "JSON object: priority, gradient, softGradient",
+        r#"{"priority":1,"gradient":10,"softGradient":5}"#,
+    ),
     der_object(
         "limitMaxDischarge",
-        "limitMaxDischarge (optional)",
-        "pctMaxDischargePower (optional)",
+        &["LimitMaxDischarge"],
+        "JSON object: priority, optional pctMaxDischargePower",
+        r#"{"priority":1,"pctMaxDischargePower":50}"#,
     ),
 ];
 /// A small valid tariff to start from: a price per kWh.
@@ -269,14 +342,8 @@ const NEW_CSMS_ACTIONS: [ActionSpec; 15] = [
         "Request battery swap",
         "RequestBatterySwap: ask the station to start a battery swap for a token",
         &[
-            with_hint(
-                text("idToken.idToken", "idToken", true),
-                "at most 255 characters",
-            ),
-            with_default(
-                choice("idToken.type", "idToken type", ID_TOKEN_TYPES, true),
-                "ISO14443",
-            ),
+            ID_TOKEN_21,
+            ID_TOKEN_TYPE_21,
             number("requestId", "requestId", true),
         ],
     ),
@@ -375,7 +442,34 @@ const OCPP_INTERFACES_21: &[&str] = &[
 const OCPP_VERSIONS_21: &[&str] = &["OCPP12", "OCPP15", "OCPP16", "OCPP20", "OCPP201", "OCPP21"];
 
 /// 2.0.1 actions whose 2.1 request changed: the 2.1 forms replace them in the merged table.
-const REPLACED_21: [ActionSpec; 4] = [
+/// The id token of 2.1 is longer and its type an open list.
+const REPLACED_21: [ActionSpec; 6] = [
+    action(
+        "RequestStartTransaction",
+        "Request start transaction",
+        "RequestStartTransaction with an id token, optionally on an EVSE",
+        &[
+            ID_TOKEN_21,
+            ID_TOKEN_TYPE_21,
+            with_default(number("remoteStartId", "remoteStartId", true), "1"),
+            with_hint(number("evseId", "EVSE (optional)", false), "1 or higher"),
+        ],
+    ),
+    action(
+        "ReserveNow",
+        "Reserve now",
+        "ReserveNow: hold an EVSE, or any EVSE, for an id token until a time",
+        &[
+            with_default(number("id", "reservation id", true), "1"),
+            with_hint(
+                text("expiryDateTime", "expiryDateTime", true),
+                "RFC 3339 UTC, e.g. 2030-01-01T00:00:00Z",
+            ),
+            ID_TOKEN_21,
+            ID_TOKEN_TYPE_21,
+            with_hint(number("evseId", "EVSE (optional)", false), "1 or higher"),
+        ],
+    ),
     action(
         "CertificateSigned",
         "Certificate signed",
@@ -691,17 +785,88 @@ mod tests {
             .map(|f| f.name)
             .collect();
         assert_eq!(json_fields, objects);
-        // The defaults with the object of the default type make a valid request.
-        let payload = serde_json::json!({
-            "controlType": spec.field("controlType").and_then(|f| f.default),
-            "isDefault": spec.field("isDefault").and_then(|f| f.default) == Some("true"),
-            "controlId": spec.field("controlId").and_then(|f| f.default),
-            "freqDroop": {"priority": 1, "overFreq": 50.5, "underFreq": 49.5,
-                "overDroop": 5.0, "underDroop": 5.0, "responseTime": 1.0},
-        });
-        schemas
-            .validate_request("SetDERControl", &payload)
-            .expect("valid");
+    }
+
+    /// For every control type exactly one control object applies (the one R04.FR.16 names),
+    /// and the defaults with that object make a schema-valid default control.
+    #[test]
+    fn each_der_control_type_gets_one_prefilled_object() {
+        let spec = registry::csms_action("ocpp2.1", "SetDERControl").expect("registered");
+        let schemas = SchemaRegistry::for_protocol(Protocol::V21).unwrap();
+        let control_type = spec.field("controlType").expect("controlType");
+        assert_eq!(control_type.default, Some("FreqDroop"));
+        for kind in control_type.choices {
+            let value_of = |name: &str| (name == "controlType").then_some(*kind);
+            let applying: Vec<&FieldSpec> = spec
+                .fields
+                .iter()
+                .filter(|f| f.when.is_some() && f.applies_with(value_of))
+                .collect();
+            assert_eq!(applying.len(), 1, "{kind}: {applying:?}");
+            let object = applying[0];
+            assert!(object.required_with(value_of), "{kind}: required");
+            let expected = match *kind {
+                "Gradients" => "gradient".to_owned(),
+                kind if DER_CURVE_TYPES.contains(&kind) => "curve".to_owned(),
+                kind => {
+                    let mut name = kind.to_owned();
+                    name[..1].make_ascii_lowercase();
+                    name
+                }
+            };
+            assert_eq!(object.name, expected, "{kind}");
+            let mut payload = serde_json::json!({
+                "controlType": kind,
+                "isDefault": spec.field("isDefault").and_then(FieldSpec::default_value),
+                "controlId": spec.field("controlId").and_then(|f| f.default),
+            });
+            payload[object.name] = object.default_value().expect("prefilled");
+            schemas
+                .validate_request("SetDERControl", &payload)
+                .unwrap_or_else(|e| panic!("{kind}: {e}"));
+        }
+    }
+
+    #[test]
+    fn id_tokens_take_the_2_1_types_and_length() {
+        for name in [
+            "RequestStartTransaction",
+            "ReserveNow",
+            "RequestBatterySwap",
+        ] {
+            let spec = registry::csms_action("ocpp2.1", name).expect("registered");
+            let kind = spec.field("idToken.type").expect("type");
+            assert_eq!(kind.choices, ID_TOKEN_TYPES_21, "{name}");
+            assert!(kind.choices.contains(&"DirectPayment"));
+            assert_eq!(
+                spec.field("idToken.idToken").map(|f| f.hint),
+                Some("at most 255 characters"),
+                "{name}"
+            );
+            let old = registry::csms_action("ocpp2.0.1", name);
+            if let Some(old) = old {
+                assert_eq!(
+                    old.field("idToken.idToken").map(|f| f.hint),
+                    Some("at most 36 characters")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_2_1_action_has_a_functional_group() {
+        for spec in &CSMS_ACTIONS {
+            assert_ne!(spec.group, super::super::ActionGroup::Core, "{}", spec.name);
+        }
+        let group = |name| registry::csms_action("ocpp2.1", name).map(|spec| spec.group);
+        assert_eq!(
+            group("SetDERControl"),
+            Some(super::super::ActionGroup::DerControl)
+        );
+        assert_eq!(
+            group("RequestBatterySwap"),
+            Some(super::super::ActionGroup::BatterySwap)
+        );
     }
 
     #[test]

@@ -6,10 +6,10 @@
 //! Twenty-two central-system actions have a typed payload and a form specification, and the
 //! four certificate actions (`CertificateSigned`, `DeleteCertificate`,
 //! `GetInstalledCertificateIds`, `InstallCertificate`) and `SetNetworkProfile` have a form as
-//! well. The other 13 have no fields: their payload is sent raw. 2.0.1 integrates the security extensions into the
-//! base specification, so every action is in the core group.
+//! well. The other 13 have no fields: their payload is sent raw. The menu groups follow the
+//! functional blocks of the specification ([`GROUPS`]).
 
-use super::{ActionGroup, ActionSpec, FieldSpec, FieldType, ProtocolActions};
+use super::{ActionGroup, ActionSpec, Condition, FieldSpec, FieldType, ProtocolActions};
 
 pub(super) const fn field(
     name: &'static str,
@@ -25,6 +25,7 @@ pub(super) const fn field(
         default: None,
         required,
         hint: "",
+        when: None,
     }
 }
 
@@ -71,11 +72,105 @@ pub(super) const fn action(
 ) -> ActionSpec {
     ActionSpec {
         name,
-        group: ActionGroup::Core,
+        group: group_of(name),
         title,
         summary,
         fields,
     }
+}
+
+/// The menu group of every central-system action of 2.0.1 and 2.1, by functional block.
+const GROUPS: &[(&str, ActionGroup)] = {
+    use ActionGroup::{
+        Authorization, BatterySwap, Bidirectional, DataTransfer, DerControl, Diagnostics, Display,
+        Firmware, Provisioning, RemoteControl, Reservation, Security, SmartCharging, TariffAndCost,
+    };
+    &[
+        ("AFRRSignal", Bidirectional),
+        ("AdjustPeriodicEventStream", Diagnostics),
+        ("CancelReservation", Reservation),
+        ("CertificateSigned", Security),
+        ("ChangeAvailability", RemoteControl),
+        ("ChangeTransactionTariff", TariffAndCost),
+        ("ClearCache", Authorization),
+        ("ClearChargingProfile", SmartCharging),
+        ("ClearDERControl", DerControl),
+        ("ClearDisplayMessage", Display),
+        ("ClearTariffs", TariffAndCost),
+        ("ClearVariableMonitoring", Diagnostics),
+        ("CostUpdated", TariffAndCost),
+        ("CustomerInformation", Diagnostics),
+        ("DataTransfer", DataTransfer),
+        ("DeleteCertificate", Security),
+        ("GetBaseReport", Provisioning),
+        ("GetChargingProfiles", SmartCharging),
+        ("GetCompositeSchedule", SmartCharging),
+        ("GetDERControl", DerControl),
+        ("GetDisplayMessages", Display),
+        ("GetInstalledCertificateIds", Security),
+        ("GetLocalListVersion", Authorization),
+        ("GetLog", Diagnostics),
+        ("GetMonitoringReport", Diagnostics),
+        ("GetPeriodicEventStream", Diagnostics),
+        ("GetReport", Provisioning),
+        ("GetTariffs", TariffAndCost),
+        ("GetTransactionStatus", RemoteControl),
+        ("GetVariables", Provisioning),
+        ("InstallCertificate", Security),
+        ("NotifyAllowedEnergyTransfer", Bidirectional),
+        ("NotifyWebPaymentStarted", TariffAndCost),
+        ("PublishFirmware", Firmware),
+        ("RequestBatterySwap", BatterySwap),
+        ("RequestStartTransaction", RemoteControl),
+        ("RequestStopTransaction", RemoteControl),
+        ("ReserveNow", Reservation),
+        ("Reset", Provisioning),
+        ("SendLocalList", Authorization),
+        ("SetChargingProfile", SmartCharging),
+        ("SetDERControl", DerControl),
+        ("SetDefaultTariff", TariffAndCost),
+        ("SetDisplayMessage", Display),
+        ("SetMonitoringBase", Diagnostics),
+        ("SetMonitoringLevel", Diagnostics),
+        ("SetNetworkProfile", Provisioning),
+        ("SetVariableMonitoring", Diagnostics),
+        ("SetVariables", Provisioning),
+        ("TriggerMessage", RemoteControl),
+        ("UnlockConnector", RemoteControl),
+        ("UnpublishFirmware", Firmware),
+        ("UpdateDynamicSchedule", SmartCharging),
+        ("UpdateFirmware", Firmware),
+        ("UsePriorityCharging", SmartCharging),
+    ]
+};
+
+/// Whether `a` and `b` are the same text (`str` comparison is not `const`).
+pub(super) const fn same_name(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut index = 0;
+    while index < a.len() {
+        if a[index] != b[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// The group of the 2.x action `name` in [`GROUPS`]; `Core` for a name it does not list (a
+/// test keeps the list complete).
+const fn group_of(name: &str) -> ActionGroup {
+    let mut index = 0;
+    while index < GROUPS.len() {
+        if same_name(GROUPS[index].0, name) {
+            return GROUPS[index].1;
+        }
+        index += 1;
+    }
+    ActionGroup::Core
 }
 
 /// An action without form fields: the payload is sent raw.
@@ -295,6 +390,10 @@ const INSTALL_CERTIFICATE: ActionSpec = action(
         ),
     ],
 );
+/// The 2.x `SetChargingProfile` template: a `Relative` default profile of 16 A on the whole
+/// station, which needs no `startSchedule` and so is valid whenever it is sent (K01.FR.40/41).
+pub(super) const PROFILE_TEMPLATE: &str = r#"{"id":1,"stackLevel":0,"chargingProfilePurpose":"TxDefaultProfile","chargingProfileKind":"Relative","chargingSchedule":[{"id":1,"chargingRateUnit":"A","chargingSchedulePeriod":[{"startPeriod":0,"limit":16}]}]}"#;
+/// `IdTokenEnumType` of 2.0.1.
 pub(super) const ID_TOKEN_TYPES: &[&str] = &[
     "Central",
     "eMAID",
@@ -330,6 +429,40 @@ const TRIGGERS: &[&str] = &[
     "SignCombinedCertificate",
     "PublishFirmwareStatusNotification",
 ];
+/// The triggers other than `StatusNotification`.
+const TRIGGERS_BUT_STATUS: &[&str] = &[
+    "BootNotification",
+    "LogStatusNotification",
+    "FirmwareStatusNotification",
+    "Heartbeat",
+    "MeterValues",
+    "SignChargingStationCertificate",
+    "SignV2GCertificate",
+    "TransactionEvent",
+    "SignCombinedCertificate",
+    "PublishFirmwareStatusNotification",
+];
+
+/// A `TriggerMessage` field that applies while `requestedMessage` is `values`.
+const fn trigger_field(spec: FieldSpec, values: &'static [&'static str]) -> FieldSpec {
+    FieldSpec {
+        when: Some(Condition {
+            field: "requestedMessage",
+            values,
+        }),
+        ..spec
+    }
+}
+
+/// A `TriggerMessage` field for `StatusNotification` only.
+const fn for_status(spec: FieldSpec) -> FieldSpec {
+    trigger_field(spec, &["StatusNotification"])
+}
+
+/// A `TriggerMessage` field for every message but `StatusNotification`.
+const fn for_others(spec: FieldSpec) -> FieldSpec {
+    trigger_field(spec, TRIGGERS_BUT_STATUS)
+}
 
 /// The actions a charge station sends (and so the ones response rules and faults can
 /// target), sorted.
@@ -684,9 +817,9 @@ pub(super) const CSMS_ACTIONS: &[ActionSpec] = &[
             with_default(
                 with_hint(
                     json("chargingProfile", "chargingProfile (JSON)", true),
-                    "JSON object, checked against the schema",
+                    "JSON object; a Relative profile starts with the transaction, an Absolute one needs startSchedule",
                 ),
-                r#"{"id":1,"stackLevel":0,"chargingProfilePurpose":"TxDefaultProfile","chargingProfileKind":"Absolute","chargingSchedule":[{"id":1,"chargingRateUnit":"A","chargingSchedulePeriod":[{"startPeriod":0,"limit":16}]}]}"#,
+                PROFILE_TEMPLATE,
             ),
         ],
     ),
@@ -732,8 +865,25 @@ pub(super) const CSMS_ACTIONS: &[ActionSpec] = &[
                 choice("requestedMessage", "requestedMessage", TRIGGERS, true),
                 "StatusNotification",
             ),
-            EVSE_ID,
-            EVSE_CONNECTOR,
+            // StatusNotification needs both (F06.FR.12): required and prefilled, so the
+            // default trigger is one the station accepts.
+            for_status(with_default(
+                with_hint(
+                    number("evse.id", "EVSE", true),
+                    "StatusNotification needs the EVSE and connector",
+                ),
+                "1",
+            )),
+            for_status(with_default(
+                with_hint(number("evse.connectorId", "connector", true), "1 or higher"),
+                "1",
+            )),
+            // Any other message covers the whole station unless an EVSE is given.
+            for_others(with_hint(
+                number("evse.id", "EVSE (optional)", false),
+                "omit for the whole station",
+            )),
+            for_others(EVSE_CONNECTOR),
         ],
     ),
     action(
@@ -786,11 +936,94 @@ pub(in crate::registry) mod tests {
         assert_eq!(names.len(), 40);
         assert_eq!(names.iter().copied().collect::<BTreeSet<_>>(), expected);
         assert!(is_sorted_and_unique(&names));
-        assert!(
-            CSMS_ACTIONS
-                .iter()
-                .all(|spec| spec.group == ActionGroup::Core)
+        for spec in CSMS_ACTIONS {
+            assert_ne!(spec.group, ActionGroup::Core, "{}: no group", spec.name);
+        }
+        let grouped: Vec<&str> = GROUPS.iter().map(|(name, _)| *name).collect();
+        assert!(is_sorted_and_unique(&grouped));
+    }
+
+    #[test]
+    fn actions_are_grouped_by_functional_block() {
+        let group = |name| registry::csms_action("ocpp2.0.1", name).map(|spec| spec.group);
+        assert_eq!(group("Reset"), Some(ActionGroup::Provisioning));
+        assert_eq!(
+            group("SetChargingProfile"),
+            Some(ActionGroup::SmartCharging)
         );
+        assert_eq!(group("InstallCertificate"), Some(ActionGroup::Security));
+        assert_eq!(
+            group("RequestStartTransaction"),
+            Some(ActionGroup::RemoteControl)
+        );
+        assert_eq!(group("ReserveNow"), Some(ActionGroup::Reservation));
+        assert_eq!(ActionGroup::TariffAndCost.as_str(), "tariff_and_cost");
+        assert_eq!(ActionGroup::TariffAndCost.title(), "Tariffs and cost");
+    }
+
+    /// The 2.x `SetChargingProfile` template is a `Relative` profile: no start time to go
+    /// stale, valid on every 2.x station.
+    #[test]
+    fn the_profile_template_is_relative_and_valid() {
+        let spec = registry::csms_action("ocpp2.0.1", "SetChargingProfile").expect("registered");
+        let profile: Value = spec
+            .field("chargingProfile")
+            .and_then(FieldSpec::default_value)
+            .expect("a template");
+        assert_eq!(profile["chargingProfileKind"], "Relative");
+        assert!(
+            profile["chargingSchedule"][0]
+                .get("startSchedule")
+                .is_none()
+        );
+        for protocol in [Protocol::V201, Protocol::V21] {
+            let request = serde_json::json!({"evseId": 0, "chargingProfile": profile});
+            SchemaRegistry::for_protocol(protocol)
+                .expect("schemas")
+                .validate_request("SetChargingProfile", &request)
+                .unwrap_or_else(|e| panic!("{protocol:?}: {e}"));
+        }
+    }
+
+    #[test]
+    fn defaults_take_the_json_type_of_their_field() {
+        let spec = registry::csms_action("ocpp2.0.1", "GetCompositeSchedule").expect("registered");
+        assert_eq!(
+            spec.field("duration").and_then(FieldSpec::default_value),
+            Some(Value::from(3600))
+        );
+        let spec = registry::csms_action("ocpp2.0.1", "Reset").expect("registered");
+        assert_eq!(
+            spec.field("type").and_then(FieldSpec::default_value),
+            Some(Value::from("OnIdle"))
+        );
+        assert_eq!(
+            spec.field("evseId").and_then(FieldSpec::default_value),
+            None
+        );
+        // Every default of every table parses as its type.
+        for protocol in registry::protocols() {
+            let table = registry::protocol_actions(protocol).expect("table");
+            for spec in table.csms_actions {
+                for field in spec.fields {
+                    let Some(value) = field.default_value() else {
+                        continue;
+                    };
+                    let context = format!("{protocol} {}.{}", spec.name, field.name);
+                    match field.ty {
+                        FieldType::Integer => assert!(value.is_i64(), "{context}"),
+                        FieldType::Boolean => assert!(value.is_boolean(), "{context}"),
+                        FieldType::Json => assert!(
+                            field
+                                .default
+                                .is_some_and(|text| serde_json::from_str::<Value>(text).is_ok()),
+                            "{context}: not JSON"
+                        ),
+                        _ => assert!(value.is_string(), "{context}"),
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -912,7 +1145,13 @@ pub(in crate::registry) mod tests {
                         (node, required)
                     }
                 };
-                assert_eq!(field.required, required, "{context}: required flag");
+                if field.when.is_some() {
+                    // A conditional field may be required while it applies (the station
+                    // needs it), never optional when the schema requires it.
+                    assert!(field.required || !required, "{context}: required flag");
+                } else {
+                    assert_eq!(field.required, required, "{context}: required flag");
+                }
                 let schema_choices: Option<Vec<&str>> = node
                     .get("enum")
                     .and_then(Value::as_array)
