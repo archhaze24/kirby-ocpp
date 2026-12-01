@@ -1229,17 +1229,97 @@ const V21_PAYMENT_STEPS: [StepSpec; 3] = [
     ),
 ];
 
+const BATTERY_SWAP: &str = "Battery swap";
+const V21_BATTERY_IN: [StepField; 5] = [
+    StepField {
+        hint: "An empty slot",
+        ..EVSE
+    },
+    text(
+        "serial",
+        "Serial number",
+        true,
+        "1 to 50 characters, unique in the station",
+    ),
+    number("soc", "SoC (%)", 0, "20", true, "0 to 100"),
+    number("soh", "SoH (%)", 0, "", false, "0 to 100; 100 when empty"),
+    number(
+        "capacity_wh",
+        "Capacity (Wh)",
+        1,
+        "",
+        false,
+        "Empty: --ev-battery-wh, else 2000",
+    ),
+];
+const V21_BATTERY_OUT: [StepField; 1] = [StepField {
+    hint: "A slot with a battery",
+    ..EVSE
+}];
+const V21_BATTERY_SWAP: [StepField; 4] = [
+    text(
+        "id_token",
+        "Driver token (idToken)",
+        false,
+        "Authorizes the swap at the station; leave empty to go on with the swap the station waits for",
+    ),
+    choice("type", "Token type", TOKEN_TYPES, DEFAULT_TOKEN_TYPE, false),
+    StepField {
+        name: "batteries",
+        label: "Returned batteries",
+        kind: FieldType::Json,
+        required: false,
+        default: "",
+        hint: "Like [{\"serial\": \"BAT-0100\", \"soc\": 10, \"soh\": 95}]; they go into empty slots",
+    },
+    StepField {
+        name: "take",
+        label: "Take the offered batteries",
+        kind: FieldType::Boolean,
+        required: false,
+        default: "true",
+        hint: "Otherwise BatteryOutTimeout follows after Timeout[Out]",
+    },
+];
+const V21_BATTERY_STEPS: [StepSpec; 3] = [
+    step(
+        "battery_in",
+        "Battery in",
+        BATTERY_SWAP,
+        "Put a battery into an empty slot; it charges in a transaction of its own",
+        &V21_BATTERY_IN,
+        r#"{"action":"battery_in","evse":1,"serial":"BAT-0001","soc":20}"#,
+    ),
+    step(
+        "battery_out",
+        "Battery out",
+        BATTERY_SWAP,
+        "Take the battery out of a slot; its transaction ends",
+        &V21_BATTERY_OUT,
+        r#"{"action":"battery_out","evse":1}"#,
+    ),
+    step(
+        "battery_swap",
+        "Battery swap",
+        BATTERY_SWAP,
+        "A driver swaps batteries: authorize, put the returned ones in, take charged ones out",
+        &V21_BATTERY_SWAP,
+        r#"{"action":"battery_swap","id_token":"DRIVER-1","batteries":[{"serial":"BAT-0100","soc":10}]}"#,
+    ),
+];
+
 /// The 2.x steps that close the menu: `sleep`, `wait_for` and `reply`.
 const V2_TAIL: usize = 3;
 
 /// The 2.x steps with the OCPP 2.1 steps (external limit update, payment, DER alarms, event
-/// streams) before the waiting and scripted ones.
-const fn v21_steps() -> [StepSpec; 36] {
+/// streams, battery swap) before the waiting and scripted ones.
+const fn v21_steps() -> [StepSpec; 39] {
     let base = v2_steps(&V21_STOP, &V21_EXTERNAL_LIMIT);
-    let rest: [StepSpec; 6] = joined(V21_PAYMENT_STEPS, V21_DER_STREAM_STEPS);
-    let extras: [StepSpec; 7] = joined(V21_ONLY_STEPS, rest);
+    let streams: [StepSpec; 6] = joined(V21_DER_STREAM_STEPS, V21_BATTERY_STEPS);
+    let rest: [StepSpec; 9] = joined(V21_PAYMENT_STEPS, streams);
+    let extras: [StepSpec; 10] = joined(V21_ONLY_STEPS, rest);
     let head = base.len() - V2_TAIL;
-    let mut out = [base[0]; 36];
+    let mut out = [base[0]; 39];
     let mut index = 0;
     while index < head {
         out[index] = base[index];
@@ -1258,7 +1338,7 @@ const fn v21_steps() -> [StepSpec; 36] {
 }
 
 const V201_STEPS: [StepSpec; 29] = v2_steps(&V201_STOP, &V201_EXTERNAL_LIMIT);
-const V21_STEPS: [StepSpec; 36] = v21_steps();
+const V21_STEPS: [StepSpec; 39] = v21_steps();
 
 /// The steps of a protocol, in menu order.
 #[must_use]

@@ -364,6 +364,31 @@ fn v201_commands(action: &Action2) -> Result<Vec<Command2>, String> {
             max_time_s,
             max_cost,
         }],
+        Action2::BatteryIn {
+            evse,
+            serial,
+            soc,
+            soh,
+            capacity_wh,
+        } => vec![Command2::BatteryIn {
+            evse,
+            serial,
+            soc,
+            soh,
+            capacity_wh,
+        }],
+        Action2::BatteryOut { evse } => vec![Command2::BatteryOut { evse }],
+        Action2::BatterySwap {
+            id_token,
+            token_type,
+            batteries,
+            take,
+        } => vec![Command2::BatterySwap {
+            id_token,
+            token_type,
+            batteries,
+            take,
+        }],
         Action2::ExternalLimit {
             evse,
             limit,
@@ -545,7 +570,10 @@ fn check(
         Action::V201(action) => (
             matches!(
                 **action,
-                Action2::Authorize { .. } | Action2::StartTx { .. } | Action2::PayByCard { .. }
+                Action2::Authorize { .. }
+                    | Action2::StartTx { .. }
+                    | Action2::PayByCard { .. }
+                    | Action2::BatterySwap { .. }
             ),
             matches!(**action, Action2::StartTx { .. }),
         ),

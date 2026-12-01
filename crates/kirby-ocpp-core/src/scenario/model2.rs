@@ -20,7 +20,7 @@ use super::model::{Action, MAX_WAIT_MS, Step, default_timeout_ms, default_wh_del
 use crate::ocpp::Protocol;
 use crate::ocpp::v2::messages::{CertificateAction, ConnectorStatus, RegistrationStatus};
 use crate::ocpp::v2::types::{ChargingState, IdTokenType, StopReason, WireEnum};
-use crate::station2::{CertificateRequestKind, SettlementOutcome};
+use crate::station2::{BatteryInput, CertificateRequestKind, SettlementOutcome};
 
 fn default_token_type() -> IdTokenType {
     IdTokenType::Iso14443
@@ -28,6 +28,10 @@ fn default_token_type() -> IdTokenType {
 
 fn default_stop_reason() -> StopReason {
     StopReason::Local
+}
+
+fn default_take() -> bool {
+    true
 }
 
 /// A device-model component as a `set_variable` step names it. The file may also write a
@@ -200,6 +204,33 @@ pub enum Action2 {
         max_time_s: Option<i64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_cost: Option<f64>,
+    },
+    /// OCPP 2.1: the operator puts a battery into an empty slot of a battery swap station.
+    BatteryIn {
+        evse: u32,
+        serial: String,
+        soc: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        soh: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        capacity_wh: Option<u32>,
+    },
+    /// OCPP 2.1: the operator takes the battery out of a slot.
+    BatteryOut {
+        evse: u32,
+    },
+    /// OCPP 2.1: a driver swaps batteries (S01-S03): `id_token` authorizes at the station,
+    /// `batteries` go in, and with `take` the offered ones come out. Expects
+    /// `status = "Accepted"` unless the step says otherwise.
+    BatterySwap {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id_token: Option<String>,
+        #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+        token_type: Option<IdTokenType>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        batteries: Vec<BatteryInput>,
+        #[serde(default = "default_take")]
+        take: bool,
     },
     /// The external system limits an EVSE (0 is the whole station): `limit` is a
     /// `ChargingScheduleType` or a whole charging profile. With `local_generation` (OCPP 2.1
@@ -379,8 +410,8 @@ const PAYMENT_DETAILS: [&str; 11] = [
 ];
 
 /// Steps typed by [`Action2`] that only an OCPP 2.1 file may use: the external limit update,
-/// payments, DER alarms and periodic event streams.
-const V21_TAGS: [&str; 7] = [
+/// payments, DER alarms, periodic event streams and battery swap.
+const V21_TAGS: [&str; 10] = [
     "update_external_limit",
     "pay_by_card",
     "validate_vat_number",
@@ -388,6 +419,9 @@ const V21_TAGS: [&str; 7] = [
     "der_alarm",
     "open_event_stream",
     "close_event_stream",
+    "battery_in",
+    "battery_out",
+    "battery_swap",
 ];
 
 /// Every step name a file of `protocol` may use, for the "unknown variant" message and its
@@ -623,6 +657,8 @@ pub(super) fn retarget_steps(steps: &mut [Step], evse: Option<u32>, id_token: Op
                 | Action2::ClearFault { evse: e, .. }
                 | Action2::StatusNotification { evse: e, .. }
                 | Action2::WebPaymentUrl { evse: e, .. }
+                | Action2::BatteryIn { evse: e, .. }
+                | Action2::BatteryOut { evse: e }
                 | Action2::PayByCard { evse: Some(e), .. }
                 | Action2::ValidateVatNumber { evse: Some(e), .. }
                 | Action2::EvChargingNeeds { evse: e, .. }
@@ -692,6 +728,9 @@ impl Action2 {
             Self::PayByCard { .. } => "pay_by_card",
             Self::ValidateVatNumber { .. } => "validate_vat_number",
             Self::WebPaymentUrl { .. } => "web_payment_url",
+            Self::BatteryIn { .. } => "battery_in",
+            Self::BatteryOut { .. } => "battery_out",
+            Self::BatterySwap { .. } => "battery_swap",
             Self::ExternalLimit { .. } => "external_limit",
             Self::UpdateExternalLimit { .. } => "update_external_limit",
             Self::ClearExternalLimit { .. } => "clear_external_limit",
@@ -721,7 +760,64 @@ impl Action2 {
     pub fn validate_for(&self, protocol: Protocol) -> Result<(), String> {
         self.validate_numbers()?;
         self.validate_der_streams()?;
+        self.validate_battery_steps()?;
         self.validate_texts(protocol)
+    }
+
+    /// The keys of the OCPP 2.1 battery swap steps.
+    fn validate_battery_steps(&self) -> Result<(), String> {
+        let battery = |key: &str, input: &BatteryInput| {
+            check_len(&format!("{key}serial"), &input.serial, 1, 50)?;
+            if input.soc > 100 || input.soh.is_some_and(|soh| soh > 100) {
+                return Err(format!("`{key}soc` and `{key}soh` must be 0 to 100"));
+            }
+            if input.capacity_wh == Some(0) {
+                return Err(format!("`{key}capacity_wh` must be 1 or more"));
+            }
+            Ok(())
+        };
+        match self {
+            Self::BatteryIn {
+                evse,
+                serial,
+                soc,
+                soh,
+                capacity_wh,
+            } => {
+                if *evse == 0 {
+                    return Err("`evse` must be 1 or more".to_owned());
+                }
+                let input = BatteryInput {
+                    serial: serial.clone(),
+                    soc: *soc,
+                    soh: *soh,
+                    capacity_wh: *capacity_wh,
+                };
+                battery("", &input)
+            }
+            Self::BatteryOut { evse: 0 } => Err("`evse` must be 1 or more".to_owned()),
+            Self::BatterySwap {
+                id_token,
+                token_type,
+                batteries,
+                take,
+            } => {
+                if let Some(id_token) = id_token {
+                    check_len("id_token", id_token, 1, 255)?;
+                }
+                if let Some(IdTokenType::Other(text)) = token_type {
+                    check_len("type", text, 0, 20)?;
+                }
+                for input in batteries {
+                    battery("batteries.", input)?;
+                }
+                if id_token.is_none() && batteries.is_empty() && !take {
+                    return Err("give `id_token`, `batteries` or `take`".to_owned());
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
     }
 
     /// The keys of the OCPP 2.1 DER alarm and event stream steps.

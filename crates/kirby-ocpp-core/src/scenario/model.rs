@@ -480,6 +480,8 @@ impl Action {
                     | Action2::PayByCard { .. }
                     | Action2::ValidateVatNumber { .. }
                     | Action2::WebPaymentUrl { .. }
+                    | Action2::BatteryIn { .. }
+                    | Action2::BatterySwap { .. }
             ),
             _ => false,
         }
@@ -1576,7 +1578,7 @@ fn contains_null(value: &Value) -> bool {
 const CAPTURE_STEPS_V16: &str = "send_raw, data_transfer and expect_call";
 const CAPTURE_STEPS_V2: &str =
     "send_raw, data_transfer, expect_call, authorize, start_tx and present_token";
-const CAPTURE_STEPS_V21: &str = "send_raw, data_transfer, expect_call, authorize, start_tx, present_token, pay_by_card, validate_vat_number and web_payment_url";
+const CAPTURE_STEPS_V21: &str = "send_raw, data_transfer, expect_call, authorize, start_tx, present_token, pay_by_card, validate_vat_number, web_payment_url, battery_in and battery_swap";
 
 /// `open_loops` is the number of `repeat` steps around this one; `mode` is the version the
 /// file declares (`Protocol::V16` without a declaration). 2.0.1 and 2.1 share the 2.x grammar.
