@@ -22,7 +22,7 @@ use crate::station2_support::{STEP, calls_of, v201_csms, wait_booted};
 const VERSIONS: [Protocol; 2] = [Protocol::V201, Protocol::V21];
 
 /// Every component of the device model, in report order.
-const ALL_COMPONENTS: [&str; 20] = [
+const ALL_COMPONENTS: [&str; 21] = [
     "ACDERCtrlr",
     "AlignedDataCtrlr",
     "AuthCacheCtrlr",
@@ -34,6 +34,7 @@ const ALL_COMPONENTS: [&str; 20] = [
     "EVSE",
     "ISO15118Ctrlr",
     "LocalAuthListCtrlr",
+    "NetworkConfiguration",
     "OCPPCommCtrlr",
     "PaymentCtrlr",
     "ReservationCtrlr",
@@ -46,8 +47,9 @@ const ALL_COMPONENTS: [&str; 20] = [
 ];
 
 /// Components that exist only on an OCPP 2.1 station.
-const V21_COMPONENTS: [&str; 4] = [
+const V21_COMPONENTS: [&str; 5] = [
     "ACDERCtrlr",
+    "NetworkConfiguration",
     "PaymentCtrlr",
     "TariffCostCtrlr",
     "WebPaymentsCtrlr",

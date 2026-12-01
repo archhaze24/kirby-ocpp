@@ -319,6 +319,27 @@ fn the_password_is_only_in_the_secrets_file() {
 }
 
 #[test]
+fn network_profile_passwords_alone_keep_the_secrets_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(dir.path());
+    let secrets = StationSecrets2 {
+        version: 0,
+        network_passwords: [(1, SENTINEL.to_owned())].into_iter().collect(),
+        ..StationSecrets2::default()
+    };
+    store.save_secrets2(&secrets).unwrap();
+    assert_eq!(
+        store
+            .load_secrets2()
+            .unwrap()
+            .network_passwords
+            .get(&1)
+            .map(String::as_str),
+        Some(SENTINEL)
+    );
+}
+
+#[test]
 fn a_corrupt_secrets_file_is_moved_aside_not_overwritten() {
     let dir = tempfile::tempdir().unwrap();
     let store = store(dir.path());
