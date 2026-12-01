@@ -698,8 +698,47 @@ const V2_DATA_TRANSFER: [StepField; 3] = [
     },
 ];
 
+const CERTIFICATE_REQUEST_KINDS: &[&str] =
+    &["ChargingStationCertificate", "V2GCertificate", "combined"];
+const V2_REQUEST_CERTIFICATE: [StepField; 1] = [choice(
+    "certificate_type",
+    "Certificate type",
+    CERTIFICATE_REQUEST_KINDS,
+    "ChargingStationCertificate",
+    false,
+)];
+const V2_EV_CERTIFICATE: [StepField; 4] = [
+    choice(
+        "certificate_action",
+        "Action",
+        &["Install", "Update"],
+        "Install",
+        true,
+    ),
+    text(
+        "exi_request",
+        "EXI request",
+        true,
+        "The base64 EXI request of the EV",
+    ),
+    text(
+        "schema_version",
+        "ISO 15118 schema",
+        false,
+        "Leave empty for urn:iso:15118:2:2013:MsgDef",
+    ),
+    number(
+        "max_chains",
+        "Contract chains at most",
+        0,
+        "",
+        false,
+        "OCPP 2.1 only",
+    ),
+];
+
 #[allow(clippy::too_many_lines, reason = "a table")]
-const fn v2_steps(stop_fields: &'static [StepField]) -> [StepSpec; 23] {
+const fn v2_steps(stop_fields: &'static [StepField]) -> [StepSpec; 26] {
     [
         SHARED_HEAD[0],
         SHARED_HEAD[1],
@@ -819,14 +858,38 @@ const fn v2_steps(stop_fields: &'static [StepField]) -> [StepSpec; 23] {
             &V2_SECURITY_EVENT,
             r#"{"action":"security_event","event_type":"FirmwareUpdated"}"#,
         ),
+        step(
+            "request_certificate",
+            "Request certificate",
+            MESSAGES,
+            "Make a key pair and a CSR and send SignCertificate",
+            &V2_REQUEST_CERTIFICATE,
+            r#"{"action":"request_certificate"}"#,
+        ),
+        step(
+            "certificate_status",
+            "Certificate status",
+            MESSAGES,
+            "Send GetCertificateStatus for the V2G certificate chain",
+            &[],
+            r#"{"action":"certificate_status"}"#,
+        ),
+        step(
+            "ev_certificate",
+            "EV contract certificate",
+            MESSAGES,
+            "Send Get15118EVCertificate with an EXI request of the EV",
+            &V2_EV_CERTIFICATE,
+            r#"{"action":"ev_certificate","certificate_action":"Install","exi_request":"AAAA"}"#,
+        ),
         SLEEP_STEP,
         WAIT_FOR_STEP,
         REPLY_STEP,
     ]
 }
 
-const V201_STEPS: [StepSpec; 23] = v2_steps(&V201_STOP);
-const V21_STEPS: [StepSpec; 23] = v2_steps(&V21_STOP);
+const V201_STEPS: [StepSpec; 26] = v2_steps(&V201_STOP);
+const V21_STEPS: [StepSpec; 26] = v2_steps(&V21_STOP);
 
 /// The steps of a protocol, in menu order.
 #[must_use]

@@ -650,7 +650,46 @@ const V2_DATA_TRANSFER: [Field; 3] = [
     },
 ];
 
-const fn v2_steps(stop_fields: &'static [Field]) -> [Step; 23] {
+const CERTIFICATE_REQUEST_KINDS: &[&str] =
+    &["ChargingStationCertificate", "V2GCertificate", "combined"];
+const V2_REQUEST_CERTIFICATE: [Field; 1] = [choice(
+    "certificate_type",
+    "Certificate type",
+    CERTIFICATE_REQUEST_KINDS,
+    "ChargingStationCertificate",
+    false,
+)];
+const V2_EV_CERTIFICATE: [Field; 4] = [
+    choice(
+        "certificate_action",
+        "Action",
+        &["Install", "Update"],
+        "Install",
+        true,
+    ),
+    text(
+        "exi_request",
+        "EXI request",
+        true,
+        "The base64 EXI request of the EV",
+    ),
+    text(
+        "schema_version",
+        "ISO 15118 schema",
+        false,
+        "Leave empty for urn:iso:15118:2:2013:MsgDef",
+    ),
+    number(
+        "max_chains",
+        "Contract chains at most",
+        0,
+        "",
+        false,
+        "OCPP 2.1 only",
+    ),
+];
+
+const fn v2_steps(stop_fields: &'static [Field]) -> [Step; 26] {
     [
         SHARED_HEAD[0],
         SHARED_HEAD[1],
@@ -744,14 +783,35 @@ const fn v2_steps(stop_fields: &'static [Field]) -> [Step; 23] {
             "Send SecurityEventNotification",
             &V2_SECURITY_EVENT,
         ),
+        step(
+            "request_certificate",
+            "Request certificate",
+            MESSAGES,
+            "Make a key pair and a CSR and send SignCertificate",
+            &V2_REQUEST_CERTIFICATE,
+        ),
+        step(
+            "certificate_status",
+            "Certificate status",
+            MESSAGES,
+            "Send GetCertificateStatus for the V2G certificate chain",
+            &[],
+        ),
+        step(
+            "ev_certificate",
+            "EV contract certificate",
+            MESSAGES,
+            "Send Get15118EVCertificate with an EXI request of the EV",
+            &V2_EV_CERTIFICATE,
+        ),
         SLEEP_STEP,
         WAIT_FOR_STEP,
         REPLY_STEP,
     ]
 }
 
-const V201_STEPS: [Step; 23] = v2_steps(&V201_STOP);
-const V21_STEPS: [Step; 23] = v2_steps(&V21_STOP);
+const V201_STEPS: [Step; 26] = v2_steps(&V201_STOP);
+const V21_STEPS: [Step; 26] = v2_steps(&V21_STOP);
 
 /// The steps of a protocol, in the order the picker shows them.
 pub fn table(proto: Proto) -> &'static [Step] {
@@ -824,16 +884,30 @@ mod tests {
         let v16 = names(Proto::V16);
         let v2 = names(Proto::V201);
         // 1.6 only.
-        for step in ["status", "set_rule", "clear_rules", "request_certificate"] {
+        for step in ["status", "set_rule", "clear_rules"] {
             assert!(v16.contains(&step), "{step}");
             assert!(!v2.contains(&step), "{step}");
         }
+        // Both, with a certificate type in 2.x only.
+        assert!(v16.contains(&"request_certificate") && v2.contains(&"request_certificate"));
+        assert!(
+            find(Proto::V16, "request_certificate")
+                .unwrap()
+                .fields
+                .is_empty()
+        );
+        assert_eq!(
+            find(Proto::V21, "request_certificate").unwrap().fields[0].name,
+            "certificate_type"
+        );
         // 2.x only.
         for step in [
             "present_token",
             "charging_state",
             "status_notification",
             "set_variable",
+            "certificate_status",
+            "ev_certificate",
         ] {
             assert!(v2.contains(&step), "{step}");
             assert!(!v16.contains(&step), "{step}");

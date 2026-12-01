@@ -47,6 +47,10 @@ impl Condition2 {
                 .flatten()
                 .is_some_and(|tx| tx.charging_state == *state),
             Self::NoPendingMessages {} => snapshot.queued_events == 0,
+            Self::CertificateInstalled { certificate_type } => snapshot
+                .certificates
+                .iter()
+                .any(|certificate| certificate.kind == *certificate_type),
         }
     }
 }
@@ -332,6 +336,21 @@ fn v201_commands(action: &Action2) -> Result<Vec<Command2>, String> {
             data,
         }],
         Action2::WaitFor { .. } => return Err("not a command".to_owned()),
+        Action2::RequestCertificate { certificate_type } => {
+            vec![Command2::RequestCertificate { certificate_type }]
+        }
+        Action2::CertificateStatus {} => vec![Command2::CertificateStatus],
+        Action2::EvCertificate {
+            certificate_action,
+            exi_request,
+            schema_version,
+            max_chains,
+        } => vec![Command2::EvCertificate {
+            action: certificate_action,
+            exi_request,
+            schema_version,
+            max_chains,
+        }],
     })
 }
 

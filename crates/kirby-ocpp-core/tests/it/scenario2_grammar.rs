@@ -522,10 +522,6 @@ fn errors_of_1_6_only_steps_say_so_and_give_a_hint() {
         "step 1: action `clear_rules`: not available for OCPP 2.0.1 (response rules name OCPP 1.6 commands; use a `reply` step to answer a CSMS command) (line 3, column 1)"
     );
     assert_eq!(
-        step_err("action = \"request_certificate\""),
-        "step 1: action `request_certificate`: not available for OCPP 2.0.1 (use `send_raw` with `SignCertificate`) (line 3, column 1)"
-    );
-    assert_eq!(
         step_err("action = \"status\"\nconnector = 1\nstatus = \"Available\""),
         "step 1: action `status`: not available for OCPP 2.0.1 (`status` sets a 1.6 connector status; use `plug`, `unplug`, `fault` or `clear_fault` to change it and `status_notification` to resend it) (line 3, column 1)"
     );
@@ -550,11 +546,15 @@ fn unknown_steps_get_a_suggestion_from_the_2_0_1_set() {
     ] {
         assert!(e.contains(&format!("`{name}`")), "{name} missing: {e}");
     }
-    // 1.6-only names are not offered.
-    assert!(
-        !e.contains("`set_rule`") && !e.contains("`request_certificate`"),
-        "{e}"
-    );
+    // 1.6-only names are not offered; the 2.x certificate steps are.
+    assert!(!e.contains("`set_rule`") && !e.contains("`status`,"), "{e}");
+    for name in [
+        "request_certificate",
+        "certificate_status",
+        "ev_certificate",
+    ] {
+        assert!(e.contains(&format!("`{name}`")), "{name} missing: {e}");
+    }
     let e = step_err("action = \"start_sesion\"\nevse = 1\nid_token = \"A\"");
     assert!(e.contains("did you mean `start_session`?"), "{e}");
 }
@@ -746,7 +746,7 @@ fn bad_values_and_shapes_have_their_own_messages() {
     );
     assert_eq!(
         step_err("action = \"wait_for\"\ncondition = { kind = \"tx_activ\", evse = 1 }"),
-        "step 1: action `wait_for`: unknown variant `tx_activ`, expected one of `connected`, `disconnected`, `registration`, `connector_status`, `tx_active`, `tx_idle`, `charging_state`, `no_pending_messages`; did you mean `tx_active`? (line 3, column 1)"
+        "step 1: action `wait_for`: unknown variant `tx_activ`, expected one of `connected`, `disconnected`, `registration`, `connector_status`, `tx_active`, `tx_idle`, `charging_state`, `no_pending_messages`, `certificate_installed`; did you mean `tx_active`? (line 3, column 1)"
     );
     assert_eq!(
         step_err("action = \"meter\"\nevse = 1\ncapture = { a = \"/b\" }"),

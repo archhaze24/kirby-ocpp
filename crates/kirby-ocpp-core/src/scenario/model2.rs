@@ -16,8 +16,9 @@ use serde_json::Value;
 
 use super::model::{Action, MAX_WAIT_MS, Step, default_timeout_ms, default_wh_delta, static_text};
 use crate::ocpp::Protocol;
-use crate::ocpp::v2::messages::{ConnectorStatus, RegistrationStatus};
+use crate::ocpp::v2::messages::{CertificateAction, ConnectorStatus, RegistrationStatus};
 use crate::ocpp::v2::types::{ChargingState, IdTokenType, StopReason, WireEnum};
+use crate::station2::CertificateRequestKind;
 
 fn default_token_type() -> IdTokenType {
     IdTokenType::Iso14443
@@ -143,7 +144,42 @@ pub enum Action2 {
         #[serde(default = "default_timeout_ms")]
         timeout_ms: u64,
     },
+    /// Make a key pair and a CSR and send `SignCertificate`; the back-off of
+    /// `CertSigningWaitMinimum` and `CertSigningRepeatTimes` follows.
+    RequestCertificate {
+        #[serde(default)]
+        certificate_type: CertificateRequestKind,
+    },
+    /// Send `GetCertificateStatus` for the V2G chain (one per certificate with an OCSP
+    /// responder).
+    CertificateStatus {},
+    /// Send `Get15118EVCertificate` with an EXI request of the EV.
+    EvCertificate {
+        certificate_action: CertificateAction,
+        exi_request: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schema_version: Option<String>,
+        /// OCPP 2.1 only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_chains: Option<i32>,
+    },
 }
+
+fn default_installed_certificate() -> String {
+    "ChargingStationCertificate".to_owned()
+}
+
+/// The kinds `certificate_installed` can wait for: the root kinds of `InstallCertificate`, the
+/// charging station certificate and the V2G certificate. `OEMRootCertificate` is OCPP 2.1 only.
+const INSTALLED_KINDS: [&str; 7] = [
+    "ChargingStationCertificate",
+    "V2GCertificate",
+    "CSMSRootCertificate",
+    "V2GRootCertificate",
+    "MORootCertificate",
+    "ManufacturerRootCertificate",
+    "OEMRootCertificate",
+];
 
 /// A condition on the 2.0.1 station snapshot, for `wait_for`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -173,6 +209,11 @@ pub enum Condition2 {
     },
     /// No transaction events are queued for delivery (`queued_events == 0`).
     NoPendingMessages {},
+    /// A certificate of this kind is installed (the station snapshot lists it).
+    CertificateInstalled {
+        #[serde(default = "default_installed_certificate")]
+        certificate_type: String,
+    },
 }
 
 /// Steps that read and write like their 1.6 counterparts.
@@ -191,7 +232,7 @@ const NEUTRAL_TAGS: [&str; 11] = [
 ];
 
 /// Steps typed by [`Action2`], with their aliases.
-const V201_TAGS: [&str; 17] = [
+const V201_TAGS: [&str; 20] = [
     "plug",
     "unplug",
     "authorize",
@@ -209,6 +250,9 @@ const V201_TAGS: [&str; 17] = [
     "security_event",
     "data_transfer",
     "wait_for",
+    "request_certificate",
+    "certificate_status",
+    "ev_certificate",
 ];
 
 /// Every step name a 2.0.1 file may use, for the "unknown variant" message and its suggestion.
@@ -238,9 +282,6 @@ pub(super) fn parse_action(
                 tag,
                 "response rules name OCPP 1.6 commands; use a `reply` step to answer a CSMS command",
             ));
-        }
-        "request_certificate" => {
-            return Err(refused(tag, "use `send_raw` with `SignCertificate`"));
         }
         "status" => {
             return Err(refused(
@@ -319,6 +360,19 @@ fn check_values_of(action: &Action2, protocol: Protocol) -> Result<(), String> {
             return Err(unknown(
                 StopReason::ReqEnergyTransferRejected.as_str(),
                 &known,
+            ));
+        }
+        Action2::EvCertificate {
+            max_chains: Some(_),
+            ..
+        } => return Err("`max_chains` needs OCPP 2.1".to_owned()),
+        Action2::WaitFor {
+            condition: Condition2::CertificateInstalled { certificate_type },
+            ..
+        } if certificate_type == "OEMRootCertificate" => {
+            return Err(unknown(
+                certificate_type,
+                &INSTALLED_KINDS[..INSTALLED_KINDS.len() - 1],
             ));
         }
         _ => {}
@@ -458,6 +512,9 @@ impl Action2 {
             Self::SecurityEvent { .. } => "security_event",
             Self::DataTransfer { .. } => "data_transfer",
             Self::WaitFor { .. } => "wait_for",
+            Self::RequestCertificate { .. } => "request_certificate",
+            Self::CertificateStatus {} => "certificate_status",
+            Self::EvCertificate { .. } => "ev_certificate",
         }
     }
 
@@ -558,6 +615,35 @@ impl Action2 {
                 }
                 check_len("value", value, 0, 2500)
             }
+            Self::EvCertificate {
+                exi_request,
+                schema_version,
+                ..
+            } => {
+                let max_exi = if protocol == Protocol::V21 {
+                    11_000
+                } else {
+                    5_600
+                };
+                check_len("exi_request", exi_request, 1, max_exi)?;
+                schema_version
+                    .as_deref()
+                    .map_or(Ok(()), |text| check_len("schema_version", text, 1, 50))
+            }
+            Self::WaitFor {
+                condition: Condition2::CertificateInstalled { certificate_type },
+                ..
+            } if !INSTALLED_KINDS.contains(&certificate_type.as_str()) => {
+                let list = INSTALLED_KINDS
+                    .iter()
+                    .map(|name| format!("`{name}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Err(format!(
+                    "`certificate_type` must be one of {list}, not `{}`",
+                    super::vars::clip_text(certificate_type)
+                ))
+            }
             _ => Ok(()),
         }
     }
@@ -612,6 +698,14 @@ impl Action2 {
             && component.evse == Some(0)
         {
             return Err("`component.evse` must be 1 or more".to_owned());
+        }
+        if let Self::EvCertificate {
+            max_chains: Some(chains),
+            ..
+        } = self
+            && *chains < 0
+        {
+            return Err("`max_chains` must be 0 or more".to_owned());
         }
         if let Self::WaitFor { timeout_ms, .. } = self {
             if *timeout_ms == 0 {
