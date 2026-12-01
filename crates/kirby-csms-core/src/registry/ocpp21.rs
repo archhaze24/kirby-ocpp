@@ -2,8 +2,9 @@
 //! 36 actions a charge station sends as a CALL.
 //!
 //! OCPP 2.1 keeps every 2.0.1 action, so the table is the [2.0.1 one](super::ocpp201) with
-//! the entries (and their forms) reused as they are, except `Reset`, `CertificateSigned` and
-//! `InstallCertificate`, whose 2.1 requests take more values; plus 15 central-system actions that
+//! the entries (and their forms) reused as they are, except `Reset`, `CertificateSigned`,
+//! `InstallCertificate` and `SetNetworkProfile`, whose 2.1 requests take more values; plus 15
+//! central-system actions that
 //! only 2.1 has. Of those, `SetDERControl` has no form (its payload is sent raw) and
 //! `GetPeriodicEventStream` takes no input; the others have forms. The 12 station actions 2.1
 //! added are 11 CALLs and the SEND message `NotifyPeriodicEventStream`, which is not a CALL
@@ -298,8 +299,23 @@ const SIGNING_TYPES_21: &[&str] = &[
     "V2G20Certificate",
 ];
 
+/// `OCPPInterfaceEnumType` of 2.1 (adds `Any`).
+const OCPP_INTERFACES_21: &[&str] = &[
+    "Wired0",
+    "Wired1",
+    "Wired2",
+    "Wired3",
+    "Wireless0",
+    "Wireless1",
+    "Wireless2",
+    "Wireless3",
+    "Any",
+];
+/// `OCPPVersionEnumType` of 2.1; the field is optional and ignored by the station.
+const OCPP_VERSIONS_21: &[&str] = &["OCPP12", "OCPP15", "OCPP16", "OCPP20", "OCPP201", "OCPP21"];
+
 /// 2.0.1 actions whose 2.1 request changed: the 2.1 forms replace them in the merged table.
-const REPLACED_21: [ActionSpec; 3] = [
+const REPLACED_21: [ActionSpec; 4] = [
     action(
         "CertificateSigned",
         "Certificate signed",
@@ -342,6 +358,48 @@ const REPLACED_21: [ActionSpec; 3] = [
         ],
     ),
     ocpp201::RESET_21,
+    action(
+        "SetNetworkProfile",
+        "Set network profile",
+        "SetNetworkProfile: store a CSMS URL, security profile and credentials in a configuration slot",
+        &[
+            ocpp201::NETWORK_SLOT,
+            ocpp201::NETWORK_URL,
+            ocpp201::NETWORK_SECURITY_PROFILE,
+            with_default(
+                choice(
+                    "connectionData.ocppInterface",
+                    "ocppInterface",
+                    OCPP_INTERFACES_21,
+                    true,
+                ),
+                "Any",
+            ),
+            ocpp201::NETWORK_TRANSPORT,
+            ocpp201::NETWORK_TIMEOUT,
+            with_hint(
+                text("connectionData.identity", "identity (optional)", false),
+                "Basic Auth user and station id on this profile",
+            ),
+            with_hint(
+                text(
+                    "connectionData.basicAuthPassword",
+                    "basicAuthPassword (optional)",
+                    false,
+                ),
+                "for security profiles 1 and 2",
+            ),
+            with_hint(
+                choice(
+                    "connectionData.ocppVersion",
+                    "ocppVersion (optional)",
+                    OCPP_VERSIONS_21,
+                    false,
+                ),
+                "ignored by OCPP 2.1",
+            ),
+        ],
+    ),
 ];
 
 /// The station-to-CSMS CALLs OCPP 2.1 added, sorted by name.
@@ -548,8 +606,8 @@ mod tests {
             .copied()
             .filter(|spec| !spec.fields.is_empty())
             .collect();
-        // The 24 forms of 2.0.1 and 13 of the actions new in 2.1.
-        assert_eq!(forms.len(), 37);
+        // The 25 forms of 2.0.1 and 13 of the actions new in 2.1.
+        assert_eq!(forms.len(), 38);
         assert_forms_match_schemas(Protocol::V21, &forms);
     }
 

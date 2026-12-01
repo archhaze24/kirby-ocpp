@@ -400,6 +400,7 @@ fn typed_input(action: &str) -> Vec<(&'static str, &'static str)> {
     match action {
         "CertificateSigned" => vec![("certificateChain", PEM)],
         "InstallCertificate" => vec![("certificate", PEM)],
+        "SetNetworkProfile" => vec![("connectionData.ocppCsmsUrl", "ws://csms.example/ocpp")],
         "DeleteCertificate" => vec![
             ("certificateHashData.issuerNameHash", "aa"),
             ("certificateHashData.issuerKeyHash", "bb"),
@@ -744,9 +745,9 @@ fn every_2_0_1_form_builds_a_schema_valid_request() {
     }
     assert_eq!(
         (typed, raw),
-        (24, 14),
-        "20 typed forms and the 4 certificate forms; ClearCache and GetLocalListVersion are \
-         the other two typed actions"
+        (25, 13),
+        "20 typed forms, the 4 certificate forms and SetNetworkProfile; ClearCache and \
+         GetLocalListVersion are the other two typed actions"
     );
 }
 

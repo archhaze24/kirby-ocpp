@@ -5,8 +5,8 @@
 //!
 //! Twenty-two central-system actions have a typed payload and a form specification, and the
 //! four certificate actions (`CertificateSigned`, `DeleteCertificate`,
-//! `GetInstalledCertificateIds`, `InstallCertificate`) have a form as well. The other 14 have
-//! no fields: their payload is sent raw. 2.0.1 integrates the security extensions into the
+//! `GetInstalledCertificateIds`, `InstallCertificate`) and `SetNetworkProfile` have a form as
+//! well. The other 13 have no fields: their payload is sent raw. 2.0.1 integrates the security extensions into the
 //! base specification, so every action is in the core group.
 
 use super::{ActionGroup, ActionSpec, FieldSpec, FieldType, ProtocolActions};
@@ -124,6 +124,81 @@ pub(super) const RESET_21: ActionSpec = action(
     ],
 );
 const UPDATE_TYPES: &[&str] = &["Differential", "Full"];
+
+// SetNetworkProfile (B09): the fields both versions share, then the 2.0.1 form.
+const OCPP_INTERFACES: &[&str] = &[
+    "Wired0",
+    "Wired1",
+    "Wired2",
+    "Wired3",
+    "Wireless0",
+    "Wireless1",
+    "Wireless2",
+    "Wireless3",
+];
+const OCPP_TRANSPORTS: &[&str] = &["JSON", "SOAP"];
+const OCPP_VERSIONS: &[&str] = &["OCPP12", "OCPP15", "OCPP16", "OCPP20"];
+pub(super) const NETWORK_SLOT: FieldSpec = with_hint(
+    with_default(number("configurationSlot", "configurationSlot", true), "1"),
+    "0, 1 or 2",
+);
+pub(super) const NETWORK_URL: FieldSpec = with_hint(
+    text("connectionData.ocppCsmsUrl", "ocppCsmsUrl", true),
+    "ws:// for profiles 0-1, wss:// for 2-3",
+);
+pub(super) const NETWORK_SECURITY_PROFILE: FieldSpec = with_hint(
+    with_default(
+        number("connectionData.securityProfile", "securityProfile", true),
+        "0",
+    ),
+    "0 to 3",
+);
+pub(super) const NETWORK_TRANSPORT: FieldSpec = with_default(
+    choice(
+        "connectionData.ocppTransport",
+        "ocppTransport",
+        OCPP_TRANSPORTS,
+        true,
+    ),
+    "JSON",
+);
+pub(super) const NETWORK_TIMEOUT: FieldSpec = with_hint(
+    with_default(
+        number("connectionData.messageTimeout", "messageTimeout", true),
+        "30",
+    ),
+    "seconds",
+);
+const SET_NETWORK_PROFILE: ActionSpec = action(
+    "SetNetworkProfile",
+    "Set network profile",
+    "SetNetworkProfile: store a CSMS URL and security profile in a configuration slot",
+    &[
+        NETWORK_SLOT,
+        NETWORK_URL,
+        NETWORK_SECURITY_PROFILE,
+        with_default(
+            choice(
+                "connectionData.ocppInterface",
+                "ocppInterface",
+                OCPP_INTERFACES,
+                true,
+            ),
+            "Wired0",
+        ),
+        NETWORK_TRANSPORT,
+        NETWORK_TIMEOUT,
+        with_default(
+            choice(
+                "connectionData.ocppVersion",
+                "ocppVersion",
+                OCPP_VERSIONS,
+                true,
+            ),
+            "OCPP20",
+        ),
+    ],
+);
 
 pub(super) const fn pem(name: &'static str, label: &'static str) -> FieldSpec {
     with_hint(
@@ -630,11 +705,7 @@ pub(super) const CSMS_ACTIONS: &[ActionSpec] = &[
         "Set monitoring level",
         "SetMonitoringLevel (raw payload)",
     ),
-    raw(
-        "SetNetworkProfile",
-        "Set network profile",
-        "SetNetworkProfile (raw payload)",
-    ),
+    SET_NETWORK_PROFILE,
     raw(
         "SetVariableMonitoring",
         "Set variable monitoring",
@@ -737,11 +808,12 @@ pub(in crate::registry) mod tests {
     }
 
     /// The actions that have a form although the payload layer has no type for them.
-    const UNTYPED_FORMS: [&str; 4] = [
+    const UNTYPED_FORMS: [&str; 5] = [
         "CertificateSigned",
         "DeleteCertificate",
         "GetInstalledCertificateIds",
         "InstallCertificate",
+        "SetNetworkProfile",
     ];
 
     #[test]
@@ -809,7 +881,7 @@ pub(in crate::registry) mod tests {
             .copied()
             .filter(|spec| core::is_typed(spec.name) || UNTYPED_FORMS.contains(&spec.name))
             .collect();
-        assert_eq!(forms.len(), 26);
+        assert_eq!(forms.len(), 27);
         assert_forms_match_schemas(Protocol::V201, &forms);
     }
 
