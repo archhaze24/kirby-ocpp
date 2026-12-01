@@ -90,6 +90,14 @@ pub(crate) enum TimerKey2 {
     CertExpiry,
     /// The next refresh of the cached OCSP answers of the V2G chain (M06.FR.10).
     OcspRefresh,
+    /// OCPP 2.1 DER control: the next start or end of a scheduled control.
+    DerSchedule,
+    /// OCPP 2.1 DER control: the queued `ReportDERControl` messages are due.
+    DerReport,
+    /// OCPP 2.1 periodic event streams: the monitor of a stream takes a value.
+    EventStreamSample(u32),
+    /// OCPP 2.1 periodic event streams: `interval` passed, the stream is flushed.
+    EventStreamFlush(u32),
 }
 
 /// Completions and log messages delivered to the actor loop.
@@ -151,6 +159,10 @@ pub(crate) struct Station2Actor {
     pub(super) charging: super::smart_charging::SmartCharging,
     /// Installed certificates, keys and the certificate requests in progress (blocks A, M).
     pub(super) certs: super::certificates::CertState,
+    /// OCPP 2.1 DER controls.
+    pub(super) der: super::der::DerState,
+    /// OCPP 2.1 periodic event streams (in memory only).
+    pub(super) streams: super::event_streams::EventStreams,
     pub(super) reset: Option<ResetPlan>,
     pub(super) persistence: Persistence2,
     /// Answers armed by scenario `reply` steps (runtime only, see `scripted`).
@@ -206,6 +218,8 @@ impl Station2Actor {
             tariffs: super::tariff::TariffState::default(),
             charging: super::smart_charging::SmartCharging::default(),
             certs: super::certificates::CertState::default(),
+            der: super::der::DerState::default(),
+            streams: super::event_streams::EventStreams::default(),
             reset: None,
             persistence,
             scripted_replies: ReplyList::default(),

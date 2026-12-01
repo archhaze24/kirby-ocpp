@@ -171,6 +171,32 @@ impl Station2Handle {
         self.send(Command2::ClearExternalLimit { evse }).await
     }
 
+    /// OCPP 2.1: reports a DER alarm; see [`Command2::DerAlarm`].
+    pub async fn der_alarm(
+        &self,
+        control_type: impl Into<String>,
+        grid_event_fault: impl Into<String>,
+        ended: bool,
+    ) -> Result<Outcome2, StationError> {
+        self.send(Command2::DerAlarm {
+            control_type: control_type.into(),
+            grid_event_fault: grid_event_fault.into(),
+            ended,
+            extra_info: None,
+        })
+        .await
+    }
+
+    /// OCPP 2.1: closes a periodic event stream; see [`Command2::CloseEventStream`].
+    pub async fn close_event_stream(
+        &self,
+        id: u32,
+        remove_monitor: bool,
+    ) -> Result<Outcome2, StationError> {
+        self.send(Command2::CloseEventStream { id, remove_monitor })
+            .await
+    }
+
     /// Asks the station to stop. `Err(Stopped)` if it already has.
     pub async fn shutdown(&self) -> Result<(), StationError> {
         self.send(Command2::Shutdown).await.map(drop)

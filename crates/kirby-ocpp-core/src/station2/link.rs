@@ -451,6 +451,8 @@ impl Station2Actor {
         self.flush_priority_notifications();
         self.arm_dynamic_profiles();
         self.flush_security_events();
+        self.flush_der_notifications();
+        self.flush_event_streams();
         self.send_heartbeat(Origin2::Station, None);
         self.arm_heartbeat();
         // A03.FR.02, M06.FR.10: a client certificate that expires soon, stale OCSP answers.
@@ -687,6 +689,8 @@ impl Station2Actor {
         self.arm_dynamic_profiles();
         // A04.FR.01: the startup or reboot of the station is a critical security event.
         self.flush_security_events();
+        self.flush_der_notifications();
+        self.flush_event_streams();
         self.arm_heartbeat();
         // A03.FR.02, M06.FR.10: a client certificate that expires soon, stale OCSP answers.
         self.certificates_after_registration();

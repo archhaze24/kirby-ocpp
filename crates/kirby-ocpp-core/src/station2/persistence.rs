@@ -20,8 +20,9 @@
 //! Restored: availability, device-model values, the authorization cache (expired entries are
 //! dropped), reservations, charging profiles (except `TxProfile`s), active transactions, the
 //! event queue (every entry flagged `offline`: the process was down), the stopped ids, the
-//! energy register of every EVSE, the installed certificates and the security event outbox.
-//! The certificate keys (and the `BasicAuthPassword`) are in the secrets file only.
+//! energy register of every EVSE, the installed certificates, the security event outbox, and
+//! the OCPP 2.1 default tariffs and DER controls. The certificate keys (and the
+//! `BasicAuthPassword`) are in the secrets file only.
 
 use std::path::Path;
 
@@ -183,6 +184,7 @@ impl Station2Actor {
         self.sc_restore(persisted.charging_profiles);
         self.restore_auth_cache(persisted.auth_cache);
         self.restore_default_tariffs(persisted.default_tariffs);
+        self.restore_der_controls(persisted.der_controls);
         persisted.reset_resume.retain(|evse, intent| {
             self.evse(*evse).is_some()
                 && persisted
@@ -235,6 +237,7 @@ impl Station2Actor {
             boot_count: self.persistence.boot_count,
             certificates: self.certs.store.clone(),
             security_events: self.persist_security_events(),
+            der_controls: self.persist_der_controls(),
             ..PersistedStation2::default()
         }
     }

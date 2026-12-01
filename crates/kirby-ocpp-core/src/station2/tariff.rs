@@ -33,7 +33,7 @@ const FUTURE_LIMIT: usize = 4;
 const DRIVER_LIMIT: usize = 32;
 const CENTRAL_COST_LIMIT: usize = 1024;
 const PROBLEM_OUTBOX_LIMIT: usize = 32;
-static NEXT_EVENT_ID: AtomicU64 = AtomicU64::new(1);
+pub(super) static NEXT_EVENT_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(super) const PRICE_FIELDS: [(&str, &str, &str); 6] = [
     ("energy", "priceKwh", "energy"),

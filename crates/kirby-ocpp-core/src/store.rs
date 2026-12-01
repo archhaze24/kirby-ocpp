@@ -195,6 +195,10 @@ pub struct PersistedStation2 {
     /// Security events not yet answered by the CSMS, oldest first (at most 100).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub security_events: Vec<PendingSecurityEvent2>,
+    /// OCPP 2.1 DER controls (version 5): `{"request", "isSuperseded", "started",
+    /// "supersedesAtStart"}` each, validated independently on load.
+    #[serde(default)]
+    pub der_controls: Vec<serde_json::Value>,
 }
 
 impl PersistedStation2 {
@@ -227,6 +231,7 @@ impl Default for PersistedStation2 {
             boot_count: 0,
             certificates: CertificatesPersist::default(),
             security_events: Vec::new(),
+            der_controls: Vec::new(),
         }
     }
 }

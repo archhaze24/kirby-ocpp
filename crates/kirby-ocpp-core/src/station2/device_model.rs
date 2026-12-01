@@ -424,6 +424,16 @@ pub(crate) static TABLE: &[VarSpec] = &[
     flag(SMART, "SupportsFeature", "true")
         .at("DynamicProfiles")
         .v21_only(),
+    // ACDERCtrlr (OCPP 2.1 DER control, per EVSE)
+    row(
+        "ACDERCtrlr",
+        Scope::Evse,
+        "ModesSupported",
+        DataType::MemberList,
+        Fixed(super::der::MODES_SUPPORTED),
+    )
+    .opts(super::der::CONTROL_TYPES)
+    .v21_only(),
     // AuthCacheCtrlr
     flag(CACHE, "Enabled", "true").rw(),
     int(CACHE, "LifeTime", Fixed("86400")).rw().u("s"),
@@ -2383,8 +2393,14 @@ mod tests {
             .iter()
             .filter(|s| s.scope == Scope::Station && !s.v21_only)
             .count();
-        let evse = TABLE.iter().filter(|s| s.scope == Scope::Evse).count();
-        let connector = TABLE.iter().filter(|s| s.scope == Scope::Connector).count();
+        let evse = TABLE
+            .iter()
+            .filter(|s| s.scope == Scope::Evse && !s.v21_only)
+            .count();
+        let connector = TABLE
+            .iter()
+            .filter(|s| s.scope == Scope::Connector && !s.v21_only)
+            .count();
         assert_eq!(items.len(), station + 2 * (evse + connector));
         for item in &items {
             assert_eq!(item.variable_attribute.len(), 1);

@@ -31,6 +31,8 @@ pub(super) mod device_model;
 pub(super) mod tx;
 
 use super::actor::Station2Actor;
+use super::der;
+use super::event_streams;
 use super::link::sanitize;
 use super::local_list;
 use super::remote;
@@ -41,6 +43,10 @@ use crate::ocpp::Protocol;
 use crate::ocpp::action::{Action, InboundAction};
 use crate::ocpp::frame::ErrorCode;
 use crate::ocpp::responder::{ReplyHandle, Responder};
+use crate::ocpp::v2::messages::{
+    AdjustPeriodicEventStream, ClearDerControl, GetDerControl, GetPeriodicEventStream,
+    SetDerControl,
+};
 use crate::ocpp::v2::messages::{
     CancelReservation, ChangeAvailability, ClearCache, ClearChargingProfile, CostUpdated,
     DataTransfer, GetBaseReport, GetChargingProfiles, GetCompositeSchedule, GetLocalListVersion,
@@ -222,6 +228,30 @@ impl Station2Actor {
                     payload,
                     reply,
                     tariff::change_transaction_tariff,
+                );
+            }
+            // OCPP 2.1 DER control and periodic event streams.
+            SetDerControl::NAME if self.protocol() == Protocol::V21 => {
+                self.invoke::<SetDerControl>(payload, reply, der::set_der_control);
+            }
+            GetDerControl::NAME if self.protocol() == Protocol::V21 => {
+                self.invoke::<GetDerControl>(payload, reply, der::get_der_control);
+            }
+            ClearDerControl::NAME if self.protocol() == Protocol::V21 => {
+                self.invoke::<ClearDerControl>(payload, reply, der::clear_der_control);
+            }
+            GetPeriodicEventStream::NAME if self.protocol() == Protocol::V21 => {
+                self.invoke::<GetPeriodicEventStream>(
+                    payload,
+                    reply,
+                    event_streams::get_periodic_event_stream,
+                );
+            }
+            AdjustPeriodicEventStream::NAME if self.protocol() == Protocol::V21 => {
+                self.invoke::<AdjustPeriodicEventStream>(
+                    payload,
+                    reply,
+                    event_streams::adjust_periodic_event_stream,
                 );
             }
             other => {

@@ -106,6 +106,38 @@ pub enum Command2 {
     /// The external system releases its limits on `evse`; the CSMS is told with
     /// `ClearedChargingLimit`.
     ClearExternalLimit { evse: u32 },
+    /// OCPP 2.1: a simulated grid event makes the station deviate because of the active DER
+    /// control of `control_type` (R05): sends `NotifyDERAlarm` and completes with its answer.
+    /// With `ended` it reports the end of the alarm in force for that type. Refused when no
+    /// control of the type is active (or, with `ended`, no alarm of it is in force).
+    DerAlarm {
+        control_type: String,
+        grid_event_fault: String,
+        #[serde(default)]
+        ended: bool,
+        #[serde(default)]
+        extra_info: Option<String>,
+    },
+    /// OCPP 2.1: a hardwired monitor reads `variable` of `component` every `sample_s` seconds
+    /// and the station opens a periodic event stream for it (`OpenPeriodicEventStream`, flushed
+    /// every `interval` seconds and/or at `values` values). Completes with the CSMS answer
+    /// plus the `id` and `variableMonitoringId` the station gave.
+    OpenEventStream {
+        component: Component,
+        variable: Variable,
+        sample_s: u32,
+        #[serde(default)]
+        interval: Option<u32>,
+        #[serde(default)]
+        values: Option<u32>,
+    },
+    /// OCPP 2.1: flush and close the periodic event stream `id` (`ClosePeriodicEventStream`);
+    /// its monitor then reports with `NotifyEvent`, or is removed with `remove_monitor`.
+    CloseEventStream {
+        id: u32,
+        #[serde(default)]
+        remove_monitor: bool,
+    },
     /// Arm an answer for the next inbound CALLs of one action (a scenario `reply` step). See
     /// [`crate::station::scripted_reply`]; the action name is checked against the 2.0.1
     /// registry.
@@ -170,6 +202,9 @@ impl Command2 {
             Self::SetTransactionLimit { .. } => "set_transaction_limit",
             Self::SetPriorityCharging { .. } => "set_priority_charging",
             Self::ClearExternalLimit { .. } => "clear_external_limit",
+            Self::DerAlarm { .. } => "der_alarm",
+            Self::OpenEventStream { .. } => "open_event_stream",
+            Self::CloseEventStream { .. } => "close_event_stream",
             Self::ArmScriptedReply { .. } => "arm_scripted_reply",
             Self::ClearScriptedReplies => "clear_scripted_replies",
             Self::RequestCertificate { .. } => "request_certificate",
@@ -196,7 +231,10 @@ impl Command2 {
             | Self::ClearExternalLimit { .. }
             | Self::RequestCertificate { .. }
             | Self::CertificateStatus
-            | Self::EvCertificate { .. } => true,
+            | Self::EvCertificate { .. }
+            | Self::DerAlarm { .. }
+            | Self::OpenEventStream { .. }
+            | Self::CloseEventStream { .. } => true,
             Self::Connect
             | Self::Disconnect
             | Self::Reconnect

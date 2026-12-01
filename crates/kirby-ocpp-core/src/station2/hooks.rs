@@ -32,6 +32,10 @@ impl Station2Actor {
             TimerKey2::CertSigning(kind) => self.on_cert_signing_timer(kind),
             TimerKey2::CertExpiry => self.on_cert_expiry_timer(),
             TimerKey2::OcspRefresh => self.on_ocsp_refresh_timer(),
+            TimerKey2::DerSchedule => self.on_der_timer(),
+            TimerKey2::DerReport => self.on_der_report_timer(),
+            TimerKey2::EventStreamSample(id) => self.on_stream_sample(id),
+            TimerKey2::EventStreamFlush(id) => self.on_stream_flush(id),
             TimerKey2::PersistFlush => self.on_persist_flush(),
         }
     }
@@ -120,5 +124,7 @@ impl Station2Actor {
         self.refresh_variable_views();
         self.refresh_evse_views();
         self.refresh_certificate_counts();
+        self.refresh_der_view();
+        self.refresh_stream_view();
     }
 }

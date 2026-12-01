@@ -166,6 +166,17 @@ impl Station2Actor {
                 self.cmd_arm_scripted_reply(scripted, reply);
             }
             Command2::ClearScriptedReplies => self.cmd_clear_scripted_replies(reply),
+            // The actor loop stops the station before commands are executed.
+            Command2::Shutdown => {
+                let _ = reply.send(Ok(Outcome2::Done));
+            }
+            other => self.execute_device(other, reply),
+        }
+    }
+
+    /// The certificate (blocks A, M), DER control (R) and periodic event stream (N) commands.
+    fn execute_device(&mut self, command: Command2, reply: Reply2) {
+        match command {
             Command2::RequestCertificate { certificate_type } => {
                 self.cmd_request_certificate(certificate_type, reply);
             }
@@ -176,9 +187,30 @@ impl Station2Actor {
                 schema_version,
                 max_chains,
             } => self.cmd_ev_certificate(action, exi_request, schema_version, max_chains, reply),
-            // The actor loop stops the station before commands are executed.
-            Command2::Shutdown => {
-                let _ = reply.send(Ok(Outcome2::Done));
+            Command2::DerAlarm {
+                control_type,
+                grid_event_fault,
+                ended,
+                extra_info,
+            } => self.cmd_der_alarm(&control_type, &grid_event_fault, ended, extra_info, reply),
+            Command2::OpenEventStream {
+                component,
+                variable,
+                sample_s,
+                interval,
+                values,
+            } => {
+                let params = (interval, values);
+                self.cmd_open_event_stream(component, variable, sample_s, params, reply);
+            }
+            Command2::CloseEventStream { id, remove_monitor } => {
+                self.cmd_close_event_stream(id, remove_monitor, reply);
+            }
+            // `execute` handles every other command.
+            other => {
+                let _ = reply.send(Err(crate::error::StationError::NotImplemented {
+                    command: other.name(),
+                }));
             }
         }
     }

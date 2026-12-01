@@ -71,6 +71,64 @@ pub struct Snapshot2 {
     /// Security events not yet answered by the CSMS.
     #[serde(default)]
     pub pending_security_events: u32,
+    /// OCPP 2.1 DER controls the station stores (at most 24), in the order they were set.
+    #[serde(default)]
+    pub der_controls: Vec<DerControlView>,
+    /// The OCPP 2.1 DER alarm in force, reported with `NotifyDERAlarm`.
+    #[serde(default)]
+    pub der_alarm: Option<DerAlarmView>,
+    /// OCPP 2.1 hardwired monitors with a periodic event stream (at most 16).
+    #[serde(default)]
+    pub event_streams: Vec<EventStreamView>,
+}
+
+/// An OCPP 2.1 DER control as the snapshot shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DerControlView {
+    pub id: String,
+    /// The `DERControlEnumType` value.
+    pub control_type: String,
+    pub is_default: bool,
+    pub is_superseded: bool,
+    /// The control runs now: a scheduled control in its time window, or the default one while
+    /// no scheduled control of its type runs.
+    pub active: bool,
+    pub priority: i64,
+    /// Scheduled controls only.
+    pub start_time: Option<DateTime<Utc>>,
+    /// Scheduled controls only, in seconds.
+    pub duration_s: Option<f64>,
+}
+
+/// The OCPP 2.1 DER alarm in force.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DerAlarmView {
+    pub control_type: String,
+    pub grid_event_fault: String,
+    pub since: DateTime<Utc>,
+}
+
+/// An OCPP 2.1 hardwired monitor and its periodic event stream.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventStreamView {
+    /// The stream id (`constantStreamData.id`).
+    pub id: u32,
+    pub variable_monitoring_id: u32,
+    pub component: String,
+    pub evse: Option<u32>,
+    pub connector: Option<u32>,
+    pub variable: String,
+    /// The variable instance.
+    pub instance: Option<String>,
+    /// Seconds between two values of the monitor.
+    pub sample_s: u32,
+    pub interval: Option<u32>,
+    pub values: Option<u32>,
+    /// `opening` (waiting for the CSMS), `open`, or `monitor` (no stream: each value goes out
+    /// as `NotifyEvent`).
+    pub state: String,
+    /// Values waiting to be sent.
+    pub buffered: usize,
 }
 
 /// State of one EVSE.
@@ -183,6 +241,9 @@ impl Snapshot2 {
             certificates: Vec::new(),
             pending_certificate_requests: 0,
             pending_security_events: 0,
+            der_controls: Vec::new(),
+            der_alarm: None,
+            event_streams: Vec::new(),
         }
     }
 
