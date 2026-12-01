@@ -4,6 +4,7 @@
 
 use serde_json::Value;
 
+use super::features::{self, Features};
 use crate::steps::table::Proto;
 
 /// The link to the CSMS.
@@ -67,6 +68,52 @@ pub struct Unit {
     /// 2.x: the connectors of the EVSE with their statuses.
     pub connectors: Vec<(u32, String)>,
     pub reservation: Option<String>,
+    /// 2.1 V2X: the operation mode of the running transaction.
+    pub operation_mode: Option<String>,
+    /// 2.x: the power of the EVSE in watts, below 0 while the EV gives energy back.
+    pub power_w: f64,
+    /// 2.1 V2X: the export register (energy the EVs gave back), Wh.
+    pub export_wh: u64,
+    /// ISO 15118: the answer of the CSMS to the charging needs of the transaction.
+    pub ev_needs: Option<String>,
+    /// The currency of the cost of the transaction, when known.
+    pub currency: Option<String>,
+    /// 2.1: the card payment of the integrated terminal on this EVSE.
+    pub card: Option<CardPayment>,
+    /// 2.1: the QR code URL or the web payment hold of this EVSE.
+    pub web_payment: Option<WebPayment>,
+    /// 2.1 battery swap: the battery in this slot.
+    pub battery: Option<Battery>,
+}
+
+/// A card payment not settled yet.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CardPayment {
+    pub psp_ref: String,
+    /// The amount reserved on the card.
+    pub amount: f64,
+    /// Authorized by the CSMS (`AuthorizeDirectPayment`) rather than by the terminal.
+    pub by_csms: bool,
+}
+
+/// The web payment state of an EVSE.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct WebPayment {
+    pub url: Option<String>,
+    pub url_valid_until: Option<String>,
+    /// Local starts are held until then.
+    pub held_until: Option<String>,
+}
+
+/// A battery in a swap slot.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Battery {
+    pub serial: String,
+    pub soc: u64,
+    pub soh: u64,
+    pub capacity_wh: u64,
+    /// Charged and ready to hand out.
+    pub ready: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -80,6 +127,8 @@ pub struct Overview {
     /// Messages waiting for a connection.
     pub queued: u64,
     pub units: Vec<Unit>,
+    /// 2.x: network profiles, certificates, DER, event streams, payments and battery swap.
+    pub features: Features,
 }
 
 fn text(value: &Value) -> Option<String> {
@@ -136,6 +185,7 @@ fn unit_1_6(connector: &Value) -> Unit {
         offered_w: None,
         connectors: Vec::new(),
         reservation: text(&connector["reservation"]["id_tag"]),
+        ..Unit::default()
     }
 }
 
@@ -189,7 +239,47 @@ fn unit_2_x(evse: &Value) -> Unit {
         offered_w: evse["offered_w"].as_f64(),
         connectors,
         reservation: text(&evse["reservation"]["id_token"]),
+        operation_mode: text(&evse["operation_mode"]).filter(|m| !m.is_empty()),
+        power_w: evse["power_w"]
+            .as_f64()
+            .filter(|w| w.is_finite())
+            .unwrap_or(0.0),
+        export_wh: evse["export_wh"].as_u64().unwrap_or(0),
+        ev_needs: text(&evse["ev_needs_status"]).filter(|s| !s.is_empty()),
+        currency: text(&evse["cost_currency"]).filter(|c| !c.is_empty()),
+        ..Unit::default()
     }
+}
+
+/// The first entry of a station-level list that names EVSE `number`.
+fn for_evse(list: &Value, number: u32) -> Option<&Value> {
+    list.as_array()?
+        .iter()
+        .find(|entry| entry["evse"].as_u64() == Some(u64::from(number)))
+}
+
+/// Adds what the station keeps per EVSE outside the EVSE object: the card and web payments
+/// and the battery of a swap slot.
+fn attach_2_x(unit: &mut Unit, state: &Value) {
+    unit.card = for_evse(&state["payment"]["sessions"], unit.number).map(|s| CardPayment {
+        psp_ref: text(&s["psp_ref"]).unwrap_or_default(),
+        amount: s["authorized_amount"].as_f64().unwrap_or(0.0),
+        by_csms: s["authorized_by_csms"].as_bool().unwrap_or(false),
+    });
+    unit.web_payment = for_evse(&state["payment"]["web_payments"], unit.number)
+        .map(|w| WebPayment {
+            url: text(&w["url"]).filter(|u| !u.is_empty()),
+            url_valid_until: text(&w["url_valid_until"]),
+            held_until: text(&w["held_until"]),
+        })
+        .filter(|w| w.url.is_some() || w.held_until.is_some());
+    unit.battery = for_evse(&state["battery_swap"]["batteries"], unit.number).map(|b| Battery {
+        serial: text(&b["serial"]).unwrap_or_default(),
+        soc: b["soc"].as_u64().unwrap_or(0),
+        soh: b["soh"].as_u64().unwrap_or(0),
+        capacity_wh: b["capacity_wh"].as_u64().unwrap_or(0),
+        ready: b["eligible"].as_bool().unwrap_or(false),
+    });
 }
 
 /// Reads the state of a station of `proto`.
@@ -206,7 +296,9 @@ pub fn read(state: &Value, proto: Proto) -> Overview {
         list.iter()
             .map(|unit| {
                 if proto.is_v2() {
-                    unit_2_x(unit)
+                    let mut read = unit_2_x(unit);
+                    attach_2_x(&mut read, state);
+                    read
                 } else {
                     unit_1_6(unit)
                 }
@@ -221,6 +313,11 @@ pub fn read(state: &Value, proto: Proto) -> Overview {
         reconnect_stopped: text(&state["reconnect_stopped"]),
         queued: queued.unwrap_or(0),
         units,
+        features: if proto.is_v2() {
+            features::read(state)
+        } else {
+            Features::default()
+        },
     }
 }
 
@@ -355,6 +452,61 @@ pub fn power(w: f64) -> String {
     }
 }
 
+/// [`power`] with a minus sign while the EV gives energy back: `7.40 kW`, `−5.00 kW`.
+pub fn signed_power(w: f64) -> String {
+    if w <= -0.5 {
+        format!("\u{2212}{}", power(-w))
+    } else {
+        power(w.max(0.0))
+    }
+}
+
+/// Which way the energy flows, in words and a tone.
+pub fn flow(w: f64) -> (&'static str, &'static str) {
+    if w >= 0.5 {
+        ("Charging the EV", "active")
+    } else if w <= -0.5 {
+        ("Discharging to the grid", "info")
+    } else {
+        ("No power flow", "idle")
+    }
+}
+
+/// Whether the card shows the power of a running transaction: when there is power, or on a
+/// 2.1 station, whose transactions have an operation mode, also at 0 W.
+pub fn shows_power(unit: &Unit) -> bool {
+    unit.tx.is_some() && (unit.power_w.abs() >= 0.5 || unit.operation_mode.is_some())
+}
+
+/// The tone of the answer of the CSMS to the EV's charging needs.
+pub fn needs_tone(status: &str) -> &'static str {
+    match status {
+        "Accepted" => "ok",
+        "Processing" | "Pending" => "busy",
+        "Rejected" => "bad",
+        _ => "idle",
+    }
+}
+
+/// An amount with two decimals and its currency when known: `50.00 EUR`, `50.00`.
+pub fn money(amount: f64, currency: Option<&str>) -> String {
+    match currency {
+        Some(currency) => format!("{amount:.2} {currency}"),
+        None => format!("{amount:.2}"),
+    }
+}
+
+/// A battery in a slot: `BAT-1 · 80 % · SoH 96 % · 40.00 kWh`.
+pub fn battery_text(battery: &Battery) -> String {
+    format!(
+        "{} · {} % · SoH {} % · {}",
+        battery.serial,
+        battery.soc,
+        battery.soh,
+        energy(battery.capacity_wh)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -482,6 +634,133 @@ mod tests {
         assert_eq!(energy(12_345), "12.35 kWh");
         assert_eq!(power(500.0), "500 W");
         assert_eq!(power(7400.0), "7.40 kW");
+    }
+
+    fn v21_state() -> Value {
+        json!({
+            "evses": [{
+                "id": 1, "operative": true,
+                "connectors": [{"id": 1, "status": "Occupied", "ev_connected": true, "fault": false}],
+                "transaction": {"transaction_id": "t1", "charging_state": "Charging", "energy_wh": 10},
+                "meter_wh": 10, "operation_mode": "CentralSetpoint", "power_w": -5000.0,
+                "export_wh": 1200, "ev_needs_status": "Accepted", "cost_currency": "EUR"
+            }, {
+                "id": 2, "operative": true,
+                "connectors": [{"id": 1, "status": "Available", "ev_connected": false, "fault": false}],
+                "transaction": null, "meter_wh": 0, "operation_mode": null, "power_w": 0.0,
+                "export_wh": 0, "ev_needs_status": null
+            }],
+            "payment": {
+                "sessions": [{"evse": 1, "psp_ref": "PSP-1", "authorized_by_csms": true,
+                              "authorized_amount": 50.0, "settlement": "Settled"}],
+                "web_payments": [
+                    {"evse": 2, "url": "https://pay/2", "url_valid_until": "2026-12-01T17:00:00Z",
+                     "held_until": null},
+                    {"evse": 1, "url": null, "url_valid_until": null, "held_until": null}
+                ],
+                "pending_settlements": 0, "last_receipt_url": null
+            },
+            "battery_swap": {"enabled": true, "batteries": [
+                {"evse": 2, "serial": "BAT-1", "soc": 80, "soh": 96, "capacity_wh": 40000,
+                 "eligible": true}
+            ], "swap": null, "pending_messages": 0}
+        })
+    }
+
+    #[test]
+    fn a_2_1_evse_reads_its_mode_power_needs_payments_and_battery() {
+        let view = read(&v21_state(), Proto::V21);
+        let [one, two] = &view.units[..] else {
+            panic!("two EVSEs");
+        };
+        assert_eq!(one.operation_mode.as_deref(), Some("CentralSetpoint"));
+        assert!((one.power_w + 5000.0).abs() < f64::EPSILON);
+        assert_eq!(one.export_wh, 1200);
+        assert_eq!(one.ev_needs.as_deref(), Some("Accepted"));
+        assert_eq!(one.currency.as_deref(), Some("EUR"));
+        let card = one.card.as_ref().unwrap();
+        assert_eq!(card.psp_ref, "PSP-1");
+        assert!(card.by_csms);
+        // An entry with neither a URL nor a hold says nothing.
+        assert!(one.web_payment.is_none());
+        assert!(one.battery.is_none());
+        assert_eq!(two.operation_mode, None);
+        assert_eq!(two.ev_needs, None);
+        assert!(two.card.is_none());
+        let web = two.web_payment.as_ref().unwrap();
+        assert_eq!(web.url.as_deref(), Some("https://pay/2"));
+        assert_eq!(web.held_until, None);
+        assert_eq!(two.battery.as_ref().unwrap().serial, "BAT-1");
+        assert!(two.battery.as_ref().unwrap().ready);
+        // The station-level parts come with it.
+        assert_eq!(view.features.payments.open_cards, 1);
+        assert!(view.features.battery_swap.is_some());
+    }
+
+    #[test]
+    fn a_1_6_state_has_no_2_x_parts() {
+        let mut state = v21_state();
+        state["connectors"] =
+            json!([{"id": 1, "status": "Available", "transaction": {"state": "idle"}}]);
+        let view = read(&state, Proto::V16);
+        assert!(view.features.is_empty());
+        assert!(view.units[0].card.is_none() && view.units[0].battery.is_none());
+    }
+
+    #[test]
+    fn power_reads_with_its_sign_and_direction() {
+        assert_eq!(signed_power(7400.0), "7.40 kW");
+        assert_eq!(signed_power(-5000.0), "\u{2212}5.00 kW");
+        assert_eq!(signed_power(-300.0), "\u{2212}300 W");
+        assert_eq!(signed_power(0.0), "0 W");
+        assert_eq!(signed_power(-0.2), "0 W");
+        assert_eq!(flow(7400.0), ("Charging the EV", "active"));
+        assert_eq!(flow(-1.0), ("Discharging to the grid", "info"));
+        assert_eq!(flow(0.0).0, "No power flow");
+    }
+
+    #[test]
+    fn every_text_tone_has_a_style() {
+        let css = include_str!("../ui/ui.css");
+        let flows = [7400.0, -5000.0, 0.0].map(|w| flow(w).1);
+        let needs = ["Accepted", "Processing", "Rejected", "NoChargingProfile"].map(needs_tone);
+        for tone in flows.into_iter().chain(needs) {
+            assert!(css.contains(&format!(".tone-{tone} {{")), "tone-{tone}");
+        }
+    }
+
+    #[test]
+    fn power_shows_while_a_transaction_has_power_or_a_mode() {
+        let mut unit = charging_unit("Charging", "Occupied", None);
+        assert!(!shows_power(&unit));
+        unit.power_w = 7400.0;
+        assert!(shows_power(&unit));
+        unit.power_w = 0.0;
+        unit.operation_mode = Some("Idle".to_owned());
+        assert!(shows_power(&unit));
+        unit.tx = None;
+        assert!(!shows_power(&unit));
+    }
+
+    #[test]
+    fn payments_and_batteries_read_as_text() {
+        assert_eq!(needs_tone("Accepted"), "ok");
+        assert_eq!(needs_tone("Processing"), "busy");
+        assert_eq!(needs_tone("Rejected"), "bad");
+        assert_eq!(needs_tone("NoChargingProfile"), "idle");
+        assert_eq!(money(50.0, Some("EUR")), "50.00 EUR");
+        assert_eq!(money(12.345, None), "12.35");
+        let battery = Battery {
+            serial: "BAT-1".to_owned(),
+            soc: 80,
+            soh: 96,
+            capacity_wh: 40_000,
+            ready: true,
+        };
+        assert_eq!(
+            battery_text(&battery),
+            "BAT-1 · 80 % · SoH 96 % · 40.00 kWh"
+        );
     }
 
     #[test]

@@ -435,6 +435,11 @@ select.input {
   font-weight: 500;
 }
 
+.tone-info {
+  color: var(--info);
+  font-weight: 500;
+}
+
 .tone-off {
   color: var(--muted);
 }

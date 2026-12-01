@@ -375,7 +375,7 @@
 
 .metrics {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
   gap: 12px 16px;
 }
 
@@ -463,6 +463,171 @@
 .bad-text {
   color: var(--bad) !important;
   font-weight: 500;
+}
+
+/* A state word among the facts keeps its tone. */
+.unit-meta dd.tone-ok {
+  color: var(--ok);
+}
+
+.unit-meta dd.tone-busy {
+  color: var(--busy);
+}
+
+.unit-meta dd.tone-bad {
+  color: var(--bad);
+}
+
+/* The QR code URL of a web payment: long, so on a line of its own under the facts. */
+.unit-url {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: -6px;
+  font-size: 12.5px;
+}
+
+.unit-url-label {
+  color: var(--faint);
+}
+
+.unit-url-text {
+  flex: 1 1 200px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.unit-url-until {
+  flex-basis: 100%;
+  color: var(--faint);
+}
+
+/* Station details: the station-level state of a 2.x station, in columns of small parts. */
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+  gap: 16px 24px;
+}
+
+.detail-part {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.part-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.part-aside {
+  color: var(--faint);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.part-rows {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.part-row,
+.part-alarm {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.part-alarm {
+  padding: 8px 10px;
+  border: 1px solid var(--bad-line);
+  border-radius: var(--radius);
+  background: var(--bad-soft);
+}
+
+.row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.row-name {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+/* A row no longer in force (a superseded DER control): quieter than the others. */
+.part-row-off .row-name,
+.part-row-off .row-meta {
+  color: var(--faint);
+}
+
+.row-text {
+  color: var(--text);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.row-text.mono {
+  font-size: 12px;
+}
+
+.row-meta {
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.row-meta .mono {
+  font-size: 12px;
+}
+
+.part-note {
+  font-size: 12.5px;
+}
+
+.part-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.part-facts dt {
+  color: var(--muted);
+}
+
+.part-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.part-facts .url-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.part-facts .url-value .mono {
+  min-width: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 /* The controls of a card: one row per task, a short label on the left. */

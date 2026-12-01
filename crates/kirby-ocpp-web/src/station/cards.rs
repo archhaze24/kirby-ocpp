@@ -5,8 +5,9 @@
 use leptos::prelude::*;
 
 use super::model::{
-    Overview, Unit, energy, energy_parts, idle_hint, meter_in_meta, needs_meter_sample, power,
-    present_leads, state_word, status_tone,
+    Overview, Unit, battery_text, energy, energy_parts, flow, idle_hint, meter_in_meta, money,
+    needs_meter_sample, needs_tone, power, present_leads, shows_power, signed_power, state_word,
+    status_tone,
 };
 use super::quick::{self, Reason};
 use crate::steps::runner::use_runner;
@@ -14,7 +15,7 @@ use crate::steps::table::{
     CONNECTOR_STATUSES, DEFAULT_TOKEN_TYPE, ERROR_CODES, Proto, TOKEN_TYPES,
 };
 use crate::store::use_store;
-use crate::ui::{Empty, Time, short_id, unique_id};
+use crate::ui::{CopyButton, Empty, Time, short_id, unique_id};
 use crate::util::{self, clean};
 
 /// The token the card starts with, and where the last one used is kept.
@@ -237,6 +238,7 @@ fn UnitCard(number: u32, unit: Memo<Unit>, proto: Memo<Proto>) -> impl IntoView 
                     let (value, suffix) = energy_parts(tx.energy_wh.unwrap_or(0));
                     let waiting = unit.with(needs_meter_sample);
                     let soc = unit.with(|u| u.soc);
+                    let power_w = unit.with(|u| shows_power(u).then_some(u.power_w));
                     let id = clean(&tx.id);
                     view! {
                         <div class="hero">
@@ -277,6 +279,16 @@ fn UnitCard(number: u32, unit: Memo<Unit>, proto: Memo<Proto>) -> impl IntoView 
                                             <span class="soc-fill" style:width=format!("{}%", soc.min(100))></span>
                                         </span>
                                     </div>
+                                })}
+                                {power_w.map(|w| {
+                                    let (words, tone) = flow(w);
+                                    view! {
+                                        <div class="metric">
+                                            <span class="metric-label">"Power"</span>
+                                            <span class="metric-value">{signed_power(w)}</span>
+                                            <span class=format!("metric-hint tone-{tone}")>{words}</span>
+                                        </div>
+                                    }
                                 })}
                             </div>
                         </div>
@@ -328,7 +340,64 @@ fn UnitCard(number: u32, unit: Memo<Unit>, proto: Memo<Proto>) -> impl IntoView 
                         <dd>{clean(&token)}</dd>
                     </div>
                 })}
+                {move || unit.with(|u| u.operation_mode.clone()).map(|mode| view! {
+                    <div title="Operation mode of the transaction (V2X)">
+                        <dt>"Mode"</dt>
+                        <dd>{clean(&mode)}</dd>
+                    </div>
+                })}
+                {move || unit.with(|u| (u.export_wh > 0).then_some(u.export_wh)).map(|wh| view! {
+                    <div title="Export register: the energy EVs gave back">
+                        <dt>"Exported"</dt>
+                        <dd>{energy(wh)}</dd>
+                    </div>
+                })}
+                {move || unit.with(|u| u.ev_needs.clone()).map(|status| {
+                    let tone = needs_tone(&status);
+                    view! {
+                        <div title="Answer of the CSMS to the ISO 15118 charging needs of the EV">
+                            <dt>"EV charging needs"</dt>
+                            <dd class=format!("tone-{tone}")>{clean(&status)}</dd>
+                        </div>
+                    }
+                })}
+                {move || unit.with(|u| u.battery.clone()).map(|battery| view! {
+                    <div>
+                        <dt>"Battery"</dt>
+                        <dd>
+                            {clean(&battery_text(&battery))}
+                            {battery.ready.then(|| view! { <span class="tone-ok">" · ready"</span> })}
+                        </dd>
+                    </div>
+                })}
+                {move || unit.with(|u| u.card.clone().map(|card| (card, u.currency.clone()))).map(|(card, currency)| view! {
+                    <div title=if card.by_csms { "Card payment, authorized by the CSMS" } else { "Card payment, authorized by the terminal" }>
+                        <dt>"Card payment"</dt>
+                        <dd>
+                            <span class="mono">{clean(&card.psp_ref)}</span>
+                            {format!(" · {} reserved", money(card.amount, currency.as_deref().map(clean).as_deref()))}
+                        </dd>
+                    </div>
+                })}
+                {move || unit.with(|u| u.web_payment.as_ref().and_then(|w| w.held_until.clone())).map(|ts| view! {
+                    <div title="NotifyWebPaymentStarted holds local starts on this EVSE">
+                        <dt>"Web payment"</dt>
+                        <dd class="tone-busy">"Held until " <Time ts=ts/></dd>
+                    </div>
+                })}
             </dl>
+            {move || unit.with(|u| u.web_payment.clone()).and_then(|w| w.url.map(|url| (url, w.url_valid_until))).map(|(url, until)| {
+                let url = clean(&url);
+                let copy = url.clone();
+                view! {
+                    <div class="unit-url">
+                        <span class="unit-url-label">"QR code URL"</span>
+                        <span class="mono unit-url-text">{url}</span>
+                        <CopyButton text=Signal::derive(move || copy.clone()) title="Copy the QR code URL"/>
+                        {until.map(|ts| view! { <span class="unit-url-until">"Limits kept until " <Time ts=ts/></span> })}
+                    </div>
+                }
+            })}
 
             // The controls, one row per task: the cable, the token, the transaction.
             <div class="unit-controls">

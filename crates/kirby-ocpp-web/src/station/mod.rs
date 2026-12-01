@@ -2,6 +2,8 @@
 //! runner, the live log and the state tree.
 
 mod cards;
+mod details;
+pub mod features;
 pub mod model;
 pub mod quick;
 
@@ -21,6 +23,7 @@ use crate::tree::Tree;
 use crate::ui::{Badge, Dot, Empty, ErrorLine, count_noun, protocol_label};
 use crate::util::clean;
 use cards::{HeaderActions, Units};
+use details::StationDetails;
 use model::Overview;
 
 /// What the route knows about a station id.
@@ -211,6 +214,7 @@ fn StationPage(id: String) -> impl IntoView {
                     match store.tab.get() {
                         Tab::Control => view! {
                             <Units overview=overview proto=proto/>
+                            <StationDetails overview=overview/>
                             <StepRunner
                                 proto=proto.get_untracked()
                                 unit=Signal::derive(move || overview.with(|o| model::free_unit(&o.units)))
