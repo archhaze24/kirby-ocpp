@@ -207,7 +207,7 @@ Local edits (TUI data browser, `Command::SetConfiguration`, `SetLocalListEntry`,
 
 The standalone CSMS answers the four charge-point security actions (`SignCertificate` with `Accepted`, the three notifications with `{}`), keeps the reports in the per-station state (last 100 security events, last log and signed firmware status, last CSR) and has typed commands for the seven CSMS actions.
 - Connection security profile 1 and 2 check HTTP Basic Auth (user name must equal the station id; the password is compared byte for byte with the configured key, or with the bytes of a nonempty, even-length hexadecimal key as OCPP-J 1.6 section 6.2.2 defines; other OCPP versions accept the literal key only); profile 3 requires a verified client certificate whose subject Common Name equals the station id.
-- The CSMS also keeps the last `GetInstalledCertificateIds` answer per certificate type (at most 64 hashes). It does not sign certificates itself, does not validate firmware signatures and does not enforce the whitepaper's certificate checks beyond what rustls/webpki verify.
+- The CSMS also keeps the last `GetInstalledCertificateIds` answer per certificate type (at most 64 hashes). With `--signing-ca-cert` and `--signing-ca-key` it signs the CSR of every `SignCertificate` it answers `Accepted` and sends `CertificateSigned` (leaf plus CA certificate; the CSR's Common Name must be the station id); `sign_certificate` signs the last CSR again, optionally already expired ([Signing CA](csms.md#signing-ca)). Without a signing CA it signs nothing. It does not validate firmware signatures and does not enforce the whitepaper's certificate checks beyond what rustls/webpki verify.
 
 ## Known limits
 

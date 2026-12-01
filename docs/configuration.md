@@ -405,6 +405,8 @@ Rules can also be changed at run time from the TUI and from scenarios (`set_rule
 | `--default-auth-key <KEY>` | `KIRBY_CSMS_DEFAULT_AUTH_KEY` | none | Key for stations without an `ID=KEY` entry; excludes `--default-auth-key-file` |
 | `--default-auth-key-file <FILE>` | `KIRBY_CSMS_DEFAULT_AUTH_KEY_FILE` | none | File holding the default key (read once, trailing line end dropped, must not be empty, at most 64 KiB; a warning on unix when group/world readable); excludes `--default-auth-key` |
 | `--subprotocol <POLICY>` | `KIRBY_CSMS_SUBPROTOCOL` | `require:ocpp1.6,ocpp2.0.1,ocpp2.1` | `require:NAME` (refuse clients that do not offer it), `require:A,B` (select the first name the client offers, in the client's order, that is on the list; refuse if it offers none), `select:NAME` (always select it), `omit` (select nothing), `reject` (refuse every upgrade). Every name must be an RFC 6455 token (no spaces, commas, quotes or non-ASCII characters); anything else is a usage error (exit 2). Names in a list are trimmed and must not be empty; a list of one name is `require:NAME`. With the default, a station that offers `ocpp2.1, ocpp2.0.1, ocpp1.6` gets OCPP 2.1 and one that offers `ocpp2.0.1, ocpp1.6` gets OCPP 2.0.1; use `require:ocpp1.6` to serve OCPP 1.6 only |
+| `--signing-ca-cert <FILE>` | `KIRBY_CSMS_SIGNING_CA_CERT` | none | CA certificate (PEM) that signs station CSRs: every `SignCertificate` answered `Accepted` gets a `CertificateSigned` with the leaf and this certificate (further certificates of the file follow it); needs `--signing-ca-key`. The first certificate must be a CA and match the key, or the start exits 2. See [Signing CA](csms.md#signing-ca) |
+| `--signing-ca-key <FILE>` | `KIRBY_CSMS_SIGNING_CA_KEY` | none | Private key of `--signing-ca-cert`, unencrypted PKCS#8 PEM (`BEGIN PRIVATE KEY`; convert an `EC PRIVATE KEY` or `RSA PRIVATE KEY` with `openssl pkcs8 -topk8 -nocrypt`) (read once, at most 64 KiB; a warning on unix when group/world readable); needs `--signing-ca-cert` |
 | `--show-secrets` | `KIRBY_CSMS_SHOW_SECRETS` | off | Keep `AuthorizationKey` values in frame logs and history; by default replaced by `***` |
 
 ### Relay
@@ -487,7 +489,7 @@ For every setting: command-line flag, then environment variable, then the select
 | `[api]` | `api_listen`, `web`, `api_token_file`, `api_tls_cert`, `api_tls_key`, `api_tls_client_ca` |
 | `[tls]` | `tls_cert`, `tls_key`, `tls_client_ca` |
 | `[relay]` | `upstream`, `upstream_ca`, `upstream_cert`, `upstream_key` |
-| `[security]` | `security_profile`, `auth_keys_file`, `default_auth_key_file`, `show_secrets` |
+| `[security]` | `security_profile`, `auth_keys_file`, `default_auth_key_file`, `signing_ca_cert`, `signing_ca_key`, `show_secrets` |
 | `[behavior]` | `transaction_ids`, `heartbeat_interval`, `validate_inbound`, `ping_interval`, `pong_timeout`, `call_timeout`, `history_cap`, `transaction_history_cap` |
 | `[output]` | `json`, `log_file`, `stdin`, `no_tui`, `color`, `time` |
 

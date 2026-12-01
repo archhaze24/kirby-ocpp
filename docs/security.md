@@ -1,6 +1,6 @@
 # Security
 
-Support for the OCPP 1.6 Security Whitepaper (edition 4) in `kirby-csms` and `kirby-ocpp`: connection security profiles, TLS and mutual TLS, certificate management, security events, log upload and signed firmware. Like the rest of the project these are test tools: the station simulates uploads and firmware, and the CSMS does not sign certificates.
+Support for the OCPP 1.6 Security Whitepaper (edition 4) in `kirby-csms` and `kirby-ocpp`: connection security profiles, TLS and mutual TLS, certificate management, security events, log upload and signed firmware. Like the rest of the project these are test tools: the station simulates uploads and firmware, and the CSMS signs certificates only with a test CA given on the command line ([Signing CA](csms.md#signing-ca)).
 
 Contents: [Profiles](#profiles) · [CSMS side](#csms-side) · [Emulator side](#emulator-side) · [Basic Auth and AuthorizationKey](#basic-auth-and-authorizationkey) · [TLS and mTLS how-to](#tls-and-mtls-how-to) · [Station certificate flow](#station-certificate-flow) · [Security events](#security-events) · [GetLog and signed firmware](#getlog-and-signed-firmware) · [Secrets storage](#secrets-storage) · [Redaction and --show-secrets](#redaction-and---show-secrets) · [Known deviations](#known-deviations) · [Related pages](#related-pages)
 
@@ -35,9 +35,10 @@ Invalid combinations exit with code 2 before the server binds.
 What the CSMS does for the whitepaper messages:
 
 - Answers `SignCertificate` with `Accepted` and the three notifications (`SecurityEventNotification`, `LogStatusNotification`, `SignedFirmwareStatusNotification`) with `{}`.
-- Keeps in each station's state: the last 100 security events, the last log and signed firmware status, the last CSR, and the last `GetInstalledCertificateIds` answer per certificate type (at most 64 hashes).
-- Has typed commands (TUI keys in [csms.md](csms.md#terminal-ui)) for `CertificateSigned` (`X`), `InstallCertificate` (`I`), `DeleteCertificate` (`d`), `GetInstalledCertificateIds` (`L`), `ExtendedTriggerMessage` (`E`), `GetLog` (`l`) and `SignedUpdateFirmware` (`S`). Over stdin, send them as raw `action` / `payload` commands.
-- Does not sign CSRs, does not validate firmware signatures and does not enforce certificate checks beyond what rustls / webpki verify. To answer a CSR, sign it yourself (see [Station certificate flow](#station-certificate-flow)) and send `CertificateSigned`.
+- Keeps in each station's state: the last 100 security events, the last log and signed firmware status, the last CSR (with the 2.x `certificate_type` and the 2.1 `request_id`), and the last `GetInstalledCertificateIds` answer per certificate type (at most 64 hashes; 1.6 and 2.x).
+- Has typed commands (TUI keys in [csms.md](csms.md#terminal-ui)) for `CertificateSigned` (`X`), `InstallCertificate` (`I`), `DeleteCertificate` (`d`), `GetInstalledCertificateIds` (`L`), `ExtendedTriggerMessage` (`E`), `GetLog` (`l`) and `SignedUpdateFirmware` (`S`), and forms for the four certificate actions of OCPP 2.0.1 and 2.1. Over stdin, send them as raw `action` / `payload` commands.
+- Signs CSRs with `--signing-ca-cert` and `--signing-ca-key` ([Signing CA](csms.md#signing-ca)): every `SignCertificate` answered `Accepted` gets a `CertificateSigned` with the leaf and the CA certificate, in OCPP 1.6 and 2.x. A charging station certificate must name the station (Common Name equal to the station id), so the station can use it for profile 3 against a server whose `--tls-client-ca` is the same CA. `sign_certificate` (stdin, script step, HTTP API) signs the last CSR again, optionally already expired. Without a signing CA, sign the CSR yourself (see [Station certificate flow](#station-certificate-flow)) and send `CertificateSigned`.
+- Does not validate firmware signatures and does not enforce certificate checks beyond what rustls / webpki verify.
 
 ### Control API transport
 
@@ -123,7 +124,7 @@ kirby-ocpp --url wss://localhost:9000/ocpp --id CP-1 --tls-ca ca.pem --tls-cert 
 Notes:
 
 - `kirby-ocpp` verifies the server with the OS trust store unless `--tls-ca` is given. Use `--tls-server-name` when the URL host differs from the certificate name and `--tls-skip-verify` only against local self-signed servers. `--tls-cert` and `--tls-key` come as a pair.
-- The CSMS reads PEM files: a certificate chain (leaf first) and one private key (PKCS#8, PKCS#1 or SEC1).
+- The CSMS reads PEM files: a certificate chain (leaf first) and one private key (PKCS#8, PKCS#1 or SEC1). The key of `--signing-ca-key` must be PKCS#8 (`openssl pkcs8 -topk8 -nocrypt` converts the others).
 - The station refuses a Central System certificate with `*` in a SAN DNS name or in the subject Common Name unless `AllowCentralSystemTLSWildcards` is `true`. It cannot speak TLS below 1.2.
 - Once a Central System root is installed with `InstallCertificate`, it becomes the TLS trust anchor in addition to `--tls-ca`, and the system roots are no longer used until that root is deleted.
 - Emulator flags for the station side: [configuration.md](configuration.md).
@@ -133,8 +134,8 @@ Notes:
 Charge point certificate (profile 3, or any time a CSMS wants a new one):
 
 1. The station creates an ECDSA P-256 key and a CSR (`CN` = charge point id, `O` = `CpoName` or `kirby-ocpp`) and sends `SignCertificate`. Triggers: the TUI action on the Station tab (`C`, "request certificate"), `Command::RequestCertificate`, or the CSMS command `ExtendedTriggerMessage` with `SignChargePointCertificate`.
-2. The CSMS tool records the CSR and answers `Accepted`. Sign it externally, for example: `openssl x509 -req -in csr.pem -CA ca.pem -CAkey ca.key -CAcreateserial -days 30 -out cp1.pem`. Keep the CN equal to the station id if profile 3 will be used.
-3. Send `CertificateSigned` (`X` in the TUI, PEM chain). The station answers `Accepted` only if a request is pending, the chain parses, fits `CertificateSignedMaxChainSize` (default 10 000 bytes), is linked (each certificate signed by the next), every certificate is currently valid and the leaf carries the pending public key. Otherwise `Rejected` plus an `InvalidChargePointCertificate` security event. Chain trust and the leaf Common Name are not verified.
+2. The CSMS tool records the CSR and answers `Accepted`. With `--signing-ca-cert` and `--signing-ca-key` it signs the CSR at once and sends `CertificateSigned` itself (step 3), see [Signing CA](csms.md#signing-ca). Otherwise sign it externally, for example: `openssl x509 -req -in csr.pem -CA ca.pem -CAkey ca.key -CAcreateserial -days 30 -out cp1.pem`. Keep the CN equal to the station id if profile 3 will be used.
+3. Send `CertificateSigned` (`X` in the TUI, PEM chain; `sign_certificate` with a signing CA). The station answers `Accepted` only if a request is pending, the chain parses, fits `CertificateSignedMaxChainSize` (default 10 000 bytes), is linked (each certificate signed by the next), every certificate is currently valid and the leaf carries the pending public key. Otherwise `Rejected` plus an `InvalidChargePointCertificate` security event. Chain trust and the leaf Common Name are not verified.
 4. After `Accepted` the station reconnects and, under profile 3, presents the new certificate.
 5. Back-off: if no `CertificateSigned` arrives within `CertSigningWaitMinimum` seconds the same CSR is sent again, then after twice, four times, ... that wait. `CertSigningRepeatTimes` counts the doublings, so `CertSigningRepeatTimes + 1` repeats are sent (with 1: after the wait and after twice the wait), then the station gives up until a new request. The series is runtime state and a restart forgets it.
 6. Renewal: the old chain and key are kept.
