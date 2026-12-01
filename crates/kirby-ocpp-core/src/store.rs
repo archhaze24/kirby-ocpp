@@ -140,8 +140,9 @@ impl Default for PersistedStation {
 }
 
 /// Current on-disk format version of the OCPP 2.x station state and its secrets file.
-/// Version 4 added the pending transaction resumption for `ImmediateAndResume`.
-pub const STORE2_VERSION: u32 = 4;
+/// Version 4 added the pending transaction resumption for `ImmediateAndResume`; version 5
+/// prepares the OCPP 2.1 additions (new sections default when absent).
+pub const STORE2_VERSION: u32 = 5;
 
 /// The transaction state to restore on an EVSE after a reset.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

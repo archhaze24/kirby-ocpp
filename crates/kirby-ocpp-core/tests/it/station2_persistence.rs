@@ -667,6 +667,36 @@ fn a_version_3_file_without_reset_intent_loads_unchanged() {
     assert_eq!(fs::read(store.path()).unwrap(), bytes);
 }
 
+#[test]
+fn a_version_4_file_loads_and_is_written_back_as_version_5() {
+    assert_eq!(STORE2_VERSION, 5);
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(dir.path());
+    let mut expected = sample();
+    expected.version = 4;
+    fs::write(store.path(), serde_json::to_vec(&expected).unwrap()).unwrap();
+    let state = loaded2(store.load2().unwrap());
+    assert_eq!(state, expected);
+    store.save2(&state).unwrap();
+    let value: Value = serde_json::from_slice(&fs::read(store.path()).unwrap()).unwrap();
+    assert_eq!(value["version"], 5);
+    expected.version = 5;
+    assert_eq!(loaded2(store.load2().unwrap()), expected);
+
+    // The secrets file follows the state file.
+    fs::write(
+        store.secrets_path(),
+        format!(r#"{{"version": 4, "basic_auth_password": "{SENTINEL}"}}"#),
+    )
+    .unwrap();
+    let secrets = store.load_secrets2().unwrap();
+    assert_eq!(secrets.basic_auth_password.as_deref(), Some(SENTINEL));
+    store.save_secrets2(&secrets).unwrap();
+    let value: Value = serde_json::from_slice(&fs::read(store.secrets_path()).unwrap()).unwrap();
+    assert_eq!(value["version"], 5);
+    assert_eq!(value["basic_auth_password"], SENTINEL);
+}
+
 fn evse_meter(snapshot: &kirby_ocpp_core::Snapshot2, evse: u32) -> u64 {
     snapshot.evse(evse).expect("the EVSE exists").meter_wh
 }
