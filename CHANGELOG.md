@@ -61,6 +61,7 @@ tag as the GitHub release notes.
 
 ### 🐛 Fixed
 
+- OCPP 1.6 emulator: `CertSigningRepeatTimes` counts doublings of the `CertSigningWaitMinimum` wait, so the station resends `SignCertificate` `CertSigningRepeatTimes + 1` times (with 1: after the wait and after twice the wait), as test case TC_A_23 expects; before, it sent one resend fewer.
 - OCPP 2.x emulator: with `TxStopPoint` `EnergyTransfer`, a stop token or `RequestStopTransaction` ends a transaction that is `SuspendedEVSE` (or `SuspendedEV`) instead of leaving it open without authorization.
 - CSMS web UI: a frame no longer shows twice in the log when its live event and its history entry were stamped a millisecond apart.
 - OCPP 2.x emulator: a `GetReport`, `GetBaseReport` or `GetChargingProfiles` that arrives right after the CSMS answered the last part of the previous report is served instead of being refused as busy.
