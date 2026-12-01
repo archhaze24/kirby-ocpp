@@ -22,7 +22,7 @@ use super::command::{Command2, Outcome2};
 use super::device_model::DeviceModel;
 use super::evse::Evse;
 use super::handle::Envelope2;
-use super::link::{Link2, sanitize, security_profile_of};
+use super::link::{Link2, sanitize};
 use super::persistence::Persistence2;
 use super::reset::ResetPlan;
 use super::snapshot::{Snapshot2, wire_protocol};
@@ -84,6 +84,12 @@ pub(crate) enum TimerKey2 {
     ProfileReport,
     /// The next Dynamic profile pull or smart charging validity boundary.
     DynamicProfiles,
+    /// The `SignCertificate` back-off of one certificate kind expired (A02.FR.17).
+    CertSigning(super::certificates::CertificateRequestKind),
+    /// The daily check of the client certificate expiry (A03.FR.02).
+    CertExpiry,
+    /// The next refresh of the cached OCSP answers of the V2G chain (M06.FR.10).
+    OcspRefresh,
 }
 
 /// Completions and log messages delivered to the actor loop.
@@ -143,6 +149,8 @@ pub(crate) struct Station2Actor {
     pub(super) tariffs: super::tariff::TariffState,
     /// The charging profiles.
     pub(super) charging: super::smart_charging::SmartCharging,
+    /// Installed certificates, keys and the certificate requests in progress (blocks A, M).
+    pub(super) certs: super::certificates::CertState,
     pub(super) reset: Option<ResetPlan>,
     pub(super) persistence: Persistence2,
     /// Answers armed by scenario `reply` steps (runtime only, see `scripted`).
@@ -197,6 +205,7 @@ impl Station2Actor {
             reservations: super::reservation::ReservationState::default(),
             tariffs: super::tariff::TariffState::default(),
             charging: super::smart_charging::SmartCharging::default(),
+            certs: super::certificates::CertState::default(),
             reset: None,
             persistence,
             scripted_replies: ReplyList::default(),
@@ -206,9 +215,9 @@ impl Station2Actor {
         // The first snapshot is already the restored one.
         actor.init_evses();
         actor.restore_persisted();
+        actor.init_certificates();
         actor.state.heartbeat_interval_secs = actor.heartbeat_interval_secs();
-        actor.state.security_profile =
-            security_profile_of(&actor.config, actor.basic_auth_password().is_some());
+        actor.state.security_profile = actor.effective_security_profile();
         actor.dm.security_profile = actor.state.security_profile;
         actor.refresh_variables();
         // A04.FR.01: the start of the station is its boot; reported once the CSMS accepts it.

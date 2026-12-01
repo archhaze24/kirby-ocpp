@@ -14,7 +14,8 @@
 //!   2.0.1 does not define), so no CALL is left unanswered.
 //!
 //! One file per topic: `device_model` (variables and reports), `availability`, `tx`
-//! (transaction status) and `control` (reset, trigger, unlock, cache, data transfer). The
+//! (transaction status), `control` (reset, trigger, unlock, cache, data transfer) and
+//! `certificates` (certificate signing, installation, deletion and listing). The
 //! remote start and stop handlers live in `remote`, the charging profile handlers in
 //! `smart_charging`.
 
@@ -24,6 +25,7 @@
 )]
 
 pub(super) mod availability;
+pub(super) mod certificates;
 pub(super) mod control;
 pub(super) mod device_model;
 pub(super) mod tx;
@@ -45,6 +47,9 @@ use crate::ocpp::v2::messages::{
     GetReport, GetTransactionStatus, GetVariables, RequestStartTransaction, RequestStopTransaction,
     ReserveNow, Reset, SendLocalList, SetChargingProfile, SetVariables, TriggerMessage,
     UnlockConnector,
+};
+use crate::ocpp::v2::messages::{
+    CertificateSigned, DeleteCertificate, GetInstalledCertificateIds, InstallCertificate,
 };
 use crate::ocpp::v2::messages::{
     ChangeTransactionTariff, ClearTariffs, GetTariffs, SetDefaultTariff, UpdateDynamicSchedule,
@@ -177,6 +182,26 @@ impl Station2Actor {
                     payload,
                     reply,
                     smart_charging::update_dynamic_schedule,
+                );
+            }
+            CertificateSigned::NAME => {
+                self.invoke::<CertificateSigned>(payload, reply, certificates::certificate_signed);
+            }
+            InstallCertificate::NAME => {
+                self.invoke::<InstallCertificate>(
+                    payload,
+                    reply,
+                    certificates::install_certificate,
+                );
+            }
+            DeleteCertificate::NAME => {
+                self.invoke::<DeleteCertificate>(payload, reply, certificates::delete_certificate);
+            }
+            GetInstalledCertificateIds::NAME => {
+                self.invoke::<GetInstalledCertificateIds>(
+                    payload,
+                    reply,
+                    certificates::get_installed_certificate_ids,
                 );
             }
             ClearCache::NAME => self.invoke::<ClearCache>(payload, reply, control::clear_cache),

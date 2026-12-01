@@ -8,6 +8,7 @@ use crate::config::StationConfig;
 use crate::ocpp::Protocol;
 use crate::ocpp::v2::messages::{BootReason, ConnectorStatus, Mutability, RegistrationStatus};
 use crate::ocpp::v2::types::ChargingState;
+use crate::pki::x509::CertificateSummary;
 use crate::ws::ConnectionState;
 
 /// The OCPP 2.x version a station built from `config` speaks: 2.1 when `config` asks for it,
@@ -59,6 +60,17 @@ pub struct Snapshot2 {
     /// Charging profiles installed, external constraints included.
     #[serde(default)]
     pub charging_profiles: usize,
+    /// Installed certificates: the root certificates, the charging station certificate (with
+    /// the previous one while a renewed one is unproven) and the V2G certificate chain. Never
+    /// key material.
+    #[serde(default)]
+    pub certificates: Vec<CertificateSummary>,
+    /// `SignCertificate` back-off series in progress (at most one per certificate kind).
+    #[serde(default)]
+    pub pending_certificate_requests: u32,
+    /// Security events not yet answered by the CSMS.
+    #[serde(default)]
+    pub pending_security_events: u32,
 }
 
 /// State of one EVSE.
@@ -168,6 +180,9 @@ impl Snapshot2 {
             local_list_version: 0,
             local_list_entries: 0,
             charging_profiles: 0,
+            certificates: Vec::new(),
+            pending_certificate_requests: 0,
+            pending_security_events: 0,
         }
     }
 

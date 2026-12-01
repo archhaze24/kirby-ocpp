@@ -19,8 +19,9 @@
 //!
 //! Restored: availability, device-model values, the authorization cache (expired entries are
 //! dropped), reservations, charging profiles (except `TxProfile`s), active transactions, the
-//! event queue (every entry flagged `offline`: the process was down), the stopped ids, and
-//! the energy register of every EVSE.
+//! event queue (every entry flagged `offline`: the process was down), the stopped ids, the
+//! energy register of every EVSE, the installed certificates and the security event outbox.
+//! The certificate keys (and the `BasicAuthPassword`) are in the secrets file only.
 
 use std::path::Path;
 
@@ -163,11 +164,14 @@ impl Station2Actor {
     pub(super) fn restore_persisted(&mut self) {
         if let Some(secrets) = self.persistence.writer.loaded_secrets.take() {
             self.restore_basic_auth_password(secrets.basic_auth_password);
+            self.restore_certificate_keys(secrets.certificate_keys);
         }
         let Some(mut persisted) = self.persistence.writer.loaded.take() else {
             self.mark_dirty();
             return;
         };
+        self.restore_certificates(std::mem::take(&mut persisted.certificates));
+        self.restore_security_events(std::mem::take(&mut persisted.security_events));
         let now = self.clock.now_utc();
         drop_expired(&mut persisted.auth_cache, now);
         // The process was down: nothing queued has reached the CSMS in this session.
@@ -229,6 +233,8 @@ impl Station2Actor {
             default_tariffs,
             charging_profiles: self.sc_persist(),
             boot_count: self.persistence.boot_count,
+            certificates: self.certs.store.clone(),
+            security_events: self.persist_security_events(),
             ..PersistedStation2::default()
         }
     }
@@ -237,10 +243,12 @@ impl Station2Actor {
         StationSecrets2 {
             version: 0,
             basic_auth_password: self.basic_auth_password().map(str::to_owned),
+            certificate_keys: self.certs.keys.clone(),
         }
     }
 
-    /// A secret (the `BasicAuthPassword`) changed: write the secrets file soon.
+    /// A secret (the `BasicAuthPassword`, a certificate key) changed: write the secrets file
+    /// soon.
     pub(super) fn mark_secrets_dirty(&mut self) {
         self.persistence.writer.secrets_dirty = true;
         self.mark_dirty();

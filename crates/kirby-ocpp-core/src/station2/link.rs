@@ -96,6 +96,8 @@ pub(crate) struct Link2 {
     retry_reason: Option<BootReason>,
     /// Security events raised by the station that the CSMS has not received yet.
     pub(super) security_outbox: Vec<PendingSecurityEvent>,
+    /// The last runtime id given to an outbox entry.
+    pub(super) security_event_ids: u64,
 }
 
 impl Link2 {
@@ -114,6 +116,7 @@ impl Link2 {
             offline_since: None,
             retry_reason: None,
             security_outbox: Vec::new(),
+            security_event_ids: 0,
         }
     }
 }
@@ -315,10 +318,19 @@ impl Station2Actor {
         self.timers.set(TimerKey2::Reconnect, Duration::ZERO);
     }
 
+    /// A new client certificate was stored while the link is up (A02.FR.08): once the answer
+    /// is queued the link closes and opens again with it, on the password reconnect path (no
+    /// boot, queue kept).
+    pub(super) fn schedule_security_reconnect(&mut self) {
+        if self.link.conn.is_some() {
+            self.timers.set(TimerKey2::Reconnect, Duration::ZERO);
+        }
+    }
+
     fn reconnect_with_new_password(&mut self) {
         self.log(
             LogLevel::Info,
-            "BasicAuthPassword changed; reconnecting with it".to_owned(),
+            "security parameters changed; reconnecting with them".to_owned(),
         );
         let connection = self.link.conn.clone();
         if let Some(connection) = &connection {
@@ -352,8 +364,9 @@ impl Station2Actor {
         {
             config.url = url;
         }
-        self.state.security_profile =
-            security_profile_of(&self.config, self.basic_auth_password().is_some());
+        // The stored client certificate and the installed CSMS roots (A02, M05).
+        self.apply_certificate_transport(&mut config);
+        self.state.security_profile = self.effective_security_profile();
         self.dm.security_profile = self.state.security_profile;
         let internal = self.internal_tx.clone();
         let options = self.connect_options();
@@ -386,12 +399,14 @@ impl Station2Actor {
                 self.state.connection = ConnectionState::Connected;
                 self.log(LogLevel::Success, "connected".to_owned());
                 self.on_connection_established();
+                self.on_certificate_connected();
             }
             Err(error) => {
                 self.log(
                     LogLevel::Error,
                     format!("connection failed: {}", sanitize(&error.to_string())),
                 );
+                self.on_certificate_connect_failure(&error);
                 self.state.connection = ConnectionState::Disconnected;
                 self.schedule_reconnect();
             }
@@ -438,6 +453,8 @@ impl Station2Actor {
         self.flush_security_events();
         self.send_heartbeat(Origin2::Station, None);
         self.arm_heartbeat();
+        // A03.FR.02, M06.FR.10: a client certificate that expires soon, stale OCSP answers.
+        self.certificates_after_registration();
     }
 
     pub(super) fn on_connection_event(&mut self, event: ConnectionEvent) {
@@ -671,6 +688,8 @@ impl Station2Actor {
         // A04.FR.01: the startup or reboot of the station is a critical security event.
         self.flush_security_events();
         self.arm_heartbeat();
+        // A03.FR.02, M06.FR.10: a client certificate that expires soon, stale OCSP answers.
+        self.certificates_after_registration();
     }
 
     /// The boot retry delay elapsed.

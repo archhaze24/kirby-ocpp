@@ -264,7 +264,8 @@ impl Station2Actor {
                 }
             }
         });
-        self.raise_security_event("ResetOrReboot");
+        // Sent by the boot sequence after the queued transaction events.
+        self.queue_security_event("ResetOrReboot");
         self.log(LogLevel::Info, "reset finished".to_owned());
     }
 

@@ -16,6 +16,7 @@ use crate::ocpp::v2::types::StatusInfo;
 use crate::station::LogLevel;
 use crate::station2::actor::Station2Actor;
 use crate::station2::calls::call_failure;
+use crate::station2::certificates::CertificateRequestKind;
 use crate::station2::command::Outcome2;
 use crate::station2::transactions::EventExtra;
 use crate::station2::types::{Origin2, Reply2};
@@ -70,6 +71,8 @@ enum Trigger {
     /// A message with a fixed `Idle` status: `LogStatusNotification`,
     /// `FirmwareStatusNotification`.
     Idle(&'static str),
+    /// A new certificate request (A02).
+    Sign(CertificateRequestKind),
 }
 
 /// A positive id from the wire.
@@ -131,11 +134,21 @@ impl Station2Actor {
             MessageTrigger::FirmwareStatusNotification => {
                 Ok(Trigger::Idle("FirmwareStatusNotification"))
             }
+            // A02.FR.01 / A02.FR.21: a certificate request of that kind.
+            MessageTrigger::SignChargingStationCertificate => {
+                Ok(Trigger::Sign(CertificateRequestKind::ChargingStation))
+            }
+            MessageTrigger::SignV2gCertificate
+                if self.can_request_certificate(CertificateRequestKind::V2g) =>
+            {
+                Ok(Trigger::Sign(CertificateRequestKind::V2g))
+            }
+            MessageTrigger::SignV2gCertificate => Err(rejected),
+            MessageTrigger::SignCombinedCertificate => {
+                Ok(Trigger::Sign(CertificateRequestKind::Combined))
+            }
             // F06.FR.08
-            MessageTrigger::SignChargingStationCertificate
-            | MessageTrigger::SignV2gCertificate
-            | MessageTrigger::SignCombinedCertificate
-            | MessageTrigger::PublishFirmwareStatusNotification
+            MessageTrigger::PublishFirmwareStatusNotification
             // OCPP 2.1 additions the station has no message for.
             | MessageTrigger::SignV2g20Certificate
             | MessageTrigger::CustomTrigger => {
@@ -174,6 +187,7 @@ impl Station2Actor {
                     }
                 }),
             ),
+            Trigger::Sign(kind) => self.start_sign_series(kind, Origin2::Triggered, None),
         }
     }
 }

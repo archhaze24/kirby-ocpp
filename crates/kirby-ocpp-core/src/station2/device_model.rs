@@ -73,8 +73,10 @@ pub(crate) enum Dflt {
     WsPing,
     /// `--phases`.
     Phases,
+    /// `--additional-root-certificate-check`.
+    AdditionalRootCheck,
 }
-use Dflt::{CallTimeout, Fixed, Heartbeat, Phases, WsPing};
+use Dflt::{AdditionalRootCheck, CallTimeout, Fixed, Heartbeat, Phases, WsPing};
 
 /// One variable of the device model (without a description).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -211,7 +213,8 @@ pub(super) const TARIFF: &str = "TariffCostCtrlr";
 const SAMPLED: &str = "SampledDataCtrlr";
 const ALIGNED: &str = "AlignedDataCtrlr";
 const DEVICE: &str = "DeviceDataCtrlr";
-const SECURITY: &str = "SecurityCtrlr";
+pub(super) const SECURITY: &str = "SecurityCtrlr";
+pub(super) const ISO15118: &str = "ISO15118Ctrlr";
 const CLOCK: &str = "ClockCtrlr";
 
 /// Whether `spec` is `SecurityCtrlr.BasicAuthPassword`.
@@ -560,8 +563,30 @@ pub(crate) static TABLE: &[VarSpec] = &[
     // SecurityCtrlr
     int(SECURITY, "SecurityProfile", Fixed("0")).hi(3),
     text(SECURITY, "OrganizationName", "kirby-ocpp").rw(),
-    int(SECURITY, "CertificateEntries", Fixed("0")).live(LiveVar::CertificateEntries),
+    int(SECURITY, "CertificateEntries", Fixed("0"))
+        .hi(super::certificates::MAX_ROOTS_I32)
+        .live(LiveVar::CertificateEntries),
     text(SECURITY, "BasicAuthPassword", "").wo(),
+    int(SECURITY, "MaxCertificateChainSize", Fixed("10000")).hi(10_000),
+    int(SECURITY, "CertSigningWaitMinimum", Fixed("20"))
+        .rw()
+        .u("s")
+        .lo(1),
+    int(SECURITY, "CertSigningRepeatTimes", Fixed("5")).rw(),
+    row(
+        SECURITY,
+        Scope::Station,
+        "AdditionalRootCertificateCheck",
+        DataType::Boolean,
+        AdditionalRootCheck,
+    ),
+    // ISO15118Ctrlr (station level; the V2G certificate and the contract certificates)
+    text(ISO15118, "SeccId", "").rw().hi(255),
+    text(ISO15118, "CountryName", "NL").rw().hi(2),
+    text(ISO15118, "OrganizationName", "kirby-ocpp").rw().hi(64),
+    flag(ISO15118, "PnCEnabled", "false").rw(),
+    flag(ISO15118, "V2GCertificateInstallationEnabled", "true").rw(),
+    flag(ISO15118, "ContractCertificateInstallationEnabled", "true").rw(),
 ];
 
 /// A table row addressed by a `GetVariables` or `SetVariables` item.
@@ -756,6 +781,8 @@ pub(crate) struct DeviceModel {
     call_timeout_secs: u64,
     ws_ping: u32,
     phases: u8,
+    /// `--additional-root-certificate-check`.
+    additional_root_check: bool,
     /// `SecurityCtrlr.SecurityProfile`, kept in step with the snapshot.
     pub(super) security_profile: u8,
     pub(super) report: Option<ReportJob>,
@@ -818,6 +845,7 @@ impl DeviceModel {
             call_timeout_secs: config.call_timeout_ms.div_ceil(1_000).max(1),
             ws_ping: config.ws_ping_interval_secs,
             phases: config.phases.clamp(1, 3),
+            additional_root_check: config.additional_root_certificate_check,
             security_profile: 0,
             report: None,
         }
@@ -843,6 +871,7 @@ impl DeviceModel {
             CallTimeout => self.call_timeout_secs.to_string(),
             WsPing => self.ws_ping.to_string(),
             Phases => self.phases.to_string(),
+            AdditionalRootCheck => self.additional_root_check.to_string(),
         }
     }
 
@@ -1277,7 +1306,7 @@ impl Station2Actor {
                 .now_utc()
                 .to_rfc3339_opts(SecondsFormat::Millis, true),
             LiveVar::EvsePower(evse) => format!("{:.1}", self.evse_power_w(evse)),
-            LiveVar::CertificateEntries => "0".into(),
+            LiveVar::CertificateEntries => self.certs.store.roots.count().to_string(),
             LiveVar::LocalListEntries => self.local_list_len().to_string(),
             LiveVar::SmartChargingEntries => self.charging_profile_count().to_string(),
             LiveVar::TariffProblem => self.tariffs.problem.to_string(),

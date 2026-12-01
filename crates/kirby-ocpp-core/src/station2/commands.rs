@@ -166,6 +166,16 @@ impl Station2Actor {
                 self.cmd_arm_scripted_reply(scripted, reply);
             }
             Command2::ClearScriptedReplies => self.cmd_clear_scripted_replies(reply),
+            Command2::RequestCertificate { certificate_type } => {
+                self.cmd_request_certificate(certificate_type, reply);
+            }
+            Command2::CertificateStatus => self.request_certificate_status(Some(reply)),
+            Command2::EvCertificate {
+                action,
+                exi_request,
+                schema_version,
+                max_chains,
+            } => self.cmd_ev_certificate(action, exi_request, schema_version, max_chains, reply),
             // The actor loop stops the station before commands are executed.
             Command2::Shutdown => {
                 let _ = reply.send(Ok(Outcome2::Done));

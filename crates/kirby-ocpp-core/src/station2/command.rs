@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::TransactionLimit2;
+use super::certificates::CertificateRequestKind;
+use crate::ocpp::v2::messages::CertificateAction;
 use crate::ocpp::v2::types::{ChargingState, Component, IdTokenType, StopReason, Variable};
 use crate::station::scripted_reply::ScriptedReply;
 
@@ -111,6 +113,30 @@ pub enum Command2 {
     /// Remove every armed scripted reply. The outcome is a `Response` whose payload lists the
     /// ones that were not fully used: `{"unused":[{"tag":..,"action":..,"remaining":..}]}`.
     ClearScriptedReplies,
+    /// Make a key pair and a CSR and send `SignCertificate` (A03). It starts the back-off of
+    /// `CertSigningWaitMinimum` and `CertSigningRepeatTimes`; the outcome is the answer to the
+    /// first `SignCertificate`. A V2G request needs `ISO15118Ctrlr.SeccId`.
+    RequestCertificate {
+        #[serde(default)]
+        certificate_type: CertificateRequestKind,
+    },
+    /// Send `GetCertificateStatus` for every certificate of the V2G chain that names an OCSP
+    /// responder (M06). The outcome is the last answer; without a V2G certificate or a
+    /// responder the command fails.
+    CertificateStatus,
+    /// Send `Get15118EVCertificate` with an EXI request of the EV (M01, M02). On OCPP 2.1 the
+    /// request is repeated while contract certificates remain (at most 16 times); the outcome
+    /// is the last answer. `max_chains` is OCPP 2.1 only; `schema_version` defaults to
+    /// `urn:iso:15118:2:2013:MsgDef`. It fails while
+    /// `ISO15118Ctrlr.ContractCertificateInstallationEnabled` is `false`.
+    EvCertificate {
+        action: CertificateAction,
+        exi_request: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schema_version: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_chains: Option<i32>,
+    },
     /// Stop the station: close the connection gracefully, flush state, end the actor.
     Shutdown,
 }
@@ -146,6 +172,9 @@ impl Command2 {
             Self::ClearExternalLimit { .. } => "clear_external_limit",
             Self::ArmScriptedReply { .. } => "arm_scripted_reply",
             Self::ClearScriptedReplies => "clear_scripted_replies",
+            Self::RequestCertificate { .. } => "request_certificate",
+            Self::CertificateStatus => "certificate_status",
+            Self::EvCertificate { .. } => "ev_certificate",
             Self::Shutdown => "shutdown",
         }
     }
@@ -164,7 +193,10 @@ impl Command2 {
             | Self::SendRaw { .. }
             | Self::DataTransfer { .. }
             | Self::SetExternalLimit { .. }
-            | Self::ClearExternalLimit { .. } => true,
+            | Self::ClearExternalLimit { .. }
+            | Self::RequestCertificate { .. }
+            | Self::CertificateStatus
+            | Self::EvCertificate { .. } => true,
             Self::Connect
             | Self::Disconnect
             | Self::Reconnect

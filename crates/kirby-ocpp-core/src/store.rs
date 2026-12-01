@@ -46,6 +46,7 @@ use crate::station2::{
     AuthCachePersist, DeviceModelPersist, EvseAvail, QueuePersist, ReservationPersist,
     SmartChargingPersist, TxId2, TxPersist,
 };
+use crate::station2::{CertificateKeys, CertificatesPersist, PendingSecurityEvent2};
 
 /// Current on-disk format version.
 /// Version 3 added the install time of charging profiles (`StoredProfile::installed_at`).
@@ -187,6 +188,13 @@ pub struct PersistedStation2 {
     pub charging_profiles: SmartChargingPersist,
     /// How many times the station booted.
     pub boot_count: u64,
+    /// Installed root certificates, the charging station and V2G certificate chains and the
+    /// cached OCSP answers (keys are in the secrets file only).
+    #[serde(default)]
+    pub certificates: CertificatesPersist,
+    /// Security events not yet answered by the CSMS, oldest first (at most 100).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub security_events: Vec<PendingSecurityEvent2>,
 }
 
 impl PersistedStation2 {
@@ -217,6 +225,8 @@ impl Default for PersistedStation2 {
             default_tariffs: Vec::new(),
             charging_profiles: SmartChargingPersist::default(),
             boot_count: 0,
+            certificates: CertificatesPersist::default(),
+            security_events: Vec::new(),
         }
     }
 }
@@ -229,6 +239,10 @@ pub struct StationSecrets2 {
     pub version: u32,
     /// `SecurityCtrlr.BasicAuthPassword`.
     pub basic_auth_password: Option<String>,
+    /// Private keys of the stored certificates and of the certificate requests not answered
+    /// yet.
+    #[serde(default)]
+    pub certificate_keys: CertificateKeys,
 }
 
 impl std::fmt::Debug for StationSecrets2 {
@@ -696,7 +710,7 @@ impl StationStore {
     /// there is no secret to keep).
     pub fn save_secrets2(&self, secrets: &StationSecrets2) -> Result<(), StoreError> {
         let path = self.secrets_path();
-        if secrets.basic_auth_password.is_none() {
+        if secrets.basic_auth_password.is_none() && secrets.certificate_keys.is_empty() {
             return self.remove_secrets_file(path);
         }
         let mut copy = secrets.clone();
