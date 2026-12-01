@@ -76,7 +76,7 @@ curl -s -X POST 'localhost:9200/v1/stations/CP-1/steps?timeout_ms=60000' -d '{"a
   - `; the command was already sent and still runs, its answer applies` (`command:"started"`). Read the station or the log before you retry.
 - A client that closes its connection before the answer ends the step the same way: a command still waiting for its turn is withdrawn.
 - One step runs at a time per station. A second request meanwhile gets `409` `station_busy`. Different stations of a fleet run steps in parallel.
-- Steps that only make sense inside a scenario get `400` `unsupported_step`: `expect_call`, `expect_reply` and `repeat`.
+- Steps that only make sense inside a scenario get `400` `unsupported_step`: `expect_call`, `expect_reply`, `manual_action` and `repeat`.
 - `reply` passes as soon as the reply is armed, and the reply stays armed until it has answered `times` CSMS CALLs. A scenario with `reply` steps that ends in the terminal UI disarms it too. `must_fire` needs a scenario (`400`).
 - `${...}` variables are not available here (`400`); put the value into the step.
 
@@ -130,7 +130,7 @@ Every event of every station goes into one memory ring (1024 events, 8 MiB of te
 | Status | `code` | When |
 | --- | --- | --- |
 | 400 | `bad_request` | Body that is not a JSON object, an invalid step (the scenario parser's message), JSON `null` in a step, `${...}`, `must_fire` on `reply`, a bad `timeout_ms`, `limit` or `since`, a missing or unknown `protocol` of `/v1/steps`, an unknown or repeated query parameter |
-| 400 | `unsupported_step` | `expect_call`, `expect_reply`, `repeat` |
+| 400 | `unsupported_step` | `expect_call`, `expect_reply`, `manual_action`, `repeat` |
 | 401 | `unauthorized` | Token set and missing or wrong |
 | 403 | `forbidden` | Browser request or non-loopback `Host` without a token |
 | 404 | `unknown_station` | No station with this id |
@@ -214,7 +214,7 @@ The page drives the station through the endpoints above, nothing else:
 - **Stations.** With one station the page opens it; with a fleet (`--count`) it lists them with connection, registration, the status of each connector or EVSE and running transactions. From 9 stations on, a filter narrows the list by id, protocol or connection.
 - **Station header.** Connection and registration, the CSMS URL, and one-click actions: Connect or Disconnect (one button that follows the connection), Reconnect, Boot and Heartbeat.
 - **Connector or EVSE cards.** Status, transaction (id, token, energy), meter and battery, with quick actions grouped by task: Plug in or Unplug (one button that follows the cable), a token with Present token, Stop transaction, Meter sample with the energy to add, and under "Status and faults" a status, a fault and Clear fault. Every action is one scenario step; a button that cannot work now is off and its tooltip says why. The result of each action shows in a toast that can be dismissed; a passed one goes away by itself.
-- **Step runner.** Every step of the station's protocol ([1.6](scenarios.md#actions), [2.x](scenarios.md#ocpp-201-scenarios)) from a form, or as raw JSON. The search box filters the list; the arrow keys pick a step and Enter moves to its form. The report of each step (status, message, duration, evidence of a failure) shows beside the form, newest first. `expect_call`, `expect_reply` and `repeat` are not offered: they need a scenario.
+- **Step runner.** Every step of the station's protocol ([1.6](scenarios.md#actions), [2.x](scenarios.md#ocpp-201-scenarios)) from a form, or as raw JSON. The search box filters the list; the arrow keys pick a step and Enter moves to its form. The report of each step (status, message, duration, evidence of a failure) shows beside the form, newest first. `expect_call`, `expect_reply`, `manual_action` and `repeat` are not offered: they need a scenario.
 - **Log.** Frames and log lines live, with `in`/`out` direction chips, a CALL beside its answer, filters, pause and a copy button. Log lines that only repeat an accepted answer (`StatusNotification accepted`) are dimmed. The page resumes from the last event id when the stream drops and reads the log again after a `resync`.
 - **State.** The `state` object as a tree that folds, with a copy button.
 

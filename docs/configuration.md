@@ -133,11 +133,13 @@ What `run` and `suite` write to stdout (errors always go to stderr):
 | `--json` | Event lines and the report as JSON lines, as before | Event lines, one report per scenario and the suite summary, as before |
 | `--json -q` | The report only | The suite summary and the reports, no events |
 
+At every level, `run` and `suite` also print the prompt of a `manual_action` step when it starts to wait (`ACTION NAME [STATION]: ...`, with `--json` a `"type":"manual_action"` line), because the run waits for the operator; see [Scenarios](scenarios.md#manual_action).
+
 Plain headless mode (no subcommand) prints every event at any level. `--log-file` always receives the full event log, whatever the level.
 
 ## kirby-ocpp subcommands
 
-`kirby-ocpp run --scenario <FILE|NAME>` connects, waits for an accepted BootNotification, runs the scenario and prints the report. A scenario must be written for the version of the station: with `--protocol ocpp2.0.1` or `ocpp2.1` a 1.6 file exits 2 with `scenario NAME is for OCPP 1.6; this station speaks ocpp2.0.1` (or `ocpp2.1`), and so does a file of the other 2.x version. `replay` exits 2 with the token of the version too. A `run` is ephemeral: it neither reads nor writes a state file, so a scenario starts from a clean station every time (`--state-dir` has no effect without `--persist`; `run` prints a note when one is given). It accepts every option above plus:
+`kirby-ocpp run --scenario <FILE|NAME>` connects, waits for an accepted BootNotification (any answer for a scenario with `wait_boot = "answered"`), runs the scenario and prints the report. A scenario must be written for the version of the station: with `--protocol ocpp2.0.1` or `ocpp2.1` a 1.6 file exits 2 with `scenario NAME is for OCPP 1.6; this station speaks ocpp2.0.1` (or `ocpp2.1`), and so does a file of the other 2.x version. `replay` exits 2 with the token of the version too. A `run` is ephemeral: it neither reads nor writes a state file, so a scenario starts from a clean station every time (`--state-dir` has no effect without `--persist`; `run` prints a note when one is given). It accepts every option above plus:
 
 | Flag | Env | Default | Meaning |
 | --- | --- | --- | --- |
@@ -145,7 +147,7 @@ Plain headless mode (no subcommand) prints every event at any level. `--log-file
 | `--report <PATH>` | | none | Write the report as JSON. In fleet mode one file per station: `out.CP-001.json` (characters of the id other than letters, digits, `-`, `_` become `_`). See [Report files](#report-files) |
 | `--junit <PATH>` | | none | Write a JUnit XML report; one file, one test suite per station in a fleet. See [Report files](#report-files) |
 | `--persist` | | off | Read and write the station state file like a plain station; excludes `--no-persist` (usage error, exit 2) |
-| `--timeout <SECONDS>` | | `60` | Give up and fail after this long, connecting included; 1 to 86400. In fleet mode it covers the whole fleet, stagger included |
+| `--timeout <SECONDS>` | | `60` | Give up and fail after this long, connecting included; 1 to 86400. Paused while a `manual_action` step waits for the operator (a single station). In fleet mode it covers the whole fleet, stagger included |
 | `--id-tag <IDTAG>` | | none | Replace the `idTag` of the scenario's `authorize`, `start_tx`, `stop_tx` steps (non-empty) |
 | `--var <NAME=VALUE>` | | none | Set a scenario variable (repeatable); overrides `[vars]`; `true`/`false`/numbers keep their type; `station_id` and `index` are built in and cannot be set. See [Scenarios](scenarios.md#variables) |
 
@@ -170,7 +172,7 @@ None of the `replay` flags is a configuration file key. Exit codes: [Exit codes]
 | `--all-builtins` | | off | Also run every built-in scenario except `finish-session` (needs a transaction left by an earlier run) |
 | `--report <PATH>` | | none | Write the suite summary as JSON (`"type": "suite_report"`) |
 | `--junit <PATH>` | | none | Write one JUnit XML file with one test suite per scenario |
-| `--timeout <SECONDS>` | | `60` | Per scenario, connecting included; 1 to 86400 |
+| `--timeout <SECONDS>` | | `60` | Per scenario, connecting included; 1 to 86400. Paused while a `manual_action` step waits for the operator |
 | `--fail-fast` | | off | Stop after the first failed scenario; the rest are reported as SKIP |
 | `--var <NAME=VALUE>` | | none | Scenario variable for every scenario (repeatable), as for `run` |
 | `--filter <GLOB>` | | none | Run only scenarios whose name matches the glob (`*` any run of characters, `?` one character; repeatable, any match selects) |

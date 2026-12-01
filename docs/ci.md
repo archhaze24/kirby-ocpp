@@ -208,6 +208,8 @@ kirby-ocpp --url "$CSMS_URL" --id CP-CHECK --protocol ocpp2.0.1 --no-tui \
   --junit csms-checks.xml --github-annotations
 ```
 
+The command runs only the files directly in `conformance/csms/v201` (use `v21` for an OCPP 2.1 station). The `manual/` subdirectory waits for an operator at the central system and is not for unattended CI, unless the job drives the central system itself from the `manual_action` lines of `--json` (each carries the command to send). `registration/` needs a central system set up to answer the first boot of the station `Pending`; run it in its own step with its own `--id`.
+
 ## GitLab CI
 
 ```yaml

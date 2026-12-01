@@ -7,7 +7,7 @@ Coverage of `kirby-ocpp --protocol ocpp2.1` (the station) and of `kirby-csms` fo
 
 Validation: the 181 official 2.1 schemas (JSON Schema draft-06) are embedded in the build. Every frame of a 2.1 connection is validated against them, so a 2.1-only field or enum value is accepted and a 2.0.1-only constraint is not applied. CALLERROR codes use the 2.x spelling.
 
-Contents: [Catalog](#catalog) · [Message types](#message-types) · [Station](#station) · [Tariffs and cost](#tariffs-and-cost) · [Not implemented](#not-implemented) · [Known limits](#known-limits) · [CSMS side](#csms-side-kirby-csms)
+Contents: [Catalog](#catalog) · [Message types](#message-types) · [Station](#station) · [Tariffs and cost](#tariffs-and-cost) · [Not implemented](#not-implemented) · [Known limits](#known-limits) · [CSMS side](#csms-side-kirby-csms) · [CSMS checks](#csms-checks)
 
 ## Catalog
 
@@ -100,3 +100,8 @@ A 2.1 session is handled by the same listener as 1.6 and 2.0.1 and like a 2.0.1 
 | Scripts | `ocpp_version = "2.1"`; JUnit class names read `ocpp2.1.<script>` |
 | Message types 5 and 6 | A station SEND (such as `NotifyPeriodicEventStream`) is recorded in the frame history and events and never answered; with inbound validation on, one that violates its 2.1 schema, or whose action is not a 2.1 SEND message, also emits a `malformed` event. A station CALLRESULTERROR is recorded, never answered, and completes or fails no CSMS CALL. The CSMS never sends a SEND. With inbound validation on, a station CALLRESULT that violates the 2.1 response schema is answered with a CALLRESULTERROR (same message id, the 2.x error code of the violation, a description of at most 255 characters) and fails the call with an invalid-response error; with validation off, and on 1.6 and 2.0.1 sessions, no CALLRESULTERROR is sent |
 | Replay | `--replay` replays 2.1 sessions; recorded transaction ids are mapped to the live ones as on 2.0.1 ([CSMS replay](csms.md#replay)) |
+| Registration | The 2.0.1 registration gate applies: after a `Pending` or `Rejected` boot answer, CALLs other than the boot (and, while `Pending`, `NotifyReport` and triggered messages) get `SecurityError` ([CSMS](csms.md#registration-gate)) |
+
+## CSMS checks
+
+`conformance/csms/v21/` holds the 2.0.1 CSMS checks for a station started with `--protocol ocpp2.1`: every file of `conformance/csms/v201/` (with `manual/` and `registration/`) with `ocpp_version = "2.1"` and the tag `ocpp2.1`; a test keeps the two sets equal. The scenario names are the CSMS test case ids of OCPP 2.1 Edition 2 Part 6, and the differences from the test cases are those listed in [OCPP 2.0.1 conformance notes](OCPP_2.0.1_CONFORMANCE.md#csms-checks). Test cases that exist only in 2.1 are not in the set yet. How to run them: [Scenarios](scenarios.md#csms-checks).

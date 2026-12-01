@@ -23,7 +23,13 @@ The allowed top-level keys are `name`, `description`, `vars`, `steps` and three 
 | `schema` | integer | `1` | Version of the file format. Any other value is a load error (`unsupported schema N`). |
 | `tags` | array of strings | none | Free-form labels. Each entry must be a string (any other type is a load error); the text is not checked further. `suite --tag` and `--skip-tag` select on them (exact, case-sensitive match); built-in scenarios have none. |
 
-Both CSMS scripts and emulator scenarios take these keys and reject every other top-level key. The version keys are read and checked before anything else, so a file written for a later version fails with `unsupported schema N` or `this build supports OCPP 1.6, 2.0.1 and 2.1 only` even when it also uses keys this build does not know. A value of the wrong type fails with a plain message such as `` `schema` must be an integer``.
+Emulator scenarios also take `wait_boot`, which says when step 1 runs on a station that `run` and `suite` connect:
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `wait_boot` | string | `"accepted"` | `"accepted"`: once the central system accepted the BootNotification. `"answered"`: once the first BootNotification got any answer (`Accepted`, `Pending` or `Rejected`), for scenarios that check a central system that does not accept the station at once. Any other value is a load error. Fleet runs (`--count`) honor it for every station. The terminal UI and the HTTP API start scenarios on a station that is already connected and ignore it |
+
+Both CSMS scripts and emulator scenarios take the version keys and `tags` and reject every other top-level key (a script rejects `wait_boot`). The version keys are read and checked before anything else, so a file written for a later version fails with `unsupported schema N` or `this build supports OCPP 1.6, 2.0.1 and 2.1 only` even when it also uses keys this build does not know. A value of the wrong type fails with a plain message such as `` `schema` must be an integer``.
 
 Reserved step keys: `evse` and `id_token` belong to OCPP 2.0.1 steps. In a 1.6 file (no `ocpp_version`, or `"1.6"`) any step that uses them fails to load with ``action `x`: `evse` is reserved for OCPP 2.x steps; not supported in this build (use `ocpp_version = "2.0.1"` for OCPP 2.0.1 scenarios)``. A CSMS script rejects them the same way.
 
@@ -126,7 +132,7 @@ Rules:
   - A placeholder in `id_tag` is checked at load time as plain text (at most 20 characters), the substituted value again when the step runs.
   - `rule`, `event_type` and `clear_rules` `call` with a `${name}` placeholder are validated only when the step runs; text that only contains `$${` escapes is validated at load time after unescaping. One substitution may produce at most about 1 MiB (serialized); a larger result fails the step.
   - Values that come from the CSMS (captured variables, answers) are cut to about 200 characters in failure reasons.
-- `capture = { name = "/json/pointer" }` stores the value at a [JSON pointer](https://www.rfc-editor.org/rfc/rfc6901) of the step's raw answer after the step ran. It is valid on `send_raw`, `data_transfer` (the CALLRESULT payload) and `expect_call` (the payload of the matched CALL) and a load error elsewhere. An empty pointer captures the whole answer. A missing pointer fails the step. The captured value keeps its JSON type and may be an object or array (usable only as a whole `"${name}"` value).
+- `capture = { name = "/json/pointer" }` stores the value at a [JSON pointer](https://www.rfc-editor.org/rfc/rfc6901) of the step's raw answer after the step ran. It is valid on `send_raw`, `data_transfer` (the CALLRESULT payload), `expect_call` and `manual_action` (the payload of the matched CALL) and a load error elsewhere. An empty pointer captures the whole answer. A missing pointer fails the step. The captured value keeps its JSON type and may be an object or array (usable only as a whole `"${name}"` value).
 - `kirby-ocpp run --var NAME=VALUE` (repeatable) overrides `[vars]`. `true`, `false` and numbers keep their type, everything else is a string. Setting `station_id` or `index`, or a bad name, is a usage error (exit 2), and so is a name the scenario never uses (see `run` below). In a fleet run every station gets the same `--var` values and its own `index` and `station_id`.
 
 ### Loops
@@ -186,6 +192,7 @@ Every step has `action` plus the fields of that action, and may add `name` (show
 | `wait_for` | `condition`, `timeout_ms` (default 5000) | Wait until the station snapshot satisfies the condition |
 | `expect_call` | `call`, optional `direction` (`in`/`out`) and `match`, `timeout_ms` (default 5000) | Wait for a CALL frame, see [expect_call](#expect_call) |
 | `expect_reply` | `call`, optional `request`, `match`, `error`, `error_code`, `within_ms`, `timeout_ms` (default 5000) | Wait for the CSMS answer to a CALL the station sent, see [expect_reply](#expect_reply) |
+| `manual_action` | `text`, `call`, optional `match`, `example`, `timeout_ms` (default 300000) | Ask the operator to make the central system send a command, then wait for it, see [manual_action](#manual_action) |
 | `send_raw` | `call`, `payload` (default `{}`), `validate` (default `true`) | Send any CALL; `validate = false` skips the schema check so malformed requests can be tested |
 | `data_transfer` | `vendor_id`, optional `message_id`, `data` | Send DataTransfer |
 | `set_rule` | `rule` | Add a [response rule](emulator.md#response-rules), for example `"Reset=reject*2"` |
@@ -258,7 +265,7 @@ action = "stop_tx"                  # alias: stop_session
 evse = 1
 ```
 
-Steps that read and write as in 1.6: `connect`, `disconnect`, `reconnect`, `boot`, `heartbeat`, `sleep`, `expect_call`, `expect_reply`, `send_raw`, `repeat` and `reply`. `name`, `expect` and the `${var}` placeholders work the same. The steps below differ.
+Steps that read and write as in 1.6: `connect`, `disconnect`, `reconnect`, `boot`, `heartbeat`, `sleep`, `expect_call`, `expect_reply`, `manual_action`, `send_raw`, `repeat` and `reply`. `name`, `expect` and the `${var}` placeholders work the same. The steps below differ.
 
 | Action | Fields | What it does |
 | --- | --- | --- |
@@ -296,13 +303,13 @@ Conditions (`condition = { kind = "...", ... }`):
 | `charging_state` | `evse`, `state` | The transaction on the EVSE is in that charging state |
 | `no_pending_messages` | none | No transaction events are queued for delivery |
 
-`capture` is valid on `send_raw`, `data_transfer`, `expect_call`, `authorize`, `start_tx` and `present_token`. The three token steps answer with `{"status", "transaction_id", "evse"}`, so `capture = { tx = "/transaction_id" }` can feed a later `expect_call` for `TransactionEvent`.
+`capture` is valid on `send_raw`, `data_transfer`, `expect_call`, `manual_action`, `authorize`, `start_tx` and `present_token`. The three token steps answer with `{"status", "transaction_id", "evse"}`, so `capture = { tx = "/transaction_id" }` can feed a later `expect_call` for `TransactionEvent`.
 
 `reply` keeps its keys. `call` is one of the commands the CSMS sends in OCPP 2.0.1 (case-insensitive); `result` is checked against the 2.0.1 response schema, and `error.code` is one of the 2.0.1 CALLERROR codes: `FormatViolation`, `GenericError`, `InternalError`, `MessageTypeNotSupported`, `NotImplemented`, `NotSupported`, `OccurrenceConstraintViolation`, `PropertyConstraintViolation`, `ProtocolError`, `RpcFrameworkError`, `SecurityError`, `TypeConstraintViolation`.
 
 These 1.6 steps are load errors in a 2.0.1 file, each with a hint: `set_rule` and `clear_rules` (use `reply`), `request_certificate` and `status` (use `status_notification`, `plug`, `fault` or `clear_fault`). `connector` on a step that takes `evse` and `id_tag` on a token step are reported with the 2.0.1 spelling.
 
-Secrets in the failure evidence of a step are replaced by `***`: the value of the `BasicAuthPassword`-style device-model variables in `set_variable`, in the payloads of `send_raw`, `expect_call` and `reply`, and an `AuthorizationKey` value, whatever the call is named.
+Secrets in the failure evidence of a step are replaced by `***`: the value of the `BasicAuthPassword`-style device-model variables in `set_variable`, in the payloads of `send_raw`, `expect_call`, `manual_action` (`match` and `example`) and `reply`, and an `AuthorizationKey` value, whatever the call is named.
 
 ### expect_call
 
@@ -343,9 +350,41 @@ The station sends some CALLs by itself, such as a `StatusNotification` per conne
 
 Failures read `no answer to Heartbeat within 5000 ms`, `no answer to BootNotification matched within 5000 ms; last answer: CALLRESULT {...}` (the payload cut at 200 characters, or `CALLERROR <code>: <description>`), `answer to StartTransaction took 2350 ms (expected within 2000 ms)` and `the answer to BootNotification violates its response schema: ...`. The report evidence names the action, the expected fields of the step and the last answer. The runner keeps answers only for actions some `expect_reply` names, at most 10 000 (about 16 MiB); if it fell behind, the step fails with "the scenario runner fell behind", like `expect_call`.
 
+### manual_action
+
+Asks the operator to make the central system send a command, then waits for it. Use it to check what a central system sends when someone works its UI or API, as the OCPP test cases do with a "manual action".
+
+```toml
+[[steps]]
+name = "the CSMS sends Reset OnIdle"
+action = "manual_action"
+text = "At the CSMS, reset station ${station_id} with type OnIdle (the whole station, no EVSE)."
+call = "Reset"
+match = { type = "OnIdle", evseId = { "$exists" = false } }
+example = { type = "OnIdle" }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `text` | What the operator does at the central system, 1 to 1000 characters. Say what to do, not how: central systems differ |
+| `call` | A command the central system sends in the file's protocol (case-insensitive; a message the station sends is a load error) |
+| `match` | The CALL payload must contain this subset, with [match operators](#match-operators) |
+| `example` | The CALL a central system that follows `text` sends. The runner never sends it: it is there for automation (a test that drives a central system through its own API) and is checked against the request schema and against `match` when the file loads, unless it holds `${...}` |
+| `timeout_ms` | How long to wait, 1 to 86400000, default 300000 (five minutes) |
+
+The step is an [`expect_call`](#expect_call) of direction `in` and shares its place: a CALL that arrived before the step counts, and the match consumes every kept CALL up to it. `capture` reads the matched CALL. `expect` does not apply (a load error). When the step starts, `run` and `suite` print the prompt on stdout, also with `-q`, because the run waits for it:
+
+```text
+ACTION TC_B_20_CSMS [CP-CHECK]: At the CSMS, reset station CP-CHECK with type OnIdle (the whole station, no EVSE). Waiting up to 300 s for Reset.
+```
+
+With `--json` the prompt is one line: `{"type":"manual_action","schema":1,"scenario":"TC_B_20_CSMS","station":"CP-CHECK","step":1,"text":"...","call":"Reset","example":{"type":"OnIdle"},"timeout_ms":300000}` (`step` counts from 1; `example` is `null` when the step has none). `text` and `example` have their variables substituted. While the step waits, the per-scenario `--timeout` timer is paused, so operator time does not count against it; the step's own `timeout_ms` bounds the wait. The terminal UI shows the prompt as a highlighted line in the scenario panel until the step ends. A fleet run (`--count`) prints no prompt and does not pause the timer. Like `expect_call`, it needs a scenario: the emulator's HTTP API refuses it as a single step (`unsupported_step`).
+
+Put a `reply` step that shapes the station's answer before the `manual_action`, and the steps that check what follows (`expect_call`, `expect_reply`) after it.
+
 ### Match operators
 
-`match` of `expect_call` and `expect_reply`, and `expect.payload`, compare by subset: objects by key, arrays element by element with equal length, everything else by equality. Where a value cannot be known in advance, write an operator object instead: an object whose keys all start with `$`. All its operators must hold.
+`match` of `expect_call`, `manual_action` and `expect_reply`, and `expect.payload`, compare by subset: objects by key, arrays element by element with equal length, everything else by equality. Where a value cannot be known in advance, write an operator object instead: an object whose keys all start with `$`. All its operators must hold.
 
 | Operator | Matches |
 | --- | --- |
@@ -355,8 +394,12 @@ Failures read `no answer to Heartbeat within 5000 ms`, `no answer to BootNotific
 | `{ "$in" = ["Accepted", "Pending"] }` | A value equal to one of the elements |
 | `{ "$ne" = "Rejected" }` | A present value that differs from the operand |
 | `{ "$datetime" = true }` | A string in RFC 3339 form (`2026-11-29T10:00:00Z`) |
+| `{ "$contains" = [p, ...] }` | An array in which each of the 1 to 64 patterns matches a different element, in any order; more elements are allowed |
+| `{ "$size" = 4 }`, `{ "$size" = { "$lte" = 4 } }` | An array of that length; the table form takes `$gt`, `$gte`, `$lt` and `$lte` |
+| `{ "$every" = p }` | An array whose every element matches the pattern; an empty array matches (add `"$size" = { "$gt" = 0 }` for "not empty") |
+| `{ "$or" = [p, q, ...] }` | A value that matches any of the 2 to 16 patterns. As the value of an object key, a branch may be `{ "$exists" = false }`: `attributeType = { "$or" = [{ "$exists" = false }, "Actual"] }` |
 
-Combine them: `interval = { "$type" = "integer", "$gte" = 10 }`. An unknown operator, an operand of the wrong kind or an object that mixes `$` keys and plain keys fails when the file loads, so `scenarios validate` finds it. An operand of `$gt`, `$gte`, `$lt`, `$lte`, `$in` or `$type` can be a variable written as exactly `"${name}"`: it takes the variable's JSON value (`interval = { "$gte" = "${min_interval}" }` with `--var min_interval=10`), and an operand of the wrong kind then fails the step.
+Combine them: `interval = { "$type" = "integer", "$gte" = 10 }`, `localAuthorizationList = { "$size" = { "$gt" = 0 }, "$every" = { idTokenInfo = { "$exists" = true } } }`. An unknown operator, an operand of the wrong kind or an object that mixes `$` keys and plain keys fails when the file loads, so `scenarios validate` finds it. An operand of `$gt`, `$gte`, `$lt`, `$lte`, `$in` or `$type` can be a variable written as exactly `"${name}"`: it takes the variable's JSON value (`interval = { "$gte" = "${min_interval}" }` with `--var min_interval=10`), and an operand of the wrong kind then fails the step. The operands of `$contains`, `$size`, `$every` and `$or` are never a variable as a whole; the patterns inside them may hold `${name}` values like any other pattern.
 
 ### reply
 
@@ -456,15 +499,15 @@ kirby-ocpp [station options] run --scenario NAME_OR_FILE [--report report.json] 
 ```
 
 `--scenario` is a file path or a built-in name. An argument with a path separator, ending in `.toml`, or naming an existing file or directory is a path (a built-in only applies when no such path exists). Scenario files must be regular files of at most 1 MiB (FIFOs and devices are refused).
-- A `--var` for a name the scenario neither declares in `[vars]`, uses as a loop counter, nor references as `${name}` is a usage error (exit 2, "unknown variable"). `run` connects, waits for an accepted BootNotification, runs the steps and prints the report.
-- Frame and log lines are not printed by default (only the report); `-v` prints them as they happen, `-q` leaves only the verdict line, `--json` prints events and the report as JSON lines, and `--log-file` keeps the full log in a file (see [configuration.md](configuration.md#output-levels)). A `run` is ephemeral: it reads and writes no state file unless `--persist` is given. The station options (`--url`, `--id`, TLS flags, ...) are in [configuration.md](configuration.md).
+- A `--var` for a name the scenario neither declares in `[vars]`, uses as a loop counter, nor references as `${name}` is a usage error (exit 2, "unknown variable"). `run` connects, waits for an accepted BootNotification (any answer with `wait_boot = "answered"`), runs the steps and prints the report.
+- Frame and log lines are not printed by default (only the report); `-v` prints them as they happen, `-q` leaves only the verdict line (and the `ACTION` prompts of [`manual_action`](#manual_action) steps), `--json` prints events and the report as JSON lines, and `--log-file` keeps the full log in a file (see [configuration.md](configuration.md#output-levels)). A `run` is ephemeral: it reads and writes no state file unless `--persist` is given. The station options (`--url`, `--id`, TLS flags, ...) are in [configuration.md](configuration.md).
 
 | Option | Meaning |
 | --- | --- |
 | `--scenario NAME_OR_FILE` | Required. Built-in name or TOML file |
 | `--report PATH` | Write the report as JSON |
 | `--junit PATH` | Write a JUnit XML report |
-| `--timeout SECONDS` | Overall limit, connecting included (default 60). On expiry the running step fails with a reason that starts with `cancelled` (it may add what became of the step's command, see [Actions](#actions)) and the rest are skipped |
+| `--timeout SECONDS` | Overall limit, connecting included (default 60), paused while a [`manual_action`](#manual_action) waits for the operator. On expiry the running step fails with a reason that starts with `cancelled` (it may add what became of the step's command, see [Actions](#actions)) and the rest are skipped |
 | `--id-tag TAG` | Replace the idTag in the scenario (the `id_token`, 1 to 36 characters for OCPP 2.0.1, 1 to 255 for 2.1) |
 | `--json` | Print events and the report as JSON lines |
 | `--persist` | Keep station state in the state file (a `run` is ephemeral by default) |
@@ -507,7 +550,7 @@ kirby-ocpp [station options] suite [SOURCE...] [--all-builtins] [--report suite.
 
 | Option | Meaning |
 | --- | --- |
-| `--timeout SECONDS` | Per scenario, connecting included (default 60) |
+| `--timeout SECONDS` | Per scenario, connecting included (default 60); paused while a [`manual_action`](#manual_action) waits for the operator |
 | `--fail-fast` | Stop after the first failed scenario; the rest are reported as SKIP |
 | `--var NAME=VALUE` | Variable for every scenario, as in `run` |
 | `--report PATH` | Write the suite summary as JSON |
@@ -548,6 +591,7 @@ kirby-ocpp --url ws://127.0.0.1:9000/ocpp suite scenarios/ --tag smoke --skip-ta
 
 - Reports and summaries list the scenarios in the order of the selection whatever order they finish in. Only the progress lines (`PASS`, `FAIL`, `RETRY`) appear in completion order; every line is written whole. `-v` event lines of parallel stations interleave line by line.
 - Each scenario keeps its own `--timeout`. `--fail-fast` stops starting new scenarios after the first final failure; scenarios already running finish.
+- With more than one slot in use and scenarios that wait for an operator ([`manual_action`](#manual_action)) in the selection, `suite` prints `warning: 3 scenarios wait for an operator; --jobs 1 keeps their prompts apart` on stderr before it starts; the run is not affected.
 
 #### GitHub annotations and summary
 
@@ -564,7 +608,7 @@ kirby-ocpp --url ws://127.0.0.1:9000/ocpp suite scenarios/ --tag smoke --skip-ta
 
 #### Output and exit codes
 
-`PASS name (1.2 s)`, `FAIL name: first failing step - reason`, `ERROR name: reason` (never booted, or cut short), `SKIP name`, then `suite: 7/8 scenarios passed, FAILED: a, b` (`, SKIPPED: ...` when some were skipped). The JSON summary (`--report`, and the last line under `--json`) is `{"type":"suite_report","schema":1,"ocpp_version":"1.6","tool_version":"0.9.0-dev","started_at":"...","status":"failed","counts":{"passed":7,"failed":1,"error":0,"skipped":0},"passed":false,"total":8,"passed_count":7,"failed":["a"],"failed_names":["a"],"error_names":[],"flaky_names":[],"retries":0,"skipped":[],"scenarios":[{"name":"a","scenario":"a","status":"failed","ocpp_version":"1.6","source":"a.toml","station":"CP-001","started_at":"...","duration_ms":1200,"attempts":1,"flaky":false,"attempt_results":[{"attempt":1,"status":"failed","duration_ms":1200,"message":"..."}],"report":{...}}],"duration_ms":9000}`. `status` is `passed`, `failed`, `error` (never booted, or cut short; carries `error` instead of `report`) or `skipped`.
+`ACTION name [station]: ...` when a [`manual_action`](#manual_action) waits (also with `-q`), `PASS name (1.2 s)`, `FAIL name: first failing step - reason`, `ERROR name: reason` (never booted, or cut short), `SKIP name`, then `suite: 7/8 scenarios passed, FAILED: a, b` (`, SKIPPED: ...` when some were skipped). The JSON summary (`--report`, and the last line under `--json`) is `{"type":"suite_report","schema":1,"ocpp_version":"1.6","tool_version":"0.9.0-dev","started_at":"...","status":"failed","counts":{"passed":7,"failed":1,"error":0,"skipped":0},"passed":false,"total":8,"passed_count":7,"failed":["a"],"failed_names":["a"],"error_names":[],"flaky_names":[],"retries":0,"skipped":[],"scenarios":[{"name":"a","scenario":"a","status":"failed","ocpp_version":"1.6","source":"a.toml","station":"CP-001","started_at":"...","duration_ms":1200,"attempts":1,"flaky":false,"attempt_results":[{"attempt":1,"status":"failed","duration_ms":1200,"message":"..."}],"report":{...}}],"duration_ms":9000}`. `status` is `passed`, `failed`, `error` (never booted, or cut short; carries `error` instead of `report`) or `skipped`.
 
 Exit codes: 0 only if every scenario passes, 1 if any does not, 2 for a usage error. On SIGINT and SIGTERM the running scenario is stopped, the rest are `skipped`, and the reports are written for what finished. The full table is in [configuration.md](configuration.md#kirby-ocpp-suite). More CI recipes: [ci.md](ci.md).
 
@@ -679,8 +723,14 @@ The mapping of the scenarios to the test cases of OCPP 2.0.1 Part 6 is in [OCPP 
 
 The conformance family above tests a station. The CSMS checks turn it around: `kirby-ocpp suite` plays a station and checks the answers of the central system under test with [`expect_reply`](#expect_reply) and `expect.payload`. No script and no peer are needed, only a central system that the station can reach and that knows the tokens the checks use. The files are in `conformance/csms/` of the source tree, one set per protocol, tagged `csms-check`:
 
-* `conformance/csms/v201/`: OCPP 2.0.1, tag `ocpp2.0.1`. Each scenario is named after the CSMS test case of OCPP Part 6 it follows (`TC_B_01_CSMS`), with the test case title as its `description`; `csms-v201-heartbeat` has no test case of its own.
+* `conformance/csms/v201/`: OCPP 2.0.1, tag `ocpp2.0.1`. Each scenario is named after the CSMS test case of OCPP Part 6 it follows (`TC_B_01_CSMS`; the ids and titles of OCPP 2.1 Edition 2 Part 6), with the test case title as its `description`; `csms-v201-heartbeat` has no test case of its own.
+* `conformance/csms/v21/`: OCPP 2.1, tag `ocpp2.1`: the 2.0.1 files with the version swapped (`csms-v21-heartbeat` for the heartbeat check), for a station started with `--protocol ocpp2.1`. A test keeps the two sets equal.
 * `conformance/csms/v16/`: OCPP 1.6, tag `ocpp1.6`, names `csms-<topic>`.
+
+Each set has two subdirectories that `suite DIR` does not enter (it reads only the files directly inside a directory), so the command above stays unattended:
+
+* `manual/` (tag `manual`): the central system sends a command when the operator tells it to, see [Checks with an operator](#checks-with-an-operator).
+* `registration/` (tag `registration`, `wait_boot = "answered"`): the central system must answer the first BootNotification of the station `Pending` (or `Rejected` where the case says so), see [Registration checks](#registration-checks).
 
 ```bash
 kirby-ocpp --url wss://csms.example.com/ocpp --id CP-CHECK --protocol ocpp2.0.1 --no-tui \
@@ -695,11 +745,11 @@ Variables (the defaults are the tokens [`kirby-csms`](csms.md#connecting-station
 
 | Variable | Default | Used by | The central system must |
 | --- | --- | --- | --- |
-| `valid_token` (2.0.1), `valid_tag` (1.6) | `KIRBY-OCPP-TAG` | transactions | accept it (ISO14443 in 2.0.1) |
+| `valid_token` (2.x), `valid_tag` (1.6) | `KIRBY-OCPP-TAG` | transactions, remote starts, reservations, local lists | accept it (ISO14443 in 2.x, `token_type` where the scenario declares it) |
 | `invalid_token` (2.0.1), `invalid_tag` (1.6) | `INVALIDAUTH` | `TC_C_02_CSMS`, `csms-authorize-invalid` | not know it, or hold it as invalid |
 | `blocked_token`, `blocked_tag` | `BADTAG` | `TC_C_06_CSMS`, `csms-authorize-blocked` | hold it as blocked |
 | `expired_token` | `EXPIREDAUTH` | `TC_C_07_CSMS` | hold it as expired |
-| `token_type` | `ISO14443` | `TC_C_02_CSMS`, `TC_C_06_CSMS`, `TC_C_07_CSMS` | know the tokens with this type |
+| `token_type` | `ISO14443` | `TC_C_02_CSMS`, `TC_C_06_CSMS`, `TC_C_07_CSMS`, and the `TC_F_*`, `TC_H_*` and `TC_K_37_CSMS` operator checks | know the tokens with this type |
 | `unknown_vendor_id`, `unknown_message_id` | `org.example.unknown-vendor`, `unknown-message` | `TC_P_02_CSMS`, `csms-data-transfer-unknown-vendor` | have no implementation for the vendor |
 
 | Scenario | The station does | The central system must answer |
@@ -724,7 +774,49 @@ Variables (the defaults are the tokens [`kirby-csms`](csms.md#connecting-station
 | `csms-authorize-blocked` | Authorize with `blocked_tag` | `Blocked` or `Invalid` |
 | `csms-data-transfer-unknown-vendor` | As `TC_P_02_CSMS` | As `TC_P_02_CSMS` |
 
-"Every message" means a CALLRESULT that is valid against the response schema; a CALLERROR fails the step. A failing check names the step and the answer the central system gave (`FAIL TC_C_06_CSMS: the CSMS answers Authorize with Blocked or Invalid - send_raw: response {"idTokenInfo":{"status":"Accepted"}} does not contain ...`). How the 2.0.1 set follows the test cases, and what it leaves out, is listed in [OCPP 2.0.1 conformance notes](OCPP_2.0.1_CONFORMANCE.md#csms-checks). A test in the `kirby-csms` crate (`tests/csms_checks.rs`) runs both sets against the real `kirby-csms` binary.
+"Every message" means a CALLRESULT that is valid against the response schema; a CALLERROR fails the step. A failing check names the step and the answer the central system gave (`FAIL TC_C_06_CSMS: the CSMS answers Authorize with Blocked or Invalid - send_raw: response {"idTokenInfo":{"status":"Accepted"}} does not contain ...`). How the 2.0.1 set follows the test cases, and what it leaves out, is listed in [OCPP 2.0.1 conformance notes](OCPP_2.0.1_CONFORMANCE.md#csms-checks). A test in the `kirby-csms` crate (`tests/csms_checks.rs`) runs every set against the real `kirby-csms` binary, the operator steps included (see below).
+
+### Checks with an operator
+
+The scenarios in `manual/` wait for commands of the central system with [`manual_action`](#manual_action): each prints what to do (`ACTION TC_B_20_CSMS [CP-CHECK]: At the CSMS, reset station CP-CHECK with type OnIdle ...`), waits up to five minutes for the command and checks it. Run them one at a time, with someone at the central system:
+
+```bash
+kirby-ocpp --url wss://csms.example.com/ocpp --id CP-CHECK --protocol ocpp2.0.1 --no-tui \
+  suite conformance/csms/v201/manual --filter 'TC_B_*' --var valid_token=04A2B3C4D5
+```
+
+The per-scenario `--timeout` does not count the time the operator takes, so the default 60 s still bounds the automatic part. Every operator step has an `example`: the command a central system that follows the text sends. A central system with an API can be driven from it instead of by hand: read the `manual_action` lines of `--json` and send `call` with `example` (the `kirby-csms` self-test does that through the [stdin commands](csms.md#commands-on-stdin)). Some scenarios make the station answer in a given way first with a [`reply`](#reply) step (`TC_C_38_CSMS` refuses to clear its cache, `TC_H_22_CSMS` rejects the reservation), or set a device-model variable (`TC_F_02_CSMS` turns `AuthorizeRemoteStart` on).
+
+| Scenarios | The operator makes the central system send | The check |
+| --- | --- | --- |
+| `TC_B_06`, `TC_B_07` | GetVariables of one / two variables | The variables asked for, `attributeType` absent or a known one; `TC_B_07` in any order |
+| `TC_B_09`, `TC_B_10` | SetVariables of one / two variables | Names, values, `attributeType` absent or `Actual` |
+| `TC_B_12`, `TC_B_13`, `TC_B_14` | GetBaseReport `ConfigurationInventory`, `FullInventory`, `SummaryInventory` | An integer `requestId` of 0 or more; every NotifyReport of the request is answered |
+| `TC_B_20`, `TC_B_21`, `TC_B_22` | Reset `OnIdle` (idle and with a transaction) and `Immediate`, without `evseId` | The boot after the reset is accepted; the transaction events are answered |
+| `TC_C_37`, `TC_C_38` | ClearCache | The CALL arrives |
+| `TC_D_01` to `TC_D_04` | SendLocalList full, differential update, differential remove, full and empty | Update type, version, entries with or without `idTokenInfo` |
+| `TC_D_08`, `TC_D_09` | GetLocalListVersion | The CALL arrives |
+| `TC_E_21` | RequestStopTransaction | The id of the running transaction; the `Ended` event (`RemoteStop`) is answered |
+| `TC_E_30`, `TC_E_34` | GetTransactionStatus with and without a transaction id | The id of the running transaction / no id |
+| `TC_F_01` to `TC_F_04` | RequestStartTransaction (cable first, remote first with and without `AuthorizeRemoteStart`, cable timeout) | `valid_token` and `token_type`; the `RemoteStart` events, the Authorize answer `Accepted` |
+| `TC_F_06` | UnlockConnector | EVSE 1, connector 1 |
+| `TC_F_11` to `TC_F_27` | TriggerMessage of MeterValues, TransactionEvent, LogStatusNotification, FirmwareStatusNotification, Heartbeat, StatusNotification | The requested message (and EVSE); the triggered message is answered |
+| `TC_G_03` to `TC_G_17` | ChangeAvailability of an EVSE, the station or a connector (idle, back to operative, with a transaction) | The status and target; the StatusNotification that follows is answered |
+| `TC_H_01`, `TC_H_08`, `TC_H_17`, `TC_H_20`, `TC_H_22` | ReserveNow (an EVSE, any EVSE, refused), CancelReservation | Token and EVSE, no `connectorType`; the id of the reservation; the Reserved, Faulted and ReservationStatusUpdate messages are answered |
+| `TC_K_01` to `TC_K_60` | SetChargingProfile, ClearChargingProfile, GetChargingProfiles, GetCompositeSchedule, RequestStartTransaction with a profile | Purpose, kind, EVSE, `startSchedule` and the limit of the first period |
+| `csms-reset-soft`, `csms-reset-hard`, `csms-get-configuration`, `csms-change-configuration`, `csms-remote-start`, `csms-remote-stop`, `csms-trigger-*`, `csms-change-availability-*`, `csms-unlock-connector`, `csms-clear-cache`, `csms-send-local-list`, `csms-get-local-list-version`, `csms-reserve-now`, `csms-cancel-reservation`, `csms-set-charging-profile`, `csms-clear-charging-profile` (1.6) | The command of the name | Its key fields; the messages that follow are answered |
+
+### Registration checks
+
+The scenarios in `registration/` start once the first BootNotification got any answer (`wait_boot = "answered"`). Set the central system up to answer the first boot of the station id `Pending` (with an interval of a few seconds for `TC_B_02_CSMS` and `csms-boot-pending`, long enough for the run for the others) and run each with its own `--id`:
+
+| Scenario | The central system must |
+| --- | --- |
+| `TC_B_02_CSMS`, `csms-boot-pending` | Answer the first boot `Pending` and a later one `Accepted` |
+| `TC_B_30_CSMS` | Answer the boot `Pending` or `Rejected`, then a StatusNotification the station sends anyway with CALLERROR `SecurityError` |
+| `TC_B_31_CSMS` | Answer the boot `Pending`; at the operator's request send TriggerMessage `BootNotification` and accept the triggered boot |
+
+`kirby-csms` answers this way when a one-time `invalid_payload` fault on `BootNotification` gives the first answer (with the HTTP API on: `kirby-csms ctl faults add BootNotification --kind invalid_payload --times 1 --station CP-REG --payload '{"status":"Pending","interval":300,"currentTime":"2026-12-01T00:00:00Z"}'`); its [registration gate](csms.md#registration-gate) refuses the early StatusNotification.
 
 ## Fleet runs
 
@@ -1031,6 +1123,9 @@ These are public contracts and follow Semantic Versioning:
 * The JSON report. Fields are added in minor releases and never renamed or removed within one `schema`. Consumers must ignore fields they do not know. A breaking change increments `schema`.
 * The JUnit layout (suite and case names, properties) is part of the report contract. Test case names are stable labels so that CI history can follow a test across runs.
 * The `reply` step: its keys (`call`, `result`, `error`, `times`, `delay_ms`, `must_fire`) and the rules above. Version-neutral by design: an OCPP 2.x build keeps the keys and takes the action names and payloads of its protocol.
+* The `manual_action` step: its keys (`text`, `call`, `match`, `example`, `timeout_ms`), its place in the `expect_call` order and the `manual_action` JSON line (`type`, `schema`, `scenario`, `station`, `step`, `text`, `call`, `example`, `timeout_ms`; fields are added, never renamed or removed). Version-neutral like `reply`.
+* The `wait_boot` header key of emulator scenarios and its values `accepted` and `answered`.
+* The CSMS checks: scenario names (the Part 6 test case ids, `csms-<topic>` for 1.6), the tags `csms-check`, `manual` and `registration`, and the layout of `conformance/csms/` (one directory per protocol with `manual/` and `registration/` inside).
 * The conformance family: scenario names (`conformance-<topic>`), the tag `conformance`, the `kirby-ocpp.conformance` handshake and the station id `CP-CONF`. Scenarios and script sections are added in minor releases; a scenario is not renamed within a major version.
 * Flag names. A flag is not renamed within a major version. `--ocpp-version`, `--protocol` and `--format` are reserved for future use; `suite` therefore selects GitHub output with the plain switch `--github-annotations`.
 

@@ -252,7 +252,7 @@ Not in the family:
 
 ## CSMS checks
 
-The scenarios in `conformance/csms/v201/` test a central system and are named after the CSMS test cases of Part 6; how to run them is in [Scenarios](scenarios.md#csms-checks). Each one follows its test case; the differences:
+The scenarios in `conformance/csms/v201/` (with `manual/` for the cases that need an operator and `registration/` for the boot cases) test a central system and are named after the CSMS test cases of Part 6; the ids and titles are those of OCPP 2.1 Edition 2 Part 6. How to run them is in [Scenarios](scenarios.md#csms-checks). Each one follows its test case; the differences:
 
 | Test case | Differences from the test case |
 | --- | --- |
@@ -262,13 +262,25 @@ The scenarios in `conformance/csms/v201/` test a central system and are named af
 | `TC_E_07_CSMS`, `TC_E_15_CSMS` | The main steps are the same in both test cases; the scenarios differ in `TxStartPoint` and `TxStopPoint`. `<Configured Transaction Duration>` is not waited for |
 | `TC_J_09_CSMS` | The three samples are sent one after another, not at the sampled-data interval; their timestamps are not compared |
 | `TC_J_10_CSMS` | One periodic sample before the cable is unplugged; the intervals between timestamps are not compared |
+| `TC_B_02_CSMS`, `TC_B_30_CSMS`, `TC_B_31_CSMS` | The central system is set up beforehand to answer the first boot `Pending` (`registration/`). The checked boot is the first one, with the reason the station boots with |
+| `TC_B_31_CSMS` | The `Pending` variant only: a station that was answered `Rejected` answers every command of the central system with `SecurityError` (B03.FR.08), so the TriggerMessage cannot work |
+| `TC_B_06_CSMS`, `TC_B_07_CSMS`, `TC_B_09_CSMS`, `TC_B_10_CSMS` | Whether the central system shows the values read or set is not checked |
+| `TC_B_12_CSMS`, `TC_B_13_CSMS`, `TC_B_14_CSMS` | The answer to the last NotifyReport of the request is checked; whether the central system shows the report is not |
+| `TC_B_20_CSMS`, `TC_B_21_CSMS`, `TC_B_22_CSMS` | Connector states after the reboot are reported with `StatusNotification` only (no `NotifyEvent`); `TC_B_21_CSMS` stops the transaction with the token (`Ended` with `StopAuthorized`) |
+| `TC_D_01_CSMS`, `TC_D_02_CSMS` | The optional GetLocalListVersion is answered with version 1 by a `reply` step |
+| `TC_F_04_CSMS` | `EVConnectionTimeOut` is set to 3 s; the station ends the transaction with an `Ended` event (trigger `EVConnectTimeout`) where the test case shows `Updated` |
+| `TC_F_23_CSMS`, `TC_F_24_CSMS` | No `NotifyEvent` next to the StatusNotification |
+| `TC_G_04_CSMS`, `TC_G_06_CSMS`, `TC_G_08_CSMS`, `TC_K_05_CSMS` | The starting state (inoperative, a profile on the station) is set by the operator in a first `manual_action` |
+| `TC_H_08_CSMS` | No StatusNotification `Reserved` is checked for a reservation without an EVSE |
+| `TC_K_01_CSMS` to `TC_K_60_CSMS` | Configured values (stack level, rate unit, durations) are checked for their type only, `validFrom` and `startSchedule` for being a date-time, not for being now; `TC_K_29_CSMS` checks the request only (the station has no profile to report) |
+| manual cases | Each operator step waits for the command the operator triggers; what the central system shows the operator is not checked. The EVSE is 1 and the connector 1 |
 | all | Answers to messages the test case does not validate are checked only for being a CALLRESULT valid against the response schema. Scenarios that start a transaction end it again |
 
 Not in the set yet:
 
 - `TC_B_58_CSMS` (subprotocol negotiation): a scenario cannot offer several subprotocols. `kirby-ocpp check --protocol ocpp2.0.1 --ws-subprotocol ocpp0.1` covers the refused offer.
-- Cases that need the CSMS to answer `Pending` or `Rejected` (`TC_B_02_CSMS`, `TC_B_30_CSMS`, `TC_B_31_CSMS`) or to send a command (Reset, GetVariables, RequestStartTransaction and the rest of parts B, F, G and H): they need an operator or an API to trigger the central system.
-- Authorization cache, local list, clock-aligned meter values, signed meter values, cost and the parts that the station does not implement.
+- `TC_B_08_CSMS`: the station holds `DeviceDataCtrlr.ItemsPerMessage` read-only at 100, so the limit of 4 the test case needs cannot be set.
+- Reset of a single EVSE and `ImmediateAndResume` (`TC_B_25_CSMS`, `TC_B_26_CSMS`, `TC_B_27_CSMS` and the 2.1-only reset cases), network profiles (`TC_B_42_CSMS`, `TC_B_44_CSMS`), clock-aligned and signed meter values, cost, ISO 15118 and the parts that the station does not implement.
 
 ## CSMS side (`kirby-csms`)
 
@@ -281,7 +293,7 @@ A 2.0.1 session is handled by the same listener as 1.6 (see [CSMS](csms.md#conne
 | Authentication | Basic Auth with the literal key only (no hex decoding); security profile 3 compares the certificate Common Name with the station id |
 | Inbound validation | Station CALLs are validated against the 2.0.1 schemas; CALLERRORs use the 2.0.1 spelling. An action the station may not send gets `NotSupported` (defined) or `NotImplemented` (unknown name) |
 | Replies | Canned replies for the 25 actions a station may send, valid against the response schemas; `Authorize` and `TransactionEvent` answer by token value (`BADTAG`, `EXPIREDAUTH` and so on), rules and faults can replace them |
-| Registration | The boot answer is `Accepted` unless a rule or fault changes it; the registration gate (`SecurityError` for CALLs before an accepted boot) is not applied |
+| Registration | The boot answer is `Accepted` unless a rule or fault changes it. The registration gate applies (B02.FR.09, B03.FR.07): after a `Pending` answer every CALL other than `BootNotification`, `NotifyReport` and the messages a `TriggerMessage` of that window asked for gets `SecurityError`, after `Rejected` every CALL other than `BootNotification`; a fault on the action comes first (see [CSMS](csms.md#registration-gate)) |
 | State | `state.v2` tracks EVSEs and connectors, transactions (keyed by the station-made id), the latest meter values and counters; a repeated `seqNo` is a duplicate; events may arrive late, and an event after `Ended` never reopens a transaction; device-model values from `NotifyReport` are not stored |
 | Commands | Any 2.0.1 action can be sent with a raw payload (`call`); typed commands use the schemas of the station's protocol |
 | Rules and faults | A rule or fault with a `protocol` applies only to stations that negotiated it |

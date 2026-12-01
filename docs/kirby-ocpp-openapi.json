@@ -336,9 +336,9 @@
       },
       "Step": {
         "type": "object",
-        "description": "One step in the station protocol's TOML scenario grammar, with JSON values. JSON null and variable expressions are invalid. expect_call, expect_reply, and repeat require a scenario.",
+        "description": "One step in the station protocol's TOML scenario grammar, with JSON values. JSON null and variable expressions are invalid. expect_call, expect_reply, manual_action, and repeat require a scenario.",
         "properties": {
-          "action": { "type": "string", "not": { "enum": ["expect_call", "expect_reply", "repeat"] } },
+          "action": { "type": "string", "not": { "enum": ["expect_call", "expect_reply", "manual_action", "repeat"] } },
           "name": { "type": "string" },
           "expect": { "type": "object" },
           "capture": { "type": "object", "additionalProperties": { "type": "string" } }

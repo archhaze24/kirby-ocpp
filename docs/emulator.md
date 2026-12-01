@@ -153,7 +153,7 @@ CALL, RESULT and ERROR frames are correlated. The buffer keeps the last 2000 ent
 
 ### Scenarios tab
 
-On the Scenarios tab the details pane shows the selected scenario's name and its full description (wrapped to the pane width) until a scenario has run. One `Run: <name>` action per built-in scenario (keys `o`, `w`, `s`, `i` for the first four, in the order of `scenarios list`; the others are reached with `Enter` or the command palette), `l` to load a scenario file, `x` to cancel the running one. Only one scenario runs per station at a time. The scenario format is in [scenarios.md](scenarios.md).
+On the Scenarios tab the details pane shows the selected scenario's name and its full description (wrapped to the pane width) until a scenario has run. One `Run: <name>` action per built-in scenario (keys `o`, `w`, `s`, `i` for the first four, in the order of `scenarios list`; the others are reached with `Enter` or the command palette), `l` to load a scenario file, `x` to cancel the running one. Only one scenario runs per station at a time. While a [`manual_action`](scenarios.md#manual_action) step waits, the pane shows its prompt as a highlighted `ACTION:` line under the scenario name (what to do at the central system, how long the step waits and for which command) until the step ends. The scenario format is in [scenarios.md](scenarios.md).
 
 ## Headless mode and exit codes
 
