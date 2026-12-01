@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use futures_util::{SinkExt, StreamExt};
 use kirby_ocpp_core::ocpp::frame::{Direction as RecordDirection, FrameRecord};
 use kirby_ocpp_core::ocpp::{ErrorCode, Frame, Protocol, SchemaRegistry, redact_secrets};
@@ -1098,6 +1098,15 @@ fn run_hook(hook: &'static std::thread::LocalKey<TestHook>) {
     }
 }
 
+/// A frame record built outside the engine lock: its time, the recording line, the history
+/// entry with its size and the event copy.
+struct FrameParts<'a> {
+    ts: DateTime<Utc>,
+    recording: Option<(&'a RecordSink, kirby_ocpp_core::recording::PreparedFrame)>,
+    history: Option<(Frame, usize)>,
+    event: Frame,
+}
+
 #[cfg(test)]
 struct TestStateGuard<'a>(MutexGuard<'a, State>);
 
@@ -1375,6 +1384,57 @@ impl Inner {
         direction: Direction,
         frame: &Frame,
     ) {
+        let prepared = self.prepare_frame(station, subprotocol, session_id, direction, frame);
+        let mut guard = self.lock();
+        self.commit_frame(&mut guard, station, session_id, direction, frame, prepared);
+    }
+
+    /// Records an inbound CALL this engine answered and folds it into the station's state
+    /// under one lock, so a reader that sees the fold also finds the frame in the history (a
+    /// script's `wait_station booted` followed by `history`) and whoever sees the frame (a
+    /// script's `wait_call`) also sees its effect.
+    fn record_answered_call(
+        &self,
+        station: &str,
+        subprotocol: Option<&str>,
+        session_id: u64,
+        protocol: Protocol,
+        frame: &Frame,
+        reply: &Reply,
+    ) {
+        let decoded = match (frame, reply) {
+            (
+                Frame::Call {
+                    action, payload, ..
+                },
+                Reply::Result(response),
+            ) => DecodedCall::decode(protocol, action, payload, response),
+            _ => None,
+        };
+        let prepared = self.prepare_frame(station, subprotocol, session_id, Direction::In, frame);
+        let mut guard = self.lock();
+        if let Some(call) = decoded {
+            self.apply_call(&mut guard, station, session_id, call);
+        }
+        self.commit_frame(
+            &mut guard,
+            station,
+            session_id,
+            Direction::In,
+            frame,
+            prepared,
+        );
+    }
+
+    /// The parts of a frame record that are built outside the engine lock.
+    fn prepare_frame(
+        &self,
+        station: &str,
+        subprotocol: Option<&str>,
+        session_id: u64,
+        direction: Direction,
+        frame: &Frame,
+    ) -> FrameParts<'_> {
         let ts = Utc::now();
         let recording = self.recording.as_ref().map(|sink| {
             #[cfg(test)]
@@ -1412,8 +1472,33 @@ impl Inner {
 
         #[cfg(test)]
         run_hook(&AFTER_FRAME_PREPARATION);
-        let mut guard = self.lock();
-        let state = &mut *guard;
+        FrameParts {
+            ts,
+            recording,
+            history,
+            event,
+        }
+    }
+
+    /// Writes a prepared frame into the recording, the station's history and the event
+    /// stream; the caller holds the engine lock.
+    fn commit_frame(
+        &self,
+        state: &mut State,
+        station: &str,
+        session_id: u64,
+        direction: Direction,
+        frame: &Frame,
+        prepared: FrameParts<'_>,
+    ) {
+        let FrameParts {
+            ts,
+            recording,
+            history,
+            event,
+        } = prepared;
+        let cap = self.config.history_cap;
+        let bytes_cap = self.config.history_bytes_cap;
         // Record in engine order, including frames from replaced or forgotten sessions.
         if let Some((sink, prepared)) = recording {
             sink.push_prepared(prepared);
@@ -1493,6 +1578,11 @@ impl Inner {
             return;
         };
         let mut state = self.lock();
+        self.apply_call(&mut state, station, session_id, call);
+    }
+
+    /// Folds a decoded CALL into the station's state; the caller holds the engine lock.
+    fn apply_call(&self, state: &mut State, station: &str, session_id: u64, call: DecodedCall) {
         let Some(rec) = state.stations.get_mut(station) else {
             return;
         };
@@ -2233,13 +2323,17 @@ where
                 } else {
                     self.decide_gated(&action, &payload)
                 };
-                self.fold_station_call(&action, &payload, &reply);
                 if fold_first {
-                    self.record_inbound(&Frame::Call {
-                        id: id.clone(),
-                        action,
-                        payload,
-                    });
+                    self.record_and_fold(
+                        &Frame::Call {
+                            id: id.clone(),
+                            action,
+                            payload,
+                        },
+                        &reply,
+                    );
+                } else {
+                    self.fold_station_call(&action, &payload, &reply);
                 }
                 match reply {
                     Reply::Result(payload) => self.send(&Frame::call_result(id, payload)).await,
@@ -2316,6 +2410,30 @@ where
             payload,
             reply,
         );
+        self.after_station_call(action, payload, reply);
+    }
+
+    /// Records an answered station CALL and folds it at once, then runs what follows the fold.
+    fn record_and_fold(&self, call: &Frame, reply: &Reply) {
+        self.inner.record_answered_call(
+            &self.station,
+            self.subprotocol.as_deref(),
+            self.link_id,
+            self.protocol,
+            call,
+            reply,
+        );
+        if let Frame::Call {
+            action, payload, ..
+        } = call
+        {
+            self.after_station_call(action, payload, reply);
+        }
+    }
+
+    /// What follows the fold of a station CALL: the observer and, with a signing CA, the
+    /// `CertificateSigned` of an accepted `SignCertificate`.
+    fn after_station_call(&self, action: &str, payload: &Value, reply: &Reply) {
         self.inner
             .observe_inbound(&self.station, self.link_id, action, payload, reply);
         if action == "SignCertificate" {
@@ -2868,12 +2986,14 @@ mod tests {
         ] {
             let reply = inner.decide("CP", Some("ocpp1.6"), Protocol::V16, action, &payload, None);
             assert!(matches!(reply, Reply::Result(_)));
-            inner.record_frame(
+            // The path a session takes for a CALL it answers; `track` alone is the relay's.
+            inner.record_answered_call(
                 "CP",
                 Some("ocpp1.6"),
                 session,
-                Direction::In,
+                Protocol::V16,
                 &Frame::call("id", action, payload.clone()),
+                &reply,
             );
             inner.track("CP", session, Protocol::V16, action, &payload, &reply);
         }
@@ -2950,6 +3070,48 @@ mod tests {
                 frame
             })
         );
+    }
+
+    #[tokio::test]
+    async fn an_answered_call_is_folded_and_recorded_at_once() {
+        let csms = timeout(
+            Duration::from_secs(10),
+            CsmsServer::start(CsmsConfig::new("127.0.0.1:0".parse().unwrap())),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let session = register(&csms.inner, "ocpp1.6");
+        let payload = json!({"chargePointVendor": "V", "chargePointModel": "M"});
+        let reply = csms.inner.decide(
+            "CP",
+            Some("ocpp1.6"),
+            Protocol::V16,
+            "BootNotification",
+            &payload,
+            None,
+        );
+        // Between the frame's preparation and its commit, neither the fold nor the history
+        // may show the CALL; a reader that sees `boot` must also see the frame.
+        AFTER_FRAME_PREPARATION.set(Some(Box::new({
+            let csms = csms.clone();
+            move || {
+                let booted = csms.inner.lock().stations["CP"].state.boot.is_some();
+                assert!(!booted, "the boot is folded before its frame is recorded");
+                assert_eq!(csms.history("CP"), Some(Vec::new()));
+            }
+        })));
+        let frame = Frame::call("id", "BootNotification", payload);
+        csms.inner.record_answered_call(
+            "CP",
+            Some("ocpp1.6"),
+            session,
+            Protocol::V16,
+            &frame,
+            &reply,
+        );
+        assert!(csms.inner.lock().stations["CP"].state.boot.is_some());
+        assert_eq!(csms.history("CP").unwrap().len(), 1);
     }
 
     #[tokio::test]
