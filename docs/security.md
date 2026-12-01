@@ -147,8 +147,19 @@ Root certificates:
 - `InstallCertificate` (`I`): `CentralSystemRootCertificate` or `ManufacturerRootCertificate`, one PEM per call, at most 5500 characters, at most `CertificateStoreMaxLength` (default 8) in total. Only currently valid self-signed roots are accepted; anything else is `Rejected`, including a full store. Installing the same root twice is `Accepted` and changes nothing.
 - `GetInstalledCertificateIds` (`L`): answers SHA-256 hash data (OCSP CertID rules: hash of the issuer name DER and of the issuer key bits, serial in lowercase hex).
 - `DeleteCertificate` (`d`): accepts SHA-256/384/512 hash data. With `SecurityProfile` 2 or 3 the last Central System root cannot be deleted (`Failed`); this follows `M04.FR.06` and keeps a station from locking itself out of TLS.
-- `--additional-root-certificate-check` (emulator, read-only key `AdditionalRootCertificateCheck`): a new Central System root must then be signed by the installed one; the old root stays as fallback until a TLS connection with the new one succeeds.
+- `--additional-root-certificate-check` (emulator, read-only key `AdditionalRootCertificateCheck` in 1.6, `SecurityCtrlr` variable in 2.x): a new Central System root must then be signed by the installed one; the old root stays as fallback until a TLS connection with the new one succeeds.
 - Response rules on the emulator can target the four certificate commands (`reject` answers `Rejected`, `Failed`, `NotFound` and `Rejected` respectively).
+
+### OCPP 2.x certificates
+
+The 2.0.1 and 2.1 station follows the same flow with the 2.x messages; the full rules are in [OCPP 2.0.1 conformance](OCPP_2.0.1_CONFORMANCE.md#certificates).
+
+- Requests come from `TriggerMessage` (`SignChargingStationCertificate`, `SignV2GCertificate`, `SignCombinedCertificate`), the `request_certificate` step (optional `certificate_type`) and a client certificate that expires within 30 days. The CSR of the charging station certificate has the station id as Common Name and `SecurityCtrlr.OrganizationName` as organization, so a `kirby-csms` [signing CA](csms.md#signing-ca) signs it. A V2G request needs `ISO15118Ctrlr.SeccId`.
+- The back-off is the 1.6 one, with `SecurityCtrlr.CertSigningWaitMinimum` and `CertSigningRepeatTimes`.
+- `CertificateSigned` must match a pending key; with a `CSMSRootCertificate` (or, for the V2G certificate, a `V2GRootCertificate`) installed the chain must lead to it. On 2.1 the `requestId` must be one the station sent.
+- On `wss` the stored certificate is the client certificate and takes precedence over `--tls-cert`; a new one is used at once (the station reconnects and keeps its registration). The old/new alternation and `DiscardedRenewedClientCertificate` work as in 1.6.
+- `InstallCertificate` takes the five 2.x root kinds (`OEMRootCertificate` on 2.1 only), at most 8 in total; the installed `CSMSRootCertificate`s are TLS trust anchors next to `--tls-ca`. `DeleteCertificate` may delete the last CSMS root (the OCPP 2.x remark), never the charging station or V2G certificate.
+- Keys are in `<id>.station2.secrets.json` only; the certificates in the state file.
 
 ## Security events
 
