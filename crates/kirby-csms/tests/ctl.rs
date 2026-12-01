@@ -480,6 +480,39 @@ fn faults_round_trip() {
             .code,
         2
     );
+    // A one-time regular answer, such as a boot answered `Pending`.
+    let pending = r#"{"status":"Pending","interval":5,"currentTime":"2030-01-01T00:00:00Z"}"#;
+    let added = csms.ctl(&[
+        "faults",
+        "add",
+        "BootNotification",
+        "--kind",
+        "result",
+        "--times",
+        "1",
+        "--payload",
+        pending,
+    ]);
+    assert_eq!(added.code, 0, "{added:?}");
+    let listed = csms.ctl(&["faults", "list"]).ok().json();
+    let kinds: Vec<(&str, &str)> = listed["faults"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f["action"].as_str().unwrap(), f["kind"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("Heartbeat", "invalid_payload"),
+            ("BootNotification", "result")
+        ]
+    );
+    assert_eq!(
+        csms.ctl(&["faults", "add", "Heartbeat", "--kind", "result"])
+            .code,
+        2
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

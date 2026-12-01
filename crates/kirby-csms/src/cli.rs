@@ -974,6 +974,29 @@ fn upstream_url(value: &str) -> Result<url::Url, String> {
     Ok(url)
 }
 
+/// Warnings for subprotocol names of the policy that name no OCPP version this server serves:
+/// such a session is handled as OCPP 1.6 (a typo such as `ocpp2.2` is still a valid token).
+pub fn subprotocol_warnings(policy: &SubprotocolPolicy) -> Vec<String> {
+    let names: Vec<&str> = match policy {
+        SubprotocolPolicy::Require(name) | SubprotocolPolicy::Select(name) => vec![name.as_str()],
+        SubprotocolPolicy::RequireAny(names) => names.iter().map(String::as_str).collect(),
+        _ => Vec::new(),
+    };
+    names
+        .into_iter()
+        .filter(|name| {
+            !kirby_ocpp_core::ocpp::Protocol::from_token(name)
+                .is_some_and(kirby_ocpp_core::ocpp::Protocol::is_csms_implemented)
+        })
+        .map(|name| {
+            format!(
+                "subprotocol {} is not an OCPP version this server knows; its sessions are handled as OCPP 1.6",
+                name.escape_debug()
+            )
+        })
+        .collect()
+}
+
 /// The URL a station is relayed to, for display: `--upstream` with `<station id>` appended.
 pub fn upstream_example(url: &url::Url) -> String {
     let base = &url[..url::Position::AfterPath];

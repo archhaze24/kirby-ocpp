@@ -20,7 +20,7 @@
 //!
 //! Other steps: `wait_call {station?, call, payload_contains?, timeout_ms}`, `sleep {ms}`,
 //! `respond {call, payload, station?, protocol?}`, `clear_respond {call, station?, protocol?}`,
-//! `inject_fault {call, kind = "call_error"|"silence"|"close"|"invalid_payload", payload?, times,
+//! `inject_fault {call, kind = "call_error"|"silence"|"close"|"invalid_payload"|"result", payload?, times,
 //! station?, protocol?, capture_id?}`, `remove_fault {id}`, `forget {station}`,
 //! `history {station, limit?, expect_action?}`, `rules {station?, expect_actions?}`,
 //! `faults {station?, expect_count?}`, `sign_certificate {station, valid_days?, expired?,
@@ -44,12 +44,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use kirby_csms_core::{CsmsEvent, CsmsHandle, Direction, Frame, SignOptions};
+use kirby_csms_core::{CsmsEvent, CsmsHandle, Direction, Frame, SignOptions, registry};
 use kirby_ocpp_core::ocpp::Protocol;
 use kirby_ocpp_core::scenario::vars::{self, Vars};
 use kirby_ocpp_core::scenario::{
-    ScenarioReport, StepReport, StepStatus, check_contract_keys, check_reserved_keys, line_col,
-    now_rfc3339, read_scenario_file, redact_params, redacted, with_suggestion,
+    ScenarioReport, StepReport, StepStatus, check_contract_keys, check_reserved_keys, closest,
+    line_col, now_rfc3339, read_scenario_file, redact_params, redacted, with_suggestion,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -303,9 +303,8 @@ impl Script {
             offset: e.span().map(|span| span.start),
         })?;
         check_contract_keys(None, raw.schema).map_err(Located::plain)?;
-        let protocol = script_protocol(raw.ocpp_version.as_deref())
-            .map_err(Located::plain)?
-            .unwrap_or(Protocol::V16);
+        let declared = script_protocol(raw.ocpp_version.as_deref()).map_err(Located::plain)?;
+        let protocol = declared.unwrap_or(Protocol::V16);
         if raw.name.trim().is_empty() {
             return Err(Located::plain("`name` must not be empty"));
         }
@@ -326,7 +325,7 @@ impl Script {
             .enumerate()
             .map(|(i, table)| {
                 let offset = table.span().start;
-                parse_step(table.into_inner()).map_err(|e| Located {
+                parse_step(table.into_inner(), declared).map_err(|e| Located {
                     message: format!("step {}: {e}", i + 1),
                     offset: Some(offset),
                 })
@@ -421,7 +420,54 @@ fn precheck_script(text: &str) -> Result<(), String> {
     check_contract_keys(None, schema).map(drop)
 }
 
-fn parse_step(mut table: toml::Table) -> Result<Step, String> {
+/// Refuses a `call` action name that is close to, but not, a central-system action of the
+/// declared protocol (of any protocol when none is declared): a likely typo. A name like no
+/// action at all is sent as is, so a script can still send unknown actions on purpose.
+fn check_call_name(call: &str, declared: Option<Protocol>) -> Result<(), String> {
+    let tables: Vec<&registry::ProtocolActions> = match declared {
+        Some(protocol) => registry::protocol_actions(protocol.token())
+            .into_iter()
+            .collect(),
+        None => registry::protocols()
+            .filter_map(registry::protocol_actions)
+            .collect(),
+    };
+    let names = || {
+        tables
+            .iter()
+            .flat_map(|table| table.csms_actions.iter().map(|spec| spec.name))
+    };
+    if names().any(|name| name == call) {
+        return Ok(());
+    }
+    match closest(call, names()) {
+        Some(found) => {
+            let version =
+                declared.map_or_else(String::new, |p| format!(" OCPP {}", p.ocpp_version()));
+            Err(format!(
+                "`call = \"{}\"` is no{version} central-system action; did you mean `{found}`?",
+                sanitize_call(call)
+            ))
+        }
+        None => Ok(()),
+    }
+}
+
+/// An action name fit for an error message.
+fn sanitize_call(call: &str) -> String {
+    call.chars()
+        .take(64)
+        .map(|c| {
+            if kirby_ocpp_core::text::is_unsafe_char(c) {
+                '?'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+fn parse_step(mut table: toml::Table, declared: Option<Protocol>) -> Result<Step, String> {
     check_reserved_keys(&table)?;
     let name = match table.remove("name") {
         None => None,
@@ -445,6 +491,9 @@ fn parse_step(mut table: toml::Table) -> Result<Step, String> {
             )
         })?;
     validate(&action)?;
+    if let Action::Call { call, .. } = &action {
+        check_call_name(call, declared)?;
+    }
     Ok(Step {
         name,
         action,
@@ -1216,10 +1265,7 @@ impl Runner<'_> {
                     .map(|v| self.sub("payload", v))
                     .transpose()?;
                 let scope = self.scope(station.as_deref(), protocol.as_deref())?;
-                let id = self.handle.try_inject_scoped(
-                    commands::build_fault(call, *kind, payload, *times),
-                    scope,
-                )?;
+                let id = commands::inject_fault(self.handle, call, *kind, payload, *times, scope)?;
                 if let Some(name) = capture_id {
                     self.vars.insert(name, Value::String(id))?;
                 }
@@ -1803,6 +1849,31 @@ call = "Heartbeat"
         .unwrap_err();
         assert!(reason.len() < 400, "{}", reason.len());
         assert!(reason.contains("..."));
+    }
+
+    #[test]
+    fn a_misspelled_csms_action_is_caught_at_load() {
+        let script = |version: Option<&str>, call: &str| {
+            let header = version.map_or_else(String::new, |v| format!("ocpp_version = \"{v}\"\n"));
+            format!(
+                "name = \"t\"\n{header}[[steps]]\naction = \"call\"\nstation = \"CP-1\"\ncall = \"{call}\"\n"
+            )
+        };
+        let e = err(&script(Some("2.1"), "RequestStartTransacton"));
+        assert!(
+            e.contains("step 1") && e.contains("did you mean `RequestStartTransaction`?"),
+            "{e}"
+        );
+        let e = err(&script(Some("1.6"), "RemoteStartTransacton"));
+        assert!(e.contains("did you mean `RemoteStartTransaction`?"), "{e}");
+        // Without a version the names of every version count.
+        let e = err(&script(None, "GetVariabels"));
+        assert!(e.contains("did you mean `GetVariables`?"), "{e}");
+        Script::from_toml(&script(None, "GetVariables")).unwrap();
+        Script::from_toml(&script(Some("2.1"), "RequestStartTransaction")).unwrap();
+        // A name like no action of the version is sent as is (negative tests).
+        Script::from_toml(&script(Some("2.1"), "Foo")).unwrap();
+        Script::from_toml(&script(Some("2.1"), "RemoteStartTransaction")).unwrap();
     }
 
     #[test]

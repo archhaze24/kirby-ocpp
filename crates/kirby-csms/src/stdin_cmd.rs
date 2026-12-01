@@ -312,10 +312,7 @@ fn faults(handle: &CsmsHandle, object: &Object) -> Value {
                 let action = req_text(object, "action")?;
                 let kind: commands::FaultKind =
                     serde_json::from_value(object.get("kind").cloned().unwrap_or(Value::Null))
-                        .map_err(|_| {
-                            "`kind` must be one of: call_error, silence, close, invalid_payload"
-                                .to_owned()
-                        })?;
+                        .map_err(|_| format!("`kind` must be one of: {}", commands::FAULT_KINDS))?;
                 let times = match object.get("times") {
                     None | Some(Value::Null) => 1,
                     Some(value) => value
@@ -325,10 +322,7 @@ fn faults(handle: &CsmsHandle, object: &Object) -> Value {
                 };
                 let payload = object.get("payload").cloned();
                 commands::check_fault(action, kind, payload.as_ref(), times)?;
-                let id = handle.try_inject_scoped(
-                    commands::build_fault(action, kind, payload, times),
-                    scope,
-                )?;
+                let id = commands::inject_fault(handle, action, kind, payload, times, scope)?;
                 Ok(json!({
                     "type": "fault", "injected": true, "fault_id": id,
                     "remaining": handle.faults_remaining(),

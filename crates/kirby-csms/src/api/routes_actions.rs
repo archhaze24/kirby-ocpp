@@ -66,9 +66,10 @@ fn field_json(field: &FieldSpec) -> Value {
         "label": field.label,
         "type": field_type(field),
         "choices": field.choices,
-        "default": field.default,
+        "default": field.default_value(),
         "required": field.required,
         "hint": field.hint,
+        "when": field.when.map(|when| json!({"field": when.field, "values": when.values})),
     })
 }
 
@@ -151,7 +152,43 @@ mod tests {
                 "default": "Soft",
                 "required": true,
                 "hint": "",
+                "when": null,
             })
+        );
+    }
+
+    #[test]
+    fn defaults_are_typed_and_conditions_are_listed() {
+        let list = action_list("ocpp2.1").unwrap();
+        let field = |action: &str, name: &str| {
+            find(&list, action)["fields"]
+                .as_array()
+                .and_then(|fields| fields.iter().find(|f| f["name"] == name))
+                .cloned()
+                .unwrap_or_else(|| panic!("no field {action}.{name}"))
+        };
+        assert_eq!(field("GetCompositeSchedule", "duration")["default"], 3600);
+        assert_eq!(field("UsePriorityCharging", "activate")["default"], true);
+        assert!(field("SetChargingProfile", "chargingProfile")["default"].is_object());
+        let droop = field("SetDERControl", "freqDroop");
+        assert_eq!(
+            droop["when"],
+            json!({"field": "controlType", "values": ["FreqDroop"]})
+        );
+        assert!(droop["default"]["priority"].is_number());
+        assert_eq!(field("SetDERControl", "controlType")["when"], Value::Null);
+        assert_eq!(find(&list, "SetDERControl")["group"], "der_control");
+        let groups: std::collections::BTreeSet<&str> = list["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["group"].as_str().unwrap())
+            .collect();
+        assert!(groups.len() > 10 && !groups.contains("core"), "{groups:?}");
+        assert!(
+            field("RequestStartTransaction", "idToken.type")["choices"]
+                .as_array()
+                .is_some_and(|c| c.contains(&json!("DirectPayment")))
         );
     }
 }

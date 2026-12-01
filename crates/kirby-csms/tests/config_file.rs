@@ -460,7 +460,7 @@ fn check_config_reports_ok_and_does_not_bind() {
 
     let with_profile = check(&["--config", &file, "--profile", "p"], &[]);
     assert_eq!(with_profile.status.code(), Some(0));
-    assert!(stdout(&with_profile).contains("(profile p)"));
+    assert!(stdout(&with_profile).contains("csms.toml, profile p)"));
 
     // Without a file the flags are checked.
     let flags = check(&["--listen", "127.0.0.1:0"], &[]);

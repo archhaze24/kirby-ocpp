@@ -239,8 +239,9 @@ enum FaultsCmd {
     Add {
         /// Action to disturb
         action: String,
-        /// What happens: call_error, silence, close or invalid_payload
-        #[arg(long, value_name = "KIND", value_parser = ["call_error", "silence", "close", "invalid_payload"])]
+        /// What happens: call_error, silence, close, invalid_payload, or result (a regular
+        /// answer, such as a boot answered Pending once)
+        #[arg(long, value_name = "KIND", value_parser = ["call_error", "silence", "close", "invalid_payload", "result"])]
         kind: String,
         /// Number of CALLs to disturb (default 1)
         #[arg(long, value_name = "COUNT", value_parser = clap::value_parser!(u32).range(1..=1_000_000))]
@@ -251,7 +252,7 @@ enum FaultsCmd {
         /// Limit the fault to stations that negotiated this subprotocol
         #[arg(long, value_name = "NAME")]
         only_protocol: Option<String>,
-        /// The CALLRESULT sent for kind invalid_payload
+        /// The CALLRESULT sent for kinds invalid_payload and result
         #[command(flatten)]
         payload: PayloadArgs,
     },
@@ -540,10 +541,10 @@ async fn faults_command(client: &Client, printer: Printer, faults: &FaultsCmd) -
             payload,
         } => {
             let payload = read_payload(payload)?;
-            if kind == "invalid_payload" && payload.is_none() {
-                return Err(Fail::Usage(
-                    "--kind invalid_payload needs --payload or --payload-file".to_owned(),
-                ));
+            if matches!(kind.as_str(), "invalid_payload" | "result") && payload.is_none() {
+                return Err(Fail::Usage(format!(
+                    "--kind {kind} needs --payload or --payload-file"
+                )));
             }
             requests::fault_add(FaultInput {
                 action,

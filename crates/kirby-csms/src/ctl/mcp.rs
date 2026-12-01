@@ -206,12 +206,18 @@ const TOOLS: &[ToolSpec<Tool>] = &[
         Tool::AddFault,
         "add_fault",
         "Inject a fault",
-        "Make the CSMS misbehave on the next CALLs of an action from charge points: answer with a CALLERROR, stay silent, close the connection, or answer with a given (possibly invalid) payload.",
+        "Make the CSMS misbehave on the next CALLs of an action from charge points: answer with a CALLERROR, stay silent, close the connection, or answer with a given (possibly invalid) payload. Kind result answers with a given regular payload, such as a boot answered Pending once.",
         &[
             ACTION.required(),
             Field::new(
                 "kind",
-                FieldKind::Choice(&["call_error", "silence", "close", "invalid_payload"]),
+                FieldKind::Choice(&[
+                    "call_error",
+                    "silence",
+                    "close",
+                    "invalid_payload",
+                    "result",
+                ]),
             )
             .required(),
             Field::new("times", FieldKind::Integer(1, 1_000_000)),
@@ -274,7 +280,8 @@ impl ToolSet for CsmsTools {
                 input["not"] = json!({"required": ["station_id", "only_protocol"]});
             }
             Tool::AddFault => {
-                input["if"] = json!({"properties": {"kind": {"const": "invalid_payload"}}});
+                input["if"] =
+                    json!({"properties": {"kind": {"enum": ["invalid_payload", "result"]}}});
                 input["then"] = json!({"required": ["payload"]});
             }
             _ => {}
@@ -289,10 +296,10 @@ impl ToolSet for CsmsTools {
             return Err("only_protocol cannot be combined with station_id".to_owned());
         }
         if matches!(tool, Tool::AddFault)
-            && args.string("kind") == Some("invalid_payload")
+            && let Some(kind @ ("invalid_payload" | "result")) = args.string("kind")
             && !args.contains("payload")
         {
-            return Err("payload is required for kind invalid_payload".to_owned());
+            return Err(format!("payload is required for kind {kind}"));
         }
         Ok(())
     }

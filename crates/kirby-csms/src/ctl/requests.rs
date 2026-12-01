@@ -360,7 +360,8 @@ mod tests {
         fault_add(FaultInput {
             action: "Heartbeat",
             kind,
-            payload: (kind == "invalid_payload").then(|| json!({"currentTime": 1})),
+            payload: matches!(kind, "invalid_payload" | "result")
+                .then(|| json!({"currentTime": 1})),
             times: extra.then_some(3),
             station: extra.then_some("CP-1"),
             protocol: extra.then_some("ocpp1.6"),
@@ -443,6 +444,7 @@ mod tests {
             fault("silence", true),
             fault("close", true),
             fault("invalid_payload", true),
+            fault("result", true),
         ] {
             valid(&document, "FaultRequest", spec.body.as_ref().unwrap());
         }

@@ -213,6 +213,26 @@ fn run_to_end(args: &[&str]) -> (i32, String, String) {
 }
 
 #[test]
+fn check_config_warns_about_a_subprotocol_this_server_does_not_know() {
+    let (code, stdout, stderr) =
+        run_to_end(&["--subprotocol", "require:ocpp2.2", "--check-config"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(
+        stdout,
+        "OK: configuration is valid (no configuration file)\n"
+    );
+    assert!(
+        stderr.contains(
+            "warning: subprotocol ocpp2.2 is not an OCPP version this server knows; its sessions are handled as OCPP 1.6"
+        ),
+        "{stderr}"
+    );
+    let (code, _, stderr) =
+        run_to_end(&["--subprotocol", "require:ocpp1.6,ocpp2.1", "--check-config"]);
+    assert_eq!((code, stderr.as_str()), (0, ""));
+}
+
+#[test]
 fn recording_check_config_and_input_collisions_preserve_files() {
     let dir = tempfile::tempdir().unwrap();
     let path = write(dir.path(), "key.txt", "keep me");

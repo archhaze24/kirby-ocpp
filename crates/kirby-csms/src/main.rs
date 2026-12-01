@@ -308,14 +308,17 @@ fn check_config(cli: &Cli) -> ExitCode {
     if let Err(error) = load_api_tls(cli) {
         return usage_error(&error);
     }
+    for warning in cli::subprotocol_warnings(&cli.subprotocol) {
+        stderr_line(&format!("warning: {warning}"));
+    }
     let source = match (&cli.config, &cli.profile) {
         (Some(path), Some(profile)) => {
-            format!("{} (profile {profile})", settings::absolute_text(path))
+            format!("{}, profile {profile}", settings::absolute_text(path))
         }
         (Some(path), None) => settings::absolute_text(path),
         _ => "no configuration file".to_owned(),
     };
-    println!("OK: {source}: configuration is valid");
+    println!("OK: configuration is valid ({source})");
     ExitCode::SUCCESS
 }
 
@@ -332,10 +335,8 @@ fn apply_rules(handle: &CsmsHandle, rules: &[settings::RuleBlock]) -> Result<(),
                     .map_err(|error| format!("rule for {}: {error}", sanitize(&rule.action)))?;
             }
             settings::RuleBehavior::Fault(kind) => {
-                let fault =
-                    commands::build_fault(&rule.action, kind, rule.payload.clone(), rule.times);
-                handle
-                    .try_inject_scoped(fault, scope)
+                let payload = rule.payload.clone();
+                commands::inject_fault(handle, &rule.action, kind, payload, rule.times, scope)
                     .map_err(|error| format!("rule for {}: {error}", sanitize(&rule.action)))?;
             }
         }
@@ -550,16 +551,21 @@ fn print_startup_notes(handle: &kirby_csms_core::CsmsHandle, cli: &Cli, out: Opt
         ),
         None => stderr_line(&format!("note: {text}")),
     };
+    let warn = |text: &str| match out {
+        Some(out) => out.event(
+            &serde_json::json!({"type": "warning", "text": text}),
+            &format!("warning: {text}"),
+        ),
+        None => stderr_line(&format!("warning: {text}")),
+    };
     let addr = handle.local_addr();
     if handle.security_profile().number() == 0 && !addr.ip().is_loopback() {
-        let text = "security profile 0 on a non-loopback address: any peer can connect and take over a station id; see docs/security.md";
-        match out {
-            Some(out) => out.event(
-                &serde_json::json!({"type": "warning", "text": text}),
-                &format!("warning: {text}"),
-            ),
-            None => stderr_line(&format!("warning: {text}")),
-        }
+        warn(
+            "security profile 0 on a non-loopback address: any peer can connect and take over a station id; see docs/security.md",
+        );
+    }
+    for text in cli::subprotocol_warnings(&cli.subprotocol) {
+        warn(&text);
     }
     if !cli.json {
         note(&format!(

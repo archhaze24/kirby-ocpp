@@ -470,6 +470,30 @@ pub enum FaultKind {
     Silence,
     Close,
     InvalidPayload,
+    /// A regular answer for the next CALLs (a boot answered `Pending` once, say): sent like
+    /// `invalid_payload`, listed as `result`.
+    Result,
+}
+
+/// The fault kind names, as accepted on every input.
+pub const FAULT_KINDS: &str = "call_error, silence, close, invalid_payload, result";
+
+impl FaultKind {
+    /// Whether the kind sends a CALLRESULT and so needs a `payload`.
+    pub fn needs_payload(self) -> bool {
+        matches!(self, Self::InvalidPayload | Self::Result)
+    }
+
+    /// The name of the kind on the wire.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::CallError => "call_error",
+            Self::Silence => "silence",
+            Self::Close => "close",
+            Self::InvalidPayload => "invalid_payload",
+            Self::Result => "result",
+        }
+    }
 }
 
 /// Largest `times` of one fault.
@@ -504,21 +528,36 @@ pub fn check_fault(
     if times > MAX_FAULT_TIMES {
         return Err(format!("`times` must be at most {MAX_FAULT_TIMES}"));
     }
-    if kind == FaultKind::InvalidPayload && payload.is_none() {
-        return Err("kind `invalid_payload` needs a `payload`".to_owned());
+    if kind.needs_payload() && payload.is_none() {
+        return Err(format!("kind `{}` needs a `payload`", kind.name()));
     }
     Ok(())
 }
 
-/// Builds the fault; `payload` is only used by `invalid_payload`.
+/// Builds the fault; `payload` is only used by `invalid_payload` and `result`.
 pub fn build_fault(action: &str, kind: FaultKind, payload: Option<Value>, times: usize) -> Fault {
     let fault = match kind {
         FaultKind::CallError => Fault::call_error(action),
         FaultKind::Silence => Fault::silence(action),
         FaultKind::Close => Fault::close(action),
-        FaultKind::InvalidPayload => Fault::invalid_payload(action, payload.unwrap_or_default()),
+        FaultKind::InvalidPayload | FaultKind::Result => {
+            Fault::invalid_payload(action, payload.unwrap_or_default())
+        }
     };
     fault.times(times)
+}
+
+/// Builds and stores a checked fault, listed under its kind; returns its id.
+pub fn inject_fault(
+    handle: &CsmsHandle,
+    action: &str,
+    kind: FaultKind,
+    payload: Option<Value>,
+    times: usize,
+    scope: Scope,
+) -> Result<String, String> {
+    let fault = build_fault(action, kind, payload, times);
+    handle.try_inject_scoped_as(fault, scope, kind.name())
 }
 
 use kirby_csms_core::MAX_STATION_ID_LEN;

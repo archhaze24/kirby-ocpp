@@ -1104,10 +1104,22 @@ async fn faults_round_trip() {
     assert_eq!(csms.remaining().await, 0);
     assert!(station.send(Command::Heartbeat).await.is_ok());
 
+    // `result`: a regular answer for the next CALLs (a boot answered `Pending` once).
+    let (status, body) = post(
+        r#"{"action":"Heartbeat","kind":"result","times":1,"payload":{"currentTime":"2030-01-01T00:00:00Z"}}"#,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let (_, listed) = csms.get("/v1/faults").await;
+    assert_eq!(listed["faults"][0]["kind"], "result", "{listed}");
+    assert!(station.send(Command::Heartbeat).await.is_ok());
+    assert_eq!(csms.remaining().await, 0);
+
     for body in [
         r#"{"action":"Heartbeat","kind":"nope"}"#,
         r#"{"action":"Heartbeat","kind":"close","times":0}"#,
         r#"{"action":"Heartbeat","kind":"invalid_payload"}"#,
+        r#"{"action":"Heartbeat","kind":"result"}"#,
         r#"{"action":"","kind":"close"}"#,
         r#"{"kind":"close"}"#,
         r#"{"action":"Heartbeat","kind":"close","extra":1}"#,
@@ -2033,7 +2045,7 @@ async fn golden_key_sets_of_the_shapes() {
             assert_eq!(
                 keys(field),
                 [
-                    "choices", "default", "hint", "label", "name", "required", "type"
+                    "choices", "default", "hint", "label", "name", "required", "type", "when"
                 ],
                 "{field}"
             );
@@ -2894,6 +2906,7 @@ async fn the_transaction_list_filters_and_exports() {
     assert_eq!(tx["transaction_limit"], Value::Null);
     assert_eq!(tx["cost"], Value::Null);
     assert_eq!(tx["priority_charging"], false);
+    assert_eq!(tx["inferred_stop"], Value::Null);
     assert_eq!(
         keys(tx),
         [
@@ -2904,6 +2917,7 @@ async fn the_transaction_list_filters_and_exports() {
             "id",
             "id_tag",
             "id_tag_status",
+            "inferred_stop",
             "last_meter_at",
             "meter_start",
             "meter_stop",
@@ -3803,7 +3817,7 @@ async fn actions_list_each_protocol_in_registry_order() {
         .iter()
         .find(|action| action["name"] == "Reset")
         .unwrap();
-    assert_eq!(reset["group"], "core");
+    assert_eq!(reset["group"], "provisioning");
     assert_eq!(reset["input"], "form");
     assert_eq!(reset["template"], Value::Null);
     assert_eq!(
@@ -3816,6 +3830,7 @@ async fn actions_list_each_protocol_in_registry_order() {
             "default": "OnIdle",
             "required": true,
             "hint": "",
+            "when": null,
         })
     );
 }
@@ -3851,7 +3866,7 @@ async fn actions_tell_forms_from_raw_and_no_input() {
         .collect();
     assert_eq!(types, ["transaction", "boolean"]);
     assert_eq!(form["fields"][0]["choices"], json!([]));
-    assert_eq!(form["fields"][1]["default"], "true");
+    assert_eq!(form["fields"][1]["default"], true);
     assert_eq!(form["fields"][0]["default"], Value::Null);
 }
 

@@ -210,7 +210,7 @@ pub enum RuleBehavior {
 }
 
 impl RuleBehavior {
-    const NAMES: &'static str = "respond, call_error, silence, close, invalid_payload";
+    const NAMES: &'static str = "respond, call_error, silence, close, invalid_payload, result";
 
     fn parse(name: &str) -> Option<Self> {
         Some(match name {
@@ -219,6 +219,7 @@ impl RuleBehavior {
             "silence" => Self::Fault(FaultKind::Silence),
             "close" => Self::Fault(FaultKind::Close),
             "invalid_payload" => Self::Fault(FaultKind::InvalidPayload),
+            "result" => Self::Fault(FaultKind::Result),
             _ => return None,
         })
     }
@@ -226,10 +227,7 @@ impl RuleBehavior {
     fn name(self) -> &'static str {
         match self {
             Self::Respond => "respond",
-            Self::Fault(FaultKind::CallError) => "call_error",
-            Self::Fault(FaultKind::Silence) => "silence",
-            Self::Fault(FaultKind::Close) => "close",
-            Self::Fault(FaultKind::InvalidPayload) => "invalid_payload",
+            Self::Fault(kind) => kind.name(),
         }
     }
 }
@@ -263,7 +261,8 @@ fn check_rule(block: &Block) -> Result<(), String> {
     };
     let payload = block.text("payload");
     match behavior {
-        RuleBehavior::Respond | RuleBehavior::Fault(FaultKind::InvalidPayload) => {
+        RuleBehavior::Respond
+        | RuleBehavior::Fault(FaultKind::InvalidPayload | FaultKind::Result) => {
             let Some(text) = payload else {
                 return Err(format!("behavior `{name}` needs a `payload` (JSON text)"));
             };
@@ -320,7 +319,7 @@ pub struct RuleBlock {
     pub protocol: Option<String>,
     /// What the rule does.
     pub behavior: RuleBehavior,
-    /// CALLRESULT payload (`respond`, `invalid_payload`).
+    /// CALLRESULT payload (`respond`, `invalid_payload`, `result`).
     pub payload: Option<Json>,
     /// Occurrences a fault applies to.
     pub times: usize,

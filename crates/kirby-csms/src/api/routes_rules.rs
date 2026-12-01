@@ -327,8 +327,12 @@ pub(super) async fn inject_fault(
             );
         }
     };
-    let id = match state.handle.try_inject_scoped(
-        commands::build_fault(&fault.action, fault.kind, fault.payload, fault.times),
+    let id = match commands::inject_fault(
+        &state.handle,
+        &fault.action,
+        fault.kind,
+        fault.payload,
+        fault.times,
         scope,
     ) {
         Ok(id) => id,
