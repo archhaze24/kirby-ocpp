@@ -146,9 +146,47 @@ pub struct FieldSpec {
     #[serde(rename = "type")]
     pub ty: String,
     pub choices: Vec<String>,
-    pub default: Option<String>,
+    /// The initial value in the JSON type of the payload (a number, a boolean, an object for
+    /// a JSON field, else a string); read it as text with [`FieldSpec::default_text`].
+    pub default: Option<Value>,
     pub required: bool,
     pub hint: String,
+    /// When the field applies; `None` for always.
+    pub when: Option<Condition>,
+}
+
+/// When a form field applies: while the field `field` holds one of `values`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Condition {
+    pub field: String,
+    pub values: Vec<String>,
+}
+
+impl FieldSpec {
+    /// The default as the text a form input starts with: a string as it is, another value as
+    /// compact JSON (`3600`, `true`, `{"id":1}`).
+    pub fn default_text(&self) -> Option<String> {
+        match self.default.as_ref()? {
+            Value::Null => None,
+            Value::String(text) => Some(text.clone()),
+            other => Some(other.to_string()),
+        }
+    }
+
+    /// Whether the field applies while the form holds `value_of` (the text of a field by
+    /// name): always without a condition.
+    pub fn applies(&self, value_of: impl Fn(&str) -> Option<String>) -> bool {
+        self.when.as_ref().is_none_or(|when| {
+            value_of(&when.field).is_some_and(|value| when.values.contains(&value))
+        })
+    }
+
+    /// Whether the form cannot be sent without a value: when `required` (a field with a
+    /// condition is shown, and checked, only while the condition holds).
+    pub fn needed(&self) -> bool {
+        self.required
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

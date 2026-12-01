@@ -87,7 +87,7 @@ pub fn field_value(
 ) -> Result<Option<Value>, String> {
     let text = raw.trim();
     if text.is_empty() {
-        return if spec.required {
+        return if spec.needed() {
             Err("required".to_owned())
         } else {
             Ok(None)
@@ -154,49 +154,66 @@ pub fn transaction_label(
     label
 }
 
-/// The action whose form shows each optional JSON field as one closed line: `SetDERControl`
-/// carries one control object of many, picked by its control type. Other forms keep their
-/// optional JSON fields open (in `UpdateDynamicSchedule` they are the values to send).
-pub const FOLDING_ACTION: &str = "SetDERControl";
+/// The menu groups of `GET /v1/actions` in list order (most used first) with their headings:
+/// the two of OCPP 1.6, then the functional blocks of 2.x.
+const GROUPS: &[(&str, &str)] = &[
+    ("core", "Core"),
+    ("remote_control", "Remote control"),
+    ("provisioning", "Provisioning"),
+    ("smart_charging", "Smart charging"),
+    ("reservation", "Reservation"),
+    ("authorization", "Authorization"),
+    ("tariff_and_cost", "Tariffs and cost"),
+    ("security", "Security"),
+    ("firmware", "Firmware"),
+    ("diagnostics", "Diagnostics"),
+    ("display", "Display messages"),
+    ("data_transfer", "Data transfer"),
+    ("bidirectional", "Bidirectional power"),
+    ("der_control", "DER control"),
+    ("battery_swap", "Battery swap"),
+];
 
-/// An optional JSON field: the kind a folding form folds.
-pub fn foldable(spec: &FieldSpec) -> bool {
-    !spec.required && spec.ty == "json"
+/// Where the group `name` goes in the list: unknown groups after the known ones.
+pub fn group_rank(name: &str) -> usize {
+    GROUPS
+        .iter()
+        .position(|(group, _)| *group == name)
+        .unwrap_or(GROUPS.len())
 }
 
-/// Whether the optional JSON fields of the form of `action` fold.
-pub fn folds(action: &str, fields: &[FieldSpec]) -> bool {
-    action == FOLDING_ACTION && fields.iter().any(foldable)
+/// The heading of the group `name`; an unknown one reads as its words (`new_block` is "New
+/// block").
+pub fn group_title(name: &str) -> String {
+    GROUPS.iter().find(|(group, _)| *group == name).map_or_else(
+        || crate::ui::sentence_case(&name.replace('_', " ")),
+        |(_, title)| (*title).to_owned(),
+    )
 }
 
-/// The label of a folded field: the group says "optional" already.
-pub fn folded_label(label: &str) -> &str {
-    label.strip_suffix(" (optional)").unwrap_or(label)
+/// The fields of `entries` that apply to what the form holds: a field with a condition
+/// (`when`, such as a `SetDERControl` control object) only while its condition holds.
+pub fn applying(entries: &[(FieldSpec, String)]) -> Vec<&(FieldSpec, String)> {
+    let value_of = |name: &str| {
+        entries
+            .iter()
+            .find(|(spec, _)| spec.name == name)
+            .map(|(_, value)| value.clone())
+    };
+    entries
+        .iter()
+        .filter(|(spec, _)| spec.applies(value_of))
+        .collect()
 }
 
-/// The control object a `SetDERControl` of `control_type` carries (R04.FR.16): the object
-/// named after the type, `gradient` for `Gradients`, `curve` for the curve and trip types.
-pub fn der_object_for(control_type: &str) -> Option<&'static str> {
-    Some(match control_type {
-        "" => return None,
-        "EnterService" => "enterService",
-        "FixedPFAbsorb" => "fixedPFAbsorb",
-        "FixedPFInject" => "fixedPFInject",
-        "FixedVar" => "fixedVar",
-        "FreqDroop" => "freqDroop",
-        "Gradients" => "gradient",
-        "LimitMaxDischarge" => "limitMaxDischarge",
-        _ => "curve",
-    })
-}
-
-/// The payload of a form: one entry per field value, nested by dotted names.
+/// The payload of a form: one entry per value of a field that applies, nested by dotted
+/// names.
 pub fn build_payload(
     entries: &[(FieldSpec, String)],
     normalize_time: &dyn Fn(&str) -> String,
 ) -> Result<Value, String> {
     let mut root = Map::new();
-    for (spec, raw) in entries {
+    for (spec, raw) in applying(entries) {
         if let Some(value) =
             field_value(spec, raw, normalize_time).map_err(|e| format!("{}: {e}", spec.label))?
         {
@@ -303,52 +320,129 @@ mod tests {
         assert_eq!(transaction_label("42", None, None, Some("")), "42 · -");
     }
 
+    fn only_when(mut field: FieldSpec, on: &str, values: &[&str]) -> FieldSpec {
+        field.when = Some(crate::api::Condition {
+            field: on.to_owned(),
+            values: values.iter().map(|v| (*v).to_owned()).collect(),
+        });
+        field
+    }
+
+    /// A field with a condition (a `SetDERControl` control object) is sent, and required, only
+    /// while its condition holds; the others are left out whatever they hold.
     #[test]
-    fn many_optional_json_fields_fold() {
-        let der = [
-            spec("controlType", "choice", true),
-            spec("isDefault", "boolean", true),
-            spec("curve", "json", false),
-            spec("enterService", "json", false),
-            spec("freqDroop", "json", false),
-        ];
-        assert!(folds("SetDERControl", &der));
-        assert!(!foldable(&der[0]) && foldable(&der[2]));
-        // UpdateDynamicSchedule: its optional JSON fields are single numbers, the main input of
-        // the form; they stay open.
-        let update = [
-            spec("chargingProfileId", "number", true),
-            spec("scheduleUpdate.limit", "json", false),
-            spec("scheduleUpdate.setpoint", "json", false),
-            spec("scheduleUpdate.dischargeLimit", "json", false),
-            spec("scheduleUpdate.setpointReactive", "json", false),
-        ];
-        assert!(!folds("UpdateDynamicSchedule", &update));
-        // GetReport and a form with only required JSON stay open too.
-        let report = [
-            spec("componentCriteria", "json", false),
-            spec("componentVariable", "json", false),
-            spec("setVariableData", "json", true),
-        ];
-        assert!(!folds("GetReport", &report));
-        assert!(!folds("SetDERControl", &report[2..]));
-        assert_eq!(folded_label("curve (optional)"), "curve");
-        assert_eq!(folded_label("curve"), "curve");
+    fn conditional_fields_apply_only_while_their_condition_holds() {
+        let entries = |kind: &str, droop: &str, curve: &str| {
+            vec![
+                (spec("controlType", "choice", true), kind.to_owned()),
+                (
+                    only_when(
+                        spec("freqDroop", "json", true),
+                        "controlType",
+                        &["FreqDroop"],
+                    ),
+                    droop.to_owned(),
+                ),
+                (
+                    only_when(
+                        spec("curve", "json", true),
+                        "controlType",
+                        &["VoltVar", "WattPF"],
+                    ),
+                    curve.to_owned(),
+                ),
+            ]
+        };
+        let payload = build_payload(
+            &entries("FreqDroop", "{\"priority\":1}", "{\"x\":1}"),
+            &same,
+        );
+        assert_eq!(
+            payload.unwrap(),
+            json!({"controlType": "FreqDroop", "freqDroop": {"priority": 1}})
+        );
+        let payload = build_payload(&entries("VoltVar", "{\"priority\":1}", "{\"x\":1}"), &same);
+        assert_eq!(
+            payload.unwrap(),
+            json!({"controlType": "VoltVar", "curve": {"x": 1}})
+        );
+        // While it applies, an empty conditional field is required.
+        assert_eq!(
+            build_payload(&entries("WattPF", "", " "), &same),
+            Err("curve: required".to_owned())
+        );
+        let volt_var = entries("VoltVar", "", "");
+        let shown: Vec<&str> = applying(&volt_var)
+            .iter()
+            .map(|(spec, _)| spec.name.as_str())
+            .collect();
+        assert_eq!(shown, ["controlType", "curve"]);
+    }
+
+    /// One key with a field per condition (`TriggerMessage`): the required, prefilled EVSE of
+    /// `StatusNotification` and the optional one of the other messages.
+    #[test]
+    fn a_key_can_have_a_required_and_an_optional_conditional_field() {
+        let entries = |message: &str, other_evse: &str| {
+            vec![
+                (spec("requestedMessage", "choice", true), message.to_owned()),
+                (
+                    only_when(
+                        spec("evse.id", "integer", true),
+                        "requestedMessage",
+                        &["StatusNotification"],
+                    ),
+                    "1".to_owned(),
+                ),
+                (
+                    only_when(
+                        spec("evse.id", "integer", false),
+                        "requestedMessage",
+                        &["MeterValues", "TransactionEvent"],
+                    ),
+                    other_evse.to_owned(),
+                ),
+            ]
+        };
+        assert_eq!(
+            build_payload(&entries("StatusNotification", "7"), &same),
+            Ok(json!({"requestedMessage": "StatusNotification", "evse": {"id": 1}}))
+        );
+        assert_eq!(
+            build_payload(&entries("TransactionEvent", ""), &same),
+            Ok(json!({"requestedMessage": "TransactionEvent"}))
+        );
+        assert_eq!(
+            build_payload(&entries("MeterValues", "2"), &same),
+            Ok(json!({"requestedMessage": "MeterValues", "evse": {"id": 2}}))
+        );
     }
 
     #[test]
-    fn each_der_control_type_names_its_object() {
-        assert_eq!(der_object_for("FreqDroop"), Some("freqDroop"));
-        assert_eq!(der_object_for("Gradients"), Some("gradient"));
-        assert_eq!(
-            der_object_for("LimitMaxDischarge"),
-            Some("limitMaxDischarge")
-        );
-        assert_eq!(der_object_for("FixedPFInject"), Some("fixedPFInject"));
-        for curve in ["FreqWatt", "VoltVar", "HVMustTrip", "LFMustTrip", "WattPF"] {
-            assert_eq!(der_object_for(curve), Some("curve"), "{curve}");
-        }
-        assert_eq!(der_object_for(""), None);
+    fn groups_have_headings_and_a_fixed_order() {
+        assert_eq!(group_title("core"), "Core");
+        assert_eq!(group_title("tariff_and_cost"), "Tariffs and cost");
+        assert_eq!(group_title("der_control"), "DER control");
+        assert_eq!(group_title("new_block"), "New block");
+        assert!(group_rank("remote_control") < group_rank("diagnostics"));
+        assert!(group_rank("core") < group_rank("security"));
+        assert_eq!(group_rank("new_block"), group_rank("other_block"));
+        assert!(group_rank("battery_swap") < group_rank("new_block"));
+    }
+
+    #[test]
+    fn typed_defaults_read_as_text() {
+        let mut field = spec("duration", "integer", true);
+        field.default = Some(json!(3600));
+        assert_eq!(field.default_text().as_deref(), Some("3600"));
+        field.default = Some(json!(true));
+        assert_eq!(field.default_text().as_deref(), Some("true"));
+        field.default = Some(json!("OnIdle"));
+        assert_eq!(field.default_text().as_deref(), Some("OnIdle"));
+        field.default = Some(json!({"id": 1}));
+        assert_eq!(field.default_text().as_deref(), Some("{\"id\":1}"));
+        field.default = Some(Value::Null);
+        assert_eq!(field.default_text(), None);
     }
 
     #[test]

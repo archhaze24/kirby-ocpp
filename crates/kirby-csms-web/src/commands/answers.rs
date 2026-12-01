@@ -71,6 +71,20 @@ fn description_of(error: &str, code: &str) -> String {
     rest.strip_prefix(':').unwrap_or(rest).trim().to_owned()
 }
 
+/// The one-line summary of an answer whose `statusInfo` has a reason code: `Rejected
+/// (NotEnabled): the station is ...`. `None` without a reason code.
+fn reason_line(result: &Value) -> Option<String> {
+    let info = &result["statusInfo"];
+    let code = info["reasonCode"].as_str().filter(|c| !c.is_empty())?;
+    let status = result["status"].as_str().unwrap_or("Answered");
+    let mut line = format!("{status} ({code})");
+    if let Some(more) = info["additionalInfo"].as_str().filter(|t| !t.is_empty()) {
+        line.push_str(": ");
+        line.push_str(more);
+    }
+    Some(line)
+}
+
 /// A `200` answer of the calls endpoint.
 pub fn from_envelope(text: &str) -> AnswerView {
     let envelope: Value = serde_json::from_str(text).unwrap_or(Value::Null);
@@ -95,6 +109,7 @@ pub fn from_envelope(text: &str) -> AnswerView {
         Kind::Result => {
             let result = &envelope["result"];
             view.status = result["status"].as_str().map(str::to_owned);
+            view.headline = reason_line(result);
             view.payload = if envelope.is_null() {
                 None
             } else {
@@ -166,6 +181,28 @@ mod tests {
         assert!(payload.contains("\"extra\": 1"));
         assert!(!payload.contains("outcome"));
         assert!(view.raw.contains("\"outcome\": \"result\""));
+    }
+
+    /// A refusal gets the one line the terminal UI shows: status, reason code and the
+    /// station's words.
+    #[test]
+    fn a_refusal_reads_as_one_line_with_its_reason() {
+        let view = from_envelope(
+            r#"{"ok":true,"outcome":"result","result":{"status":"Rejected","statusInfo":{"reasonCode":"NotEnabled","additionalInfo":"the station is not a battery swap station now"}}}"#,
+        );
+        assert_eq!(view.status.as_deref(), Some("Rejected"));
+        assert_eq!(
+            view.headline.as_deref(),
+            Some("Rejected (NotEnabled): the station is not a battery swap station now")
+        );
+        let view = from_envelope(
+            r#"{"ok":true,"outcome":"result","result":{"status":"Rejected","statusInfo":{"reasonCode":"Busy"}}}"#,
+        );
+        assert_eq!(view.headline.as_deref(), Some("Rejected (Busy)"));
+        // A status without a reason says it all in its chip.
+        let view =
+            from_envelope(r#"{"ok":true,"outcome":"result","result":{"status":"Rejected"}}"#);
+        assert_eq!(view.headline, None);
     }
 
     #[test]
