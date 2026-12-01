@@ -517,6 +517,7 @@ fn plan(
                 Command2::SetExternalLimit {
                     evse,
                     limit: schedule,
+                    local_generation: false,
                 },
                 false,
             ))

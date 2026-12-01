@@ -640,6 +640,7 @@ fn set_external_limit_form_sends_a_schedule() {
                     "chargingRateUnit": "A",
                     "chargingSchedulePeriod": [{"startPeriod": 0, "limit": 16.0}],
                 }),
+                local_generation: false,
             }],
             false
         )]
@@ -664,6 +665,7 @@ fn set_external_limit_form_sends_a_schedule() {
                 "chargingRateUnit": "W",
                 "chargingSchedulePeriod": [{"startPeriod": 0, "limit": 3000.5}],
             }),
+            local_generation: false,
         }]
     );
 }
