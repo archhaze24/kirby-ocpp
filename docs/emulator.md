@@ -31,6 +31,7 @@ The station connects at startup in every mode (`--print-config`, `version`, `com
 | `--count N` (above 1) | [Fleet](#fleet-mode) of N stations, with any of the above |
 | `--api-listen ADDR` | A local HTTP API beside the UI, headless or fleet run: station state, any scenario step, events, see [Emulator HTTP API](emulator-api.md) |
 | `--web` | The same API with a [web UI](emulator-api.md#web-ui) on it (`http://127.0.0.1:9200/` unless `--api-listen` says otherwise): connector cards with quick actions, a step runner, the live log and the state |
+| `ctl COMMAND` | A client of that API in a running emulator: stations, steps, the log and events from the shell ([command-line client](emulator-api.md#command-line-client)), and `ctl mcp`, a Model Context Protocol server for LLM clients ([MCP server](emulator-api.md#mcp-server)). Must be the first argument; station flags do not apply |
 
 `--json` is for machines: it never opens the UI. If the terminal cannot be set up (no usable TTY), the emulator prints `note: ...; running headless` and continues headless. `--log-file PATH` appends every event to a file (also under the UI, where stdout stays free for the screen).
 
@@ -551,7 +552,7 @@ Frames that carry `AuthorizationKey` are logged with the value replaced by `***`
 ## Related pages
 
 * [scenarios.md](scenarios.md): scenario files, `run`, reports, fleet runs.
-* [emulator-api.md](emulator-api.md): the local HTTP API (`--api-listen`).
+* [emulator-api.md](emulator-api.md): the local HTTP API (`--api-listen`), its command-line client `kirby-ocpp ctl` and its MCP server `kirby-ocpp ctl mcp`.
 * [configuration.md](configuration.md): every flag and environment variable.
 * [security.md](security.md): security profiles, certificates, mutual TLS.
 * [architecture.md](architecture.md): crate map, `StationHandle` contract, invariants.

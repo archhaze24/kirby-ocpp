@@ -2,7 +2,7 @@
 
 Every command-line flag and environment variable of `kirby-ocpp` and `kirby-csms`, with defaults, ranges, exit codes and the files they touch. The tables follow `--help` of the same version; if they ever disagree, `--help` and `cli.rs` are right and this page is a bug (see [Development](development.md#keeping-docs-in-step-with-code)).
 
-Contents: [Precedence and booleans](#precedence-and-booleans) · [kirby-ocpp](#kirby-ocpp) · [Subcommands](#kirby-ocpp-subcommands) · [Configuration file](#configuration-file) · [kirby-csms configuration file](#kirby-csms-configuration-file) · [kirby-csms ctl](#kirby-csms-ctl) · [Id templates](#id-templates) · [Response rules](#response-rules---rule) · [State directory](#state-directory-and-files) · [kirby-csms](#kirby-csms) · [Exit codes](#exit-codes) · [Related pages](#related-pages)
+Contents: [Precedence and booleans](#precedence-and-booleans) · [kirby-ocpp](#kirby-ocpp) · [Subcommands](#kirby-ocpp-subcommands) · [Configuration file](#configuration-file) · [kirby-csms configuration file](#kirby-csms-configuration-file) · [kirby-csms ctl](#kirby-csms-ctl) · [kirby-ocpp ctl](#kirby-ocpp-ctl) · [Id templates](#id-templates) · [Response rules](#response-rules---rule) · [State directory](#state-directory-and-files) · [kirby-csms](#kirby-csms) · [Exit codes](#exit-codes) · [Related pages](#related-pages)
 
 ## Precedence and booleans
 
@@ -691,6 +691,44 @@ The options apply to every `ctl` command and may stand before or after it.
 - CSV, NDJSON and metrics go to a pipe or file unchanged; on a terminal the same characters are written as `\u{XXXX}`.
 - An error answer of the API goes to stderr: its JSON body on one line, or `error: the API answered HTTP 400` when the body is not JSON. Messages never contain the token.
 
+## kirby-ocpp ctl
+
+`kirby-ocpp ctl [OPTIONS] <COMMAND>` is a command-line client of the [emulator HTTP API](emulator-api.md#command-line-client) of a running `kirby-ocpp`, and its [MCP server](emulator-api.md#mcp-server). It starts no station, reads none of the station flags, no `OCPP_*` variable and no configuration file (`KIRBY_OCPP_CONFIG` included), and must be the first argument (`kirby-ocpp --json ctl ...` is a usage error). It shares its client with [`kirby-csms ctl`](#kirby-csms-ctl): the same TLS, token, output and event-stream rules apply.
+
+### kirby-ocpp ctl options
+
+The options apply to every command and may stand before or after it.
+
+| Flag | Env | Default | Meaning |
+| --- | --- | --- | --- |
+| `--url <URL>` | `KIRBY_OCPP_API_URL` | `http://127.0.0.1:9200` | Base URL of the API (the default is the address of `--web`), `http://` or `https://`. Credentials, a query and a fragment are refused; a path prefix (a reverse proxy) is kept |
+| `--token-file <FILE>` | `KIRBY_OCPP_API_TOKEN_FILE` | none | File holding the bearer token (trailing line end dropped, must not be empty, at most 64 KiB; a warning on unix when group/world readable) |
+| | `KIRBY_OCPP_API_TOKEN` | none | The bearer token itself; there is no token flag. The variable and `--token-file` together are a usage error. A token is visible ASCII without spaces; on a plain `http://` URL to a non-loopback host a warning says that it travels in clear text. The names differ from the server's `OCPP_API_TOKEN` and `OCPP_API_TOKEN_FILE` on purpose, so a shell can hold both |
+| `--ca-file <FILE>` | `KIRBY_OCPP_API_CA_FILE` | system roots | PEM file with the CA certificate(s) that sign the API certificate; replaces the system roots. Ignored for `http://` |
+| `--client-cert <FILE>` | `KIRBY_OCPP_API_CLIENT_CERT` | none | Client certificate chain (PEM) for an API started with `--api-tls-client-ca`; needs `--client-key` |
+| `--client-key <FILE>` | `KIRBY_OCPP_API_CLIENT_KEY` | none | Private key (PEM) of the client certificate; needs `--client-cert` |
+| `--timeout <SECONDS>` | `KIRBY_OCPP_API_TIMEOUT` | `60` | How long a request may take, connect included, 1 to 86400. For `step` the limit is at least the step timeout (`--timeout-ms`, default 30000) plus 10 s. For `events` it covers the connect and the answer head only |
+| `--pretty` | | off | Indent the JSON output (always on when stdout is a terminal) |
+| `-h, --help` | | | |
+
+### kirby-ocpp ctl commands
+
+| Command | Flags | Route |
+| --- | --- | --- |
+| `health` | | `GET /v1/health` |
+| `index` | | `GET /v1` |
+| `stations` | | `GET /v1/stations` |
+| `station <ID>` | | `GET /v1/stations/{id}` |
+| `step <ID> [STEP]` | the step as a JSON argument, or `--step-file <FILE>` (`-` is stdin), exactly one of them; `--timeout-ms <MS>` (1 to 86400000, default 30000) | `POST /v1/stations/{id}/steps` |
+| `log <ID>` | `--limit <COUNT>` (1 to 1000), `--since <ID>` (an event id) | `GET /v1/stations/{id}/log` |
+| `steps <PROTOCOL>` | `PROTOCOL` is `ocpp1.6`, `ocpp2.0.1` or `ocpp2.1` | `GET /v1/steps` |
+| `events` | `--station <ID>`, `--last-event-id <ID>`, `--count <COUNT>`, `--once`, `--with-id` | `GET /v1/events` |
+| `mcp` | | Model Context Protocol server on stdin/stdout, see [emulator-api.md](emulator-api.md#mcp-server) |
+
+- `step` checks that the step is a JSON object of at most 1 MiB before sending it; the API checks the rest. The step argument is visible in `ps`; pass a step that holds a secret through `--step-file`.
+- `events` behaves exactly as in `kirby-csms ctl` (resume with the last printed id, five failed reconnects, `--count`, `--once`, a note on stderr when it reconnects without an id).
+- The output follows [ctl output](#ctl-output); answers are limited to 64 MiB.
+
 ## Exit codes
 
 This section is the single reference for exit codes; other pages link here. Code `2` always means a usage or configuration error found before the run starts (bad flag, bad value, invalid scenario or script file). Code `130` is SIGINT; SIGTERM ends a run with `1`. SIGHUP (the terminal or SSH session goes away) and closing the console window on Windows are handled like SIGTERM in both tools and in the terminal UIs: the same clean shutdown, reports and exit code.
@@ -765,6 +803,16 @@ With `--record`, exit code 1 also means the recording is incomplete (`error: the
 | --- | --- |
 | 0 | The scenario was written (warnings do not change the code) |
 | 2 | The recording cannot be read, is not an emulator recording of OCPP 1.6, has a newer `schema`, holds no command that maps to a step, or is the `--output` file; the `--output` file exists without `--overwrite` or cannot be written |
+
+### kirby-ocpp ctl (client)
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The request succeeded. For `step`: the step passed (`"ok":true`). `events` stopped at `--count`, at `--once`, or when the reader of its output went away. `mcp` exits 0 when its input ends |
+| 1 | The API answered with an error status (`400` `unsupported_step`, `404` `unknown_station`, `409` `station_busy`, `401`, ...). The error body is on stderr, nothing is printed to stdout |
+| 2 | Usage error: an unknown command, a bad flag value, a step that is missing, given twice (argument and `--step-file`), unreadable, not JSON or not an object, a bad token or TLS file, credentials in `--url`, both token sources set, `ctl` after another argument |
+| 3 | The API could not be reached or its answer is unusable: connection refused, TLS failure, no answer within `--timeout`, an answer that is not HTTP or not JSON (for `events`: not an event stream), an answer over 64 MiB, a failed write of stdout, and `events` giving up |
+| 4 | `step`: the step ran but did not pass (`"ok":false`): a rejected token, a CALLERROR, an expectation that does not hold, a step timeout. The report is printed to stdout as usual |
 
 ### kirby-csms, plain server
 

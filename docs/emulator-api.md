@@ -2,7 +2,7 @@
 
 Drive a running `kirby-ocpp` from scripts, CI or another program: list stations, read their live state, run any scenario step, follow events. JSON over plain HTTP or HTTPS, off by default.
 
-Contents: [Start](#start) · [Contract and auth](#contract-and-auth) · [Endpoints](#endpoints) · [Steps](#steps) · [Log and events](#log-and-events) · [Errors](#errors) · [Web UI](#web-ui) · [Related pages](#related-pages)
+Contents: [Start](#start) · [Contract and auth](#contract-and-auth) · [Endpoints](#endpoints) · [Steps](#steps) · [Step catalog](#step-catalog) · [Log and events](#log-and-events) · [Errors](#errors) · [Command-line client](#command-line-client) · [MCP server](#mcp-server) · [Web UI](#web-ui) · [Related pages](#related-pages)
 
 ## Start
 
@@ -40,6 +40,7 @@ Secrets (`AuthorizationKey`, secret device-model values, URL passwords) are reda
 | `GET /v1/stations/{id}` | The station object plus `state` |
 | `POST /v1/stations/{id}/steps` | Runs one scenario step, see [Steps](#steps) |
 | `GET /v1/stations/{id}/log` | Recent events of the station, see [Log and events](#log-and-events) |
+| `GET /v1/steps?protocol=P` | The steps a station of protocol `P` accepts, with their keys, see [Step catalog](#step-catalog) |
 | `GET /v1/events` | Server-Sent Events of all stations, `?station=ID` for one |
 
 A station object has the keys:
@@ -75,6 +76,33 @@ curl -s -X POST 'localhost:9200/v1/stations/CP-1/steps?timeout_ms=60000' -d '{"a
 - `reply` passes as soon as the reply is armed, and the reply stays armed until it has answered `times` CSMS CALLs. A scenario with `reply` steps that ends in the terminal UI disarms it too. `must_fire` needs a scenario (`400`).
 - `${...}` variables are not available here (`400`); put the value into the step.
 
+## Step catalog
+
+`GET /v1/steps?protocol=P` lists the steps of one protocol that `POST /v1/stations/{id}/steps` accepts, in menu order, with the keys of each and a minimal valid step. `protocol` is required and takes `ocpp1.6`, `ocpp2.0.1` or `ocpp2.1`; it must be given once, no other parameter is accepted, and a missing, repeated or unknown value is `400` `bad_request`. `expect_call`, `expect_reply` and `repeat` are not listed (they need a scenario).
+
+```json
+{"protocol":"ocpp2.0.1","steps":[{"name":"plug","title":"Plug in","summary":"The EV plugs in","group":"Charging","fields":[{"name":"evse","label":"EVSE","type":"integer","choices":[],"default":"1","required":true,"hint":""}],"template":{"action":"plug","evse":1}}]}
+```
+
+| Step key | Value |
+| --- | --- |
+| `name` | The `action` of the step |
+| `title`, `summary` | The menu title and the one-line description |
+| `group` | `Connection`, `Charging`, `Messages`, `Waiting` or `Scripted answers` |
+| `fields` | The keys of the step besides `action`, in form order |
+| `template` | A minimal valid step: send it as it is, or change its values |
+
+| Field key | Value |
+| --- | --- |
+| `name` | The key in the step object |
+| `label`, `hint` | The form label and a short note (`""` when none) |
+| `type` | `text`, `integer`, `choice`, `json` (any JSON value), `object` or `boolean` |
+| `choices` | The allowed values of a `choice` field, `[]` otherwise |
+| `default` | The initial value as a string, `null` when there is none |
+| `required` | Whether the step is invalid without the key |
+
+Every key is always present. New step keys and field types may be added within `/v1`. The keys and their rules are those of the [scenario reference](scenarios.md#actions); the catalog is a guide, the step parser has the last word.
+
 ## Log and events
 
 Every event of every station goes into one memory ring (1024 events, 8 MiB of text). Each entry has an id and holds the object that `--json` prints for the event, plus `station`: `frame` (with `payload`), `log`, `state_changed`, and `note` when events were dropped.
@@ -82,13 +110,14 @@ Every event of every station goes into one memory ring (1024 events, 8 MiB of te
 `GET /v1/stations/{id}/log?limit=&since=` reads the ring for one station:
 
 ```json
-{"station":"CP-1","entries":[{"id":"1794161964006231","event":"frame","data":{...}}],"next_cursor":"1794161964006231","gap":false}
+{"station":"CP-1","entries":[{"id":"1794161964006231","event":"frame","data":{...}}],"next_cursor":"1794161964006231","gap":false,"latest":"1794161964006240"}
 ```
 
 - `limit`: 1 to 1000, default 100.
 - `since`: an event id. The answer holds the entries after it; without `since` it starts at the oldest entry still held.
 - Pass `next_cursor` (the id of the last entry, `null` for an empty page) as the next `since`.
 - `gap` is `true` when entries after `since` were already dropped from the ring.
+- `latest` is the id of the station's newest entry still held; when the ring holds none of the station (a quiet station in a busy fleet), it is the newest event id of the API. It is never `null`. Pass it as `since`, or as `Last-Event-ID` of the event stream, to see only what happens from now on without paging through the ring.
 
 `GET /v1/events` streams the same entries as Server-Sent Events. It behaves exactly like the stream of `kirby-csms`: `id:` lines, resume with `Last-Event-ID` or `last_event_id`, `resync` and `note` events, keep-alives, at most 16 streams and a maximum age of 1 hour. See [api.md](api.md#event-stream).
 
@@ -96,7 +125,7 @@ Every event of every station goes into one memory ring (1024 events, 8 MiB of te
 
 | Status | `code` | When |
 | --- | --- | --- |
-| 400 | `bad_request` | Body that is not a JSON object, an invalid step (the scenario parser's message), JSON `null` in a step, `${...}`, `must_fire` on `reply`, a bad `timeout_ms`, `limit` or `since`, an unknown or repeated query parameter |
+| 400 | `bad_request` | Body that is not a JSON object, an invalid step (the scenario parser's message), JSON `null` in a step, `${...}`, `must_fire` on `reply`, a bad `timeout_ms`, `limit` or `since`, a missing or unknown `protocol` of `/v1/steps`, an unknown or repeated query parameter |
 | 400 | `unsupported_step` | `expect_call`, `expect_reply`, `repeat` |
 | 401 | `unauthorized` | Token set and missing or wrong |
 | 403 | `forbidden` | Browser request or non-loopback `Host` without a token |
@@ -106,6 +135,63 @@ Every event of every station goes into one memory ring (1024 events, 8 MiB of te
 | 503 | `too_many_streams` | Already 16 event streams open |
 
 The request limits, the shared rules on bodies, heads and connections, and the answers produced before routing are those of [api.md](api.md#errors-and-limits).
+
+## Command-line client
+
+`kirby-ocpp ctl` calls the API from a shell script or a CI job: it sends the requests of the [OpenAPI document](kirby-ocpp-openapi.json), prints the JSON the API returns and reports the result in its exit code. It starts no station, and the station flags, the `OCPP_*` variables and the configuration file do not apply to it. It must be the first argument. Every flag, environment variable and exit code: [configuration.md](configuration.md#kirby-ocpp-ctl).
+
+```sh
+export KIRBY_OCPP_API_URL=http://127.0.0.1:9200   # the default, the address of --web
+export KIRBY_OCPP_API_TOKEN_FILE=api.token        # or KIRBY_OCPP_API_TOKEN; none for an open API
+```
+
+The examples show the output as written to a pipe or a file; on a terminal the JSON is indented.
+
+```text
+$ kirby-ocpp ctl stations
+{"stations":[{"active_transactions":0,"connected":true,"evse_count":1,"id":"CP-1","protocol":"ocpp1.6","registration":"Accepted","url":"ws://127.0.0.1:9000/ocpp"}]}
+
+$ kirby-ocpp ctl step CP-1 '{"action":"plug","connector":1}'
+{"ok":true,"step":{"action":"plug","actual":null,"duration_ms":0,"expected":null,"index":0,"label":"plug c1","name":"plug","params":null,"reason":null,"status":"passed"}}
+
+$ kirby-ocpp ctl step CP-1 '{"action":"authorize","id_tag":"BLOCKED"}' >/dev/null; echo "exit $?"
+exit 4
+
+$ kirby-ocpp ctl step CP-1 --step-file start.json --timeout-ms 60000
+$ kirby-ocpp ctl log CP-1 --limit 20
+$ kirby-ocpp ctl steps ocpp2.0.1
+$ kirby-ocpp ctl events --station CP-1 --with-id --count 2
+{"id":"1794579973220481","event":"frame","data":{"action":"Heartbeat","direction":"out",...}}
+```
+
+Commands: `health`, `index`, `stations`, `station`, `step`, `log`, `steps`, `events` and `mcp` (see [MCP server](#mcp-server)); each other command is one request of the [endpoint table](#endpoints).
+
+- **Exit codes.** `0` success, `1` the API answered with an error status (`404` `unknown_station`, `409` `station_busy`, `400` `unsupported_step`, ...; the error body is on stderr), `2` usage error, `3` the API could not be reached or its answer is unusable, `4` the step ran but did not pass (`"ok":false`; the report is on stdout). A script can tell a refused step from a failed one from a missing emulator.
+- **The step.** One JSON object, as the argument or from `--step-file` (`-` reads stdin). The argument is visible in `ps`; use the file for a step that holds a secret. Without `--timeout-ms` the API's 30 s apply, and the request may take that long plus 10 s whatever `--timeout` says.
+- **Token, TLS, output and events** work as for [`kirby-csms ctl`](api.md#command-line-client): the token comes from `KIRBY_OCPP_API_TOKEN` or a token file and is never printed; `--ca-file` and `--client-cert`/`--client-key` reach an API with a private CA or mutual TLS; text from stations and the CSMS is escaped so it cannot drive a terminal; `events` resumes with `Last-Event-ID` after a lost connection (pass `latest` of `log` as `--last-event-id` to start from now).
+
+## MCP server
+
+`kirby-ocpp ctl mcp` lets an LLM client drive a running emulator: it serves the API as [Model Context Protocol](https://modelcontextprotocol.io) tools over stdin/stdout (JSON-RPC, protocol versions `2025-06-18` and `2024-11-05`; batches are not accepted). It takes the connection options of `ctl` (`--url`, the token variables or `--token-file`, `--ca-file`, client certificate, `--timeout`). Register it as a stdio server, for example:
+
+```json
+{"mcpServers": {"emulator": {"command": "kirby-ocpp", "args": ["ctl", "mcp", "--url", "http://127.0.0.1:9200"], "env": {"KIRBY_OCPP_API_TOKEN_FILE": "api.token"}}}}
+```
+
+| Tool | Route | Runs |
+| --- | --- | --- |
+| `list_stations`, `get_station` | `GET /v1/stations`, `GET /v1/stations/{id}` | beside the others |
+| `list_steps` | `GET /v1/steps?protocol=` | beside the others |
+| `run_step` | `POST /v1/stations/{id}/steps?timeout_ms=` (`step`, `timeout_ms` default 30000) | one at a time, in order |
+| `get_log` | `GET /v1/stations/{id}/log` (`limit`, `since`) | beside the others |
+| `wait_for_event` | `GET /v1/events`: the next event of the given `types`, `station_id` and, for frames, `action`, `direction` and `kind`, within `timeout_ms` (default 30000, at most 300000) | beside the others |
+
+- **Answers.** A tool returns the API's JSON answer as text and as structured content. A step that fails on the protocol level (a rejected token, a CALLERROR, a step timeout) is a normal answer with `"ok":false`. An API error or a failed request is a tool error with the API's `{"error":{...}}` body (`{"error":{"code":"transport",...}}` when the API could not be reached). Arguments are checked against each tool's input schema first (`-32602` otherwise).
+- **Order.** `run_step` calls run one at a time in arrival order (at most 32 wait in line), so two steps sent together never meet `409` `station_busy` from each other; another client's step still can. The reads and `wait_for_event` run beside them (at most 32 at a time), so `get_station` and `get_log` answer while a long `wait_for` step runs. `ping` is answered at once.
+- **Cancel.** `notifications/cancelled` ends a wait, a read or a queued step without an answer. A step the station has already started keeps running until it ends or its `timeout_ms` passes, and holds the station meanwhile; so does a step whose request ran out of `--timeout`.
+- **Events without gaps.** `wait_for_event` answers `{"id","event","data","gap"}` or `{"timed_out":true}`. With `since` (an event id: `latest` or `next_cursor` of `get_log`, or the `id` of an earlier wait) it also matches events that arrived after that id, so nothing is missed between two calls; `gap` is `true` when the ring no longer held the events after `since`. `kind` is `call` for message type 2 and SEND (6), `result` for 3, `error` for 4 and 5; `direction` `in` is a message from the CSMS. `action`, `direction` and `kind` alone imply `types: ["frame"]`; with `types` that leave out `frame` they are an error.
+- **Untrusted text.** Frames carry text that the CSMS chose, and the server's instructions tell the model to treat it as data. Keep that in mind when the CSMS under test is not your own.
+- **Lifecycle.** stdout carries only protocol messages; the token never appears in any output except in request ids, which are echoed unchanged. End of input ends pending waits; the server answers the running reads, finishes the running and queued steps and exits with code 0.
 
 ## Web UI
 
@@ -134,5 +220,5 @@ Light and dark theme, and a layout down to phone width. Auth is the same as for 
 
 - [api.md](api.md): the `kirby-csms` API, with the shared contract, auth and event stream rules in full
 - [scenarios.md](scenarios.md#actions): every step and its keys
-- [configuration.md](configuration.md#api): the `--api-*` flags and the `[api]` table
+- [configuration.md](configuration.md#api): the `--api-*` flags and the `[api]` table; [`kirby-ocpp ctl`](configuration.md#kirby-ocpp-ctl): its options, commands and exit codes
 - [emulator.md](emulator.md): the emulator itself

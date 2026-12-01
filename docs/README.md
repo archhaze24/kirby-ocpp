@@ -26,7 +26,7 @@ Contents: [Start here](#start-here) · [Pages](#pages)
 | [emulator.md](emulator.md) | Using the charge point emulator: TUI, headless mode, fleet, state |
 | [csms.md](csms.md) | Using the central system: TUI, stdin commands, rules, fault injection, scripts |
 | [api.md](api.md) | Local HTTP control API of `kirby-csms`: endpoints, auth model, curl examples |
-| [emulator-api.md](emulator-api.md) | Local HTTP control API of `kirby-ocpp`: stations, scenario steps, log and events |
+| [emulator-api.md](emulator-api.md) | Local HTTP control API of `kirby-ocpp`: stations, scenario steps, the step catalog, log and events; its command-line client `kirby-ocpp ctl` and MCP server `kirby-ocpp ctl mcp` |
 | [scenarios.md](scenarios.md) | TOML scenarios and CSMS scripts, built-ins, reports, JUnit |
 | [security.md](security.md) | Security profiles 0-3, TLS and mTLS, certificates, security events |
 | [configuration.md](configuration.md) | Every flag and environment variable of both binaries, precedence, id templates, `--rule`, exit codes, state files |
