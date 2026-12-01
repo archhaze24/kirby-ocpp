@@ -17,6 +17,7 @@ mod scenario_runner;
 mod station21;
 mod station2_auth;
 mod station2_availability_restart;
+mod station2_battery_swap;
 mod station2_certificates;
 mod station2_der;
 mod station2_device_model;

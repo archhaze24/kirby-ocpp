@@ -337,13 +337,59 @@ async fn payment_steps_run_on_a_2_1_station_only() {
 }
 
 #[tokio::test]
+async fn battery_swap_steps_run_on_a_2_1_station_only() {
+    let csms = mock("ocpp2.1").await;
+    let (_child, addr) = start(&csms, &["--protocol", "ocpp2.1", "--connectors", "2"]).await;
+    let enable = json!({"action": "set_variable", "component": "BatterySwapCtrlr",
+                        "variable": "Enabled", "value": "true"});
+    let result = step(addr, STEPS, enable, 200).await;
+    assert_eq!(result["ok"], true, "{result}");
+    let result = step(
+        addr,
+        STEPS,
+        json!({"action": "battery_in", "evse": 1, "serial": "FULL-1", "soc": 95}),
+        200,
+    )
+    .await;
+    assert_eq!(result["ok"], true, "{result}");
+    let result = step(
+        addr,
+        STEPS,
+        json!({"action": "battery_swap", "id_token": "DRIVER-1",
+               "batteries": [{"serial": "EMPTY-1", "soc": 10}]}),
+        200,
+    )
+    .await;
+    assert_eq!(result["ok"], true, "{result}");
+    let detail = settled(addr, STATION, |station| {
+        station["state"]["battery_swap"]["batteries"][0]["serial"] == "EMPTY-1"
+    })
+    .await;
+    assert_eq!(detail["state"]["battery_swap"]["batteries"][0]["evse"], 2);
+    // A 2.0.1 station does not know the steps.
+    let csms = mock("ocpp2.0.1").await;
+    let (_child, addr) = start(&csms, &["--protocol", "ocpp2.0.1"]).await;
+    let refused = step(
+        addr,
+        STEPS,
+        json!({"action": "battery_out", "evse": 1}),
+        400,
+    )
+    .await;
+    assert!(
+        refused.to_string().contains("not available for OCPP 2.0.1"),
+        "{refused}"
+    );
+}
+
+#[tokio::test]
 async fn step_catalog_shape_and_errors() {
     let csms = mock("ocpp1.6").await;
     let (_child, addr) = start(&csms, &[]).await;
     for (protocol, count, unit) in [
         ("ocpp1.6", 23, "connector"),
         ("ocpp2.0.1", 29, "evse"),
-        ("ocpp2.1", 36, "evse"),
+        ("ocpp2.1", 39, "evse"),
     ] {
         let catalog = get(addr, &format!("/v1/steps?protocol={protocol}"), 200).await;
         assert_keys(&catalog, &["protocol", "steps"]);

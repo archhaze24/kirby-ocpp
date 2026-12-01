@@ -22,11 +22,13 @@ use crate::station2_support::{STEP, calls_of, v201_csms, wait_booted};
 const VERSIONS: [Protocol; 2] = [Protocol::V201, Protocol::V21];
 
 /// Every component of the device model, in report order.
-const ALL_COMPONENTS: [&str; 23] = [
+const ALL_COMPONENTS: [&str; 25] = [
     "ACDERCtrlr",
     "AlignedDataCtrlr",
     "AuthCacheCtrlr",
     "AuthCtrlr",
+    "BatteryCartridge",
+    "BatterySwapCtrlr",
     "ChargingStation",
     "ClockCtrlr",
     "ConnectedEV",
@@ -49,8 +51,10 @@ const ALL_COMPONENTS: [&str; 23] = [
 ];
 
 /// Components that exist only on an OCPP 2.1 station.
-const V21_COMPONENTS: [&str; 6] = [
+const V21_COMPONENTS: [&str; 8] = [
     "ACDERCtrlr",
+    "BatteryCartridge",
+    "BatterySwapCtrlr",
     "NetworkConfiguration",
     "PaymentCtrlr",
     "TariffCostCtrlr",
@@ -352,11 +356,12 @@ async fn the_available_criterion_selects_components_with_available_true() {
         .await;
         assert_eq!(status, "Accepted");
         // `Available` is true where it exists (but `ConnectedEV` without an EV), and a
-        // component without it meets the criterion too (B08.FR.08).
+        // component without it meets the criterion too (B08.FR.08). An empty battery slot has
+        // no `BatteryCartridge`.
         assert_eq!(
             names(&items, "component"),
             components(protocol)
-                .filter(|name| *name != NO_EV)
+                .filter(|name| *name != NO_EV && *name != "BatteryCartridge")
                 .collect::<Vec<_>>()
         );
         // Whole components are reported, not only the variable that matched.
@@ -415,8 +420,10 @@ async fn the_enabled_criterion_follows_the_variable_value() {
         )
         .await;
         // Every component is enabled or has no instance-less `Enabled` variable (B08.FR.09),
-        // except ISO 15118, V2X and the 2.1 payment components, which are off by default.
+        // except ISO 15118, V2X, the 2.1 payment and battery swap components, which are off
+        // by default.
         let disabled = [
+            "BatterySwapCtrlr",
             "ISO15118Ctrlr",
             "PaymentCtrlr",
             "V2XChargingCtrlr",

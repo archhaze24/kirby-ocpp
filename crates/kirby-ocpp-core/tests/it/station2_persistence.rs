@@ -70,6 +70,7 @@ pub(crate) fn active_tx(evse: u32, id: &str, next_seq_no: i32) -> ActiveTx {
         iso15118: None,
         export_wh: 12.5,
         operation_mode: Some("CentralSetpoint".to_owned()),
+        battery: None,
     }
 }
 

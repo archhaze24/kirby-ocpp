@@ -215,8 +215,14 @@ async fn a_2_1_station_negotiates_ocpp2_1_and_runs_a_session_with_2_1_valid_fram
 async fn an_action_only_2_1_defines_gets_not_supported() {
     let csms = v21_csms().await;
     let (station, task) = booted(&csms, Protocol::V21).await;
-    let request = json!({"idToken": {"idToken": "TAG", "type": "ISO14443"}, "requestId": 1});
-    let frame = ask(&csms, "RequestBatterySwap", request.clone()).await;
+    // Every 2.1 CSMS action has a handler; an action the station sends does not.
+    let request = json!({
+        "pspRef": "PSP-1",
+        "status": "Settled",
+        "settlementAmount": 1.5,
+        "settlementTime": "2026-01-01T00:00:00Z"
+    });
+    let frame = ask(&csms, "NotifySettlement", request.clone()).await;
     assert_eq!(error_of(&frame), &ErrorCode::NotSupported, "{frame:?}");
     // A name no version defines stays NotImplemented.
     let frame = ask(&csms, "Frobnicate", json!({})).await;
@@ -226,7 +232,7 @@ async fn an_action_only_2_1_defines_gets_not_supported() {
     // 2.0.1 does not define the action at all.
     let csms = v201_csms().await;
     let (station, task) = booted(&csms, Protocol::V201).await;
-    let frame = ask(&csms, "RequestBatterySwap", request).await;
+    let frame = ask(&csms, "NotifySettlement", request).await;
     assert_eq!(error_of(&frame), &ErrorCode::NotImplemented, "{frame:?}");
     stop(&station, task).await;
 }
