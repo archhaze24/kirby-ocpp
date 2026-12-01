@@ -316,7 +316,7 @@ Conditions (`condition = { kind = "...", ... }`):
 | `no_pending_messages` | none | No transaction events are queued for delivery |
 | `certificate_installed` | `certificate_type` (default `ChargingStationCertificate`; also `V2GCertificate`, `CSMSRootCertificate`, `V2GRootCertificate`, `MORootCertificate`, `ManufacturerRootCertificate` and, in 2.1, `OEMRootCertificate`) | A certificate of that kind is installed (the station state lists it) |
 
-`capture` is valid on `send_raw`, `data_transfer`, `expect_call`, `manual_action`, `authorize`, `start_tx` and `present_token` (in a 2.1 file also on the three payment steps below). The three token steps answer with `{"status", "transaction_id", "evse"}`, so `capture = { tx = "/transaction_id" }` can feed a later `expect_call` for `TransactionEvent`.
+`capture` is valid on `send_raw`, `data_transfer`, `expect_call`, `manual_action`, `authorize`, `start_tx` and `present_token` (in a 2.1 file also on the three payment steps, `battery_in` and `battery_swap` below). The three token steps answer with `{"status", "transaction_id", "evse"}`, so `capture = { tx = "/transaction_id" }` can feed a later `expect_call` for `TransactionEvent`.
 
 A 2.1 file has three more steps for payments ([OCPP 2.1 conformance](OCPP_2.1_CONFORMANCE.md#payment)); in a 2.0.1 file each is a load error (`not available for OCPP 2.0.1 (an OCPP 2.1 step)`).
 
@@ -341,6 +341,34 @@ evse = 1
 details = { CardLast4Digits = "1234" }
 settlement = "Rejected"
 capture = { psp = "/psp_ref" }
+```
+
+Three more 2.1 steps run a battery swap station ([OCPP 2.1 conformance](OCPP_2.1_CONFORMANCE.md#battery-swap)), each a load error in a 2.0.1 file. They need `BatterySwapCtrlr.Enabled`, which `set_variable` turns on; each EVSE is then a battery slot.
+
+| Action | Fields | What it does |
+| --- | --- | --- |
+| `battery_in` | `evse` (1 or more), `serial` (1 to 50 characters), `soc` (0 to 100), optional `soh` (0 to 100, default 100) and `capacity_wh` (1 or more; default `--ev-battery-wh`, else 2000) | The operator puts a battery into the empty slot: `NotifyEvent` `AvailabilityState` `Occupied` and a charging transaction of its own, up to `BatterySwapCtrlr.MaxSoc`. Answers `{"evse", "transaction_id"}` |
+| `battery_out` | `evse` (1 or more) | The operator takes the battery out: its transaction ends and the slot reports `Available`. Answers `{"evse", "serial", "soc", "soh"}` |
+| `battery_swap` | optional `id_token` (1 to 255 characters) with `type` (default `ISO14443`), `batteries` (an array of tables with the keys of `battery_in` but `evse`), `take` (default `true`) | A driver swaps batteries, in one step or one phase per step: `id_token` authorizes the swap with `Authorize`; `batteries` go into empty slots (`BatterySwap` `BatteryIn`) of the swap the station waits for (authorized by `id_token` or by the CSMS with `RequestBatterySwap`), and as many charged batteries are offered; with `take` the driver takes them (`BatteryOut`), without it `BatteryOutTimeout` follows after `Timeout[Out]`. A step without `id_token` and `batteries` takes the offered batteries. Implicitly expects `Accepted`; answers `{"status", "request_id", "phase", "in", "out"}` (`phase`: `waiting_for_batteries`, `offered` or `done`; `in` and `out` list `evse`, `serial`, `soc` and `soh`), or `{"status": "Rejected", "reason", "info"}` when fewer charged batteries than returned ones (at least one) are there or the token is refused; with `id_token` the charged batteries and the empty slots are checked before `Authorize` |
+
+```toml
+[[steps]]
+action = "set_variable"
+component = "BatterySwapCtrlr"
+variable = "Enabled"
+value = true
+
+[[steps]]
+action = "battery_in"
+evse = 1
+serial = "BAT-0001"
+soc = 95
+
+[[steps]]
+action = "battery_swap"
+id_token = "DRIVER-1"
+batteries = [{ serial = "BAT-0100", soc = 12 }]
+capture = { request = "/request_id" }
 ```
 
 `reply` keeps its keys. `call` is one of the commands the CSMS sends in OCPP 2.0.1 (case-insensitive); `result` is checked against the 2.0.1 response schema, and `error.code` is one of the 2.0.1 CALLERROR codes: `FormatViolation`, `GenericError`, `InternalError`, `MessageTypeNotSupported`, `NotImplemented`, `NotSupported`, `OccurrenceConstraintViolation`, `PropertyConstraintViolation`, `ProtocolError`, `RpcFrameworkError`, `SecurityError`, `TypeConstraintViolation`.
