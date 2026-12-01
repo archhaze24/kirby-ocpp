@@ -467,6 +467,7 @@ fn write_v201(dir: &Path, id: &str) {
         .save_secrets2(&StationSecrets2 {
             version: 0,
             basic_auth_password: Some(PASSWORD.to_owned()),
+            ..StationSecrets2::default()
         })
         .unwrap();
 }

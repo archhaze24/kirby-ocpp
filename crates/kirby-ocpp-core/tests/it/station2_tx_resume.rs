@@ -763,6 +763,7 @@ async fn assert_reset_resume(allow_energy: bool) {
     )
     .await
     .expect("reset security event");
+    assert_resumed_before_reset_event(&csms, mark);
     let snapshot = station.snapshot();
     let evse = snapshot.evse(1).expect("EVSE 1");
     if allow_energy {
@@ -778,6 +779,24 @@ async fn assert_reset_resume(allow_energy: bool) {
     }
     assert_no_ended(&csms);
     stop(&station, task).await;
+}
+
+/// The queued transaction events go out before the reset security event.
+fn assert_resumed_before_reset_event(csms: &MockCsms, mark: usize) {
+    let order = csms.calls_since(mark);
+    let resumed_at = order
+        .iter()
+        .position(|call| {
+            call.action == "TransactionEvent" && call.payload["triggerReason"] == "TxResumed"
+        })
+        .expect("TxResumed was sent");
+    let event_at = order
+        .iter()
+        .position(|call| {
+            call.action == "SecurityEventNotification" && call.payload["type"] == "ResetOrReboot"
+        })
+        .expect("ResetOrReboot was sent");
+    assert!(resumed_at < event_at, "{order:#?}");
 }
 
 #[tokio::test]

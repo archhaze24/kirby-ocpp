@@ -532,12 +532,8 @@ async fn trigger_status_notification_needs_a_connector() {
 #[tokio::test]
 async fn trigger_values_the_station_does_not_send_are_not_implemented() {
     let rig = Rig::new().await;
-    for message in [
-        "SignChargingStationCertificate",
-        "SignV2GCertificate",
-        "SignCombinedCertificate",
-        "PublishFirmwareStatusNotification",
-    ] {
+    // The certificate triggers are covered by `station2_certificates`.
+    for message in ["PublishFirmwareStatusNotification"] {
         assert_eq!(
             rig.status_of("TriggerMessage", json!({"requestedMessage": message}))
                 .await,

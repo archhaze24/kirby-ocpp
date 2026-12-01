@@ -293,6 +293,7 @@ fn the_password_is_only_in_the_secrets_file() {
         .save_secrets2(&StationSecrets2 {
             version: 0,
             basic_auth_password: Some(SENTINEL.to_owned()),
+            ..StationSecrets2::default()
         })
         .unwrap();
     assert!(!fs::read_to_string(store.path()).unwrap().contains(SENTINEL));
