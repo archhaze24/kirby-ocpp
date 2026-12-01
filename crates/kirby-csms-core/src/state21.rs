@@ -1,8 +1,8 @@
-//! What an OCPP 2.1 station reports about its payment terminal, its DER controls and its
-//! periodic event streams, folded from `NotifySettlement`, `VatNumberValidation`,
-//! `NotifyDERAlarm`, `NotifyDERStartStop`, `OpenPeriodicEventStream` and
-//! `ClosePeriodicEventStream` (and the answer to the CSMS's `AdjustPeriodicEventStream`) into
-//! [`State21`] (`state.v2.v21` in the API).
+//! What an OCPP 2.1 station reports about its payment terminal, its DER controls, its
+//! periodic event streams and its battery swaps, folded from `NotifySettlement`,
+//! `VatNumberValidation`, `NotifyDERAlarm`, `NotifyDERStartStop`, `OpenPeriodicEventStream`,
+//! `ClosePeriodicEventStream` (and the answer to the CSMS's `AdjustPeriodicEventStream`) and
+//! `BatterySwap` into [`State21`] (`state.v2.v21` in the API).
 //!
 //! Like the rest of the fold it never trusts the station: a payload without the required
 //! members folds nothing, strings are cut to their schema maximum and enumerations that are
@@ -18,6 +18,10 @@ pub const MAX_PAYMENT_RECORDS: usize = 16;
 pub const MAX_DER_RECORDS: usize = 32;
 /// Open periodic event streams kept.
 pub const MAX_EVENT_STREAMS: usize = 64;
+/// `BatterySwap` events kept, newest last.
+pub const MAX_BATTERY_SWAPS: usize = 16;
+/// Batteries kept per `BatterySwap` event (the first ones of `batteryData`).
+pub const MAX_SWAP_BATTERIES: usize = 16;
 
 const MAX_PSP_REF_LEN: usize = 255;
 const MAX_TRANSACTION_ID_LEN: usize = 36;
@@ -25,6 +29,11 @@ const MAX_VAT_NUMBER_LEN: usize = 20;
 const MAX_CONTROL_ID_LEN: usize = 36;
 /// `NotifyDERStartStop.supersededIds` holds at most this many ids.
 const MAX_SUPERSEDED_IDS: usize = 24;
+const MAX_ID_TOKEN_LEN: usize = 255;
+const MAX_TOKEN_TYPE_LEN: usize = 20;
+const MAX_SERIAL_LEN: usize = 50;
+
+const SWAP_EVENTS: [&str; 3] = ["BatteryIn", "BatteryOut", "BatteryOutTimeout"];
 
 const SETTLEMENT_STATUSES: [&str; 4] = ["Settled", "Canceled", "Rejected", "Failed"];
 const VAT_STATUSES: [&str; 2] = ["Accepted", "Rejected"];
@@ -82,6 +91,34 @@ pub struct State21 {
     pub der_running: Vec<String>,
     /// Periodic event streams that were opened (and accepted) and not closed, by stream id.
     pub event_streams: Vec<EventStream21>,
+    /// The last `BatterySwap` events of a battery swap station, newest last.
+    pub battery_swaps: Vec<BatterySwap21>,
+}
+
+/// One `BatterySwap` event.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BatterySwap21 {
+    /// `BatteryIn`, `BatteryOut` or `BatteryOutTimeout`.
+    pub event_type: String,
+    pub request_id: i64,
+    pub id_token: String,
+    /// The `IdTokenEnumType` of the token, as sent.
+    pub token_type: String,
+    /// The batteries of the event, at most [`MAX_SWAP_BATTERIES`].
+    pub batteries: Vec<SwapBattery21>,
+    /// When the CSMS received the event.
+    pub at: DateTime<Utc>,
+}
+
+/// One battery of a `BatterySwap` event.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SwapBattery21 {
+    pub evse: i64,
+    pub serial: String,
+    /// State of charge, percent.
+    pub soc: f64,
+    /// State of health, percent.
+    pub soh: f64,
 }
 
 /// One `NotifySettlement`.
@@ -154,6 +191,46 @@ pub(crate) enum Call21 {
     CloseStream {
         id: i64,
     },
+    BatterySwap {
+        event_type: String,
+        request_id: i64,
+        id_token: String,
+        token_type: String,
+        batteries: Vec<SwapBattery21>,
+    },
+}
+
+/// The finite number `key` of `object`.
+fn finite(object: &Value, key: &str) -> Option<f64> {
+    object.get(key)?.as_f64().filter(|n| n.is_finite())
+}
+
+/// One entry of `batteryData`; `None` without the members the schema requires.
+fn swap_battery(data: &Value) -> Option<SwapBattery21> {
+    Some(SwapBattery21 {
+        evse: data.get("evseId")?.as_i64()?,
+        serial: cut(data.get("serialNumber")?, MAX_SERIAL_LEN)?,
+        soc: finite(data, "soC")?,
+        soh: finite(data, "soH")?,
+    })
+}
+
+/// A `BatterySwap` request.
+fn battery_swap(request: &Value) -> Option<Call21> {
+    let token = request.get("idToken")?;
+    Some(Call21::BatterySwap {
+        event_type: known(request.get("eventType")?, &SWAP_EVENTS)?,
+        request_id: request.get("requestId")?.as_i64()?,
+        id_token: cut(token.get("idToken")?, MAX_ID_TOKEN_LEN)?,
+        token_type: cut(token.get("type")?, MAX_TOKEN_TYPE_LEN)?,
+        batteries: request
+            .get("batteryData")?
+            .as_array()?
+            .iter()
+            .take(MAX_SWAP_BATTERIES)
+            .filter_map(swap_battery)
+            .collect(),
+    })
 }
 
 /// The members of `OpenPeriodicEventStream` the fold keeps.
@@ -240,6 +317,7 @@ impl Call21 {
             "ClosePeriodicEventStream" => Self::CloseStream {
                 id: request.get("id")?.as_i64()?,
             },
+            "BatterySwap" => battery_swap(request)?,
             _ => return None,
         })
     }
@@ -324,6 +402,24 @@ impl State21 {
                 let before = self.event_streams.len();
                 self.event_streams.retain(|s| s.id != id);
                 self.event_streams.len() != before
+            }
+            Call21::BatterySwap {
+                event_type,
+                request_id,
+                id_token,
+                token_type,
+                batteries,
+            } => {
+                let event = BatterySwap21 {
+                    event_type,
+                    request_id,
+                    id_token,
+                    token_type,
+                    batteries,
+                    at: now,
+                };
+                push_bounded(&mut self.battery_swaps, event, MAX_BATTERY_SWAPS);
+                true
             }
         }
     }
@@ -678,7 +774,97 @@ mod tests {
         assert_eq!(
             shape,
             json!({"settlements": [], "vat_numbers": [], "der_alarm": null, "der_running": [],
-                "event_streams": []})
+                "event_streams": [], "battery_swaps": []})
         );
+    }
+
+    fn swap(event: &str, request_id: i64, batteries: Value) -> Value {
+        let mut request = json!({"eventType": event, "requestId": request_id,
+            "idToken": {"idToken": "DRIVER-1", "type": "ISO14443"}});
+        request["batteryData"] = batteries;
+        request
+    }
+
+    #[test]
+    fn battery_swaps_are_kept_newest_last_and_bounded() {
+        let mut s = State21::default();
+        let returned = json!([{"evseId": 2, "serialNumber": "BAT-0100", "soC": 12, "soH": 98.5}]);
+        assert!(fold(
+            &mut s,
+            "BatterySwap",
+            &swap("BatteryIn", 3, returned),
+            &json!({})
+        ));
+        let event = &s.battery_swaps[0];
+        assert_eq!(
+            (
+                event.event_type.as_str(),
+                event.request_id,
+                event.id_token.as_str(),
+                event.token_type.as_str()
+            ),
+            ("BatteryIn", 3, "DRIVER-1", "ISO14443")
+        );
+        assert_eq!(
+            event.batteries,
+            [SwapBattery21 {
+                evse: 2,
+                serial: "BAT-0100".to_owned(),
+                soc: 12.0,
+                soh: 98.5,
+            }]
+        );
+        // An unknown event or a request without a token folds nothing; a malformed battery
+        // is skipped, a long serial cut.
+        assert!(!fold(
+            &mut s,
+            "BatterySwap",
+            &swap("BatteryLost", 3, json!([])),
+            &json!({})
+        ));
+        let no_token = json!({"eventType": "BatteryOut", "requestId": 3, "batteryData": []});
+        assert!(!fold(&mut s, "BatterySwap", &no_token, &json!({})));
+        let mixed = json!([{"evseId": 1, "serialNumber": "S".repeat(500), "soC": 95, "soH": 100},
+            {"evseId": 1, "serialNumber": "X"}]);
+        assert!(fold(
+            &mut s,
+            "BatterySwap",
+            &swap("BatteryOut", 3, mixed),
+            &json!({})
+        ));
+        let out = &s.battery_swaps[1].batteries;
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].serial.chars().count(), MAX_SERIAL_LEN);
+        // Bounded: the newest events and the first batteries of each.
+        let many: Vec<Value> = (0..100)
+            .map(|i| json!({"evseId": i, "serialNumber": "B", "soC": 1, "soH": 1}))
+            .collect();
+        for id in 0..40 {
+            fold(
+                &mut s,
+                "BatterySwap",
+                &swap("BatteryIn", id, json!(many)),
+                &json!({}),
+            );
+        }
+        assert_eq!(s.battery_swaps.len(), MAX_BATTERY_SWAPS);
+        assert_eq!(s.battery_swaps.last().map(|e| e.request_id), Some(39));
+        assert!(
+            s.battery_swaps
+                .iter()
+                .all(|e| e.batteries.len() <= MAX_SWAP_BATTERIES)
+        );
+    }
+
+    #[test]
+    fn battery_swaps_fold_only_on_a_2_1_session() {
+        use kirby_ocpp_core::ocpp::Protocol;
+        let mut state = crate::state::StationState::default();
+        let request = swap("BatteryIn", 1, json!([]));
+        let now = Utc::now();
+        assert!(!state.apply_v2(Protocol::V201, "BatterySwap", &request, &json!({}), now, 10));
+        assert!(state.apply_v2(Protocol::V21, "BatterySwap", &request, &json!({}), now, 10));
+        let v2 = state.v2.as_deref().expect("v2 section");
+        assert_eq!(v2.v21.battery_swaps.len(), 1);
     }
 }

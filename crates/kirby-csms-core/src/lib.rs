@@ -62,6 +62,7 @@ mod signing;
 mod state;
 mod state201;
 mod state21;
+mod state_needs;
 mod tls;
 mod typed;
 
@@ -94,9 +95,11 @@ pub use state::{
     Reported, SecurityEventRecord, SignedFirmwareReport, StationState, TransactionRecord,
     TransactionStatus,
 };
+pub use state_needs::{EvChargingNeeds2, MAX_NEEDS_EVSES, MAX_NEEDS_SUMMARY_LEN};
 pub use state21::{
-    DerAlarm21, EventStream21, MAX_DER_RECORDS, MAX_EVENT_STREAMS, MAX_PAYMENT_RECORDS,
-    Settlement21, State21, VatNumber21,
+    BatterySwap21, DerAlarm21, EventStream21, MAX_BATTERY_SWAPS, MAX_DER_RECORDS,
+    MAX_EVENT_STREAMS, MAX_PAYMENT_RECORDS, MAX_SWAP_BATTERIES, Settlement21, State21,
+    SwapBattery21, VatNumber21,
 };
 pub use state201::{
     Connector2State, Counters2, EvseState, MAX_METER_EVSES, MAX_SEQ_RANGES, MeterReading,

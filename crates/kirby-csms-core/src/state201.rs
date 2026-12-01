@@ -128,7 +128,9 @@ pub struct StationState2 {
     pub counters: Counters2,
     /// The last `NotifyReport`; its content is not kept.
     pub last_report: Option<ReportInfo>,
-    /// OCPP 2.1 payment, DER and event stream reports; empty for 2.0.1.
+    /// EVSE number (1 and up) to the last `NotifyEVChargingNeeds` of an ISO 15118 EV there.
+    pub ev_charging_needs: BTreeMap<u32, crate::state_needs::EvChargingNeeds2>,
+    /// OCPP 2.1 payment, DER, event stream and battery swap reports; empty for 2.0.1.
     pub v21: crate::state21::State21,
 }
 
@@ -142,6 +144,7 @@ impl StationState2 {
             meters: BTreeMap::new(),
             counters: Counters2::default(),
             last_report: None,
+            ev_charging_needs: BTreeMap::new(),
             v21: crate::state21::State21::default(),
         }
     }
@@ -865,7 +868,9 @@ pub(crate) enum DecodedCall201 {
         tbc: bool,
     },
     SignCertificate(SignRequest),
-    /// OCPP 2.1 payment, DER and event stream reports (see [`crate::state21`]).
+    /// The charging needs of an ISO 15118 EV (see [`crate::state_needs`]).
+    EvChargingNeeds(Box<crate::state_needs::NeedsCall>),
+    /// OCPP 2.1 payment, DER, event stream and battery swap reports (see [`crate::state21`]).
     V21(Box<crate::state21::Call21>),
 }
 
@@ -943,12 +948,16 @@ impl DecodedCall201 {
                 crate::server::count_locked_bytes(|| request.to_string().len());
                 Self::SignCertificate(SignRequest::decode(protocol, request)?)
             }
+            "NotifyEVChargingNeeds" => Self::EvChargingNeeds(Box::new(
+                crate::state_needs::NeedsCall::decode(protocol, request, response)?,
+            )),
             "NotifySettlement"
             | "VatNumberValidation"
             | "NotifyDERAlarm"
             | "NotifyDERStartStop"
             | "OpenPeriodicEventStream"
             | "ClosePeriodicEventStream"
+            | "BatterySwap"
                 if protocol == Protocol::V21 =>
             {
                 Self::V21(Box::new(crate::state21::Call21::decode(
@@ -1046,6 +1055,7 @@ impl StationState {
                 self.certificate_request = Some(CertificateRequest::from_request(request, now));
                 true
             }
+            DecodedCall201::EvChargingNeeds(call) => self.v2_mut().fold_needs(*call, now),
             DecodedCall201::V21(call) => self.v2_mut().v21.fold(*call, now),
         }
     }
