@@ -3,6 +3,7 @@
 
 #![allow(clippy::disallowed_methods)]
 
+mod command_ticket;
 mod fleet;
 mod fleet2;
 mod scenario21;

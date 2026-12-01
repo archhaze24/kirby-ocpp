@@ -12,12 +12,15 @@ use crate::config::StationConfig;
 use crate::error::StationError;
 use crate::ids::{ConnectorId, IdTag};
 use crate::ocpp::types::StopReason;
+use crate::ticket::{CommandTicket, WithdrawOnDrop};
 
 /// A command on its way to the actor, with the channel for its answer.
 #[derive(Debug)]
 pub(crate) struct Envelope {
     pub(crate) command: Command,
     pub(crate) reply: oneshot::Sender<Result<Outcome, StationError>>,
+    /// Set by [`StationHandle::send_ticketed`].
+    pub(crate) ticket: Option<CommandTicket>,
 }
 
 /// Cloneable handle to a running station. All interaction goes through it.
@@ -70,7 +73,7 @@ impl StationHandle {
     /// **Cancellation:** the command is queued before the future first yields, so dropping
     /// the future afterwards does **not** cancel the command; it still runs, its
     /// `Outcome` is discarded. To abandon a long operation, send a command that undoes
-    /// it (e.g. `Disconnect`) instead.
+    /// it (e.g. `Disconnect`) instead, or use [`StationHandle::send_ticketed`].
     ///
     /// # Errors
     /// [`StationError::Stopped`] if the station is no longer running; otherwise
@@ -78,9 +81,38 @@ impl StationHandle {
     /// idTag is **not** an error: it is `Ok(Outcome::TransactionRejected{..})` or an
     /// `Authorized` decision with `accepted == false`.
     pub async fn send(&self, command: Command) -> Result<Outcome, StationError> {
+        self.submit(command, None).await
+    }
+
+    /// [`StationHandle::send`] that can be withdrawn. A command whose answer waits on a CALL
+    /// is executed only when the connection's CALL queue is idle (see
+    /// [`crate::ticket`]); until then dropping this future withdraws it, and the station
+    /// never runs it. `ticket` tells the caller afterwards whether the command started.
+    /// Other commands, and every command while the station is offline, run as with `send`.
+    ///
+    /// # Errors
+    /// As [`StationHandle::send`].
+    pub async fn send_ticketed(
+        &self,
+        command: Command,
+        ticket: &CommandTicket,
+    ) -> Result<Outcome, StationError> {
+        let _withdraw = WithdrawOnDrop(ticket.clone());
+        self.submit(command, Some(ticket.clone())).await
+    }
+
+    async fn submit(
+        &self,
+        command: Command,
+        ticket: Option<CommandTicket>,
+    ) -> Result<Outcome, StationError> {
         let (reply, answer) = oneshot::channel();
         self.commands
-            .send(Envelope { command, reply })
+            .send(Envelope {
+                command,
+                reply,
+                ticket,
+            })
             .await
             .map_err(|_| StationError::Stopped)?;
         answer.await.map_err(|_| StationError::Stopped)?

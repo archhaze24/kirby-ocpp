@@ -205,6 +205,51 @@ impl Command {
             Self::Shutdown => "shutdown",
         }
     }
+
+    /// Whether the answer may wait on a CALL. A ticketed command of this kind waits for the
+    /// connection's CALL queue to go idle before it runs, so it can still be withdrawn until
+    /// then (see [`crate::ticket`]). Every new command must be classified here.
+    pub fn awaits_call(&self) -> bool {
+        match self {
+            Self::Boot
+            | Self::Heartbeat
+            | Self::StatusNotification { .. }
+            | Self::DataTransfer { .. }
+            | Self::DiagnosticsStatusNotification { .. }
+            | Self::FirmwareStatusNotification { .. }
+            | Self::SendRaw { .. }
+            | Self::RequestCertificate
+            | Self::Authorize { .. }
+            | Self::StartTransaction { .. }
+            | Self::StopTransaction { .. }
+            | Self::MeterValues { .. }
+            | Self::Unplug { .. }
+            | Self::Fault { .. } => true,
+            Self::Connect
+            | Self::Disconnect
+            | Self::Reconnect
+            | Self::AddConnector
+            | Self::PlugIn { .. }
+            | Self::SetConnectorStatus { .. }
+            | Self::CycleConnectorStatus { .. }
+            | Self::ClearFault { .. }
+            | Self::SetDiagnosticsOutcome { .. }
+            | Self::SetFirmwareOutcome { .. }
+            | Self::CancelCall { .. }
+            | Self::SetResponseRule { .. }
+            | Self::ClearResponseRules { .. }
+            | Self::ArmScriptedReply { .. }
+            | Self::ClearScriptedReplies
+            | Self::SetConfiguration { .. }
+            | Self::SetLocalListEntry { .. }
+            | Self::RemoveLocalListEntry { .. }
+            | Self::ClearLocalList
+            | Self::InstallChargingProfile { .. }
+            | Self::ClearChargingProfiles { .. }
+            | Self::SendSecurityEvent { .. }
+            | Self::Shutdown => false,
+        }
+    }
 }
 
 /// What a successfully handled command produced.

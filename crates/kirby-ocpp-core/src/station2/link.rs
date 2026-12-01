@@ -949,6 +949,7 @@ mod tests {
                 .try_send(Envelope2 {
                     command: Command2::ClearScriptedReplies,
                     reply,
+                    ticket: None,
                 })
                 .expect("room in the channel");
 

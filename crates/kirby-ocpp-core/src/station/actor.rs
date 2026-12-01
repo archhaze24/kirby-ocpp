@@ -25,7 +25,7 @@ use futures_util::stream::FuturesUnordered;
 use serde_json::Value;
 use tokio::sync::{broadcast, mpsc, watch};
 
-use super::calls::PendingCall;
+use super::calls::{PendingCall, Reply};
 use super::command::{Command, Outcome};
 use super::event::{Event, LogLevel, LogRecord};
 use super::handle::Envelope;
@@ -48,6 +48,7 @@ use crate::station::local_auth_list::LocalAuthList;
 use crate::station::offline::{OfflineQueue, SampleQueue};
 use crate::station::security::PendingSecurityEvent;
 use crate::store::{StationSecrets, StoreError};
+use crate::ticket::{Deferrals, SlotReady};
 use crate::ws::{ConnectError, Connection, ConnectionEvent, ConnectionState};
 
 /// How long a graceful shutdown waits for the WebSocket close handshake.
@@ -94,6 +95,7 @@ pub(crate) enum TimerKey {
 enum Wake {
     Command(Option<Envelope>),
     Link(ConnectionEvent),
+    Slot(SlotReady),
     Internal(Internal),
     Timer(TimerKey),
 }
@@ -244,6 +246,8 @@ pub(crate) struct StationActor {
     pub(super) link: Link,
     pub(super) calls: HashMap<u64, PendingCall>,
     pub(super) call_results: FuturesUnordered<BoxFuture<'static, Internal>>,
+    /// Ticketed commands waiting for their slot on the connection (see `crate::ticket`).
+    pub(super) deferrals: Deferrals<Command, Reply>,
     pub(super) next_call_token: u64,
     /// Tokens of the timer-driven `MeterValues` in flight, oldest first (see `sampling.rs`).
     pub(super) sample_calls: std::collections::VecDeque<u64>,
@@ -365,6 +369,7 @@ impl StationActor {
             link: Link::default(),
             calls: HashMap::new(),
             call_results: FuturesUnordered::new(),
+            deferrals: Deferrals::default(),
             next_call_token: 0,
             sample_calls: std::collections::VecDeque::new(),
             sample_overflow_warned: false,
@@ -406,6 +411,7 @@ impl StationActor {
             let wake = tokio::select! {
                 biased;
                 event = next_link_event(&mut self.link.events) => Wake::Link(event),
+                ready = self.deferrals.next() => Wake::Slot(ready),
                 envelope = self.commands.recv() => Wake::Command(envelope),
                 Some(internal) = self.internal_rx.recv() => Wake::Internal(internal),
                 Some(result) = self.call_results.next() => Wake::Internal(result),
@@ -417,24 +423,29 @@ impl StationActor {
                 Wake::Command(Some(Envelope {
                     command: Command::Shutdown,
                     reply,
+                    ..
                 })) => {
                     self.shutdown().await;
                     // The requester may have gone away; nothing to do about that.
                     let _ = reply.send(Ok(Outcome::Done));
                     break;
                 }
-                Wake::Command(Some(Envelope { command, reply })) => {
-                    self.record_command(&command);
-                    self.execute(command, reply);
-                }
+                Wake::Command(Some(Envelope {
+                    command,
+                    reply,
+                    ticket,
+                })) => self.dispatch(command, reply, ticket),
                 Wake::Command(None) => {
                     self.shutdown().await;
                     break;
                 }
                 Wake::Link(event) => self.on_connection_event(event),
+                Wake::Slot(ready) => self.on_slot_ready(ready),
                 Wake::Internal(internal) => self.on_internal(internal),
                 Wake::Timer(key) => self.on_timer(key),
             }
+            // Deferred commands whose link went away run now, as commands given offline.
+            self.redispatch_stale();
             // Any event can change which connector a connector-0 reservation has to hold.
             self.sync_zero_hold();
             // A handler may have changed a connector's status without settling afterwards
@@ -585,7 +596,7 @@ impl StationActor {
     }
 
     /// Records a command given to the station (secrets redacted by the recorder).
-    fn record_command(&mut self, command: &Command) {
+    pub(super) fn record_command(&mut self, command: &Command) {
         if matches!(command, Command::Shutdown) {
             return;
         }

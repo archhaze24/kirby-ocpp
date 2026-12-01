@@ -6,8 +6,93 @@
 use super::actor::Station2Actor;
 use super::command::{Command2, Outcome2};
 use super::types::Reply2;
+use crate::station::LogLevel;
+use crate::ticket::{CommandState, CommandTicket, Deferred, SlotReady};
 
 impl Station2Actor {
+    /// Takes a command from a handle. A ticketed command whose answer waits on a CALL waits
+    /// for its slot on the connection while there is one; every other command runs now,
+    /// unless its ticket was withdrawn.
+    pub(super) fn dispatch(
+        &mut self,
+        command: Command2,
+        reply: Reply2,
+        ticket: Option<CommandTicket>,
+    ) {
+        let Some(ticket) = ticket else {
+            self.record_command(&command);
+            self.execute(command, reply);
+            return;
+        };
+        if command.awaits_call()
+            && let Some(connection) = &self.link.conn
+        {
+            let deferred = Deferred {
+                command,
+                reply,
+                ticket,
+                generation: self.link.generation,
+            };
+            let withdrawn = self.deferrals.defer(connection, deferred);
+            self.log_withdrawn(withdrawn.iter().map(|entry| &entry.command));
+            return;
+        }
+        self.run_ticketed(command, reply, &ticket);
+    }
+
+    /// The connection granted or dropped the slot of a deferred command.
+    pub(super) fn on_slot_ready(&mut self, ready: SlotReady) {
+        let Some(entry) = self.deferrals.take(ready.key) else {
+            return;
+        };
+        if entry.ticket.state() == CommandState::Withdrawn {
+            self.log_withdrawn([&entry.command]);
+            return;
+        }
+        if entry.generation != self.link.generation {
+            self.dispatch(entry.command, entry.reply, Some(entry.ticket));
+            return;
+        }
+        match (ready.received, &self.link.conn) {
+            // CALLs were queued after the grant: wait for the queue to go idle again.
+            (Some(received), Some(connection)) if connection.enqueued() != received => {
+                let withdrawn = self.deferrals.defer(connection, entry);
+                self.log_withdrawn(withdrawn.iter().map(|entry| &entry.command));
+            }
+            (Some(_), _) => self.run_ticketed(entry.command, entry.reply, &entry.ticket),
+            // The link is closing: the command runs once it is gone.
+            (None, _) => self.deferrals.park(entry),
+        }
+    }
+
+    /// Runs, in arrival order, the deferred commands whose link went away.
+    pub(super) fn redispatch_stale(&mut self) {
+        for entry in self.deferrals.take_stale(self.link.generation) {
+            self.dispatch(entry.command, entry.reply, Some(entry.ticket));
+        }
+    }
+
+    fn run_ticketed(&mut self, command: Command2, reply: Reply2, ticket: &CommandTicket) {
+        if ticket.start() {
+            self.record_command(&command);
+            self.execute(command, reply);
+        } else {
+            self.log_withdrawn([&command]);
+        }
+    }
+
+    fn log_withdrawn<'a>(&self, commands: impl IntoIterator<Item = &'a Command2>) {
+        for command in commands {
+            self.log(
+                LogLevel::Info,
+                format!(
+                    "{} withdrawn: its request ended before it was sent",
+                    command.name()
+                ),
+            );
+        }
+    }
+
     /// Runs one command; the answer goes to `reply` now or when the CSMS has answered.
     pub(super) fn execute(&mut self, command: Command2, reply: Reply2) {
         match command {

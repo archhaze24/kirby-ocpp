@@ -664,4 +664,161 @@ mod tests {
         ));
         assert!(actor.calls.pending.is_empty());
     }
+
+    fn raw_data_transfer() -> super::super::command::Command2 {
+        super::super::command::Command2::SendRaw {
+            action: "DataTransfer".to_owned(),
+            payload: serde_json::json!({"vendorId": "acme"}),
+            validate: false,
+        }
+    }
+
+    type Queued = crate::ws::TestQueued;
+
+    fn expect_slot(queued: Option<Queued>) -> oneshot::Sender<u64> {
+        match queued {
+            Some(Queued::Slot(ready)) => ready,
+            Some(Queued::Call(action)) => panic!("expected a slot, got a {action} CALL"),
+            None => panic!("expected a slot, nothing is queued"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_slot_granted_before_later_calls_waits_again() {
+        let mut actor = actor();
+        let (connection, mut queued) = Connection::test_queue_channel();
+        actor.link.conn = Some(connection);
+        let ticket = crate::ticket::CommandTicket::new();
+        let (reply, mut answer) = oneshot::channel();
+        actor.dispatch(raw_data_transfer(), reply, Some(ticket.clone()));
+        let ready = expect_slot(queued());
+
+        // The actor queues a CALL after the slot, and the grant comes with the count before it.
+        let _heartbeat = queued_call(&mut actor);
+        ready.send(0).unwrap();
+        let slot = actor.deferrals.next().await;
+        actor.on_slot_ready(slot);
+        assert!(matches!(queued(), Some(Queued::Call(action)) if action == "Heartbeat"));
+        let ready = expect_slot(queued());
+        assert!(queued().is_none(), "the command did not run");
+        assert_eq!(ticket.state(), crate::ticket::CommandState::Waiting);
+        assert!(answer.try_recv().is_err());
+
+        // A grant that counts every CALL lets it run.
+        ready.send(1).unwrap();
+        let slot = actor.deferrals.next().await;
+        actor.on_slot_ready(slot);
+        assert_eq!(ticket.state(), crate::ticket::CommandState::Started);
+        assert!(matches!(queued(), Some(Queued::Call(action)) if action == "DataTransfer"));
+    }
+
+    #[tokio::test]
+    async fn a_withdrawn_deferred_command_never_runs() {
+        let mut actor = actor();
+        let (connection, mut queued) = Connection::test_queue_channel();
+        actor.link.conn = Some(connection);
+        let ticket = crate::ticket::CommandTicket::new();
+        let (reply, mut answer) = oneshot::channel();
+        actor.dispatch(raw_data_transfer(), reply, Some(ticket.clone()));
+        let ready = expect_slot(queued());
+
+        assert_eq!(ticket.withdraw(), crate::ticket::CommandState::Withdrawn);
+        ready.send(0).unwrap();
+        let slot = actor.deferrals.next().await;
+        actor.on_slot_ready(slot);
+        assert!(queued().is_none(), "a withdrawn command queues nothing");
+        assert!(matches!(
+            answer.try_recv(),
+            Err(oneshot::error::TryRecvError::Closed)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_withdrawn_ticket_stops_a_command_that_is_never_deferred() {
+        use crate::ocpp::v2::types::{Component, Variable};
+
+        let mut actor = actor();
+        let before = actor.heartbeat_interval_secs();
+        assert_ne!(before, 77);
+        let set_heartbeat = |ticket| {
+            let (reply, answer) = oneshot::channel();
+            let command = super::super::command::Command2::SetVariable {
+                component: Component {
+                    evse: None,
+                    name: "OCPPCommCtrlr".to_owned(),
+                    instance: None,
+                    custom_data: None,
+                },
+                variable: Variable {
+                    name: "HeartbeatInterval".to_owned(),
+                    instance: None,
+                    custom_data: None,
+                },
+                value: "77".to_owned(),
+            };
+            (command, reply, answer, ticket)
+        };
+
+        let ticket = crate::ticket::CommandTicket::new();
+        let _ = ticket.withdraw();
+        let (command, reply, mut answer, ticket) = set_heartbeat(ticket);
+        actor.dispatch(command, reply, Some(ticket));
+        assert!(matches!(
+            answer.try_recv(),
+            Err(oneshot::error::TryRecvError::Closed)
+        ));
+        assert_eq!(actor.heartbeat_interval_secs(), before);
+
+        // The same command with a live ticket runs at once: it sends no CALL.
+        let ticket = crate::ticket::CommandTicket::new();
+        let (command, reply, mut answer, live) = set_heartbeat(ticket.clone());
+        actor.dispatch(command, reply, Some(live));
+        assert_eq!(ticket.state(), crate::ticket::CommandState::Started);
+        assert!(matches!(answer.try_recv(), Ok(Ok(_))));
+        assert_eq!(actor.heartbeat_interval_secs(), 77);
+    }
+
+    #[tokio::test]
+    async fn a_deferred_command_whose_link_went_away_runs_offline() {
+        let mut actor = actor();
+        let (connection, mut queued) = Connection::test_queue_channel();
+        actor.link.conn = Some(connection);
+        let ticket = crate::ticket::CommandTicket::new();
+        let (reply, mut answer) = oneshot::channel();
+        actor.dispatch(raw_data_transfer(), reply, Some(ticket.clone()));
+        let _ready = expect_slot(queued());
+
+        close(&mut actor);
+        actor.redispatch_stale();
+        assert_eq!(ticket.state(), crate::ticket::CommandState::Started);
+        assert!(matches!(
+            answer.try_recv(),
+            Ok(Err(StationError::NotConnected))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_parked_command_runs_once_the_closing_link_is_gone() {
+        let mut actor = actor();
+        let (connection, mut queued) = Connection::test_queue_channel();
+        actor.link.conn = Some(connection);
+        let ticket = crate::ticket::CommandTicket::new();
+        let (reply, mut answer) = oneshot::channel();
+        actor.dispatch(raw_data_transfer(), reply, Some(ticket.clone()));
+        // The closing connection drops the slot before the actor sees the close.
+        drop(expect_slot(queued()));
+        let slot = actor.deferrals.next().await;
+        actor.on_slot_ready(slot);
+        actor.redispatch_stale();
+        assert_eq!(ticket.state(), crate::ticket::CommandState::Waiting);
+        assert!(answer.try_recv().is_err());
+
+        close(&mut actor);
+        actor.redispatch_stale();
+        assert_eq!(ticket.state(), crate::ticket::CommandState::Started);
+        assert!(matches!(
+            answer.try_recv(),
+            Ok(Err(StationError::NotConnected))
+        ));
+    }
 }

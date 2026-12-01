@@ -149,6 +149,42 @@ impl Command2 {
             Self::Shutdown => "shutdown",
         }
     }
+
+    /// Whether the answer waits on a CALL. A ticketed command of this kind waits for the
+    /// connection's CALL queue to go idle before it runs, so it can still be withdrawn until
+    /// then (see [`crate::ticket`]). Every new command must be classified here.
+    pub fn awaits_call(&self) -> bool {
+        match self {
+            Self::Boot
+            | Self::Heartbeat
+            | Self::PresentToken { .. }
+            | Self::Authorize { .. }
+            | Self::StatusNotification { .. }
+            | Self::SendSecurityEvent { .. }
+            | Self::SendRaw { .. }
+            | Self::DataTransfer { .. }
+            | Self::SetExternalLimit { .. }
+            | Self::ClearExternalLimit { .. } => true,
+            Self::Connect
+            | Self::Disconnect
+            | Self::Reconnect
+            | Self::CancelCall { .. }
+            | Self::PlugIn { .. }
+            | Self::Unplug { .. }
+            | Self::StopTransaction { .. }
+            | Self::AdvanceMeter { .. }
+            | Self::SetChargingState { .. }
+            | Self::Fault { .. }
+            | Self::ClearFault { .. }
+            | Self::SetVariable { .. }
+            | Self::SampleMeter { .. }
+            | Self::SetTransactionLimit { .. }
+            | Self::SetPriorityCharging { .. }
+            | Self::ArmScriptedReply { .. }
+            | Self::ClearScriptedReplies
+            | Self::Shutdown => false,
+        }
+    }
 }
 
 /// What a successfully handled command produced.

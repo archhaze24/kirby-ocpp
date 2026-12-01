@@ -28,6 +28,7 @@ use super::reset::ResetPlan;
 use super::snapshot::{Snapshot2, wire_protocol};
 use super::transactions::TxEngine;
 use super::tx_queue::TxQueue;
+use super::types::Reply2;
 use crate::clock::Clock;
 use crate::config::StationConfig;
 use crate::error::CallError;
@@ -37,6 +38,7 @@ use crate::recording::RecordSink;
 use crate::station::scripted_reply::ReplyList;
 use crate::station::{Event, FrameRecord, LogLevel, LogRecord};
 use crate::store::StoreError;
+use crate::ticket::{Deferrals, SlotReady};
 use crate::timers::TimerWheel;
 use crate::ws::{ConnectError, Connection, ConnectionEvent, ConnectionState};
 
@@ -108,6 +110,7 @@ pub(crate) enum Internal2 {
 enum Wake {
     Command(Option<Envelope2>),
     Link(ConnectionEvent),
+    Slot(SlotReady),
     Internal(Internal2),
     Timer(TimerKey2),
 }
@@ -126,6 +129,8 @@ pub(crate) struct Station2Actor {
     internal_rx: mpsc::UnboundedReceiver<Internal2>,
     pub(super) link: Link2,
     pub(super) calls: Calls2,
+    /// Ticketed commands waiting for their slot on the connection (see `crate::ticket`).
+    pub(super) deferrals: Deferrals<Command2, Reply2>,
     pub(super) dm: DeviceModel,
     pub(super) evses: Vec<Evse>,
     pub(super) tx: TxEngine,
@@ -183,6 +188,7 @@ impl Station2Actor {
             internal_rx,
             link,
             calls: Calls2::default(),
+            deferrals: Deferrals::default(),
             evses: Vec::new(),
             tx: TxEngine::default(),
             queue: TxQueue::default(),
@@ -235,6 +241,7 @@ impl Station2Actor {
             let wake = tokio::select! {
                 biased;
                 event = next_link_event(&mut self.link.events) => Wake::Link(event),
+                ready = self.deferrals.next() => Wake::Slot(ready),
                 envelope = self.commands.recv() => Wake::Command(envelope),
                 Some(internal) = self.internal_rx.recv() => Wake::Internal(internal),
                 Some(result) = self.calls.results.next() => Wake::Internal(result),
@@ -249,24 +256,29 @@ impl Station2Actor {
                 Wake::Command(Some(Envelope2 {
                     command: Command2::Shutdown,
                     reply,
+                    ..
                 })) => {
                     self.shutdown().await;
                     // The requester may have gone away; nothing to do about that.
                     let _ = reply.send(Ok(Outcome2::Done));
                     break;
                 }
-                Wake::Command(Some(Envelope2 { command, reply })) => {
-                    self.record_command(&command);
-                    self.execute(command, reply);
-                }
+                Wake::Command(Some(Envelope2 {
+                    command,
+                    reply,
+                    ticket,
+                })) => self.dispatch(command, reply, ticket),
                 Wake::Command(None) => {
                     self.shutdown().await;
                     break;
                 }
                 Wake::Link(event) => self.on_connection_event(event),
+                Wake::Slot(ready) => self.on_slot_ready(ready),
                 Wake::Internal(internal) => self.on_internal(internal),
                 Wake::Timer(key) => self.on_timer(key),
             }
+            // Deferred commands whose link went away run now, as commands given offline.
+            self.redispatch_stale();
             // A handler may have changed the state without settling afterwards: record it
             // now, so the next span is integrated with the new state and not with the stale
             // one.
@@ -370,7 +382,7 @@ impl Station2Actor {
     }
 
     /// Records a command given to the station (secrets redacted by the recorder).
-    fn record_command(&mut self, command: &Command2) {
+    pub(super) fn record_command(&mut self, command: &Command2) {
         let failure = self.recording.as_ref().and_then(|(sink, session)| {
             if let Ok(value) = serde_json::to_value(command) {
                 sink.command(*session, &value);
