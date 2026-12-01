@@ -30,6 +30,7 @@ pub mod station2;
 pub mod stats;
 pub mod store;
 pub mod text;
+pub mod ticket;
 pub mod timefmt;
 pub mod timers;
 pub mod ws;
@@ -39,6 +40,7 @@ pub use config::{AuthorizationKeyEncoding, EvConfig, StationConfig};
 pub use error::{CallError, StationError};
 pub use station::{Station, StationHandle};
 pub use station2::{Command2, Outcome2, Snapshot2, Station2, Station2Handle};
+pub use ticket::{CommandState, CommandTicket};
 
 /// Version of this crate (equal to the workspace version).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

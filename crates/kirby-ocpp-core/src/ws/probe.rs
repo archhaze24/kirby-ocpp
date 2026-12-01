@@ -529,6 +529,7 @@ where
         open,
         default_timeout: o.call_timeout,
         schemas: options.schemas.clone(),
+        enqueued: std::sync::Arc::default(),
     };
     // Nobody answers CSMS calls here: a dropped call gets a CALLERROR. The task only
     // reports when the socket is gone.

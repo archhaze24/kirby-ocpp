@@ -57,6 +57,8 @@ pub use server_tls::{server_config_from_pem, server_config_with_client_ca};
 pub(crate) use tls::WILDCARD_REFUSED;
 
 use std::path::PathBuf;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Mutex, PoisonError};
@@ -317,6 +319,8 @@ pub struct Connection {
     open: Arc<Mutex<bool>>,
     default_timeout: Duration,
     schemas: SchemaSet,
+    /// CALLs handed to the connection task so far (SENDs are not counted).
+    enqueued: Arc<AtomicU64>,
 }
 
 /// Connection handle. This target has no WebSocket transport.
@@ -324,6 +328,15 @@ pub struct Connection {
 #[cfg(target_arch = "wasm32")]
 pub struct Connection {
     _private: (),
+}
+
+/// What a test connection got queued (see `Connection::test_queue_channel`).
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) enum TestQueued {
+    /// A CALL of this action (its waiter gets `Closed`).
+    Call(String),
+    /// A slot and its grant channel.
+    Slot(oneshot::Sender<u64>),
 }
 
 /// The answer of a CALL queued with [`Connection::enqueue`].
@@ -357,17 +370,38 @@ impl Connection {
         Self,
         impl FnMut() -> oneshot::Sender<Result<Value, CallError>>,
     ) {
-        let (commands, mut receiver) = mpsc::unbounded_channel();
+        let (connection, mut receiver) = Self::test_command_channel(schemas);
+        (connection, move || match receiver.try_recv().unwrap() {
+            task::Command::Call(call) => call.reply,
+            task::Command::Close | task::Command::Send(_) | task::Command::Slot(_) => {
+                panic!("expected a queued CALL")
+            }
+        })
+    }
+
+    /// A channel-backed connection whose queued CALLs and slots the test takes itself, in
+    /// queue order (`None` when nothing is queued).
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn test_queue_channel() -> (Self, impl FnMut() -> Option<TestQueued>) {
+        let (connection, mut receiver) = Self::test_command_channel(SchemaSet::default());
+        (connection, move || match receiver.try_recv().ok()? {
+            task::Command::Call(call) => Some(TestQueued::Call(call.action)),
+            task::Command::Slot(slot) => Some(TestQueued::Slot(slot.ready)),
+            task::Command::Close | task::Command::Send(_) => panic!("expected a CALL or a slot"),
+        })
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    fn test_command_channel(schemas: SchemaSet) -> (Self, mpsc::UnboundedReceiver<task::Command>) {
+        let (commands, receiver) = mpsc::unbounded_channel();
         let connection = Self {
             commands,
             open: Arc::new(Mutex::new(true)),
             default_timeout: Duration::from_secs(10),
             schemas,
+            enqueued: Arc::default(),
         };
-        (connection, move || match receiver.try_recv().unwrap() {
-            task::Command::Call(call) => call.reply,
-            task::Command::Close | task::Command::Send(_) => panic!("expected a queued CALL"),
-        })
+        (connection, receiver)
     }
 
     /// Opens a connection to `<url>/<charge_point_id>` requesting `subprotocol`.
@@ -429,6 +463,7 @@ impl Connection {
                 open,
                 default_timeout,
                 schemas,
+                enqueued: Arc::default(),
             },
             events,
         ))
@@ -518,9 +553,13 @@ impl Connection {
             reply,
             guard,
         };
-        self.commands
-            .send(task::Command::Call(call))
-            .map_err(|_| CallError::NotConnected)?;
+        // Counted before the send: a slot granted meanwhile then sees a mismatch and waits
+        // again, never a match that misses this CALL.
+        self.enqueued.fetch_add(1, Ordering::AcqRel);
+        if self.commands.send(task::Command::Call(call)).is_err() {
+            self.enqueued.fetch_sub(1, Ordering::AcqRel);
+            return Err(CallError::NotConnected);
+        }
         Ok(PendingReply(response))
     }
 
@@ -535,6 +574,60 @@ impl Connection {
         _guard: Option<Weak<()>>,
     ) -> Result<PendingReply, CallError> {
         Err(CallError::UnsupportedInBrowser)
+    }
+
+    /// Queues a slot for a ticketed command behind every CALL queued so far. The connection
+    /// task grants it once the CALL queue is idle and the slot is its last entry (a slot with
+    /// CALLs behind it moves behind them), and answers with the number of CALLs it had taken
+    /// from its channel by then. When that number still equals [`Connection::enqueued`],
+    /// nothing was queued since, so CALLs queued now go out at once and in call order. A
+    /// withdrawn ticket's slot is dropped; the receiver errs when the slot is dropped or the
+    /// connection closes.
+    ///
+    /// # Errors
+    /// [`CallError::NotConnected`] when the socket is closed.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn enqueue_slot(
+        &self,
+        ticket: &crate::ticket::CommandTicket,
+    ) -> Result<oneshot::Receiver<u64>, CallError> {
+        if !self.is_open() {
+            return Err(CallError::NotConnected);
+        }
+        let (ready, granted) = oneshot::channel();
+        self.commands
+            .send(task::Command::Slot(task::OutboundSlot {
+                ticket: ticket.clone(),
+                ready,
+            }))
+            .map_err(|_| CallError::NotConnected)?;
+        Ok(granted)
+    }
+
+    /// Queues a slot. This target has no WebSocket transport.
+    ///
+    /// # Errors
+    /// [`CallError::UnsupportedInBrowser`] always.
+    #[cfg(target_arch = "wasm32")]
+    #[expect(clippy::unused_self, reason = "matches the native transport method")]
+    pub(crate) fn enqueue_slot(
+        &self,
+        _ticket: &crate::ticket::CommandTicket,
+    ) -> Result<oneshot::Receiver<u64>, CallError> {
+        Err(CallError::UnsupportedInBrowser)
+    }
+
+    /// CALLs handed to the connection task so far through any handle of this connection.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn enqueued(&self) -> u64 {
+        self.enqueued.load(Ordering::Acquire)
+    }
+
+    /// CALLs handed to the connection task so far. This target has no WebSocket transport.
+    #[cfg(target_arch = "wasm32")]
+    #[expect(clippy::unused_self, reason = "matches the native transport method")]
+    pub(crate) fn enqueued(&self) -> u64 {
+        0
     }
 
     /// Sends a SEND (OCPP 2.1 message type 6): an unconfirmed message that is never
@@ -859,6 +952,40 @@ mod tests {
                 .enqueue("Heartbeat", serde_json::json!({}), None, true)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn enqueued_counts_calls_and_not_sends() {
+        let (connection, _queued) =
+            Connection::test_command_channel(SchemaSet::for_protocol(Protocol::V21).unwrap());
+        assert_eq!(connection.enqueued(), 0);
+        let _first = connection
+            .enqueue("Heartbeat", serde_json::json!({}), None, false)
+            .unwrap();
+        connection
+            .send_unconfirmed(
+                "NotifyPeriodicEventStream",
+                serde_json::json!({
+                    "id": 1,
+                    "pending": 0,
+                    "basetime": "2026-05-06T07:08:09Z",
+                    "data": [{"t": 0, "v": "1.5"}]
+                }),
+            )
+            .unwrap();
+        let _slot = connection
+            .enqueue_slot(&crate::ticket::CommandTicket::new())
+            .unwrap();
+        let _second = connection
+            .enqueue("Heartbeat", serde_json::json!({}), None, false)
+            .unwrap();
+        // A refused CALL is not counted.
+        assert!(
+            connection
+                .enqueue("Heartbeat", serde_json::json!({"x": 1}), None, true)
+                .is_err()
+        );
+        assert_eq!(connection.enqueued(), 2);
     }
 
     #[test]

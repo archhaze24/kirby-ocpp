@@ -60,7 +60,36 @@ pub(super) enum Command {
     Call(OutboundCall),
     /// An OCPP 2.1 SEND, written at once (it never waits for the CALL queue).
     Send(OutboundSend),
+    /// The slot of a ticketed command, granted at the tail of an idle queue.
+    Slot(OutboundSlot),
     Close,
+}
+
+/// A ticketed command waiting for its turn (see [`super::Connection::enqueue_slot`]).
+pub(super) struct OutboundSlot {
+    pub ticket: crate::ticket::CommandTicket,
+    /// Gets the number of CALLs taken from the command channel when the slot is granted.
+    pub ready: oneshot::Sender<u64>,
+}
+
+/// An entry of the outbound queue.
+enum Queued {
+    Call(OutboundCall),
+    Slot(OutboundSlot),
+}
+
+impl Queued {
+    /// Nobody waits for this entry any more: its caller dropped the reply, or withdrew the
+    /// ticket.
+    fn abandoned(&self) -> bool {
+        match self {
+            Self::Call(call) => call.reply.is_closed(),
+            Self::Slot(slot) => {
+                slot.ready.is_closed()
+                    || slot.ticket.state() == crate::ticket::CommandState::Withdrawn
+            }
+        }
+    }
 }
 
 /// A SEND to write.
@@ -165,6 +194,7 @@ where
         events: events_tx,
         replies: replies_tx,
         queue: VecDeque::new(),
+        received: 0,
         prune_at: PRUNE_MIN,
         pending: HashMap::new(),
         incoming: HashMap::new(),
@@ -185,7 +215,9 @@ struct Task {
     events: mpsc::Sender<ConnectionEvent>,
     /// Cloned into every [`ReplyHandle`]; replies come back through `replies`.
     replies: mpsc::UnboundedSender<Frame>,
-    queue: VecDeque<OutboundCall>,
+    queue: VecDeque<Queued>,
+    /// CALLs taken from the command channel so far (a granted slot reports it).
+    received: u64,
     /// Queue length at which abandoned CALLs are pruned next (doubles, so pruning is amortised O(1)).
     prune_at: usize,
     /// Message id -> our CALL awaiting CALLRESULT/CALLERROR.
@@ -254,13 +286,12 @@ impl Task {
     {
         match step {
             Step::Command(Some(Command::Call(call))) => {
-                // Withdraw queued CALLs whose caller gave up, so a silent peer cannot make
-                // abandoned CALLs pile up.
-                if self.queue.len() >= self.prune_at {
-                    self.queue.retain(|queued| !queued.reply.is_closed());
-                    self.prune_at = (self.queue.len() * 2).max(PRUNE_MIN);
-                }
-                self.queue.push_back(call);
+                self.received += 1;
+                self.push(Queued::Call(call));
+                self.pump(sink).await
+            }
+            Step::Command(Some(Command::Slot(slot))) => {
+                self.push(Queued::Slot(slot));
                 self.pump(sink).await
             }
             Step::Command(Some(Command::Send(send))) => {
@@ -296,7 +327,18 @@ impl Task {
         self.pending.values().map(|pending| pending.deadline).min()
     }
 
-    /// Sends queued CALLs while the serialization rule allows it.
+    /// Queues an entry. Entries whose caller gave up are withdrawn first once the queue has
+    /// grown, so a silent peer cannot make abandoned CALLs and slots pile up.
+    fn push(&mut self, entry: Queued) {
+        if self.queue.len() >= self.prune_at {
+            self.queue.retain(|queued| !queued.abandoned());
+            self.prune_at = (self.queue.len() * 2).max(PRUNE_MIN);
+        }
+        self.queue.push_back(entry);
+    }
+
+    /// Sends queued CALLs while the serialization rule allows it, and grants slots that
+    /// reach the front with no CALL behind them.
     async fn pump<W>(&mut self, sink: &mut W) -> Flow
     where
         W: Sink<Message, Error = WsError> + Unpin,
@@ -306,12 +348,29 @@ impl Task {
                 self.fail_queue(Some(NORMAL_CLOSE));
                 return Ok(());
             }
-            let Some(call) = self.queue.pop_front() else {
+            let Some(entry) = self.queue.pop_front() else {
                 break;
             };
-            if call.reply.is_closed() {
+            if entry.abandoned() {
                 continue;
             }
+            let call = match entry {
+                Queued::Call(call) => call,
+                Queued::Slot(slot) => {
+                    // Granted only at the tail: CALLs queued after the slot go first, so the
+                    // command's CALLs follow every CALL queued before it was executed.
+                    if self
+                        .queue
+                        .iter()
+                        .any(|queued| matches!(queued, Queued::Call(_)))
+                    {
+                        self.queue.push_back(Queued::Slot(slot));
+                    } else {
+                        let _ = slot.ready.send(self.received);
+                    }
+                    continue;
+                }
+            };
             let OutboundCall {
                 action,
                 payload,
@@ -893,9 +952,12 @@ impl Task {
         self.fail_queue(code);
     }
 
+    /// Fails every queued CALL; queued slots are dropped, so their receivers err.
     fn fail_queue(&mut self, code: Option<u16>) {
-        for call in self.queue.drain(..) {
-            let _ = call.reply.send(Err(CallError::Closed { code }));
+        for entry in self.queue.drain(..) {
+            if let Queued::Call(call) = entry {
+                let _ = call.reply.send(Err(CallError::Closed { code }));
+            }
         }
     }
 }
@@ -1032,6 +1094,7 @@ mod tests {
                 commands,
                 default_timeout: options.call_timeout,
                 schemas: options.schemas,
+                enqueued: Arc::default(),
             },
         }
     }
@@ -1122,6 +1185,127 @@ mod tests {
             assert_eq!(frame[0], 4, "a CALLERROR: {frame}");
             frame[2].as_str().unwrap().to_owned()
         }
+    }
+
+    impl Rig {
+        /// Returns once the task has handled every command sent before this call: the peer
+        /// sends a frame, and the task takes queued commands before socket input.
+        async fn sync(&mut self) {
+            self.reply_with(serde_json::json!([3, "sync", {}])).await;
+            timeout(DEADLINE, async {
+                loop {
+                    match self.events.recv().await {
+                        Some(ConnectionEvent::Frame(record))
+                            if record.msg_id.as_deref() == Some("sync") =>
+                        {
+                            break;
+                        }
+                        Some(_) => {}
+                        None => panic!("the task ended"),
+                    }
+                }
+            })
+            .await
+            .expect("the sync frame within the deadline");
+        }
+
+        /// Reads the next CALL the peer got and returns its message id.
+        async fn next_call_id(&mut self) -> String {
+            let message = timeout(DEADLINE, self.peer.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let frame: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+            assert_eq!(frame[0], 2, "a CALL: {frame}");
+            frame[1].as_str().unwrap().to_owned()
+        }
+
+        fn slot(&self, ticket: &crate::ticket::CommandTicket) -> oneshot::Receiver<u64> {
+            self.connection.enqueue_slot(ticket).unwrap()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_slot_behind_an_unanswered_call_waits_for_the_answer() {
+        let mut rig = rig(SchemaSet::default()).await;
+        let (id, _answer) = rig.outbound_call(DEADLINE).await;
+        let mut granted = rig.slot(&crate::ticket::CommandTicket::new());
+        rig.sync().await;
+        assert!(
+            matches!(granted.try_recv(), Err(oneshot::error::TryRecvError::Empty)),
+            "granted while a CALL waits for its answer"
+        );
+
+        rig.reply_with(serde_json::json!([3, id, {"currentTime": "2026-01-01T00:00:00Z"}]))
+            .await;
+        let received = timeout(DEADLINE, granted).await.unwrap().unwrap();
+        assert_eq!(received, 1, "one CALL was taken before the grant");
+        assert_eq!(rig.connection.enqueued(), received);
+    }
+
+    #[tokio::test]
+    async fn a_slot_with_calls_behind_it_is_granted_after_them() {
+        let mut rig = rig(SchemaSet::default()).await;
+        let (first, _first_answer) = rig.outbound_call(DEADLINE).await;
+        let mut granted = rig.slot(&crate::ticket::CommandTicket::new());
+        let _second_answer = rig.queue_call(DEADLINE);
+
+        rig.reply_with(serde_json::json!([3, first, {"currentTime": "2026-01-01T00:00:00Z"}]))
+            .await;
+        // The CALL queued after the slot overtakes it.
+        let second = rig.next_call_id().await;
+        assert!(
+            matches!(granted.try_recv(), Err(oneshot::error::TryRecvError::Empty)),
+            "granted with a CALL behind it"
+        );
+
+        rig.reply_with(serde_json::json!([3, second, {"currentTime": "2026-01-01T00:00:00Z"}]))
+            .await;
+        let received = timeout(DEADLINE, granted).await.unwrap().unwrap();
+        assert_eq!(received, 2);
+        assert_eq!(rig.connection.enqueued(), received);
+    }
+
+    #[tokio::test]
+    async fn slots_without_calls_behind_them_are_all_granted() {
+        let mut rig = rig(SchemaSet::default()).await;
+        let (id, _answer) = rig.outbound_call(DEADLINE).await;
+        let first = rig.slot(&crate::ticket::CommandTicket::new());
+        let second = rig.slot(&crate::ticket::CommandTicket::new());
+        rig.reply_with(serde_json::json!([3, id, {"currentTime": "2026-01-01T00:00:00Z"}]))
+            .await;
+        assert_eq!(timeout(DEADLINE, first).await.unwrap().unwrap(), 1);
+        assert_eq!(timeout(DEADLINE, second).await.unwrap().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_withdrawn_slot_is_dropped() {
+        let mut rig = rig(SchemaSet::default()).await;
+        let (id, _answer) = rig.outbound_call(DEADLINE).await;
+        let ticket = crate::ticket::CommandTicket::new();
+        let granted = rig.slot(&ticket);
+        assert_eq!(ticket.withdraw(), crate::ticket::CommandState::Withdrawn);
+        rig.reply_with(serde_json::json!([3, id, {"currentTime": "2026-01-01T00:00:00Z"}]))
+            .await;
+        let result = timeout(DEADLINE, granted).await.unwrap();
+        assert!(result.is_err(), "a withdrawn slot is never granted");
+    }
+
+    #[tokio::test]
+    async fn closing_drops_queued_slots() {
+        let mut rig = rig(SchemaSet::default()).await;
+        let (_id, _answer) = rig.outbound_call(DEADLINE).await;
+        let granted = rig.slot(&crate::ticket::CommandTicket::new());
+        rig.sync().await;
+        rig.connection.close();
+        let result = timeout(DEADLINE, granted).await.unwrap();
+        assert!(result.is_err(), "a closed connection grants no slot");
+        assert!(
+            rig.connection
+                .enqueue_slot(&crate::ticket::CommandTicket::new())
+                .is_err()
+        );
     }
 
     #[tokio::test]
