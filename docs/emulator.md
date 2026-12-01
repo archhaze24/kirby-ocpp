@@ -385,12 +385,52 @@ By default a charging connector draws the station's power (`--nominal-power-w`, 
 kirby-ocpp --url ws://localhost:9000/ocpp --ev-battery-wh 60000 --ev-soc 30 --ev-target-soc 80 --ev-max-power-w 11000
 ```
 
-- Each transaction starts at `--ev-soc` (default 20%). The SoC grows with the energy delivered since the start of the transaction: `soc + 100 * delivered Wh / battery Wh`, reported as a whole percent.
+- Each transaction starts at `--ev-soc` (default 20%). The SoC grows with the energy delivered since the start of the transaction: `soc + 100 * delivered Wh / battery Wh`, reported as a whole percent (on OCPP 2.1 the energy delivered minus the energy the EV gave back, see [V2X](#v2x)).
 - The EV accepts up to `--ev-max-power-w` (default `--nominal-power-w`) below 80% SoC, then linearly less, down to a tenth of that at 100%. The connector draws the smaller of what the station offers and what the EV accepts, so the energy curve flattens near full.
 - At `--ev-target-soc` (default 100%) the EV stops: the power drops to 0 and stays there for the rest of the transaction. OCPP 1.6 sends `StatusNotification` `SuspendedEV`; OCPP 2.0.1 and 2.1 send `TransactionEvent` `Updated` with `chargingState` `SuspendedEV` and `triggerReason` `ChargingStateChanged`. The transaction keeps running until it is stopped as usual (also with `TxStopPoint` `EnergyTransfer`). A charged battery wins over an EVSE-side suspension.
 - Meter values: `SoC` (location `EV`) is the battery's SoC, `Power.Active.Import` and `Current.Import` follow the drawn power, `Power.Offered` stays the station's offer. Without a transaction the readings are as without the model.
 - The terminal UI shows the SoC in the connector details (`plugged in, battery 45%`; on 2.x `EV battery 45%`) while a transaction runs.
-- Nothing new is stored: the SoC is derived from the meter register and the transaction's start value. Configuration file: table `[ev]` with `ev_battery_wh`, `ev_soc`, `ev_target_soc` and `ev_max_power_w`.
+- The SoC is derived from the meter register and the transaction's start value. Configuration file: table `[ev]` with `ev_battery_wh`, `ev_soc`, `ev_target_soc`, `ev_max_power_w`, `ev_iso15118`, `ev_control_mode`, `ev_departure_s`, `ev_max_discharge_w` and `ev_min_soc`.
+
+### ISO 15118 charging needs
+
+On OCPP 2.0.1 and 2.1 the EV of the battery model can speak ISO 15118 with the station: `--ev-iso15118 2` (ISO 15118-2) or `--ev-iso15118 20` (ISO 15118-20; on OCPP 2.0.1 it behaves as ISO 15118-2). The station takes part once `ISO15118Ctrlr.Enabled` is `true` (default `false`, set it with `SetVariables` or the `set_variable` step):
+
+```sh
+kirby-ocpp --url ws://localhost:9000/ocpp --protocol ocpp2.1 --ev-battery-wh 60000 --ev-soc 30 \
+  --ev-target-soc 80 --ev-iso15118 20 --ev-departure-s 7200
+```
+
+- Once the transaction has sent its `idToken` and the EV is connected, the EV hands over its charging needs: `NotifyEVChargingNeeds` goes out after the queued `TransactionEvent`s of the transaction, once per transaction. It carries `maxScheduleTuples` (`SmartChargingCtrlr.PeriodsPerSchedule`), `requestedEnergyTransfer` (`AC_single_phase`, `AC_two_phase` or `AC_three_phase` after `--phases`) and the departure time of `--ev-departure-s`. ISO 15118-2 sends `acChargingParameters`: the energy to the target SoC, 6 A, the EV's current at its most power and `--voltage-v`. ISO 15118-20 on OCPP 2.1 sends `v2xChargingParameters` (energy to the target SoC, to the lowest SoC of `--ev-min-soc` and to full, the most and least charge power and current, `--voltage-v`, the target SoC), `controlMode` (`ScheduledControl`, or `DynamicControl` with `--ev-control-mode dynamic`) and `availableEnergyTransfer`. Needs received while the station is offline go out after the reconnect with the time they were received (`timestamp`, OCPP 2.1).
+- `--ev-max-discharge-w W` makes an ISO 15118-20 EV bidirectional: it offers `AC_BPT` in `availableEnergyTransfer` and sends `maxDischargePower` and the V2X energy requests. It requests `AC_BPT` when `V2XChargingCtrlr.Enabled` of the EVSE (OCPP 2.1, default `false`) is `true` and the `Authorize` answer for its token, or a `NotifyAllowedEnergyTransfer` for the transaction (before or after the token; it wins over the `Authorize` answer), listed `AC_BPT` in `allowedEnergyTransfer`. How it discharges: [V2X](#v2x).
+- The answer: `Accepted` and `Processing` wait for a `TxProfile`; `NoChargingProfile` (OCPP 2.1) and `Rejected` on OCPP 2.0.1 or for an ISO 15118-2 EV keep the profiles in force. `Rejected` for an ISO 15118-20 EV on OCPP 2.1 ends the transaction with `triggerReason` `AbnormalCondition` and `stoppedReason` `ReqEnergyTransferRejected`. The station snapshot shows the answer per EVSE (`ev_needs_status`).
+- A `TxProfile` for such a transaction may carry up to three charging schedules with distinct ids (one in dynamic control mode); the EV follows the first. After it is accepted the station sends `NotifyEVChargingSchedule`: the composite schedule of the EVSE in the unit and length of that schedule (in dynamic control mode the schedule as the CSMS sent it), with `selectedChargingScheduleId` on OCPP 2.1.
+- The step `ev_charging_needs` (and the library command `ev_charging_needs`) lets the EV announce a new departure time or target SoC and sends the needs again; it fails while the transaction has not sent its token, since the first needs follow the token. The EV then stops at the new target; a higher target lets an EV that stopped at the old one charge again.
+- With `V2XChargingCtrlr.Enabled`, an ISO 15118-20 transaction on OCPP 2.1 sends the EVCCID with its token (`additionalInfo` of type `EVCCID`). The device model shows the plugged-in EV in `ConnectedEV` of each EVSE: `Available`, `VehicleId` (the EVCCID, derived from the station id and the EVSE), `ProtocolAgreed`, `ProtocolSupportedByEV` and an empty `VehicleCertificate`.
+- The needs state (status, target, departure, allowed energy transfers) is stored with the transaction in the state file.
+
+Details and what is left out: [OCPP 2.1 conformance](OCPP_2.1_CONFORMANCE.md#station).
+
+### V2X
+
+On OCPP 2.1 a charging profile may give a period an `operationMode` other than `ChargingOnly` (`V2XChargingCtrlr.SupportedOperationModes` of each EVSE: `ChargingOnly`, `CentralSetpoint`, `CentralFrequency`, `ExternalSetpoint`, `ExternalLimits` and `Idle`). A bidirectional EV gives energy back when a setpoint below 0 asks for it:
+
+```sh
+kirby-ocpp --url ws://localhost:9000/ocpp --protocol ocpp2.1 --ev-battery-wh 60000 --ev-soc 60 \
+  --ev-target-soc 80 --ev-iso15118 20 --ev-max-discharge-w 7000 --ev-min-soc 30
+```
+
+- Set `ISO15118Ctrlr.Enabled` and `V2XChargingCtrlr.Enabled` of the EVSE (`SetVariables` with `evse`), and allow `AC_BPT` in the `Authorize` answer or with `NotifyAllowedEnergyTransfer` once the transaction runs. The EV then asks for `AC_BPT` (after `NotifyAllowedEnergyTransfer` it sends its needs again). Only such a transaction takes `CentralSetpoint`, `CentralFrequency` or `Idle` (`InvalidOperationMode` otherwise); without a transaction `V2XChargingCtrlr.Enabled` decides. Any other transaction charges as `ChargingOnly` under a default profile with these modes.
+- The leading period (the `TxProfile` of the transaction, else the default or priority profile in force) decides the mode. `CentralSetpoint`, `CentralFrequency` and `ExternalSetpoint` follow its `setpoint`: above 0 the EV charges at it (as far as it accepts), below 0 it discharges at it. The setpoint is capped at the charging limit of all profiles and, below 0, at the `dischargeLimit` closest to 0 of the profiles in force, the nominal power and `--ev-max-discharge-w`. `Idle` draws nothing; `ChargingOnly` and `ExternalLimits` charge as before.
+- Discharging stops at `--ev-min-soc`. An EV without `--ev-max-discharge-w`, a transaction that did not ask for `AC_BPT` and priority charging never discharge; a negative `ExternalSetpoint` then gives 0 W, and `CentralSetpoint`, `CentralFrequency` and `Idle` do not apply to a transaction that did not ask for `AC_BPT`. An EV that stopped at its target SoC stays stopped.
+- `ExternalSetpoint` takes its setpoint from the external system: `update_external_limit` with `setpoint` (library command and 2.1 scenario step) updates a `Dynamic` profile with that mode.
+- `UpdateDynamicSchedule` and the answer to `PullDynamicScheduleUpdate` may change `setpoint`, `dischargeLimit` and `setpointReactive` of a `Dynamic` profile, so the CSMS can move the setpoint across 0.
+- A change of mode during a transaction sends `TransactionEvent` `Updated` with `triggerReason` `OperationModeChanged` and `transactionInfo.operationMode`.
+- Meter values: an export register per EVSE (`Energy.Active.Export.Register`), `Power.Active.Export` and `Current.Export` (in the `SampledDataCtrlr` lists on OCPP 2.1). `V2XChargingCtrlr.TxStartedMeasurands`, `TxUpdatedMeasurands` and `TxEndedMeasurands`, one instance per mode, add measurands while the transaction is in that mode. The SoC follows the energy imported minus the energy exported; the energy limit of a transaction and its local cost count the import only. The `chargingState` stays `Charging` while the EV discharges.
+- `GetCompositeSchedule` shows `operationMode`, `setpoint` and `dischargeLimit` per period. `AFRRSignal` is answered `Rejected` (`NoSignalWattCurve`): `LocalFrequency` is not supported.
+- The snapshot shows per EVSE the export register (`export_wh`), the operation mode of the transaction (`operation_mode`) and the power, negative while discharging (`power_w`). The export registers are stored in the state file.
+
+What is left out (`LocalFrequency`, `LocalLoadBalancing`, offline duration, phase values): [OCPP 2.1 conformance](OCPP_2.1_CONFORMANCE.md#station).
 
 ## Configuration file
 
@@ -473,7 +513,8 @@ Certificates (blocks A and M): the station answers `TriggerMessage` for the cert
 * DER control (R04, R05): `SetDERControl`, `GetDERControl` (with `ReportDERControl`) and `ClearDERControl` on a store of up to 24 controls kept in the state file, `NotifyDERStartStop` when a scheduled control starts and ends, and `NotifyDERAlarm` from the library command and scenario step `der_alarm`. Each EVSE reports `ACDERCtrlr.ModesSupported` (`FreqWatt,FreqDroop,LimitMaxDischarge,Gradients,EnterService`). The controls do not change the power the station draws. The snapshot lists them in `der_controls`, with the alarm in force in `der_alarm`. Details: [OCPP 2.1 conformance](OCPP_2.1_CONFORMANCE.md#station).
 * Periodic event streams (N11.FR.03, N12-N15): the library command and scenario step `open_event_stream` creates a hardwired monitor of one device-model variable and opens a stream for it with `OpenPeriodicEventStream`; its values go out as the SEND message `NotifyPeriodicEventStream`, buffered while the station is offline (1000 per stream at most). `close_event_stream` flushes and closes it (`ClosePeriodicEventStream`); the CSMS can list (`GetPeriodicEventStream`) and adjust (`AdjustPeriodicEventStream`) open streams. Streams are not kept in the state file. The snapshot lists them in `event_streams`. Details: [OCPP 2.1 conformance](OCPP_2.1_CONFORMANCE.md#station).
 * Payment (C17-C25), off by default (`PaymentCtrlr.Enabled`, `WebPaymentsCtrlr.Enabled`): a simulated payment terminal (`pay_by_card`: a `DirectPayment` token with card details, `maxCost` from `AuthorizationAmount`, incremental authorization, `NotifySettlement` at the end of the transaction or when the card is canceled), `validate_vat_number` (`VatNumberValidation`), and the URL of the dynamic QR code with a TOTP (`web_payment_url`). `NotifyWebPaymentStarted` holds an EVSE for local starts until its timeout or a remote start; a remote start with a `DirectPayment` token keeps its card details and takes the limits of the QR code URL. The three are scenario and API steps; the snapshot shows card payments, web payments, settlements waiting and the last receipt URL. Details: [OCPP 2.1 conformance](OCPP_2.1_CONFORMANCE.md#payment).
-* A command that only 2.1 defines (for example `AFRRSignal`) is answered with the CALLERROR `NotSupported`; 2.0.1 answers `NotImplemented`, because it does not define the action. A name no version defines is `NotImplemented` in both.
+* V2X (Q01-Q05, Q07, Q10): operation modes with setpoints, `Idle`, discharging of a bidirectional EV with an export register, `OperationModeChanged`, `NotifyAllowedEnergyTransfer` and `AFRRSignal` (answered `NoSignalWattCurve`). See [V2X](#v2x).
+* A command that only 2.1 defines and the station does not handle (`RequestBatterySwap`) is answered with the CALLERROR `NotSupported`; 2.0.1 answers `NotImplemented`, because it does not define the action. A name no version defines is `NotImplemented` in both.
 * Values that only 2.1 has get an answer, never a CALLERROR:
 
 | Request | Answer |
@@ -541,7 +582,7 @@ Files are `0600` on Unix, versioned, and written atomically (temp file plus rena
 * the DER controls (2.1), as received, with whether each is superseded and has started; each is checked again on load and a bad one is dropped with a warning (periodic event streams are not kept);
 * transactions in progress (with their tariff and accumulated cost on 2.1) and the ids of recently stopped ones;
 * on 2.1, the transactions an `ImmediateAndResume` reset suspended, with their charging state before the reset, so they resume after the boot even if the process stopped during the reset;
-* the energy register of each EVSE;
+* the energy register of each EVSE, and on OCPP 2.1 its export register (V2X);
 * the queue of `TransactionEvent` messages that have not been delivered, and a boot counter.
 
 At start every transaction that was running is ended with the stopped reason `PowerLoss` and the trigger `AbnormalCondition`; the event is queued first and sent after the `BootNotification` is accepted, and its `seqNo` continues from the stored value. Every queued event is flagged `offline`, because the process was down. A file with a newer version than the binary supports, or a secrets file that cannot be read, is never overwritten; the station runs without writing it. The name-length rule above applies to both file kinds.

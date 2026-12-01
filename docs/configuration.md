@@ -36,6 +36,11 @@ Contents: [Precedence and booleans](#precedence-and-booleans) · [kirby-ocpp](#k
 | `--ev-soc <PERCENT>` | | `20` | SoC at the start of each transaction, 0 to 100; needs `--ev-battery-wh` |
 | `--ev-target-soc <PERCENT>` | | `100` | SoC at which the EV stops charging, 1 to 100 and above `--ev-soc` (otherwise exit 2); needs `--ev-battery-wh` |
 | `--ev-max-power-w <WATTS>` | | `--nominal-power-w` | Most power the EV accepts (at least 1); needs `--ev-battery-wh` |
+| `--ev-iso15118 <VERSION>` | | `none` | ISO 15118 version of the EV on OCPP 2.x: `none`, `2` or `20`; with one it sends its charging needs while `ISO15118Ctrlr.Enabled` is `true`, see [ISO 15118 charging needs](emulator.md#iso-15118-charging-needs); needs `--ev-battery-wh` |
+| `--ev-control-mode <MODE>` | | `scheduled` | ISO 15118-20 control mode the EV asks for (OCPP 2.1): `scheduled` or `dynamic`; needs `--ev-battery-wh` |
+| `--ev-departure-s <SECONDS>` | | none | Seconds from the charging needs to the departure the ISO 15118 EV announces (at least 1); needs `--ev-battery-wh` |
+| `--ev-max-discharge-w <WATTS>` | | none | Most power the EV can give back (at least 1): makes the ISO 15118-20 EV bidirectional; needs `--ev-battery-wh` |
+| `--ev-min-soc <PERCENT>` | | `0` | Lowest SoC the EV accepts, 0 to 100 and at most `--ev-soc` (otherwise exit 2); needs `--ev-battery-wh` |
 | `--ws-subprotocol <PROTOCOL>` | `OCPP_WS_SUBPROTOCOL` | the token of `--protocol` | Requested WebSocket subprotocol (RFC 6455 token characters only). A value other than the token of `--protocol` is offered as given and prints `note: offering NAME while behaving as PROTOCOL` on stderr; the messages still follow `--protocol` |
 | `--ws-ping <SECONDS>` | `OCPP_WS_PING_INTERVAL` | `30` | WebSocket ping interval; `0` disables pings |
 | `--call-timeout-ms <MILLISECONDS>` | `OCPP_CALL_TIMEOUT_MS` | `30000` | CALL response timeout, 1 to 86400000 |
@@ -267,7 +272,7 @@ For every setting: command-line flag, then environment variable, then the select
 | `[connection]` | `url`, `ws_subprotocol`, `ws_ping`, `call_timeout_ms` |
 | `[identity]` | `id`, `vendor`, `model`, `serial`, `firmware_version` |
 | `[station]` | `connector`, `connectors`, `heartbeat`, `nominal_power_w`, `voltage_v`, `phases`, `no_persist`, `state_dir` |
-| `[ev]` | `ev_battery_wh`, `ev_soc`, `ev_target_soc`, `ev_max_power_w` |
+| `[ev]` | `ev_battery_wh`, `ev_soc`, `ev_target_soc`, `ev_max_power_w`, `ev_iso15118` (a string: `"none"`, `"2"` or `"20"`), `ev_control_mode`, `ev_departure_s`, `ev_max_discharge_w`, `ev_min_soc` |
 | `[tls]` | `tls_ca`, `tls_cert`, `tls_key`, `tls_server_name`, `tls_skip_verify`, `additional_root_certificate_check`, `security_profile_fallback`, `authorization_key_encoding` |
 | `[reconnect]` | `reconnect`, `no_reconnect`, `reconnect_initial_ms`, `reconnect_max_ms`, `reconnect_max_attempts` |
 | `[fleet]` | `count`, `id_template`, `first_index`, `stagger_ms` |
