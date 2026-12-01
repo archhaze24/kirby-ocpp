@@ -19,6 +19,28 @@ pub fn initial_values(step: &Step) -> Vec<String> {
         .collect()
 }
 
+/// `values` with the unit field (connector in 1.6, EVSE in 2.x) set to `unit`, when the step
+/// has one and a unit is given.
+pub fn with_unit(
+    step: &Step,
+    proto: Proto,
+    mut values: Vec<String>,
+    unit: Option<u32>,
+) -> Vec<String> {
+    let Some(unit) = unit else {
+        return values;
+    };
+    if let Some(value) = step
+        .fields
+        .iter()
+        .position(|f| f.name == proto.unit_key())
+        .and_then(|at| values.get_mut(at))
+    {
+        *value = unit.to_string();
+    }
+    values
+}
+
 /// Any JSON value. Text that is not JSON and does not start like an object, an array or a
 /// string is taken as a plain string, so `hello` and `42` both work for a free `data` field;
 /// the station's schema then decides whether the type fits.
@@ -194,6 +216,34 @@ mod tests {
 
     fn strings(values: &[&str]) -> Vec<String> {
         values.iter().map(|v| (*v).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_unit_field_starts_on_the_given_unit() {
+        let plug = step(Proto::V16, "plug");
+        let values = with_unit(plug, Proto::V16, initial_values(plug), Some(2));
+        let at = plug
+            .fields
+            .iter()
+            .position(|f| f.name == "connector")
+            .unwrap();
+        assert_eq!(values[at], "2");
+        // 2.x: the EVSE field, not a connector field.
+        let plug = step(Proto::V21, "plug");
+        let values = with_unit(plug, Proto::V21, initial_values(plug), Some(3));
+        let at = plug.fields.iter().position(|f| f.name == "evse").unwrap();
+        assert_eq!(values[at], "3");
+        // No unit known: the table default stays; a step without a unit field is untouched.
+        let plug = step(Proto::V16, "plug");
+        assert_eq!(
+            with_unit(plug, Proto::V16, initial_values(plug), None),
+            initial_values(plug)
+        );
+        let heartbeat = step(Proto::V16, "heartbeat");
+        assert_eq!(
+            with_unit(heartbeat, Proto::V16, initial_values(heartbeat), Some(2)),
+            initial_values(heartbeat)
+        );
     }
 
     #[test]

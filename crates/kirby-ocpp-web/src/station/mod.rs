@@ -18,7 +18,7 @@ use crate::steps::runner::{RunToast, Runner};
 use crate::steps::table::Proto;
 use crate::store::use_store;
 use crate::tree::Tree;
-use crate::ui::{Badge, Dot, Empty, ErrorLine, protocol_label};
+use crate::ui::{Badge, Dot, Empty, ErrorLine, count_noun, protocol_label};
 use crate::util::clean;
 use cards::{HeaderActions, Units};
 use model::Overview;
@@ -137,32 +137,56 @@ fn StationPage(id: String) -> impl IntoView {
     let title_id = clean(&id);
     view! {
         <div class="station-page">
-            <header class="page-head">
-                <Show when=many>
-                    <a class="back" href=Route::Fleet.hash() aria-label="All stations">"← Stations"</a>
-                </Show>
-                <h2 class="page-title">
-                    <Dot class=Signal::derive(move || if overview.get().link.is_connected() { "ok" } else { "off" })/>
-                    {title_id}
-                </h2>
-                <Badge text=Signal::derive(move || format!("OCPP {}", protocol_label(&station.get().protocol)))/>
-                {move || {
-                    let (text, tone) = registration(overview.get().registration.as_deref());
-                    view! { <Badge text=text tone=tone/> }
-                }}
-                <span class="muted status-line">
-                    {move || overview.get().link.label()}
-                    {move || {
-                        let url = station.get().url;
-                        (!url.is_empty()).then(|| format!(" · {}", clean(&url)))
-                    }}
-                </span>
+            <Show when=many>
+                <nav class="crumbs" aria-label="Breadcrumb">
+                    <a href=Route::Fleet.hash()>"Stations"</a>
+                    <span aria-hidden="true">"/"</span>
+                </nav>
+            </Show>
+            <header class="page-head station-head">
+                <div class="page-heading">
+                    <div class="title-row">
+                        <h2 class="page-title">
+                            <Dot class=Signal::derive(move || if overview.get().link.is_connected() { "ok" } else { "off" })/>
+                            {title_id}
+                        </h2>
+                        <Badge text=Signal::derive(move || format!("OCPP {}", protocol_label(&station.get().protocol)))/>
+                        {move || {
+                            let (text, tone) = registration(overview.get().registration.as_deref());
+                            // Registered is the normal case: it is named in the line below.
+                            (tone != "ok").then(|| view! { <Badge text=text tone=tone/> })
+                        }}
+                    </div>
+                    <p class="page-sub status-line">
+                        <span class=move || if overview.get().link.is_connected() { "" } else { "tone-off" }>
+                            {move || overview.get().link.label()}
+                        </span>
+                        {move || {
+                            let url = station.get().url;
+                            (!url.is_empty()).then(|| view! {
+                                <span class="sep" aria-hidden="true">" · "</span>
+                                <span class="head-url">{clean(&url)}</span>
+                            })
+                        }}
+                        {move || (overview.get().registration.as_deref() == Some("Accepted")).then(|| view! {
+                            <span class="sep" aria-hidden="true">" · "</span>
+                            "Registered"
+                        })}
+                        {move || {
+                            let queued = overview.with(|o| o.queued);
+                            (queued > 0).then(|| view! {
+                                <span class="sep" aria-hidden="true">" · "</span>
+                                <span class="tone-busy">{count_noun(usize::try_from(queued).unwrap_or(usize::MAX), "message waits", "messages wait")}" for a connection"</span>
+                            })
+                        }}
+                    </p>
+                </div>
+                <HeaderActions overview=overview/>
             </header>
             <ErrorLine text=load_error/>
             {move || overview.get().reconnect_stopped.map(|why| view! {
                 <p class="note" role="status">{format!("The automatic reconnect stopped: {}.", clean(&why))}</p>
             })}
-            <HeaderActions overview=overview/>
             <RunToast/>
             <nav class="tabs" role="tablist" aria-label="Station sections">
                 {Tab::ALL
@@ -187,7 +211,10 @@ fn StationPage(id: String) -> impl IntoView {
                     match store.tab.get() {
                         Tab::Control => view! {
                             <Units overview=overview proto=proto/>
-                            <StepRunner proto=proto.get_untracked()/>
+                            <StepRunner
+                                proto=proto.get_untracked()
+                                unit=Signal::derive(move || overview.with(|o| model::free_unit(&o.units)))
+                            />
                         }
                         .into_any(),
                         Tab::Log => view! { <LogTab id=id/> }.into_any(),

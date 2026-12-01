@@ -83,8 +83,8 @@ impl Dir {
     /// The word of the direction chip: `out` for a frame the station sent, `in` for one it got.
     pub fn word(self) -> &'static str {
         match self {
-            Dir::In => "in",
-            Dir::Out => "out",
+            Dir::In => "In",
+            Dir::Out => "Out",
         }
     }
 
@@ -390,7 +390,7 @@ impl KindFilter {
 
     pub fn label(self) -> &'static str {
         match self {
-            KindFilter::All => "Everything",
+            KindFilter::All => "All",
             KindFilter::Calls => "Calls",
             KindFilter::Answers => "Answers",
             KindFilter::Failures => "Errors",
@@ -429,7 +429,7 @@ impl DirFilter {
 
     pub fn label(self) -> &'static str {
         match self {
-            DirFilter::All => "Both ways",
+            DirFilter::All => "Both",
             DirFilter::In => "Received from the CSMS (in)",
             DirFilter::Out => "Sent to the CSMS (out)",
         }

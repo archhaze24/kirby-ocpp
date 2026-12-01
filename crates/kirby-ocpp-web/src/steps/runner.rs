@@ -120,10 +120,28 @@ pub fn evidence(report: &StepReport) -> Vec<(&'static str, String)> {
     rows
 }
 
-/// A message without the final full stop, for the toast. Its first word often names a step
-/// (`stop_tx: ...`), so the case stays as it is.
+/// A reason as people read it: without the leading step key (`stop_tx: `, which Details
+/// shows), starting with a capital letter.
+fn reason_text(text: &str) -> String {
+    let text = text.trim();
+    let rest = text
+        .split_once(": ")
+        .filter(|(key, _)| {
+            !key.is_empty()
+                && key
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        })
+        .map_or(text, |(_, rest)| rest);
+    let mut chars = rest.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
+/// A reason for the toast: as [`reason_text`], without the final full stop.
 fn message_text(text: &str) -> String {
-    text.trim().trim_end_matches('.').to_owned()
+    reason_text(text).trim_end_matches('.').to_owned()
 }
 
 /// What a screen needs to run steps on one station and to show what happened.
@@ -269,6 +287,27 @@ pub fn use_runner() -> Runner {
     expect_context::<Runner>()
 }
 
+/// Whether the top of the Results list, where the newest result lands, is on screen.
+fn results_in_view() -> bool {
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    let Some(list) = window
+        .document()
+        .and_then(|d| d.query_selector(".results-list").ok().flatten())
+    else {
+        return false;
+    };
+    let height = window
+        .inner_height()
+        .ok()
+        .and_then(|h| h.as_f64())
+        .unwrap_or(0.0);
+    let rect = list.get_bounding_client_rect();
+    // Below the top bar and at least a line above the bottom edge.
+    rect.width() > 0.0 && rect.top() + 24.0 > 48.0 && rect.top() + 40.0 < height
+}
+
 /// What the toast shows.
 #[derive(Debug, Clone, PartialEq)]
 enum Toast {
@@ -284,6 +323,13 @@ pub fn RunToast() -> impl IntoView {
     let runner = use_runner();
     let dismissed = RwSignal::new(None::<u64>);
     Effect::new(move |_| {
+        // The Results list on screen already shows the run: no toast repeats it.
+        if let Some(summary) = runner.last.get()
+            && results_in_view()
+        {
+            dismissed.set(Some(summary.seq));
+            return;
+        }
         if let Some(summary) = runner.last.get()
             && summary.passed()
         {
@@ -338,11 +384,11 @@ pub fn RunToast() -> impl IntoView {
                                 <Icon glyph=if passed { Glyph::Check } else { Glyph::Alert }/>
                             </span>
                             <div class="toast-body">
-                                <p class="toast-title">{clean(&summary.headline())}</p>
+                                // The steps as sent are the tooltip; the Results list has them in full.
+                                <p class="toast-title" title=steps>{clean(&summary.headline())}</p>
                                 {summary.message.as_deref().map(|m| view! {
                                     <p class="toast-message">{clean(&message_text(m))}</p>
                                 })}
-                                <p class="toast-step mono" title=steps.clone()>{steps.clone()}</p>
                             </div>
                             <button
                                 class="toast-close"
@@ -379,7 +425,7 @@ pub fn Results() -> impl IntoView {
             </header>
             <div class="results-list">
                 <Show when=move || runner.history.with(Vec::is_empty)>
-                    <Empty>"Each step you run reports here, newest first: status, message, duration and, for a failure, what was expected and what was seen."</Empty>
+                    <Empty>"Steps you run report here, newest first. A failure shows what was expected and what was seen."</Empty>
                 </Show>
                 <For
                     each=move || runner.history.get()
@@ -398,6 +444,7 @@ fn OutcomeItem(outcome: Outcome) -> impl IntoView {
     let label = clean(&outcome.label);
     let step_line = clean(&describe(&outcome.step));
     let step_json = pretty(&outcome.step);
+    let step_json_raw = step_json.clone();
     let raw_text = outcome.raw.clone();
     let shown = outcome.result.clone();
     let detail = move || match &shown {
@@ -405,7 +452,7 @@ fn OutcomeItem(outcome: Outcome) -> impl IntoView {
             let report = &answer.step;
             let lines = evidence(report);
             let line = match (&report.reason, answer.ok) {
-                (Some(reason), _) => Some(clean(reason)),
+                (Some(reason), _) => Some(clean(&reason_text(reason))),
                 (None, true) => None,
                 (None, false) => Some(format!("The step {}.", report.status)),
             };
@@ -424,7 +471,7 @@ fn OutcomeItem(outcome: Outcome) -> impl IntoView {
             .into_any()
         }
         Ended::Refused(reason) => view! {
-            <p class="outcome-line">{clean(reason)}</p>
+            <p class="outcome-line">{clean(&reason_text(reason))}</p>
             <div class="evidence">
                 <h5>"Step as sent"</h5>
                 <pre class="json scroll">{step_json.clone()}</pre>
@@ -440,7 +487,7 @@ fn OutcomeItem(outcome: Outcome) -> impl IntoView {
         <article class="outcome">
             <header>
                 <span class=format!("chip {}", status_chip(&status))>{status_label(&status)}</span>
-                <strong class="outcome-label">{label}</strong>
+                <strong class="outcome-label" title=step_line>{label}</strong>
                 <span class="spacer"></span>
                 <span class="muted outcome-meta">
                     <Time ts=outcome.at.clone()/>
@@ -449,14 +496,23 @@ fn OutcomeItem(outcome: Outcome) -> impl IntoView {
                 <button
                     class="button small"
                     type="button"
-                    title="Show the whole answer of the API"
+                    title="Show the step as sent and the whole answer of the API"
                     aria-pressed=move || raw_on.get().to_string()
                     on:click=move |_| raw_on.update(|on| *on = !*on)
-                >"Raw"</button>
+                >"Details"</button>
             </header>
-            <p class="outcome-step mono" title=step_line.clone()>{step_line.clone()}</p>
             {move || if raw_on.get() {
-                view! { <pre class="json scroll">{clean_text(&raw_text)}</pre> }.into_any()
+                view! {
+                    <div class="evidence">
+                        <h5>"Step as sent"</h5>
+                        <pre class="json scroll">{step_json_raw.clone()}</pre>
+                    </div>
+                    <div class="evidence">
+                        <h5>"Answer"</h5>
+                        <pre class="json scroll">{clean_text(&raw_text)}</pre>
+                    </div>
+                }
+                .into_any()
             } else {
                 detail()
             }}
@@ -507,12 +563,27 @@ mod tests {
     }
 
     #[test]
-    fn messages_lose_the_final_stop_and_keep_their_case() {
+    fn messages_lose_the_step_key_and_the_final_stop() {
+        // The step key is in Details; the message starts with what happened.
         assert_eq!(
             message_text("stop_tx: connector 1: has no transaction. "),
-            "stop_tx: connector 1: has no transaction"
+            "Connector 1: has no transaction"
+        );
+        assert_eq!(
+            message_text("plug: an EV is already connected to EVSE 1"),
+            "An EV is already connected to EVSE 1"
+        );
+        // Text that does not start with a step key keeps its words.
+        assert_eq!(
+            message_text("The station is offline."),
+            "The station is offline"
+        );
+        assert_eq!(
+            message_text("connector 2: is faulted"),
+            "Connector 2: is faulted"
         );
         assert_eq!(message_text(""), "");
+        assert_eq!(reason_text("plug: no EV."), "No EV.");
     }
 
     #[test]

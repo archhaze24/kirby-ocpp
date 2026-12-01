@@ -10,9 +10,9 @@ use serde_json::Value;
 use wasm_bindgen::JsCast;
 
 use crate::store::use_store;
-use crate::ui::{Empty, ErrorLine, Glyph, Icon, sentence_case};
+use crate::ui::{Empty, ErrorLine, sentence_case};
 use crate::util::pretty;
-use form::{build_step, field_value, initial_values, parse_raw, run_label};
+use form::{build_step, field_value, initial_values, parse_raw, run_label, with_unit};
 use runner::{Results, use_runner};
 use table::{Field, Kind, Proto, Step};
 
@@ -114,8 +114,31 @@ fn focus_form() {
     });
 }
 
+/// Scrolls the results into view when they sit under the form (narrow screens), so the answer
+/// of a run is not below the fold.
+fn reveal_results() {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let narrow = window
+        .inner_width()
+        .ok()
+        .and_then(|w| w.as_f64())
+        .is_some_and(|w| w <= 860.0);
+    if !narrow {
+        return;
+    }
+    if let Some(results) = window
+        .document()
+        .and_then(|d| d.query_selector(".runner-results").ok().flatten())
+    {
+        results.scroll_into_view_with_bool(true);
+    }
+}
+
+/// `unit` is the connector (1.6) or EVSE (2.x) a new form starts on.
 #[component]
-pub fn StepRunner(proto: Proto) -> impl IntoView {
+pub fn StepRunner(proto: Proto, #[prop(into)] unit: Signal<Option<u32>>) -> impl IntoView {
     let selected = RwSignal::new(
         table::find(proto, FIRST_STEP)
             .or_else(|| table::table(proto).first())
@@ -124,7 +147,7 @@ pub fn StepRunner(proto: Proto) -> impl IntoView {
     let search = RwSignal::new(String::new());
     let matches = Memo::new(move |_| matching(proto, &search.get()));
     let list_ref = NodeRef::<leptos::html::Div>::new();
-
+    let units_known = Memo::new(move |_| unit.get().is_some());
     // A search that hides the open step opens the first one it shows.
     Effect::new(move |_| {
         let first = matches.with(|list| {
@@ -167,12 +190,38 @@ pub fn StepRunner(proto: Proto) -> impl IntoView {
         <section class="runner" aria-label="Step runner">
             <header class="section-head">
                 <h3>"Run a step"</h3>
-                <span class="muted">{format!("OCPP {} steps", proto.label())}</span>
+                <span class="muted runner-note">{format!("Any scenario step of OCPP {}, one at a time", proto.label())}</span>
             </header>
             <div class="runner-body">
                 <aside class="step-list">
+                    // Narrow screens pick the step from one select instead of a scrolling list.
+                    <select
+                        class="input step-select"
+                        aria-label="Step"
+                        on:change=move |e| {
+                            let name = event_target_value(&e);
+                            if let Some(step) = table::find(proto, &name) {
+                                selected.set(Some(step.name));
+                            }
+                        }
+                    >
+                        {table::groups(proto)
+                            .into_iter()
+                            .map(|group| view! {
+                                <optgroup label=group>
+                                    {table::table(proto)
+                                        .iter()
+                                        .filter(|s| s.group == group)
+                                        .map(|step| view! {
+                                            <option value=step.name selected=move || selected.get() == Some(step.name)>{step.title}</option>
+                                        })
+                                        .collect_view()}
+                                </optgroup>
+                            })
+                            .collect_view()}
+                    </select>
                     <input
-                        class="input"
+                        class="input step-search"
                         type="search"
                         placeholder="Search steps"
                         aria-label="Search steps"
@@ -224,7 +273,6 @@ pub fn StepRunner(proto: Proto) -> impl IntoView {
                                                     on:click=move |_| selected.set(Some(step.name))
                                                 >
                                                     <span class="step-title">{step.title}</span>
-                                                    <span class="step-name">{step.name}</span>
                                                 </div>
                                             })
                                             .collect_view()}
@@ -235,9 +283,14 @@ pub fn StepRunner(proto: Proto) -> impl IntoView {
                     </div>
                 </aside>
                 <div class="step-panel">
-                    {move || match selected.get().and_then(|name| table::find(proto, name)) {
-                        Some(step) => view! { <StepForm step=*step proto=proto/> }.into_any(),
-                        None => view! { <Empty>"Pick a step to build a request."</Empty> }.into_any(),
+                    // The form is built again once the units are known (the state loads after
+                    // the page), not on every later change of the units, which would reset it.
+                    {move || {
+                        let _ = units_known.get();
+                        match selected.get().and_then(|name| table::find(proto, name)) {
+                            Some(step) => view! { <StepForm step=*step proto=proto unit=unit.get_untracked()/> }.into_any(),
+                            None => view! { <Empty>"Pick a step to build a request."</Empty> }.into_any(),
+                        }
                     }}
                 </div>
                 <div class="runner-results">
@@ -257,14 +310,14 @@ struct FieldState {
 }
 
 #[component]
-fn StepForm(step: Step, proto: Proto) -> impl IntoView {
+fn StepForm(step: Step, proto: Proto, unit: Option<u32>) -> impl IntoView {
     let store = use_store();
     let runner = use_runner();
     let mode = RwSignal::new(Mode::Form);
     let fields: Vec<FieldState> = step
         .fields
         .iter()
-        .zip(initial_values(&step))
+        .zip(with_unit(&step, proto, initial_values(&step), unit))
         .map(|(field, value)| FieldState {
             field: *field,
             value: RwSignal::new(value),
@@ -301,6 +354,7 @@ fn StepForm(step: Step, proto: Proto) -> impl IntoView {
                     error.set(None);
                     let label = run_label(step.title, &json, proto);
                     runner.run(store, label, vec![json]);
+                    reveal_results();
                 }
                 Err(message) => error.set(Some(message)),
             }
@@ -326,7 +380,10 @@ fn StepForm(step: Step, proto: Proto) -> impl IntoView {
                 submit();
             }
         >
-            <h3>{step.title}</h3>
+            <header class="step-head">
+                <h3>{step.title}</h3>
+                <code class="step-code" title="The action name in scenario files">{step.name}</code>
+            </header>
             <p class="muted">{sentence_case(step.summary)}</p>
             <div class="mode-tabs" role="tablist" aria-label="Editor">
                 <button
@@ -385,7 +442,6 @@ fn StepForm(step: Step, proto: Proto) -> impl IntoView {
                     type="submit"
                     disabled=move || runner.running.get().is_some()
                 >
-                    <Icon glyph=Glyph::Play/>
                     "Run step"
                 </button>
                 <span class="run-note muted" role="status">

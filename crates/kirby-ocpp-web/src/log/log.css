@@ -36,7 +36,7 @@
   min-height: 0;
   overflow: auto;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   background: var(--surface);
 }
 
@@ -50,16 +50,16 @@
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
   align-items: center;
-  column-gap: 10px;
+  column-gap: 12px;
   width: 100%;
-  padding: 3px 10px;
+  min-height: 30px;
+  padding: 4px 12px 4px 9px;
   border: 0;
   border-bottom: 1px solid var(--border);
   border-left: 3px solid transparent;
   background: transparent;
   text-align: left;
-  font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .frame:hover {
@@ -72,7 +72,7 @@
 
 /* A CALLERROR stands out in red. */
 .frame-failure {
-  border-left-color: var(--bad);
+  border-left-color: var(--bad-dot);
   background: var(--bad-soft);
 }
 
@@ -85,14 +85,12 @@
   box-shadow: inset 0 0 0 1px var(--bad);
 }
 
-.frame-note {
-  border-left-color: var(--busy);
-  background: var(--busy-soft);
-}
-
-/* A log line that only repeats the answer of the frame above it. */
-.frame-echo > * {
-  opacity: 0.55;
+/* Log lines and notes are commentary: one quiet style, in the UI font. */
+.frame-log .frame-summary,
+.frame-note .frame-summary,
+.frame-other .frame-summary {
+  font-family: var(--font);
+  font-size: 13px;
 }
 
 .frame-time {
@@ -105,7 +103,8 @@
 }
 
 .kind {
-  font-weight: 600;
+  font-size: 12.5px;
+  font-weight: 500;
 }
 
 .kind-call,
@@ -131,8 +130,15 @@
   color: var(--busy);
 }
 
+/* The action and the payload are protocol data: monospace. */
+.frame-action,
+.frame-summary {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
 .frame-action {
-  font-weight: 600;
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

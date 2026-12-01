@@ -104,7 +104,13 @@ fn Header() -> impl IntoView {
     };
     view! {
         <header class="topbar">
-            <a class="brand" href=Route::Fleet.hash()>"kirby-ocpp"</a>
+            <a class="brand" href=Route::Fleet.hash() aria-label="kirby-ocpp">
+                <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+                    <rect class="brand-mark-bg" width="32" height="32" rx="7"/>
+                    <path class="brand-mark-fg" d="M18 5 9 18h6l-1 9 9-13h-6z"/>
+                </svg>
+                <span class="brand-name">"kirby-ocpp"</span>
+            </a>
             <span class="version">{move || {
                 let version = store.version.get();
                 if version.is_empty() { String::new() } else { format!("v{version}") }

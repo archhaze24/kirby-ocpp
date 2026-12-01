@@ -181,7 +181,7 @@ pub fn LogTab(id: String) -> impl IntoView {
                     />
                 </label>
                 <label class="field-inline">
-                    <span>"Show"</span>
+                    <span>"Kind"</span>
                     <select
                         class="input"
                         prop:value=move || kind.get().value()
@@ -215,13 +215,13 @@ pub fn LogTab(id: String) -> impl IntoView {
                 >
                     {move || if paused.get().is_some() { "Resume" } else { "Pause" }}
                 </button>
-                <label class="check">
+                <label class="check" title="Keep the newest row in view">
                     <input
                         type="checkbox"
                         prop:checked=move || follow.get()
                         on:change=move |e| follow.set(event_target_checked(&e))
                     />
-                    <span>"Follow the newest"</span>
+                    <span>"Follow"</span>
                 </label>
                 <button class="button" type="button" title="Hide the rows shown so far" on:click=clear>"Clear"</button>
                 <span class="muted count-note" role="status">
@@ -340,7 +340,10 @@ fn FrameDetail(
                 view! {
                     <header class="detail-head">
                         <h3 class="detail-title">{title}</h3>
-                        <span class=chip_class(entry.kind)>{entry.kind.label()}</span>
+                        // A log line or a note is titled by its kind already.
+                        {entry.kind.is_frame().then(|| view! {
+                            <span class=chip_class(entry.kind)>{entry.kind.label()}</span>
+                        })}
                         {entry.dir.map(|d| view! {
                             <span class=format!("dir dir-{}", d.class()) title=d.title()>{d.word()}</span>
                         })}
@@ -366,7 +369,13 @@ fn FrameDetail(
                             }
                         })}
                     </dl>
-                    <Payload title=payload_title entry=entry.clone()/>
+                    {match entry.body() {
+                        // Short text reads as text, not as a code block.
+                        Value::String(text) if !entry.kind.is_frame() && !text.contains('\n') => {
+                            view! { <p class="detail-text">{clean(&text)}</p> }.into_any()
+                        }
+                        _ => view! { <Payload title=payload_title entry=entry.clone()/> }.into_any(),
+                    }}
                     {match other {
                         Some(other) => {
                             let other_for_select = other.key;

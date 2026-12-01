@@ -1,33 +1,65 @@
-/* Station list: a grid of station cards. */
+/* Station list: a grid of compact station cards that name only what deviates. */
 
 .fleet {
   min-width: 0;
 }
 
+.page-heading {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.page-sub {
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.fleet-head-row {
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
 .fleet-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
-  gap: var(--gap);
+  grid-template-columns: repeat(auto-fill, minmax(min(232px, 100%), 1fr));
+  gap: 8px;
 }
 
 .fleet-card {
   display: grid;
   align-content: start;
-  gap: 8px;
-  padding: 12px 14px;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   background: var(--surface);
   color: inherit;
   text-decoration: none;
+  transition: border-color 80ms ease;
 }
 
 .fleet-card:hover {
-  border-color: var(--accent);
-  box-shadow: 0 1px 6px rgb(15 23 42 / 10%);
+  border-color: var(--border-strong);
+  background: var(--surface);
 }
 
-.fleet-head {
+.fleet-card:hover .fleet-id {
+  color: var(--accent-fg);
+}
+
+.fleet-card.offline {
+  background: transparent;
+}
+
+.fleet-card.offline .fleet-id {
+  color: var(--muted);
+}
+
+.fleet-top {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -37,34 +69,31 @@
 .fleet-id {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 15px;
-  font-weight: 650;
+  font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.fleet-sub {
-  min-height: 1.45em;
+.fleet-proto {
+  flex: 0 0 auto;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.fleet-state {
+  min-width: 0;
+  padding-left: 16px;
+  font-size: 12.5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* One chip per connector or EVSE, colored by its status. */
-.fleet-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-height: 22px;
-}
-
-.fleet-chips .chip {
-  font-weight: 500;
 }
 
 .fleet-foot {
-  font-size: 12.5px;
+  padding-left: 16px;
+  color: var(--faint);
+  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -72,16 +101,23 @@
 
 .fleet-filter {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
-  margin-bottom: 12px;
+  gap: 8px;
+  flex: 0 1 320px;
+  min-width: 0;
 }
 
 .fleet-filter .input {
-  flex: 0 1 420px;
+  flex: 1 1 auto;
 }
 
-.fleet-filter .muted {
+.fleet-count {
   font-size: 12.5px;
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .fleet-filter {
+    flex: 1 1 100%;
+  }
 }

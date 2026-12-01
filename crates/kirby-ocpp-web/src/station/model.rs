@@ -228,9 +228,8 @@ pub fn read(state: &Value, proto: Proto) -> Overview {
 pub fn status_tone(status: &str) -> &'static str {
     match status {
         "Available" => "ok",
-        "Preparing" | "Charging" | "Occupied" | "SuspendedEV" | "SuspendedEVSE" | "Finishing" => {
-            "busy"
-        }
+        "Charging" | "Occupied" => "active",
+        "Preparing" | "SuspendedEV" | "SuspendedEVSE" | "Finishing" => "busy",
         "Reserved" => "info",
         "Faulted" => "bad",
         "Unavailable" => "off",
@@ -246,6 +245,104 @@ pub fn energy(wh: u64) -> String {
         format!("{kwh:.2} kWh")
     } else {
         format!("{wh} Wh")
+    }
+}
+
+/// [`energy`] as the number and its unit apart, for a large value with a small unit.
+pub fn energy_parts(wh: u64) -> (String, &'static str) {
+    if wh >= 1000 {
+        #[allow(clippy::cast_precision_loss)]
+        let kwh = wh as f64 / 1000.0;
+        (format!("{kwh:.2}"), "kWh")
+    } else {
+        (wh.to_string(), "Wh")
+    }
+}
+
+/// What a unit with a transaction is doing, in words, and its tone: the charging state of a 2.x
+/// transaction, the connector status (or the transaction phase) in 1.6.
+pub fn charge_state(proto: Proto, unit: &Unit) -> (String, &'static str) {
+    let Some(tx) = &unit.tx else {
+        return (unit.status.clone(), status_tone(&unit.status));
+    };
+    let state = if proto.is_v2() {
+        tx.phase.as_str()
+    } else {
+        match tx.phase.as_str() {
+            "pending_start" => "Starting",
+            "stopping" => "Stopping",
+            _ => unit.status.as_str(),
+        }
+    };
+    let (words, tone) = match state {
+        "Charging" => ("Charging", "active"),
+        "SuspendedEV" => ("Suspended by the EV", "busy"),
+        "SuspendedEVSE" => ("Suspended by the station", "busy"),
+        "EVConnected" => ("EV connected, not charging", "busy"),
+        "Idle" => ("Idle", "idle"),
+        "Preparing" | "Starting" => ("Starting", "busy"),
+        "Finishing" | "Stopping" => ("Stopping", "busy"),
+        "Faulted" => ("Faulted", "bad"),
+        other => (other, status_tone(other)),
+    };
+    (words.to_owned(), tone)
+}
+
+/// Whether the energy of a running transaction grows only by meter samples: without the EV
+/// battery model (`--ev-battery-wh`) the station reports no SoC and its meter stands still.
+/// The charging state of the running transaction, only when the status chip of the card does
+/// not already say it (a 2.x EVSE is `Occupied` whatever the transaction does).
+pub fn state_word(proto: Proto, unit: &Unit) -> Option<(String, &'static str)> {
+    unit.tx.as_ref()?;
+    let (words, tone) = charge_state(proto, unit);
+    (words != unit.status).then_some((words, tone))
+}
+
+/// Whether the meter register belongs in the line of facts: always without a transaction,
+/// and with one only when it differs from the energy of the transaction.
+pub fn meter_in_meta(unit: &Unit) -> bool {
+    unit.tx
+        .as_ref()
+        .is_none_or(|tx| tx.energy_wh != Some(unit.meter_wh))
+}
+
+/// The unit the step runner starts on: the first one without an EV, a transaction or a fault,
+/// else the first one.
+pub fn free_unit(units: &[Unit]) -> Option<u32> {
+    units
+        .iter()
+        .find(|u| {
+            !u.ev_connected
+                && u.tx.is_none()
+                && !u.faulted
+                && !matches!(u.status.as_str(), "Faulted" | "Unavailable")
+        })
+        .or_else(|| units.first())
+        .map(|u| u.number)
+}
+
+/// Whether Present token is the leading action of the card: it starts a transaction, so it
+/// leads only while none runs.
+pub fn present_leads(unit: &Unit) -> bool {
+    unit.tx.is_none()
+}
+
+pub fn needs_meter_sample(unit: &Unit) -> bool {
+    unit.tx.as_ref().is_some_and(|tx| !tx.is_stopping()) && unit.soc.is_none()
+}
+
+/// The line a unit without a transaction shows: what it is, or what to do next.
+pub fn idle_hint(unit: &Unit) -> &'static str {
+    if unit.faulted || unit.status == "Faulted" {
+        "Faulted. Clear the fault to use it again."
+    } else if unit.status == "Unavailable" {
+        "Unavailable. It starts no transaction until it is available again."
+    } else if unit.reservation.is_some() {
+        "Reserved. Present the reserved token to start a transaction."
+    } else if unit.ev_connected {
+        "Present a token to start a transaction."
+    } else {
+        "Plug in, then present a token to start a transaction."
     }
 }
 
@@ -390,11 +487,169 @@ mod tests {
     #[test]
     fn statuses_have_tones() {
         assert_eq!(status_tone("Available"), "ok");
-        assert_eq!(status_tone("Charging"), "busy");
-        assert_eq!(status_tone("Occupied"), "busy");
+        assert_eq!(status_tone("Charging"), "active");
+        assert_eq!(status_tone("Occupied"), "active");
+        assert_eq!(status_tone("SuspendedEV"), "busy");
+        assert_eq!(status_tone("Preparing"), "busy");
         assert_eq!(status_tone("Faulted"), "bad");
         assert_eq!(status_tone("Reserved"), "info");
         assert_eq!(status_tone("Unavailable"), "off");
         assert_eq!(status_tone("???"), "idle");
+    }
+
+    #[test]
+    fn energy_splits_into_value_and_unit() {
+        assert_eq!(energy_parts(0), ("0".to_owned(), "Wh"));
+        assert_eq!(energy_parts(999), ("999".to_owned(), "Wh"));
+        assert_eq!(energy_parts(12_345), ("12.35".to_owned(), "kWh"));
+    }
+
+    fn charging_unit(phase: &str, status: &str, soc: Option<u8>) -> Unit {
+        Unit {
+            number: 1,
+            status: status.to_owned(),
+            ev_connected: true,
+            tx: Some(Tx {
+                id: "1".to_owned(),
+                phase: phase.to_owned(),
+                token: None,
+                energy_wh: Some(0),
+                started_at: None,
+            }),
+            soc,
+            ..Unit::default()
+        }
+    }
+
+    #[test]
+    fn the_charging_state_reads_in_words() {
+        let v2 = charging_unit("Charging", "Occupied", None);
+        assert_eq!(
+            charge_state(Proto::V201, &v2),
+            ("Charging".to_owned(), "active")
+        );
+        let v2 = charging_unit("SuspendedEV", "Occupied", None);
+        assert_eq!(
+            charge_state(Proto::V21, &v2),
+            ("Suspended by the EV".to_owned(), "busy")
+        );
+        let v2 = charging_unit("EVConnected", "Occupied", None);
+        assert_eq!(
+            charge_state(Proto::V21, &v2).0,
+            "EV connected, not charging"
+        );
+        let v16 = charging_unit("active", "Charging", None);
+        assert_eq!(
+            charge_state(Proto::V16, &v16),
+            ("Charging".to_owned(), "active")
+        );
+        let v16 = charging_unit("active", "SuspendedEVSE", None);
+        assert_eq!(charge_state(Proto::V16, &v16).0, "Suspended by the station");
+        let v16 = charging_unit("pending_start", "Preparing", None);
+        assert_eq!(charge_state(Proto::V16, &v16).0, "Starting");
+        let v16 = charging_unit("stopping", "Finishing", None);
+        assert_eq!(charge_state(Proto::V16, &v16).0, "Stopping");
+    }
+
+    #[test]
+    fn energy_waits_for_a_meter_sample_without_the_ev_model() {
+        assert!(needs_meter_sample(&charging_unit(
+            "Charging", "Occupied", None
+        )));
+        assert!(!needs_meter_sample(&charging_unit(
+            "Charging",
+            "Occupied",
+            Some(40)
+        )));
+        assert!(!needs_meter_sample(&charging_unit(
+            "stopping",
+            "Finishing",
+            None
+        )));
+        assert!(!needs_meter_sample(&Unit::default()));
+    }
+
+    #[test]
+    fn the_charging_state_shows_only_when_the_status_does_not_say_it() {
+        // 1.6: the connector status already says Charging.
+        let v16 = charging_unit("active", "Charging", None);
+        assert_eq!(state_word(Proto::V16, &v16), None);
+        let v16 = charging_unit("pending_start", "Preparing", None);
+        assert_eq!(
+            state_word(Proto::V16, &v16),
+            Some(("Starting".to_owned(), "busy"))
+        );
+        // 2.x: the EVSE is Occupied, the transaction says what it does.
+        let v2 = charging_unit("Charging", "Occupied", None);
+        assert_eq!(
+            state_word(Proto::V201, &v2),
+            Some(("Charging".to_owned(), "active"))
+        );
+        assert_eq!(state_word(Proto::V201, &Unit::default()), None);
+    }
+
+    #[test]
+    fn the_meter_joins_the_facts_only_when_it_adds_something() {
+        // No transaction: the meter is the only energy figure.
+        assert!(meter_in_meta(&Unit::default()));
+        // The transaction energy equals the meter: said once, in the transaction block.
+        let mut unit = charging_unit("active", "Charging", None);
+        assert!(!meter_in_meta(&unit));
+        // The meter started above zero: the register differs from the transaction energy.
+        unit.meter_wh = 3500;
+        assert!(meter_in_meta(&unit));
+    }
+
+    #[test]
+    fn the_step_runner_starts_on_a_free_unit() {
+        let busy = charging_unit("Charging", "Charging", None);
+        let free = Unit {
+            number: 2,
+            status: "Available".to_owned(),
+            ..Unit::default()
+        };
+        assert_eq!(free_unit(&[busy.clone(), free]), Some(2));
+        // Nothing free: the first unit.
+        assert_eq!(free_unit(std::slice::from_ref(&busy)), Some(1));
+        let faulted = Unit {
+            number: 3,
+            status: "Faulted".to_owned(),
+            faulted: true,
+            ..Unit::default()
+        };
+        assert_eq!(free_unit(&[busy, faulted]), Some(1));
+        assert_eq!(free_unit(&[]), None);
+    }
+
+    #[test]
+    fn present_token_leads_only_without_a_transaction() {
+        assert!(present_leads(&Unit::default()));
+        assert!(!present_leads(&charging_unit("Charging", "Occupied", None)));
+    }
+
+    #[test]
+    fn an_idle_unit_says_what_to_do_next() {
+        let mut unit = Unit {
+            status: "Available".to_owned(),
+            ..Unit::default()
+        };
+        assert_eq!(
+            idle_hint(&unit),
+            "Plug in, then present a token to start a transaction."
+        );
+        unit.ev_connected = true;
+        assert_eq!(idle_hint(&unit), "Present a token to start a transaction.");
+        unit.status = "Faulted".to_owned();
+        unit.faulted = true;
+        assert_eq!(
+            idle_hint(&unit),
+            "Faulted. Clear the fault to use it again."
+        );
+        unit.status = "Unavailable".to_owned();
+        unit.faulted = false;
+        assert_eq!(
+            idle_hint(&unit),
+            "Unavailable. It starts no transaction until it is available again."
+        );
     }
 }

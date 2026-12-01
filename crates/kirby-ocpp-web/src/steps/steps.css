@@ -3,21 +3,36 @@
 /* The runner: the step list, the form and the results side by side on a wide screen; the
    results under the form on a medium one; everything stacked on a phone. */
 .runner {
-  margin-bottom: 18px;
-  padding: 12px 14px;
+  margin-bottom: 16px;
+  padding: 16px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   background: var(--surface);
+}
+
+.runner > .section-head {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 2px 12px;
+  margin-bottom: 12px;
+}
+
+.runner > .section-head h3 {
+  white-space: nowrap;
+}
+
+.runner-note {
+  font-size: 12.5px;
 }
 
 .runner-body {
   display: grid;
-  grid-template-columns: 250px minmax(0, 1fr);
+  grid-template-columns: 232px minmax(0, 1fr);
   grid-template-areas:
     "list form"
     "list results";
   grid-template-rows: auto 1fr;
-  gap: var(--gap) 18px;
+  gap: 16px 24px;
   align-items: start;
 }
 
@@ -40,19 +55,20 @@
 
 @media (min-width: 1180px) {
   .runner-body {
-    grid-template-columns: 250px minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: 232px minmax(0, 1fr) minmax(0, 1fr);
     grid-template-areas: "list form results";
     grid-template-rows: auto;
   }
 
   .runner-results {
-    padding-left: 18px;
+    min-height: 100%;
+    padding-left: 24px;
     border-left: 1px solid var(--border);
   }
 
   /* The results scroll inside the runner, next to the form. */
   .results-list {
-    max-height: 420px;
+    max-height: 440px;
     overflow-y: auto;
   }
 }
@@ -61,27 +77,35 @@
 .step-scroll {
   position: relative;
   height: 380px;
-  padding: 2px;
+  margin: 0 -4px;
+  padding: 0 4px;
   overflow-y: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
 }
 
 .step-group {
-  padding: 8px 8px 2px;
-  color: var(--muted);
-  font-size: 11.5px;
-  font-weight: 650;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
+  padding: 16px 8px 4px;
+  color: var(--faint);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* The select stands in for the list on narrow screens only. */
+.step-select {
+  display: none;
+}
+
+/* Every heading is the first child of its group: only the first group sits at the top. */
+.step-scroll > [role="group"]:first-of-type .step-group {
+  padding-top: 2px;
 }
 
 .step-item {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 4px 8px;
-  border-radius: 4px;
+  align-items: center;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  color: var(--text);
   cursor: pointer;
 }
 
@@ -90,8 +114,8 @@
 }
 
 .step-item.selected {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--surface-3);
+  font-weight: 500;
 }
 
 .step-item:focus-visible {
@@ -106,66 +130,66 @@
   white-space: nowrap;
 }
 
-.step-item.selected .step-title {
-  font-weight: 600;
-}
-
-/* The step name gives way first when the line is short. */
-.step-name {
-  flex: 0 100 auto;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--muted);
-  font-family: var(--mono);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .step-form {
   display: grid;
   gap: 6px;
   min-width: 0;
-  max-width: 720px;
+  max-width: 640px;
+}
+
+.step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
 }
 
 .step-form h3 {
   font-size: 16px;
 }
 
+.step-code {
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+/* The editor switch: a small segmented control. */
 .mode-tabs {
   display: inline-flex;
   width: max-content;
-  margin: 4px 0 6px;
-  border: 1px solid var(--border-strong);
+  margin: 6px 0 8px;
+  padding: 2px;
   border-radius: var(--radius);
-  overflow: hidden;
-}
-
-.mode-tab {
-  height: 28px;
-  padding: 0 12px;
-  border: 0;
-  background: var(--surface);
-  color: var(--muted);
-}
-
-.mode-tab + .mode-tab {
-  border-left: 1px solid var(--border-strong);
-}
-
-.mode-tab:hover {
   background: var(--surface-2);
 }
 
+.mode-tab {
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.mode-tab:hover {
+  color: var(--text);
+}
+
 .mode-tab.active {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 600;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / 6%);
 }
 
 .mode-tabs :focus-visible {
-  outline-offset: -2px;
+  outline-offset: -1px;
 }
 
 .run-note {
@@ -177,23 +201,24 @@
 /* Results */
 
 .results .section-head {
-  margin-bottom: 2px;
+  margin-bottom: 4px;
 }
 
 .results .empty {
-  padding: 8px 0;
+  padding: 4px 0;
   font-size: 13px;
 }
 
 .outcome {
   display: grid;
-  gap: 4px;
-  padding: 8px 0;
+  gap: 6px;
+  padding: 10px 0;
   border-top: 1px solid var(--border);
 }
 
 .results-list > .outcome:first-of-type {
   border-top: 0;
+  padding-top: 4px;
 }
 
 .outcome header {
@@ -205,6 +230,7 @@
 
 .outcome-label {
   min-width: 0;
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 
@@ -213,33 +239,20 @@
   white-space: nowrap;
 }
 
-.outcome-step {
-  color: var(--muted);
-  font-size: 11.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .outcome-line {
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
 
 .evidence h5 {
-  margin: 0 0 2px;
+  margin: 0 0 4px;
   color: var(--muted);
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
 }
 
 .outcome pre.json {
   max-height: 34vh;
-}
-
-.outcome [aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
 }
 
 @media (max-width: 860px) {
@@ -252,7 +265,17 @@
     grid-template-rows: auto;
   }
 
+  .step-select {
+    display: block;
+  }
+
+  .step-search,
   .step-scroll {
-    height: 220px;
+    display: none;
+  }
+
+  .runner-results {
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
   }
 }

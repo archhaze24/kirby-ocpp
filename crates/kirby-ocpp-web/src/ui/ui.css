@@ -1,21 +1,45 @@
-/* Shared pieces: controls, badges, chips, tables, sections and the token dialog. */
+/* Shared pieces: controls, badges, chips, tables, sections and the token dialog. The same
+   copy is in both web UIs.
+
+   Controls (buttons, fields, selects) share one text size, 13 px; small buttons and meta text
+   use 12 px. */
 
 .input {
   width: 100%;
   min-width: 0;
-  height: 34px;
-  padding: 0 9px;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   background: var(--surface);
+  transition: border-color 80ms ease, box-shadow 80ms ease;
+}
+
+.input::placeholder {
+  color: var(--faint);
+}
+
+.input:hover:not(:disabled, :focus) {
+  border-color: var(--faint);
+}
+
+.input:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.input[aria-invalid="true"] {
+  border-color: var(--bad-dot);
 }
 
 /* One height for every single-line control, so a row of fields lines up. */
 textarea.input {
   height: auto;
-  padding: 6px 9px;
+  padding: 7px 10px;
   resize: vertical;
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
 select.input {
@@ -32,23 +56,28 @@ select.input {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 34px;
+  height: 32px;
   padding: 0 12px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
   white-space: nowrap;
+  transition: background-color 80ms ease, border-color 80ms ease;
 }
 
 .button .icon {
   width: 15px;
   height: 15px;
+  color: var(--muted);
 }
 
 .button.small {
-  height: 28px;
-  padding: 0 9px;
-  font-size: 12.5px;
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
 }
 
 .button.small .icon {
@@ -56,24 +85,127 @@ select.input {
   height: 14px;
 }
 
+.button:hover:not(:disabled) {
+  border-color: var(--faint);
+  background: var(--surface-2);
+}
+
+.button:active:not(:disabled) {
+  background: var(--surface-3);
+}
+
+.button:disabled {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--faint);
+  cursor: not-allowed;
+}
+
+.button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.button.primary .icon {
+  color: inherit;
+}
+
+.button.primary:hover:not(:disabled) {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+}
+
+.button.primary:disabled {
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--faint);
+}
+
+.button.danger {
+  color: var(--bad);
+}
+
+.button.danger:hover:not(:disabled) {
+  border-color: var(--bad-line);
+  background: var(--bad-soft);
+}
+
 /* A button that waits for its second click. */
 .button.armed,
 .button.primary.armed {
-  border-color: var(--bad);
-  background: var(--bad);
+  border-color: var(--bad-dot);
+  background: var(--bad-dot);
   color: var(--on-bad);
-  font-weight: 600;
 }
 
 .button.armed:hover:not(:disabled),
 .button.primary.armed:hover:not(:disabled) {
-  background: var(--bad);
-  filter: brightness(1.08);
+  border-color: var(--bad-dot);
+  background: var(--bad-dot);
+  filter: brightness(1.06);
 }
 
 .button.copy.done {
-  border-color: var(--ok);
+  border-color: var(--ok-dot);
   color: var(--ok);
+}
+
+.button.copy.done .icon {
+  color: inherit;
+}
+
+/* A toggle that is on. */
+.button[aria-pressed="true"] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-fg);
+}
+
+/* A row of toggles that filter a list by group, each with its count. */
+.group-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.group-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.group-option:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.group-option[aria-pressed="true"] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-fg);
+}
+
+.group-count {
+  color: var(--faint);
+}
+
+.group-option[aria-pressed="true"] .group-count {
+  color: inherit;
+}
+
+.group-needs-attention .group-count {
+  color: var(--bad);
+  font-weight: 600;
 }
 
 .long-id {
@@ -83,77 +215,52 @@ select.input {
 }
 
 .long-id .copy {
-  height: 24px;
-  padding: 0 6px;
-}
-
-.button:hover:not(:disabled) {
-  background: var(--surface-2);
-}
-
-.button:disabled {
-  background: var(--surface-2);
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.button.primary {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--accent-text);
-  font-weight: 600;
-}
-
-.button.primary:hover:not(:disabled) {
-  filter: brightness(1.08);
-  background: var(--accent);
-}
-
-.button.danger {
-  border-color: var(--bad);
-  color: var(--bad);
+  height: 22px;
+  padding: 0 5px;
 }
 
 .link {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--accent);
+  color: var(--accent-fg);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
-/* The direction of a frame: sent by the station (in) or by the CSMS (out). */
+/* The direction of a frame, In or Out, as a neutral tag: the kind column next to it carries
+   the color of the row. */
 .dir {
   display: inline-block;
-  padding: 0 6px;
+  min-width: 32px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
   border-radius: 4px;
-  font-family: var(--mono);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 18px;
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 16px;
   text-align: center;
 }
 
 .dir-in {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--surface-2);
 }
 
 .dir-out {
-  background: var(--info-soft);
-  color: var(--info);
+  background: var(--surface);
 }
 
 .empty {
-  padding: 14px 4px;
+  padding: 12px 0;
   color: var(--muted);
 }
 
 .error {
-  margin: 8px 0;
-  padding: 8px 10px;
-  border: 1px solid var(--bad);
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--bad-line);
   border-radius: var(--radius);
   background: var(--bad-soft);
   color: var(--bad);
@@ -161,64 +268,105 @@ select.input {
 }
 
 .note {
-  margin: 8px 0;
-  padding: 8px 10px;
-  border: 1px solid var(--busy);
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--busy-dot);
   border-radius: var(--radius);
-  background: var(--busy-soft);
+  background: var(--surface);
 }
 
+/* A neutral label such as the protocol version. */
 .badge {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
   padding: 0 7px;
-  border-radius: 999px;
-  background: var(--surface-2);
   border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
   color: var(--muted);
-  font-size: 11.5px;
-  line-height: 18px;
+  font-size: 12px;
+  font-weight: 500;
   white-space: nowrap;
 }
 
+.badge.ok {
+  border-color: transparent;
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.badge.busy,
 .badge.tx {
-  border-color: var(--busy);
+  border-color: transparent;
   background: var(--busy-soft);
   color: var(--busy);
+}
+
+.badge.active {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent-fg);
+}
+
+.badge.bad {
+  border-color: transparent;
+  background: var(--bad-soft);
+  color: var(--bad);
 }
 
 .dot {
   display: inline-block;
   flex: 0 0 auto;
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--off);
 }
 
 .dot-ok {
-  background: var(--ok);
+  background: var(--ok-dot);
 }
 
 .dot-busy {
-  background: var(--busy);
+  background: var(--busy-dot);
 }
 
 .dot-info {
-  background: var(--info);
+  background: var(--info-dot);
+}
+
+.dot-active {
+  background: var(--accent);
 }
 
 .dot-bad {
-  background: var(--bad);
+  background: var(--bad-dot);
 }
 
+/* A status: a dot in its color, then the word. */
 .chip {
-  display: inline-block;
-  padding: 1px 9px;
-  border-radius: 4px;
-  font-size: 12px;
-  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
   background: var(--off-soft);
   color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.chip::before {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--off);
+  content: "";
 }
 
 .chip-ok {
@@ -226,9 +374,17 @@ select.input {
   color: var(--ok);
 }
 
+.chip-ok::before {
+  background: var(--ok-dot);
+}
+
 .chip-busy {
   background: var(--busy-soft);
   color: var(--busy);
+}
+
+.chip-busy::before {
+  background: var(--busy-dot);
 }
 
 .chip-info {
@@ -236,18 +392,64 @@ select.input {
   color: var(--info);
 }
 
+.chip-info::before {
+  background: var(--info-dot);
+}
+
+.chip-active {
+  background: var(--accent-soft);
+  color: var(--accent-fg);
+}
+
+.chip-active::before {
+  background: var(--accent);
+}
+
 .chip-bad {
   background: var(--bad-soft);
   color: var(--bad);
 }
 
+.chip-bad::before {
+  background: var(--bad-dot);
+}
+
+/* Text in the color of a state. */
+.tone-active {
+  color: var(--accent-fg);
+  font-weight: 500;
+}
+
+.tone-busy {
+  color: var(--busy);
+  font-weight: 500;
+}
+
+.tone-bad {
+  color: var(--bad);
+  font-weight: 500;
+}
+
+.tone-ok {
+  color: var(--ok);
+  font-weight: 500;
+}
+
+.tone-off {
+  color: var(--muted);
+}
+
+.tone-idle {
+  color: var(--faint);
+}
+
 /* Sections */
 
 .section {
-  margin-bottom: 18px;
-  padding: 12px 14px;
+  margin-bottom: 16px;
+  padding: 16px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   background: var(--surface);
 }
 
@@ -256,17 +458,13 @@ select.input {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 8px;
-}
-
-.section-head {
   min-height: 28px;
+  margin-bottom: 8px;
 }
 
 .section-head h3,
 .section-head h4 {
   font-size: 14px;
-  font-weight: 650;
 }
 
 .section-head h4 {
@@ -293,19 +491,25 @@ select.input {
 
 .table th,
 .table td {
-  padding: 6px 10px;
+  height: 38px;
+  padding: 4px 12px;
   border-bottom: 1px solid var(--border);
   text-align: left;
   white-space: nowrap;
 }
 
+.table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
 .table th {
   position: sticky;
   top: 0;
+  height: 34px;
   background: var(--surface);
   color: var(--muted);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .table .num {
@@ -329,6 +533,7 @@ pre.json {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: 60vh;
+  line-height: 1.5;
 }
 
 /* Payloads keep their lines and scroll sideways instead of breaking a token in two. */
@@ -356,9 +561,9 @@ pre.json.scroll {
   .table.stack tr {
     display: block;
     margin-bottom: 8px;
-    padding: 6px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border-radius: var(--radius-lg);
     background: var(--surface);
   }
 
@@ -371,7 +576,9 @@ pre.json.scroll {
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 4px 0;
+    height: auto;
+    min-height: 30px;
+    padding: 3px 0;
     border: 0;
     text-align: right;
     white-space: normal;
@@ -381,12 +588,15 @@ pre.json.scroll {
     flex: 0 0 auto;
     color: var(--muted);
     content: attr(data-label);
+    font-family: var(--font);
     font-size: 12px;
+    font-weight: 400;
     text-align: left;
   }
 
   .table.stack td.actions {
     justify-content: flex-end;
+    width: auto;
   }
 
   .table.stack td.actions::before {
@@ -404,13 +614,13 @@ pre.json.scroll {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 10px;
-  margin-bottom: 10px;
+  gap: 8px 12px;
+  margin-bottom: 12px;
 }
 
 .field-inline {
   display: grid;
-  gap: 2px;
+  gap: 4px;
   font-size: 12px;
   color: var(--muted);
 }
@@ -423,19 +633,34 @@ pre.json.scroll {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding-bottom: 6px;
+  height: 32px;
+  font-size: 13px;
+}
+
+.check input {
+  accent-color: var(--accent);
 }
 
 .field {
   display: grid;
-  gap: 3px;
-  margin-bottom: 10px;
+  gap: 4px;
+  margin-bottom: 12px;
   min-width: 0;
 }
 
 .field-label {
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* A single-line field is as wide as its values need, not as wide as the form. */
+.field > input.input,
+.field > select.input {
+  max-width: 360px;
+}
+
+.field > input.input[inputmode="numeric"] {
+  max-width: 140px;
 }
 
 .req {
@@ -460,15 +685,15 @@ pre.json.scroll {
 .form-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
-  margin-top: 6px;
+  margin-top: 4px;
 }
 
 .offline-note {
   align-self: center;
   color: var(--busy);
   font-size: 13px;
-  font-weight: 600;
 }
 
 .table .actions {
@@ -492,18 +717,22 @@ pre.json.scroll {
   display: grid;
   place-items: center;
   padding: 16px;
-  background: rgb(0 0 0 / 50%);
+  background: rgb(10 12 16 / 45%);
 }
 
 .modal {
   display: grid;
-  gap: 10px;
+  gap: 12px;
   width: min(420px, 100%);
-  padding: 18px;
+  padding: 20px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--surface);
   box-shadow: var(--shadow);
+}
+
+.modal h2 {
+  font-size: 16px;
 }
 
 .modal-actions {

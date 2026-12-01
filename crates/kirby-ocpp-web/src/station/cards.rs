@@ -4,14 +4,17 @@
 
 use leptos::prelude::*;
 
-use super::model::{Overview, Unit, energy, power, status_tone};
+use super::model::{
+    Overview, Unit, energy, energy_parts, idle_hint, meter_in_meta, needs_meter_sample, power,
+    present_leads, state_word, status_tone,
+};
 use super::quick::{self, Reason};
 use crate::steps::runner::use_runner;
 use crate::steps::table::{
     CONNECTOR_STATUSES, DEFAULT_TOKEN_TYPE, ERROR_CODES, Proto, TOKEN_TYPES,
 };
 use crate::store::use_store;
-use crate::ui::{Empty, short_id, unique_id};
+use crate::ui::{Empty, Time, short_id, unique_id};
 use crate::util::{self, clean};
 
 /// The token the card starts with, and where the last one used is kept.
@@ -36,10 +39,11 @@ fn Action(
     #[prop(into)] label: Signal<String>,
     #[prop(into)] title: Signal<String>,
     #[prop(into)] reason: Signal<Reason>,
-    #[prop(optional, into)] primary: bool,
+    #[prop(optional, into)] primary: MaybeProp<bool>,
     #[prop(optional, into)] class: &'static str,
     on_press: Callback<()>,
 ) -> impl IntoView {
+    let primary = move || primary.get().unwrap_or(false);
     let runner = use_runner();
     let why_id = unique_id("why");
     let why = Memo::new(move |_| match reason.get() {
@@ -96,16 +100,6 @@ pub fn HeaderActions(overview: Memo<Overview>) -> impl IntoView {
                     }
                 })
                 .collect_view()}
-            <span class="queue-note muted">
-                {move || {
-                    let queued = overview.with(|o| o.queued);
-                    if queued > 0 {
-                        format!("{queued} messages wait for a connection.")
-                    } else {
-                        String::new()
-                    }
-                }}
-            </span>
         </section>
     }
 }
@@ -139,11 +133,6 @@ pub fn Units(overview: Memo<Overview>, proto: Memo<Proto>) -> impl IntoView {
             />
         </section>
     }
-}
-
-/// `-` for a value that is not known.
-fn or_dash(text: Option<String>) -> String {
-    text.unwrap_or_else(|| "-".to_owned())
 }
 
 /// `Connector 1`, `EVSE 2`.
@@ -227,83 +216,125 @@ fn UnitCard(number: u32, unit: Memo<Unit>, proto: Memo<Proto>) -> impl IntoView 
     };
     let blocked = move |pick: fn(&quick::Gates) -> Reason| Signal::derive(move || gates.with(pick));
     view! {
-        <article class=move || format!("unit tile tile-{}", tone())>
+        <article class="unit" class:unit-alert=move || tone() == "bad">
             <header class="unit-head">
                 <h3 class="unit-title">{move || unit_name(proto.get(), number)}</h3>
-                <span class=move || format!("chip chip-{}", tone())>{move || unit.with(|u| clean(&u.status))}</span>
+                <span
+                    class=move || format!("chip chip-{}", tone())
+                    title=move || format!("Status sent to the CSMS: {}", unit.with(|u| clean(&u.status)))
+                >{move || unit.with(|u| clean(&u.status))}</span>
+                <span class="spacer"></span>
+                <span class="unit-cable" class:on=move || unit.with(|u| u.ev_connected)>
+                    {move || if unit.with(|u| u.ev_connected) { "EV plugged in" } else { "No EV" }}
+                </span>
             </header>
-            // The facts a protocol has are always there, so a value that changes moves nothing.
-            <dl class="unit-facts">
-                <div class="fact">
-                    <dt>"EV"</dt>
-                    <dd>{move || if unit.with(|u| u.ev_connected) { "Plugged in" } else { "Not plugged in" }}</dd>
-                </div>
-                <div class="fact">
-                    <dt>"Meter"</dt>
-                    <dd>{move || energy(unit.with(|u| u.meter_wh))}</dd>
-                </div>
-                <div class="fact">
-                    <dt>"Transaction"</dt>
-                    <dd>
-                        {move || unit.with(|u| match &u.tx {
-                            Some(tx) => view! {
-                                <span class="mono" title=clean(&tx.id)>{short_id(&clean(&tx.id))}</span>
-                                <span class="muted">{format!(" · {}", clean(&tx.phase).replace('_', " "))}</span>
-                            }
-                            .into_any(),
-                            None => view! { <span class="muted">"None"</span> }.into_any(),
-                        })}
-                    </dd>
-                </div>
-                <div class="fact">
-                    <dt>"Token"</dt>
-                    <dd>{move || or_dash(unit.with(|u| u.tx.as_ref().and_then(|t| t.token.clone())).map(|t| clean(&t)))}</dd>
-                </div>
-                <div class="fact">
-                    <dt>"Energy"</dt>
-                    <dd>{move || or_dash(unit.with(|u| u.tx.as_ref().and_then(|t| t.energy_wh)).map(energy))}</dd>
-                </div>
-                <div class="fact">
-                    <dt>"Battery"</dt>
-                    <dd>{move || or_dash(unit.with(|u| u.soc).map(|soc| format!("{soc} %")))}</dd>
-                </div>
+
+            // While a transaction runs, it leads the card: its id and token, what it does when
+            // the status chip does not say it, then the energy and the battery, large.
+            {move || match unit.with(|u| u.tx.clone()) {
+                Some(tx) => {
+                    let state = unit.with(|u| state_word(proto.get(), u));
+                    let (value, suffix) = energy_parts(tx.energy_wh.unwrap_or(0));
+                    let waiting = unit.with(needs_meter_sample);
+                    let soc = unit.with(|u| u.soc);
+                    let id = clean(&tx.id);
+                    view! {
+                        <div class="hero">
+                            <div class="hero-head">
+                                <span class="hero-tx">
+                                    "Transaction "
+                                    <span class="mono" title=id.clone()>{short_id(&id)}</span>
+                                </span>
+                                {tx.token.as_deref().map(|token| view! {
+                                    <span class="sep" aria-hidden="true">"·"</span>
+                                    <span class="mono hero-token" title="Token">{clean(token)}</span>
+                                })}
+                                <span class="spacer"></span>
+                                {state.map(|(words, tone)| view! {
+                                    <span class=format!("hero-state tone-{tone}") title="Charging state of the transaction">{words}</span>
+                                })}
+                                {tx.started_at.clone().map(|ts| view! {
+                                    <span class="hero-since">"since " <Time ts=ts/></span>
+                                })}
+                            </div>
+                            <div class="metrics">
+                                <div class="metric">
+                                    <span class="metric-label">"Energy"</span>
+                                    <span class="metric-value">{value}<small>{suffix}</small></span>
+                                    {waiting.then(|| view! {
+                                        <span
+                                            class="metric-hint"
+                                            title="This station runs without an EV battery model (--ev-battery-wh), so its meter stands still. Each meter sample adds the energy you enter."
+                                        >"No EV model: rises with each meter sample"</span>
+                                    })}
+                                </div>
+                                {soc.map(|soc| view! {
+                                    <div class="metric">
+                                        <span class="metric-label">"Battery"</span>
+                                        <span class="metric-value">{soc}<small>"%"</small></span>
+                                        <span class="soc-bar" role="img" aria-label=format!("State of charge {soc} %")>
+                                            // Set through the CSSOM: the page's CSP refuses style attributes.
+                                            <span class="soc-fill" style:width=format!("{}%", soc.min(100))></span>
+                                        </span>
+                                    </div>
+                                })}
+                            </div>
+                        </div>
+                    }
+                    .into_any()
+                }
+                None => view! {
+                    <p class="hero-idle">{move || unit.with(idle_hint)}</p>
+                }
+                .into_any(),
+            }}
+
+            // The rest of the facts in one small line; an error code or a reservation joins it
+            // only while there is one.
+            <dl class="unit-meta">
+                <Show when=move || unit.with(meter_in_meta)>
+                    <div>
+                        <dt>"Meter"</dt>
+                        <dd>{move || energy(unit.with(|u| u.meter_wh))}</dd>
+                    </div>
+                </Show>
                 <Show
                     when=is_v2
                     fallback=move || view! {
-                        <div class="fact">
-                            <dt>"Error"</dt>
-                            <dd class:bad-text=move || unit.with(|u| u.error_code.is_some())>
-                                {move || unit.with(|u| u.error_code.clone().map_or_else(|| "None".to_owned(), |c| clean(&c)))}
-                            </dd>
-                        </div>
+                        {move || unit.with(|u| u.error_code.clone()).map(|code| view! {
+                            <div>
+                                <dt>"Error code"</dt>
+                                <dd class="bad-text">{clean(&code)}</dd>
+                            </div>
+                        })}
                     }
                 >
-                    <div class="fact">
-                        <dt>"Connectors"</dt>
-                        <dd>{move || unit.with(|u| {
-                            if u.connectors.is_empty() {
-                                "-".to_owned()
-                            } else {
-                                u.connectors.iter().map(|(id, status)| format!("{id}: {}", clean(status))).collect::<Vec<_>>().join(", ")
-                            }
-                        })}</dd>
-                    </div>
-                    <div class="fact">
+                    <div>
                         <dt>"Offered power"</dt>
                         <dd>{move || unit.with(|u| u.offered_w.map_or_else(|| "No limit".to_owned(), power))}</dd>
                     </div>
+                    <Show when=move || unit.with(|u| u.connectors.len() > 1)>
+                        <div>
+                            <dt>"Connectors"</dt>
+                            <dd>{move || unit.with(|u| {
+                                u.connectors.iter().map(|(id, status)| format!("{id} {}", clean(status))).collect::<Vec<_>>().join(", ")
+                            })}</dd>
+                        </div>
+                    </Show>
                 </Show>
-                <div class="fact">
-                    <dt>"Reserved for"</dt>
-                    <dd>{move || or_dash(unit.with(|u| u.reservation.clone()).map(|r| clean(&r)))}</dd>
-                </div>
+                {move || unit.with(|u| u.reservation.clone()).map(|token| view! {
+                    <div>
+                        <dt>"Reserved for"</dt>
+                        <dd>{clean(&token)}</dd>
+                    </div>
+                })}
             </dl>
 
             // The controls, one row per task: the cable, the token, the transaction.
             <div class="unit-controls">
                 <div class="ctl">
                     <span class="ctl-label">"Cable"</span>
-                    <div class="ctl-body">
+                    <div class="ctl-body cable-body">
                         <Action
                             label=Signal::derive(move || cable.get().1.to_owned())
                             title=Signal::derive(move || cable.get().2.to_owned())
@@ -357,7 +388,7 @@ fn UnitCard(number: u32, unit: Memo<Unit>, proto: Memo<Proto>) -> impl IntoView 
                         <Action
                             label="Present token".to_owned()
                             title=present_title(proto.get_untracked()).to_owned()
-                            primary=true
+                            primary=Signal::derive(move || unit.with(present_leads))
                             reason=blocked(|g| g.token)
                             on_press=Callback::new(present)
                         />
@@ -365,10 +396,13 @@ fn UnitCard(number: u32, unit: Memo<Unit>, proto: Memo<Proto>) -> impl IntoView 
                 </div>
                 <div class="ctl">
                     <span class="ctl-label">"Transaction"</span>
-                    <div class="ctl-body">
+                    <div class="ctl-body tx-body">
                         <Action
                             label="Stop transaction".to_owned()
                             title="Stop the transaction with the reason Local".to_owned()
+                            class="stop-button"
+                            // The likely next step while a transaction runs.
+                            primary=Signal::derive(move || !unit.with(present_leads))
                             reason=blocked(|g| g.stop)
                             on_press=Callback::new(move |()| run_one("Stop transaction", quick::stop(proto.get_untracked(), number)))
                         />
@@ -398,6 +432,7 @@ fn UnitCard(number: u32, unit: Memo<Unit>, proto: Memo<Proto>) -> impl IntoView 
                             <Action
                                 label="Meter sample".to_owned()
                                 title="Advance the meter by this energy and send a sample".to_owned()
+                                class="sample-button"
                                 reason=blocked(|g| g.meter)
                                 on_press=Callback::new(sample)
                             />
