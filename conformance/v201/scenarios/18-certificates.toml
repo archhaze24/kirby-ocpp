@@ -1,0 +1,108 @@
+name = "conformance-v201-certificates"
+ocpp_version = "2.0.1"
+description = "InstallCertificate of every root kind, an invalid certificate, GetInstalledCertificateIds, DeleteCertificate, TriggerMessage for the charging station and V2G certificates, SignCertificate and a CertificateSigned the station must refuse"
+tags = ["conformance", "ocpp2.0.1"]
+
+# The CSMS script installs four self-signed roots and a certificate that is not one, lists
+# and deletes them, then triggers a certificate request and answers it with a certificate for
+# another key. The scenario asserts the commands and the messages the station sends.
+
+[[steps]]
+name = "tell the CSMS the station is ready"
+action = "data_transfer"
+vendor_id = "kirby-ocpp.conformance"
+message_id = "ready:certificates"
+
+[[steps]]
+name = "start of the observation window"
+action = "expect_call"
+call = "DataTransfer"
+direction = "out"
+match = { vendorId = "kirby-ocpp.conformance", messageId = "ready:certificates" }
+
+[[steps]]
+name = "InstallCertificate of a CSMS root arrives"
+action = "expect_call"
+call = "InstallCertificate"
+direction = "in"
+match = { certificateType = "CSMSRootCertificate" }
+
+[[steps]]
+name = "InstallCertificate of a manufacturer root arrives"
+action = "expect_call"
+call = "InstallCertificate"
+direction = "in"
+match = { certificateType = "ManufacturerRootCertificate" }
+
+[[steps]]
+name = "InstallCertificate of a V2G root arrives"
+action = "expect_call"
+call = "InstallCertificate"
+direction = "in"
+match = { certificateType = "V2GRootCertificate" }
+
+[[steps]]
+name = "InstallCertificate of a mobility operator root arrives"
+action = "expect_call"
+call = "InstallCertificate"
+direction = "in"
+match = { certificateType = "MORootCertificate" }
+
+[[steps]]
+name = "the roots are installed"
+action = "wait_for"
+condition = { kind = "certificate_installed", certificate_type = "MORootCertificate" }
+
+[[steps]]
+name = "GetInstalledCertificateIds for all types arrives"
+action = "expect_call"
+call = "GetInstalledCertificateIds"
+direction = "in"
+
+[[steps]]
+name = "DeleteCertificate arrives"
+action = "expect_call"
+call = "DeleteCertificate"
+direction = "in"
+
+[[steps]]
+name = "TriggerMessage(SignV2GCertificate) arrives"
+action = "expect_call"
+call = "TriggerMessage"
+direction = "in"
+match = { requestedMessage = "SignV2GCertificate" }
+
+[[steps]]
+name = "TriggerMessage(SignChargingStationCertificate) arrives"
+action = "expect_call"
+call = "TriggerMessage"
+direction = "in"
+match = { requestedMessage = "SignChargingStationCertificate" }
+
+[[steps]]
+name = "the station sends its certificate request"
+action = "expect_call"
+call = "SignCertificate"
+direction = "out"
+match = { certificateType = "ChargingStationCertificate" }
+timeout_ms = 5000
+
+[[steps]]
+name = "CertificateSigned arrives"
+action = "expect_call"
+call = "CertificateSigned"
+direction = "in"
+
+[[steps]]
+name = "the station reports the refused certificate"
+action = "expect_call"
+call = "SecurityEventNotification"
+direction = "out"
+match = { type = "InvalidChargingStationCertificate" }
+timeout_ms = 5000
+
+[[steps]]
+name = "tell the CSMS the scenario is over"
+action = "data_transfer"
+vendor_id = "kirby-ocpp.conformance"
+message_id = "done:certificates"

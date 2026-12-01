@@ -21,6 +21,67 @@ tags = ["conformance", "ocpp2.0.1"]
 [vars]
 station = "CP-CONF"
 vendor = "kirby-ocpp.conformance"
+# Self-signed test certificates of the certificates section (valid until 2126; no key exists).
+csms_root = """-----BEGIN CERTIFICATE-----
+MIIBgTCCASigAwIBAgIUQjHQ7aEnLeGA6y7QRsMdNz4NNEYwCgYIKoZIzj0EAwIw
+JjEkMCIGA1UEAwwba2lyYnktb2NwcCBjb25mb3JtYW5jZSBjc21zMCAXDTI2MTIw
+MTA3MzMzNloYDzIxMjYxMTA3MDczMzM2WjAmMSQwIgYDVQQDDBtraXJieS1vY3Bw
+IGNvbmZvcm1hbmNlIGNzbXMwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASubcYl
+ZtEwzFFgkZ3Lx7mi1lnHS7LLoV/UXiZRTLjIaMM0HWJvU90KBizwImtxbZBd/PiL
+m9UcC/oX+0/JfWFpozIwMDAdBgNVHQ4EFgQUA/jjOU0s00geB1EdU1Ep0NeEbOMw
+DwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNHADBEAiBxh/E1SuP0Np3NQy5/
+DW1ZXakwMiGd57YUJ3WkIHhSrwIge47sC1R31PKCaynzYhhwON+WjObwQzYYt3qn
+y2PBsWw=
+-----END CERTIFICATE-----
+"""
+manufacturer_root = """-----BEGIN CERTIFICATE-----
+MIIBkjCCATigAwIBAgIUWKN0rh3USwqb007a3qDnu6lhF2AwCgYIKoZIzj0EAwIw
+LjEsMCoGA1UEAwwja2lyYnktb2NwcCBjb25mb3JtYW5jZSBtYW51ZmFjdHVyZXIw
+IBcNMjYxMjAxMDczMzM2WhgPMjEyNjExMDcwNzMzMzZaMC4xLDAqBgNVBAMMI2tp
+cmJ5LW9jcHAgY29uZm9ybWFuY2UgbWFudWZhY3R1cmVyMFkwEwYHKoZIzj0CAQYI
+KoZIzj0DAQcDQgAEwQvap0uwusS9H39KWIykEbb+dLyvy+8qsG0JfHecOERrSArJ
+dvM1R32L1dkL7bhJZ374TjfFAHtCXCQBvN+Xy6MyMDAwHQYDVR0OBBYEFLcwZfeQ
+AvG7uqOPJPXBK7xRJTFOMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSAAw
+RQIhAJshjGJ9VwpEeqipZSm2b/o4RcSq6/umtsXZGQSA8rnlAiABfqX5E6MDjQ6O
+uOA2PSwcBBUNm5obDVSnsOZ7pvBIyQ==
+-----END CERTIFICATE-----
+"""
+v2g_root = """-----BEGIN CERTIFICATE-----
+MIIBfzCCASagAwIBAgIUcBBdpwwfHEhiiys4WHpbCJxGHqcwCgYIKoZIzj0EAwIw
+JTEjMCEGA1UEAwwaa2lyYnktb2NwcCBjb25mb3JtYW5jZSB2MmcwIBcNMjYxMjAx
+MDczMzM2WhgPMjEyNjExMDcwNzMzMzZaMCUxIzAhBgNVBAMMGmtpcmJ5LW9jcHAg
+Y29uZm9ybWFuY2UgdjJnMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEMXmcF99K
+Cgx0BtDi4QqRVgGr5c/Y2NOyG9B6b8fSHnnbjTwvKNWwwNAU8SDBTw7dm/dZ/Z44
+dCioIyhgK/YBVKMyMDAwHQYDVR0OBBYEFNgTlVlBoFZEl+j678yalAC/QzVsMA8G
+A1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDRwAwRAIgKg+YLaRuitbpPbTkeS/P
+taTVyV8G7tP+EcfJa3MVmc0CIGdf+TmYRzhjIU6tONQGCuw+KRyrqCsxps/iBjB4
+HV0x
+-----END CERTIFICATE-----
+"""
+mo_root = """-----BEGIN CERTIFICATE-----
+MIIBfjCCASSgAwIBAgIUJYPBFfOJ4B+jB94VNGzBWhadyD4wCgYIKoZIzj0EAwIw
+JDEiMCAGA1UEAwwZa2lyYnktb2NwcCBjb25mb3JtYW5jZSBtbzAgFw0yNjEyMDEw
+NzMzMzZaGA8yMTI2MTEwNzA3MzMzNlowJDEiMCAGA1UEAwwZa2lyYnktb2NwcCBj
+b25mb3JtYW5jZSBtbzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABI0RafFfGkXw
+aiYuqGtQ5q7OTUPqJzH12t7IzXvRVPR4li26Vzh09sBObrbpBSjuYsrP9tryzMSj
+Htt6F90NPAejMjAwMB0GA1UdDgQWBBR5LWQR/xLDoxWhSCEk5gkxmiISOzAPBgNV
+HRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIQCnuzXz4KFRbSoT7W3OiO8W
+v/YcfpgpCvlcItm0rKpwnAIgXKqTtfGfNceHyexlqPfdclJnqY7bSFhRfO9uv8qh
+UtI=
+-----END CERTIFICATE-----
+"""
+foreign_certificate = """-----BEGIN CERTIFICATE-----
+MIIBhjCCASygAwIBAgIUcO9Q03r48SfJgZaeg3EcHtw/xDAwCgYIKoZIzj0EAwIw
+KDEmMCQGA1UEAwwda2lyYnktb2NwcCBjb25mb3JtYW5jZSBzaWduZWQwIBcNMjYx
+MjAxMDczMzM2WhgPMjEyNjExMDcwNzMzMzZaMCgxJjAkBgNVBAMMHWtpcmJ5LW9j
+cHAgY29uZm9ybWFuY2Ugc2lnbmVkMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE
+/54CUZJgq5UGnZGSMIHLDfCoDR4jAQOmJx+Sdk8D67CLIcMNHVPdF8h+/ncqPkTb
+AhU4k5pHog+P6CNzZOU/iKMyMDAwHQYDVR0OBBYEFPb23Ej75fAAkgIoeJrhocpW
+srI0MA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSAAwRQIhAMXRRJr4ciJw
+KTptHV/vkA4C4VtL3ILSeMCaWrY7culsAiAtZ6n6RFruxsP1Rq2q7Z+CVSVrOLqn
+XYGP9XGgAP/TvA==
+-----END CERTIFICATE-----
+"""
 
 # ---------------------------------------------------------------------------------------
 # 01 conformance-v201-boot-pending
@@ -473,11 +534,11 @@ payload = { requestedMessage = "BootNotification" }
 expect_status = "Rejected"
 
 [[steps]]
-name = "trigger: SignCombinedCertificate is not implemented"
+name = "trigger: PublishFirmwareStatusNotification is not implemented"
 action = "call"
 station = "${station}"
 call = "TriggerMessage"
-payload = { requestedMessage = "SignCombinedCertificate" }
+payload = { requestedMessage = "PublishFirmwareStatusNotification" }
 expect_status = "NotImplemented"
 
 [[steps]]
@@ -2124,6 +2185,148 @@ name = "local-list-auth: the prepared Authorize answer was used"
 action = "faults"
 station = "${station}"
 expect_count = 0
+
+# ---------------------------------------------------------------------------------------
+# 18 conformance-v201-certificates
+#
+# The roots are self-signed test certificates valid until 2126 (no key exists for them).
+
+[[steps]]
+name = "certificates: station ready"
+action = "wait_call"
+call = "DataTransfer"
+station = "${station}"
+payload_contains = { vendorId = "${vendor}", messageId = "ready:certificates" }
+timeout_ms = 30000
+
+[[steps]]
+name = "certificates: a CSMS root is installed (M05)"
+action = "call"
+station = "${station}"
+call = "InstallCertificate"
+payload = { certificateType = "CSMSRootCertificate", certificate = "${csms_root}" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "certificates: a manufacturer root is installed"
+action = "call"
+station = "${station}"
+call = "InstallCertificate"
+payload = { certificateType = "ManufacturerRootCertificate", certificate = "${manufacturer_root}" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "certificates: a V2G root is installed"
+action = "call"
+station = "${station}"
+call = "InstallCertificate"
+payload = { certificateType = "V2GRootCertificate", certificate = "${v2g_root}" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "certificates: a mobility operator root is installed"
+action = "call"
+station = "${station}"
+call = "InstallCertificate"
+payload = { certificateType = "MORootCertificate", certificate = "${mo_root}" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "certificates: installing a root again is accepted"
+action = "call"
+station = "${station}"
+call = "InstallCertificate"
+payload = { certificateType = "MORootCertificate", certificate = "${mo_root}" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "certificates: text that is no certificate is rejected"
+action = "call"
+station = "${station}"
+call = "InstallCertificate"
+payload = { certificateType = "CSMSRootCertificate", certificate = "not a certificate" }
+expect_status = "Rejected"
+
+[[steps]]
+name = "certificates: GetInstalledCertificateIds lists the four roots"
+action = "call"
+station = "${station}"
+call = "GetInstalledCertificateIds"
+payload = {}
+expect_status = "Accepted"
+
+[[steps]]
+name = "certificates: the CSMS root alone"
+action = "call"
+station = "${station}"
+call = "GetInstalledCertificateIds"
+payload = { certificateType = ["CSMSRootCertificate"] }
+expect_payload = { status = "Accepted", certificateHashDataChain = [{ certificateType = "CSMSRootCertificate" }] }
+capture = { csms_root_hash = "/certificateHashDataChain/0/certificateHashData" }
+
+[[steps]]
+name = "certificates: the CSMS root is deleted (M04)"
+action = "call"
+station = "${station}"
+call = "DeleteCertificate"
+payload = { certificateHashData = "${csms_root_hash}" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "certificates: deleting it again finds nothing"
+action = "call"
+station = "${station}"
+call = "DeleteCertificate"
+payload = { certificateHashData = "${csms_root_hash}" }
+expect_status = "NotFound"
+
+[[steps]]
+name = "certificates: no CSMS root is left"
+action = "call"
+station = "${station}"
+call = "GetInstalledCertificateIds"
+payload = { certificateType = ["CSMSRootCertificate"] }
+expect_status = "NotFound"
+
+[[steps]]
+name = "certificates: a V2G certificate needs ISO15118Ctrlr.SeccId"
+action = "call"
+station = "${station}"
+call = "TriggerMessage"
+payload = { requestedMessage = "SignV2GCertificate" }
+expect_status = "Rejected"
+
+[[steps]]
+name = "certificates: TriggerMessage(SignChargingStationCertificate) is accepted (A02)"
+action = "call"
+station = "${station}"
+call = "TriggerMessage"
+payload = { requestedMessage = "SignChargingStationCertificate" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "certificates: the station sends its CSR"
+action = "wait_call"
+call = "SignCertificate"
+station = "${station}"
+payload_contains = { certificateType = "ChargingStationCertificate" }
+timeout_ms = 10000
+
+[[steps]]
+name = "certificates: a certificate for another key is rejected (A02.FR.07)"
+action = "call"
+station = "${station}"
+call = "CertificateSigned"
+payload = { certificateChain = "${foreign_certificate}", certificateType = "ChargingStationCertificate" }
+expect_status = "Rejected"
+
+[[steps]]
+name = "certificates: scenario over"
+action = "wait_call"
+call = "DataTransfer"
+station = "${station}"
+payload_contains = { vendorId = "${vendor}", messageId = "done:certificates" }
+timeout_ms = 30000
 
 # ---------------------------------------------------------------------------------------
 # End: the station takes the answer to its last message before the connection closes.

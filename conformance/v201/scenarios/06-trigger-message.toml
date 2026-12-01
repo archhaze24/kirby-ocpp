@@ -89,11 +89,11 @@ direction = "in"
 match = { requestedMessage = "BootNotification" }
 
 [[steps]]
-name = "TriggerMessage(SignCombinedCertificate) arrives"
+name = "TriggerMessage(PublishFirmwareStatusNotification) arrives"
 action = "expect_call"
 call = "TriggerMessage"
 direction = "in"
-match = { requestedMessage = "SignCombinedCertificate" }
+match = { requestedMessage = "PublishFirmwareStatusNotification" }
 
 [[steps]]
 action = "plug"
