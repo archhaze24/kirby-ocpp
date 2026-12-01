@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 
 use clap::builder::BoolishValueParser;
 use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
-use kirby_ocpp_core::config::{EvConfig, ReconnectConfig, TlsConfig, defaults};
+use kirby_ocpp_core::config::{
+    EvConfig, EvControlMode, EvIso15118, ReconnectConfig, TlsConfig, defaults,
+};
 use kirby_ocpp_core::fleet::{FleetSpec, MAX_COUNT};
 use kirby_ocpp_core::ids::ConnectorId;
 use kirby_ocpp_core::ocpp::Protocol;
@@ -193,6 +195,54 @@ pub struct Cli {
         requires = "ev_battery_wh"
     )]
     pub ev_max_power_w: Option<u32>,
+
+    /// ISO 15118 version of the EV on OCPP 2.x: with 2 or 20 it sends its charging needs while
+    /// ISO15118Ctrlr.Enabled is true [default: none]; needs --ev-battery-wh
+    #[arg(
+        help_heading = "EV",
+        global = true,
+        long,
+        value_name = "VERSION",
+        value_enum,
+        requires = "ev_battery_wh"
+    )]
+    pub ev_iso15118: Option<EvIsoChoice>,
+
+    /// ISO 15118-20 control mode the EV asks for (OCPP 2.1) [default: scheduled]; needs
+    /// --ev-battery-wh
+    #[arg(
+        help_heading = "EV",
+        global = true,
+        long,
+        value_name = "MODE",
+        value_enum,
+        requires = "ev_battery_wh"
+    )]
+    pub ev_control_mode: Option<EvControlChoice>,
+
+    /// Seconds from the charging needs to the departure the ISO 15118 EV announces; needs
+    /// --ev-battery-wh
+    #[arg(help_heading = "EV", global = true,
+        long, value_name = "SECONDS", value_parser = clap::value_parser!(u32).range(1..),
+        requires = "ev_battery_wh"
+    )]
+    pub ev_departure_s: Option<u32>,
+
+    /// Most power in watts the EV can give back: makes the ISO 15118-20 EV bidirectional;
+    /// needs --ev-battery-wh
+    #[arg(help_heading = "EV", global = true,
+        long, value_name = "WATTS", value_parser = clap::value_parser!(u32).range(1..),
+        requires = "ev_battery_wh"
+    )]
+    pub ev_max_discharge_w: Option<u32>,
+
+    /// Lowest SoC in percent the EV accepts, at most --ev-soc [default: 0]; needs
+    /// --ev-battery-wh
+    #[arg(help_heading = "EV", global = true,
+        long, value_name = "PERCENT", value_parser = clap::value_parser!(u8).range(0..=100),
+        requires = "ev_battery_wh"
+    )]
+    pub ev_min_soc: Option<u8>,
 
     /// Do not save station state such as local auth list and charging profiles
     #[arg(help_heading = "Station", global = true,
@@ -532,6 +582,51 @@ impl ProtocolChoice {
             Self::V16 => Protocol::V16,
             Self::V201 => Protocol::V201,
             Self::V21 => Protocol::V21,
+        }
+    }
+}
+
+/// `--ev-iso15118` values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum EvIsoChoice {
+    /// No ISO 15118 (the default).
+    None,
+    /// ISO 15118-2.
+    #[value(name = "2")]
+    Iso2,
+    /// ISO 15118-20.
+    #[value(name = "20")]
+    Iso20,
+}
+
+impl EvIsoChoice {
+    /// The core setting.
+    #[must_use]
+    pub fn setting(self) -> EvIso15118 {
+        match self {
+            Self::None => EvIso15118::None,
+            Self::Iso2 => EvIso15118::Iso2,
+            Self::Iso20 => EvIso15118::Iso20,
+        }
+    }
+}
+
+/// `--ev-control-mode` values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum EvControlChoice {
+    /// Scheduled control (the default).
+    Scheduled,
+    /// Dynamic control.
+    Dynamic,
+}
+
+impl EvControlChoice {
+    /// The core setting.
+    #[must_use]
+    pub fn setting(self) -> EvControlMode {
+        match self {
+            Self::Scheduled => EvControlMode::Scheduled,
+            Self::Dynamic => EvControlMode::Dynamic,
         }
     }
 }
@@ -1217,6 +1312,23 @@ impl Cli {
         if let Some(watts) = self.ev_max_power_w {
             values.push(("ev_max_power_w", int(u64::from(watts))));
         }
+        let choice =
+            |value: Option<clap::builder::PossibleValue>| value.map(|value| text(value.get_name()));
+        if let Some(iso) = choice(self.ev_iso15118.and_then(|v| v.to_possible_value())) {
+            values.push(("ev_iso15118", iso));
+        }
+        if let Some(mode) = choice(self.ev_control_mode.and_then(|v| v.to_possible_value())) {
+            values.push(("ev_control_mode", mode));
+        }
+        if let Some(seconds) = self.ev_departure_s {
+            values.push(("ev_departure_s", int(u64::from(seconds))));
+        }
+        if let Some(watts) = self.ev_max_discharge_w {
+            values.push(("ev_max_discharge_w", int(u64::from(watts))));
+        }
+        if let Some(soc) = self.ev_min_soc {
+            values.push(("ev_min_soc", int(u64::from(soc))));
+        }
         values.push(("no_persist", Value::Bool(self.no_persist)));
         if let Some(dir) = &self.state_dir {
             values.push(("state_dir", path(dir)));
@@ -1328,6 +1440,19 @@ impl Cli {
             return Err(format!(
                 "--ev-target-soc {} must be above --ev-soc {}",
                 ev.target_soc, ev.initial_soc
+            ));
+        }
+        ev.iso15118 = self.ev_iso15118.map_or(ev.iso15118, EvIsoChoice::setting);
+        ev.control_mode = self
+            .ev_control_mode
+            .map_or(ev.control_mode, EvControlChoice::setting);
+        ev.departure_s = self.ev_departure_s;
+        ev.max_discharge_w = self.ev_max_discharge_w;
+        ev.min_soc = self.ev_min_soc.unwrap_or(ev.min_soc);
+        if ev.min_soc > ev.initial_soc {
+            return Err(format!(
+                "--ev-min-soc {} must be at most --ev-soc {}",
+                ev.min_soc, ev.initial_soc
             ));
         }
         Ok(Some(ev))

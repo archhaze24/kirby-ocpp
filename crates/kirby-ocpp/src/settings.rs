@@ -75,6 +75,11 @@ pub const SCHEMA: Schema = Schema {
                 KeySpec::new("ev_soc", Kind::Integer),
                 KeySpec::new("ev_target_soc", Kind::Integer),
                 KeySpec::new("ev_max_power_w", Kind::Integer),
+                KeySpec::new("ev_iso15118", Kind::Text),
+                KeySpec::new("ev_control_mode", Kind::Text),
+                KeySpec::new("ev_departure_s", Kind::Integer),
+                KeySpec::new("ev_max_discharge_w", Kind::Integer),
+                KeySpec::new("ev_min_soc", Kind::Integer),
             ],
         },
         Section {
