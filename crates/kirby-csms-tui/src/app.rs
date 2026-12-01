@@ -1097,6 +1097,16 @@ fn on_event(app: &mut App, event: CsmsEvent, fx: &mut Vec<Effect>) {
                 format!("malformed frame: {}", kirby_ocpp_tui::text::sanitize(&text)),
             );
         }
+        CsmsEvent::SigningRefused { station, reason } => {
+            app.push_line(
+                &station,
+                LogLevel::Warn,
+                format!(
+                    "certificate not signed: {}",
+                    kirby_ocpp_tui::text::sanitize(&reason)
+                ),
+            );
+        }
         CsmsEvent::Forgotten { station } => {
             app.push_line(&station, LogLevel::Warn, "forgotten".to_owned());
             app.remove_station(&station, fx);

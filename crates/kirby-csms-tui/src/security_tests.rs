@@ -399,6 +399,8 @@ fn details_and_header_show_security_information() {
     st.certificate_request = Some(kirby_csms_core::CertificateRequest {
         csr: "x".to_owned(),
         received_at: at(0),
+        certificate_type: None,
+        request_id: None,
     });
     st.installed_certificates.insert(
         "CentralSystemRootCertificate".to_owned(),

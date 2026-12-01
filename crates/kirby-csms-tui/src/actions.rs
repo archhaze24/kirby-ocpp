@@ -615,29 +615,60 @@ fn configuration_lines(answer: &Value) -> Vec<String> {
 
 /// Readable lines of a `GetInstalledCertificateIds` answer.
 fn certificate_lines(answer: &Value) -> Vec<String> {
-    let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).unwrap_or("?").to_owned();
     let entries = answer
         .get("certificateHashData")
         .and_then(Value::as_array)
         .map_or(&[][..], Vec::as_slice);
     let mut out = vec![format!("{} certificates", entries.len())];
     for (i, entry) in entries.iter().enumerate() {
-        out.push(format!(
-            "{}. {}  serial {}",
-            i + 1,
-            text(entry, "hashAlgorithm"),
-            text(entry, "serialNumber")
-        ));
-        out.push(format!(
-            "     issuerNameHash {}",
-            text(entry, "issuerNameHash")
-        ));
-        out.push(format!(
-            "     issuerKeyHash  {}",
-            text(entry, "issuerKeyHash")
-        ));
+        push_hash_lines(&mut out, &format!("{}.", i + 1), entry);
     }
     out
+}
+
+/// Readable lines of an OCPP 2.x `GetInstalledCertificateIds` answer: one entry per
+/// certificate with its type, the sub-CA certificates of a V2G chain indented below it.
+fn certificate_chain_lines(answer: &Value) -> Vec<String> {
+    let entries = answer
+        .get("certificateHashDataChain")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let mut out = vec![format!("{} certificates", entries.len())];
+    for (i, entry) in entries.iter().enumerate() {
+        let kind = entry
+            .get("certificateType")
+            .and_then(Value::as_str)
+            .unwrap_or("?");
+        out.push(format!("{}. {kind}", i + 1));
+        if let Some(hash) = entry.get("certificateHashData") {
+            push_hash_lines(&mut out, "  ", hash);
+        }
+        let children = entry
+            .get("childCertificateHashData")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice);
+        for child in children {
+            push_hash_lines(&mut out, "  sub-CA", child);
+        }
+    }
+    out
+}
+
+/// The three lines of one certificate hash, the first one led by `lead`.
+fn push_hash_lines(out: &mut Vec<String>, lead: &str, hash: &Value) {
+    let text = |key: &str| {
+        hash.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("?")
+            .to_owned()
+    };
+    out.push(format!(
+        "{lead} {}  serial {}",
+        text("hashAlgorithm"),
+        text("serialNumber")
+    ));
+    out.push(format!("     issuerNameHash {}", text("issuerNameHash")));
+    out.push(format!("     issuerKeyHash  {}", text("issuerKeyHash")));
 }
 
 /// The scrollable list of the security events a station reported, newest first.
@@ -1357,6 +1388,12 @@ impl App {
                 }
                 if matches!(command, Command::GetInstalledCertificateIds(_)) {
                     lines.extend(certificate_lines(answer).iter().map(|l| sanitize(l)));
+                    lines.push(String::new());
+                    lines.push("--- raw answer ---".to_owned());
+                }
+                if matches!(command, Command::Raw { action, .. } if action == "GetInstalledCertificateIds")
+                {
+                    lines.extend(certificate_chain_lines(answer).iter().map(|l| sanitize(l)));
                     lines.push(String::new());
                     lines.push("--- raw answer ---".to_owned());
                 }

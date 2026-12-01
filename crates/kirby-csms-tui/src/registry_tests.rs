@@ -398,6 +398,13 @@ fn notice_text(app: &App) -> String {
 /// Input for the required fields that have no default, by field name.
 fn typed_input(action: &str) -> Vec<(&'static str, &'static str)> {
     match action {
+        "CertificateSigned" => vec![("certificateChain", PEM)],
+        "InstallCertificate" => vec![("certificate", PEM)],
+        "DeleteCertificate" => vec![
+            ("certificateHashData.issuerNameHash", "aa"),
+            ("certificateHashData.issuerKeyHash", "bb"),
+            ("certificateHashData.serialNumber", "01"),
+        ],
         "RequestStartTransaction" => vec![("idToken.idToken", "TAG1")],
         "DataTransfer" => vec![("vendorId", "vendor")],
         "UnlockConnector" => vec![("evseId", "1"), ("connectorId", "1")],
@@ -737,8 +744,9 @@ fn every_2_0_1_form_builds_a_schema_valid_request() {
     }
     assert_eq!(
         (typed, raw),
-        (20, 18),
-        "ClearCache and GetLocalListVersion are the other two typed actions"
+        (24, 14),
+        "20 typed forms and the 4 certificate forms; ClearCache and GetLocalListVersion are \
+         the other two typed actions"
     );
 }
 
@@ -1020,6 +1028,12 @@ fn reset_asks_first_and_only_the_reports_open_a_popup() {
         ("SetVariables", json!({"setVariableResult": []}), true),
         ("GetBaseReport", json!({"status": "Accepted"}), true),
         (
+            "GetInstalledCertificateIds",
+            json!({"status": "NotFound"}),
+            true,
+        ),
+        ("InstallCertificate", json!({"status": "Accepted"}), false),
+        (
             "GetTransactionStatus",
             json!({"messagesInQueue": false}),
             true,
@@ -1254,6 +1268,57 @@ fn rules_open_the_1_6_form_unless_the_station_has_a_table() {
     assert_eq!(form.fields[0].chosen(), Some(V201));
     let fx = press(&mut app, KeyCode::Enter);
     assert!(matches!(fx.first(), Some(Effect::RespondScoped { .. })));
+}
+
+#[test]
+fn installed_certificate_ids_of_a_2_0_1_station_open_as_readable_lines() {
+    let mut app = station201();
+    let command = Command::Raw {
+        action: "GetInstalledCertificateIds".into(),
+        payload: json!({}),
+    };
+    let hash = |serial: &str| {
+        json!({"hashAlgorithm": "SHA256", "issuerNameHash": "aa", "issuerKeyHash": "bb",
+            "serialNumber": serial})
+    };
+    let answer = json!({"status": "Accepted", "certificateHashDataChain": [
+        {"certificateType": "CSMSRootCertificate", "certificateHashData": hash("01")},
+        {"certificateType": "V2GCertificateChain", "certificateHashData": hash("02"),
+            "childCertificateHashData": [hash("03")]},
+    ]});
+    app.command_done("CP-1", &command, &CmdOutcome { result: Ok(answer) });
+    let Mode::Detail(detail) = &app.mode else {
+        panic!("the answer opens a popup: {:?}", app.notice);
+    };
+    let text = detail.lines.join("\n");
+    for line in [
+        "2 certificates",
+        "1. CSMSRootCertificate",
+        "   SHA256  serial 01",
+        "2. V2GCertificateChain",
+        "  sub-CA SHA256  serial 03",
+        "--- raw answer ---",
+    ] {
+        assert!(text.contains(line), "{line:?} missing in:\n{text}");
+    }
+}
+
+#[test]
+fn a_signing_refusal_is_logged_for_the_station() {
+    let mut app = station201();
+    update(
+        &mut app,
+        Msg::Event(kirby_csms_core::CsmsEvent::SigningRefused {
+            station: "CP-1".into(),
+            reason: "the CSR common name \"X\u{1b}[31m\" is not the station id".into(),
+        }),
+    );
+    let lines = crate::ui::tests::render(&app, 120, 40);
+    assert!(
+        lines.contains("certificate not signed: the CSR common name"),
+        "{lines}"
+    );
+    assert!(!lines.contains('\u{1b}'));
 }
 
 #[test]

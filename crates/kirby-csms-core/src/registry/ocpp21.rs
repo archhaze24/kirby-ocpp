@@ -2,7 +2,8 @@
 //! 36 actions a charge station sends as a CALL.
 //!
 //! OCPP 2.1 keeps every 2.0.1 action, so the table is the [2.0.1 one](super::ocpp201) with
-//! the entries (and their forms) reused as they are, plus 15 central-system actions that
+//! the entries (and their forms) reused as they are, except `Reset`, `CertificateSigned` and
+//! `InstallCertificate`, whose 2.1 requests take more values; plus 15 central-system actions that
 //! only 2.1 has. Of those, `SetDERControl` has no form (its payload is sent raw) and
 //! `GetPeriodicEventStream` takes no input; the others have forms. The 12 station actions 2.1
 //! added are 11 CALLs and the SEND message `NotifyPeriodicEventStream`, which is not a CALL
@@ -10,7 +11,8 @@
 //! The names follow the payload layer (`kirby_ocpp_core::ocpp::v2::registry`).
 
 use super::ocpp201::{
-    self, ID_TOKEN_TYPES, action, choice, field, json, number, raw, text, with_default, with_hint,
+    self, ID_TOKEN_TYPES, action, choice, field, json, number, pem, raw, text, with_default,
+    with_hint,
 };
 use super::{ActionSpec, FieldSpec, FieldType, ProtocolActions};
 
@@ -281,6 +283,67 @@ const NEW_CSMS_ACTIONS: [ActionSpec; 15] = [
     ),
 ];
 
+/// `InstallCertificateUseEnumType` of 2.1 (adds the OEM root), in schema order.
+const INSTALL_CERTIFICATE_TYPES_21: &[&str] = &[
+    "V2GRootCertificate",
+    "MORootCertificate",
+    "ManufacturerRootCertificate",
+    "CSMSRootCertificate",
+    "OEMRootCertificate",
+];
+/// `CertificateSigningUseEnumType` of 2.1 (adds the ISO 15118-20 certificate).
+const SIGNING_TYPES_21: &[&str] = &[
+    "ChargingStationCertificate",
+    "V2GCertificate",
+    "V2G20Certificate",
+];
+
+/// 2.0.1 actions whose 2.1 request changed: the 2.1 forms replace them in the merged table.
+const REPLACED_21: [ActionSpec; 3] = [
+    action(
+        "CertificateSigned",
+        "Certificate signed",
+        "CertificateSigned: hand the station its signed certificate chain (PEM)",
+        &[
+            pem("certificateChain", "certificateChain (PEM, paste)"),
+            with_hint(
+                choice(
+                    "certificateType",
+                    "certificateType (optional)",
+                    SIGNING_TYPES_21,
+                    false,
+                ),
+                "the type of its SignCertificate",
+            ),
+            with_hint(
+                number("requestId", "requestId (optional)", false),
+                "the requestId of its SignCertificate",
+            ),
+        ],
+    ),
+    action(
+        "InstallCertificate",
+        "Install certificate",
+        "InstallCertificate: install a root certificate from pasted PEM",
+        &[
+            with_default(
+                choice(
+                    "certificateType",
+                    "certificateType",
+                    INSTALL_CERTIFICATE_TYPES_21,
+                    true,
+                ),
+                "CSMSRootCertificate",
+            ),
+            with_hint(
+                pem("certificate", "certificate (PEM, paste)"),
+                "one certificate, at most 10000 characters",
+            ),
+        ],
+    ),
+    ocpp201::RESET_21,
+];
+
 /// The station-to-CSMS CALLs OCPP 2.1 added, sorted by name.
 const NEW_STATION_ACTIONS: [&str; 11] = [
     "BatterySwap",
@@ -324,6 +387,19 @@ const fn name_before(a: &str, b: &str) -> bool {
     a.len() < b.len()
 }
 
+/// The 2.1 form of a 2.0.1 action whose request changed, or the 2.0.1 entry as it is.
+const fn replaced_in_21(spec: ActionSpec) -> ActionSpec {
+    let mut index = 0;
+    while index < REPLACED_21.len() {
+        let candidate = REPLACED_21[index];
+        if !name_before(spec.name, candidate.name) && !name_before(candidate.name, spec.name) {
+            return candidate;
+        }
+        index += 1;
+    }
+    spec
+}
+
 const fn merge_specs() -> [ActionSpec; CSMS_COUNT] {
     let old = ocpp201::CSMS_ACTIONS;
     let mut merged = [NEW_CSMS_ACTIONS[0]; CSMS_COUNT];
@@ -333,13 +409,7 @@ const fn merge_specs() -> [ActionSpec; CSMS_COUNT] {
             || (from_old < old.len()
                 && name_before(old[from_old].name, NEW_CSMS_ACTIONS[from_new].name));
         if take_old {
-            merged[next] = if name_before(old[from_old].name, "Reset")
-                || name_before("Reset", old[from_old].name)
-            {
-                old[from_old]
-            } else {
-                ocpp201::RESET_21
-            };
+            merged[next] = replaced_in_21(old[from_old]);
             from_old += 1;
         } else {
             merged[next] = NEW_CSMS_ACTIONS[from_new];
@@ -420,9 +490,26 @@ mod tests {
 
     #[test]
     fn the_2_0_1_entries_are_reused_unchanged() {
-        for spec in ocpp201::CSMS_ACTIONS.iter().filter(|s| s.name != "Reset") {
+        let replaced: Vec<&str> = REPLACED_21.iter().map(|spec| spec.name).collect();
+        for spec in ocpp201::CSMS_ACTIONS
+            .iter()
+            .filter(|s| !replaced.contains(&s.name))
+        {
             assert_eq!(registry::csms_action("ocpp2.1", spec.name), Some(spec));
         }
+        for spec in &REPLACED_21 {
+            assert_eq!(registry::csms_action("ocpp2.1", spec.name), Some(spec));
+        }
+        let signed = registry::csms_action("ocpp2.1", "CertificateSigned").expect("registered");
+        assert!(signed.field("requestId").is_some());
+        let old = registry::csms_action("ocpp2.0.1", "CertificateSigned").expect("registered");
+        assert!(old.field("requestId").is_none());
+        let install = registry::csms_action("ocpp2.1", "InstallCertificate").expect("registered");
+        assert!(
+            install
+                .field("certificateType")
+                .is_some_and(|f| f.choices.contains(&"OEMRootCertificate"))
+        );
         let reset = registry::csms_action("ocpp2.1", "Reset").expect("Reset");
         assert_eq!(
             reset.field("type").map(|f| f.choices),
@@ -461,8 +548,8 @@ mod tests {
             .copied()
             .filter(|spec| !spec.fields.is_empty())
             .collect();
-        // The 20 forms of 2.0.1 and 13 of the actions new in 2.1.
-        assert_eq!(forms.len(), 33);
+        // The 24 forms of 2.0.1 and 13 of the actions new in 2.1.
+        assert_eq!(forms.len(), 37);
         assert_forms_match_schemas(Protocol::V21, &forms);
     }
 

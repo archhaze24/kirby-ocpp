@@ -3,9 +3,11 @@
 //! (`kirby_ocpp_core::ocpp::v2::registry`). The OCPP 2.1 table ([`super::ocpp21`]) builds on
 //! this one.
 //!
-//! Twenty-two central-system actions have a typed payload and a form specification. The other
-//! 18 have no fields: their payload is sent raw. 2.0.1 integrates the security extensions
-//! into the base specification, so every action is in the core group.
+//! Twenty-two central-system actions have a typed payload and a form specification, and the
+//! four certificate actions (`CertificateSigned`, `DeleteCertificate`,
+//! `GetInstalledCertificateIds`, `InstallCertificate`) have a form as well. The other 14 have
+//! no fields: their payload is sent raw. 2.0.1 integrates the security extensions into the
+//! base specification, so every action is in the core group.
 
 use super::{ActionGroup, ActionSpec, FieldSpec, FieldType, ProtocolActions};
 
@@ -122,6 +124,102 @@ pub(super) const RESET_21: ActionSpec = action(
     ],
 );
 const UPDATE_TYPES: &[&str] = &["Differential", "Full"];
+
+pub(super) const fn pem(name: &'static str, label: &'static str) -> FieldSpec {
+    with_hint(
+        field(name, label, FieldType::Pem, true),
+        "paste one or more PEM blocks",
+    )
+}
+
+/// `InstallCertificateUseEnumType` of 2.0.1.
+const INSTALL_CERTIFICATE_TYPES: &[&str] = &[
+    "V2GRootCertificate",
+    "MORootCertificate",
+    "CSMSRootCertificate",
+    "ManufacturerRootCertificate",
+];
+/// `CertificateSigningUseEnumType` of 2.0.1.
+const SIGNING_TYPES: &[&str] = &["ChargingStationCertificate", "V2GCertificate"];
+const HASH_ALGORITHMS: &[&str] = &["SHA256", "SHA384", "SHA512"];
+
+const CERTIFICATE_SIGNED: ActionSpec = action(
+    "CertificateSigned",
+    "Certificate signed",
+    "CertificateSigned: hand the station its signed certificate chain (PEM)",
+    &[
+        pem("certificateChain", "certificateChain (PEM, paste)"),
+        with_hint(
+            choice(
+                "certificateType",
+                "certificateType (optional)",
+                SIGNING_TYPES,
+                false,
+            ),
+            "the type of its SignCertificate",
+        ),
+    ],
+);
+const DELETE_CERTIFICATE: ActionSpec = action(
+    "DeleteCertificate",
+    "Delete certificate",
+    "DeleteCertificate by hash data (Get installed certificate ids lists them)",
+    &[
+        with_default(
+            choice(
+                "certificateHashData.hashAlgorithm",
+                "hashAlgorithm",
+                HASH_ALGORITHMS,
+                true,
+            ),
+            "SHA256",
+        ),
+        text(
+            "certificateHashData.issuerNameHash",
+            "issuerNameHash (hex)",
+            true,
+        ),
+        text(
+            "certificateHashData.issuerKeyHash",
+            "issuerKeyHash (hex)",
+            true,
+        ),
+        text(
+            "certificateHashData.serialNumber",
+            "serialNumber (hex)",
+            true,
+        ),
+    ],
+);
+const GET_INSTALLED_CERTIFICATE_IDS: ActionSpec = action(
+    "GetInstalledCertificateIds",
+    "Get installed certificate ids",
+    "GetInstalledCertificateIds: the hashes of the installed certificates, by type",
+    &[with_hint(
+        json("certificateType", "certificate types (optional)", false),
+        r#"e.g. ["CSMSRootCertificate"]; omit for all"#,
+    )],
+);
+const INSTALL_CERTIFICATE: ActionSpec = action(
+    "InstallCertificate",
+    "Install certificate",
+    "InstallCertificate: install a root certificate from pasted PEM",
+    &[
+        with_default(
+            choice(
+                "certificateType",
+                "certificateType",
+                INSTALL_CERTIFICATE_TYPES,
+                true,
+            ),
+            "CSMSRootCertificate",
+        ),
+        with_hint(
+            pem("certificate", "certificate (PEM, paste)"),
+            "one certificate, at most 5500 characters",
+        ),
+    ],
+);
 pub(super) const ID_TOKEN_TYPES: &[&str] = &[
     "Central",
     "eMAID",
@@ -202,11 +300,7 @@ pub(super) const CSMS_ACTIONS: &[ActionSpec] = &[
         "CancelReservation by reservation id",
         &[number("reservationId", "reservationId", true)],
     ),
-    raw(
-        "CertificateSigned",
-        "Certificate signed",
-        "CertificateSigned with a signed certificate chain (raw payload)",
-    ),
+    CERTIFICATE_SIGNED,
     action(
         "ChangeAvailability",
         "Change availability",
@@ -301,11 +395,7 @@ pub(super) const CSMS_ACTIONS: &[ActionSpec] = &[
             with_hint(json("data", "data (optional)", false), "any JSON value"),
         ],
     ),
-    raw(
-        "DeleteCertificate",
-        "Delete certificate",
-        "DeleteCertificate by hash data (raw payload)",
-    ),
+    DELETE_CERTIFICATE,
     action(
         "GetBaseReport",
         "Get base report",
@@ -386,11 +476,7 @@ pub(super) const CSMS_ACTIONS: &[ActionSpec] = &[
         "Get display messages",
         "GetDisplayMessages (raw payload)",
     ),
-    raw(
-        "GetInstalledCertificateIds",
-        "Get installed certificate ids",
-        "GetInstalledCertificateIds (raw payload)",
-    ),
+    GET_INSTALLED_CERTIFICATE_IDS,
     action(
         "GetLocalListVersion",
         "Get local list version",
@@ -440,11 +526,7 @@ pub(super) const CSMS_ACTIONS: &[ActionSpec] = &[
             r#"[{"component":{"name":"OCPPCommCtrlr"},"variable":{"name":"HeartbeatInterval"}}]"#,
         )],
     ),
-    raw(
-        "InstallCertificate",
-        "Install certificate",
-        "InstallCertificate with a PEM certificate (raw payload)",
-    ),
+    INSTALL_CERTIFICATE,
     raw(
         "PublishFirmware",
         "Publish firmware",
@@ -654,11 +736,22 @@ pub(in crate::registry) mod tests {
         assert!(is_sorted_and_unique(STATION_ACTIONS));
     }
 
+    /// The actions that have a form although the payload layer has no type for them.
+    const UNTYPED_FORMS: [&str; 4] = [
+        "CertificateSigned",
+        "DeleteCertificate",
+        "GetInstalledCertificateIds",
+        "InstallCertificate",
+    ];
+
     #[test]
     fn typed_actions_have_fields_and_raw_ones_have_none() {
         for spec in CSMS_ACTIONS {
             let typed = core::is_typed(spec.name);
-            if !typed {
+            if UNTYPED_FORMS.contains(&spec.name) {
+                assert!(!spec.fields.is_empty(), "{}: form", spec.name);
+                assert!(!spec.summary.contains("raw payload"), "{}", spec.name);
+            } else if !typed {
                 assert!(
                     spec.fields.is_empty(),
                     "{}: raw action with fields",
@@ -711,12 +804,13 @@ pub(in crate::registry) mod tests {
 
     #[test]
     fn typed_actions_match_the_request_schema() {
-        let typed: Vec<ActionSpec> = CSMS_ACTIONS
+        let forms: Vec<ActionSpec> = CSMS_ACTIONS
             .iter()
             .copied()
-            .filter(|spec| core::is_typed(spec.name))
+            .filter(|spec| core::is_typed(spec.name) || UNTYPED_FORMS.contains(&spec.name))
             .collect();
-        assert_forms_match_schemas(Protocol::V201, &typed);
+        assert_eq!(forms.len(), 26);
+        assert_forms_match_schemas(Protocol::V201, &forms);
     }
 
     /// Every form field of `specs` exists in the request schema of `protocol` with the same

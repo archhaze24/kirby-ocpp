@@ -268,6 +268,7 @@ const CONTENT_BY_NAME: &[&str] = &[
     "SetVariables",
     "GetBaseReport",
     "GetTransactionStatus",
+    "GetInstalledCertificateIds",
 ];
 
 /// Whether the registry entry `spec` of `protocol` takes its payload as raw JSON: it has no
