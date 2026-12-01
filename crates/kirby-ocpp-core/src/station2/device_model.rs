@@ -433,7 +433,7 @@ pub(crate) static TABLE: &[VarSpec] = &[
     members(
         SMART,
         "SupportedAdditionalPurposes",
-        "PriorityCharging",
+        "PriorityCharging,LocalGeneration",
         "PriorityCharging,LocalGeneration",
     )
     .v21_only(),
@@ -450,6 +450,18 @@ pub(crate) static TABLE: &[VarSpec] = &[
     )
     .opts(super::der::CONTROL_TYPES)
     .v21_only(),
+    flag(SMART, "ExternalConstraintsProfileDisallowed", "false")
+        .rw()
+        .v21_only(),
+    flag(SMART, "ChargingProfilePersistence", "false")
+        .at("TxProfile")
+        .v21_only(),
+    flag(SMART, "ChargingProfilePersistence", "true")
+        .at("ChargingStationExternalConstraints")
+        .v21_only(),
+    flag(SMART, "ChargingProfilePersistence", "true")
+        .at("LocalGeneration")
+        .v21_only(),
     // AuthCacheCtrlr
     flag(CACHE, "Enabled", "true").rw(),
     int(CACHE, "LifeTime", Fixed("86400")).rw().u("s"),
@@ -1815,6 +1827,16 @@ impl Station2Actor {
     /// `SmartChargingCtrlr.ExternalControlSignalsEnabled`.
     pub(super) fn smart_external_signals(&self) -> bool {
         self.dm.flag(SMART, "ExternalControlSignalsEnabled")
+    }
+
+    /// `SmartChargingCtrlr.ExternalConstraintsProfileDisallowed` (OCPP 2.1; false on 2.0.1).
+    pub(super) fn smart_external_profile_disallowed(&self) -> bool {
+        self.dm.flag(SMART, "ExternalConstraintsProfileDisallowed")
+    }
+
+    /// `SmartChargingCtrlr.SupportedAdditionalPurposes` (OCPP 2.1; empty on 2.0.1).
+    pub(super) fn smart_additional_purposes(&self) -> Vec<String> {
+        self.dm.list(SMART, "SupportedAdditionalPurposes")
     }
 
     /// `OCPPCommCtrlr.WebSocketPingInterval`; `None` is off.

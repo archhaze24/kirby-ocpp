@@ -152,8 +152,12 @@ impl Station2Actor {
                 value,
             } => self.cmd_set_variable(component, variable, value, reply),
             Command2::SampleMeter { evse } => self.cmd_sample_meter(evse, reply),
-            Command2::SetExternalLimit { evse, limit } => {
-                self.cmd_set_external_limit(evse, &limit, reply);
+            Command2::SetExternalLimit {
+                evse,
+                limit,
+                local_generation,
+            } => {
+                self.cmd_set_external_limit(evse, &limit, local_generation, reply);
             }
             Command2::SetTransactionLimit { evse, limit } => {
                 let _ = reply.send(Ok(self.set_transaction_limit(evse, limit)));
@@ -162,6 +166,38 @@ impl Station2Actor {
                 let _ = reply.send(self.set_priority_charging(evse, activate));
             }
             Command2::ClearExternalLimit { evse } => self.cmd_clear_external_limit(evse, reply),
+            Command2::ArmScriptedReply { reply: scripted } => {
+                self.cmd_arm_scripted_reply(scripted, reply);
+            }
+            Command2::ClearScriptedReplies => self.cmd_clear_scripted_replies(reply),
+            // The actor loop stops the station before commands are executed.
+            Command2::Shutdown => {
+                let _ = reply.send(Ok(Outcome2::Done));
+            }
+            other => self.execute_device(other, reply),
+        }
+    }
+
+    /// The external limit update (K29), payment (C), certificate (A, M), DER control (R) and
+    /// periodic event stream (N) commands.
+    fn execute_device(&mut self, command: Command2, reply: Reply2) {
+        match command {
+            Command2::UpdateExternalLimit {
+                evse,
+                profile_id,
+                limit,
+                unit,
+                local_generation,
+            } => self.cmd_update_external_limit(
+                super::smart_charging::ExternalUpdate {
+                    evse,
+                    profile_id,
+                    limit,
+                    unit,
+                    local_generation,
+                },
+                reply,
+            ),
             Command2::PayByCard {
                 evse,
                 psp_ref,
@@ -184,21 +220,6 @@ impl Station2Actor {
                 };
                 let _ = reply.send(self.web_payment_url(evse, limit));
             }
-            Command2::ArmScriptedReply { reply: scripted } => {
-                self.cmd_arm_scripted_reply(scripted, reply);
-            }
-            Command2::ClearScriptedReplies => self.cmd_clear_scripted_replies(reply),
-            // The actor loop stops the station before commands are executed.
-            Command2::Shutdown => {
-                let _ = reply.send(Ok(Outcome2::Done));
-            }
-            other => self.execute_device(other, reply),
-        }
-    }
-
-    /// The certificate (blocks A, M), DER control (R) and periodic event stream (N) commands.
-    fn execute_device(&mut self, command: Command2, reply: Reply2) {
-        match command {
             Command2::RequestCertificate { certificate_type } => {
                 self.cmd_request_certificate(certificate_type, reply);
             }

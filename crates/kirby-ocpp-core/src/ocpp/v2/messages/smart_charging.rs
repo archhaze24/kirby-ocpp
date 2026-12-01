@@ -275,6 +275,9 @@ payload! {
         pub charging_limit_source: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub is_grid_critical: Option<bool>,
+        /// OCPP 2.1: the limit is local generation (K27). Absent on 2.0.1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub is_local_generation: Option<bool>,
     }
 }
 

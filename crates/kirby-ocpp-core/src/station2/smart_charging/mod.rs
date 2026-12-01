@@ -5,7 +5,8 @@
 //! `GetChargingProfiles` reports the installed ones and `GetCompositeSchedule` reports the
 //! limit that results from all of them. A `RequestStartTransaction` may carry a `TxProfile`
 //! (K05). A simulated external system (an energy management system) limits the station with
-//! `ChargingStationExternalConstraints` profiles (K11 to K13).
+//! `ChargingStationExternalConstraints` profiles (K11 to K13) and, on OCPP 2.1, reports local
+//! generation (K27) and updates Dynamic limits (K29).
 //!
 //! # Evaluation
 //!
@@ -22,7 +23,10 @@
 //!   other transactions before the call;
 //! * `ChargingStationExternalConstraints` profiles are evaluated apart from the rest and cap
 //!   the result: at every instant the limit is the lower of both. On EVSE 0 such a profile
-//!   acts like a max profile, on another EVSE like a default profile of that EVSE.
+//!   acts like a max profile, on another EVSE like a default profile of that EVSE;
+//! * `LocalGeneration` profiles (OCPP 2.1) are evaluated apart too and added on top of that
+//!   result (SC.01): on an EVSE to its limit, on EVSE 0 to the station cap (the max profile
+//!   and the external constraints of EVSE 0), never above the nominal power.
 //!
 //! The composite schedule compares limits in watts like the meter, then expresses the
 //! result in the selected rate unit. Where no profile applies, the schedule shows the
@@ -32,8 +36,8 @@
 //!
 //! See [`admit`]: the first rule that fails decides the `reasonCode` of the `Rejected` answer.
 //! Profiles that the station does not implement are refused with the code OCPP 2.1 names for
-//! them: the purpose `LocalGeneration`, any
-//! operation mode but `ChargingOnly`, the ISO 15118 and V2X fields.
+//! them: any operation mode but `ChargingOnly` and `ExternalLimits`, the ISO 15118 and V2X
+//! fields.
 //!
 //! # State
 //!
@@ -48,6 +52,8 @@ mod dynamic;
 mod eval;
 mod external;
 mod report;
+
+pub(super) use self::external::ExternalUpdate;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -176,6 +182,17 @@ impl Entry {
         self.purpose() == ChargingProfilePurpose::ChargingStationExternalConstraints
     }
 
+    /// A `LocalGeneration` profile (K27): evaluated apart and added to the limit.
+    fn is_local_generation(&self) -> bool {
+        self.purpose() == ChargingProfilePurpose::LocalGeneration
+    }
+
+    /// Set by the simulated external system (external constraints and its local generation):
+    /// the CSMS can neither clear nor update it.
+    fn by_external_system(&self) -> bool {
+        self.stored.source == EXTERNAL_SOURCE
+    }
+
     /// `validTo` is exclusive (K01.FR.37).
     fn expired(&self, now: DateTime<Utc>) -> bool {
         self.typed.valid_to.is_some_and(|to| to <= now)
@@ -301,6 +318,7 @@ impl Station2Actor {
             max_periods: self.smart_period_limit(),
             max_entries: usize::try_from(MAX_PROFILES).unwrap_or(usize::MAX),
             units: self.smart_rate_units(),
+            purposes: self.smart_additional_purposes(),
         }
     }
 
@@ -565,8 +583,8 @@ impl Station2Actor {
             if entry.purpose() == ChargingProfilePurpose::TxProfile
                 || (self.protocol() != Protocol::V21
                     && (entry.dynamic.is_some()
+                        || entry.is_local_generation()
                         || entry.purpose() == ChargingProfilePurpose::PriorityCharging))
-                || (entry.dynamic.is_some() && entry.is_external())
                 || entry.expired(now)
                 || entries.iter().any(|known| known.id() == entry.id())
             {
@@ -841,10 +859,11 @@ pub(super) fn clear_charging_profile(
     let wanted_purpose = criteria.and_then(|criteria| criteria.charging_profile_purpose);
     let wanted_stack = criteria.and_then(|criteria| criteria.stack_level);
     let before = actor.charging.entries.len();
-    // External constraints are the external system's: a clear never touches them
-    // (K10.FR.04, FR.08, FR.09). A request without a selection clears every other profile.
+    // External constraints and the local generation of the external system are its own: a
+    // clear never touches them (K10.FR.04, FR.08, FR.09). A request without a selection clears
+    // every other profile.
     actor.charging.entries.retain(|entry| {
-        let matches = !entry.is_external()
+        let matches = !entry.by_external_system()
             && request
                 .charging_profile_id
                 .is_none_or(|id| entry.id() == id)
@@ -1066,6 +1085,7 @@ mod tests {
             max_periods: 24,
             max_entries: usize::try_from(MAX_PROFILES).expect("positive"),
             units: vec!["A".to_owned(), "W".to_owned()],
+            purposes: vec!["PriorityCharging".to_owned(), "LocalGeneration".to_owned()],
         }
     }
 
@@ -1682,6 +1702,257 @@ mod tests {
         assert!(state.report_busy());
     }
 
+    // ---- local generation (K27) ----------------------------------------------------------
+
+    fn put_generation(entries: &mut Vec<Entry>, evse: i32, raw: &Value) {
+        put_external(
+            entries,
+            evse,
+            &with(
+                raw.clone(),
+                "chargingProfilePurpose",
+                json!("LocalGeneration"),
+            ),
+        )
+        .expect("local generation is admitted");
+    }
+
+    #[test]
+    fn local_generation_adds_to_the_limit_and_the_nominal_power_caps_it() {
+        let mut entries = Vec::new();
+        put(
+            &mut entries,
+            1,
+            &profile(1, 0, "TxDefaultProfile", "W", &[(0, 5000.0)]),
+        )
+        .expect("default");
+        put_generation(
+            &mut entries,
+            1,
+            &profile(-1, 0, "LocalGeneration", "W", &[(0, 2000.0), (30, 1000.0)]),
+        );
+        let eval = eval(&entries);
+        close(eval.limit_w(1, None, 1, t0()), 7000.0);
+        close(eval.limit_w(1, None, 1, at(30)), 6000.0);
+        // Another EVSE has no profile of its own: the nominal power, nothing added.
+        assert_eq!(eval.limit_w(2, None, 1, t0()), None);
+        let wh = eval.energy_wh(1, None, 1, t0(), at(60));
+        assert!(
+            (wh - (7000.0 * 30.0 + 6000.0 * 30.0) / 3600.0).abs() < 1e-6,
+            "{wh}"
+        );
+        let composite = eval
+            .composite(1, 60, Some(ChargingRateUnitType::W), t0(), None)
+            .expect("composite");
+        let periods: Vec<(i32, f64)> = composite
+            .charging_schedule
+            .charging_schedule_period
+            .iter()
+            .map(|period| (period.start_period, period.limit))
+            .collect();
+        assert_eq!(periods, [(0, 7000.0), (30, 6000.0)]);
+        // An external constraint caps the merged limit; local generation still adds.
+        put_external(
+            &mut entries,
+            1,
+            &profile(
+                -2,
+                0,
+                "ChargingStationExternalConstraints",
+                "W",
+                &[(0, 4000.0)],
+            ),
+        )
+        .expect("constraint");
+        close(self::eval(&entries).limit_w(1, None, 1, t0()), 6000.0);
+        // What local generation adds stops at the nominal power.
+        put_generation(
+            &mut entries,
+            1,
+            &profile(-1, 0, "LocalGeneration", "W", &[(0, 9000.0)]),
+        );
+        close(
+            self::eval(&entries).limit_w(1, None, 1, t0()),
+            model().nominal_w,
+        );
+        // In amperes the composite converts the sum.
+        let composite = self::eval(&entries)
+            .composite(1, 60, Some(ChargingRateUnitType::A), t0(), None)
+            .expect("composite");
+        let watts_per_amp = model().amps_to_watts(1.0, None);
+        assert_eq!(
+            composite.charging_schedule.charging_schedule_period[0].limit,
+            ((model().nominal_w / watts_per_amp) * 10.0).round() / 10.0
+        );
+    }
+
+    #[test]
+    fn local_generation_on_evse_0_raises_the_station_cap_only() {
+        let default = |limit| profile(1, 0, "TxDefaultProfile", "W", &[(0, limit)]);
+        let mut entries = Vec::new();
+        put_generation(
+            &mut entries,
+            0,
+            &profile(-1, 0, "LocalGeneration", "W", &[(0, 2000.0)]),
+        );
+        put(&mut entries, 1, &default(4000.0)).expect("default");
+        // No station cap: nothing to raise.
+        close(self::eval(&entries).limit_w(1, None, 1, t0()), 4000.0);
+        put(
+            &mut entries,
+            0,
+            &profile(2, 0, "ChargingStationMaxProfile", "W", &[(0, 3000.0)]),
+        )
+        .expect("max");
+        // min(4000, 3000 + 2000).
+        close(self::eval(&entries).limit_w(1, None, 1, t0()), 4000.0);
+        put(&mut entries, 1, &default(6000.0)).expect("default");
+        close(self::eval(&entries).limit_w(1, None, 1, t0()), 5000.0);
+        // Two charging EVSEs share the cap and the generation alike.
+        close(self::eval(&entries).limit_w(1, None, 2, t0()), 2500.0);
+        // An external constraint on EVSE 0 is part of the station cap.
+        put_external(
+            &mut entries,
+            0,
+            &profile(
+                -2,
+                0,
+                "ChargingStationExternalConstraints",
+                "W",
+                &[(0, 2000.0)],
+            ),
+        )
+        .expect("constraint");
+        close(self::eval(&entries).limit_w(1, None, 1, t0()), 4000.0);
+        let composite = self::eval(&entries)
+            .composite(0, 60, Some(ChargingRateUnitType::W), t0(), None)
+            .expect("composite of the station");
+        assert_eq!(
+            composite.charging_schedule.charging_schedule_period[0].limit,
+            4000.0
+        );
+    }
+
+    #[test]
+    fn local_generation_alone_leaves_the_nominal_power() {
+        let mut entries = Vec::new();
+        put_generation(
+            &mut entries,
+            1,
+            &profile(-1, 0, "LocalGeneration", "W", &[(0, 2000.0)]),
+        );
+        let eval = eval(&entries);
+        assert_eq!(eval.limit_w(1, None, 1, t0()), None);
+        let composite = eval.composite(1, 60, None, t0(), None).expect("composite");
+        assert_eq!(
+            composite.charging_schedule.charging_schedule_period[0].limit,
+            model().nominal_w
+        );
+    }
+
+    #[test]
+    fn operation_modes_follow_k01_and_k29() {
+        let mode = |raw: Value, mode: &str| with_period(raw, "operationMode", json!(mode));
+        let dynamic = |purpose: &str| {
+            let mut raw = profile(1, 0, purpose, "W", &[(0, 3000.0)]);
+            raw["chargingProfileKind"] = json!("Dynamic");
+            raw["chargingSchedule"][0]
+                .as_object_mut()
+                .expect("an object")
+                .remove("startSchedule");
+            raw
+        };
+        // K29.FR.03: a Dynamic TxDefaultProfile takes ExternalLimits.
+        put(
+            &mut Vec::new(),
+            1,
+            &mode(dynamic("TxDefaultProfile"), "ExternalLimits"),
+        )
+        .expect("Dynamic with ExternalLimits");
+        // K01.FR.112/113: external constraints and local generation take it in any kind.
+        put_external(
+            &mut Vec::new(),
+            1,
+            &mode(
+                profile(
+                    -1,
+                    0,
+                    "ChargingStationExternalConstraints",
+                    "W",
+                    &[(0, 1.0)],
+                ),
+                "ExternalLimits",
+            ),
+        )
+        .expect("constraint with ExternalLimits");
+        put_external(
+            &mut Vec::new(),
+            1,
+            &mode(
+                profile(-1, 0, "LocalGeneration", "W", &[(0, 1.0)]),
+                "ExternalLimits",
+            ),
+        )
+        .expect("local generation with ExternalLimits");
+        // Not an Absolute TxDefaultProfile, nor a max profile (K01.FR.111, FR.114).
+        for raw in [
+            mode(
+                profile(1, 0, "TxDefaultProfile", "W", &[(0, 1.0)]),
+                "ExternalLimits",
+            ),
+            mode(
+                profile(1, 0, "ChargingStationMaxProfile", "W", &[(0, 1.0)]),
+                "ExternalLimits",
+            ),
+            mode(dynamic("TxDefaultProfile"), "ExternalSetpoint"),
+        ] {
+            // A max profile belongs on EVSE 0.
+            let evse = i32::from(raw["chargingProfilePurpose"] != "ChargingStationMaxProfile");
+            assert_eq!(
+                reason(put(&mut Vec::new(), evse, &raw)),
+                "InvalidOperationMode",
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_external_system_and_the_csms_keep_their_own_local_generation() {
+        let mut entries = Vec::new();
+        put(
+            &mut entries,
+            1,
+            &profile(5, 0, "LocalGeneration", "W", &[(0, 1000.0)]),
+        )
+        .expect("a CSMS local generation");
+        put_generation(
+            &mut entries,
+            1,
+            &profile(-1, 0, "LocalGeneration", "W", &[(0, 2000.0)]),
+        );
+        // Same EVSE, purpose and stack level, but another side: both stay.
+        assert_eq!(entries.len(), 2);
+        // An external Dynamic profile is admitted (K29).
+        let mut raw = profile(
+            -3,
+            1,
+            "ChargingStationExternalConstraints",
+            "W",
+            &[(0, 500.0)],
+        );
+        raw["chargingProfileKind"] = json!("Dynamic");
+        raw["chargingSchedule"][0]
+            .as_object_mut()
+            .expect("an object")
+            .remove("startSchedule");
+        put_external(&mut entries, 1, &raw).expect("an external Dynamic profile");
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry.id() == -3 && entry.dynamic.is_some())
+        );
+    }
+
     // ---- admission ---------------------------------------------------------------------
 
     #[test]
@@ -2107,14 +2378,27 @@ mod tests {
     fn what_the_station_does_not_implement_is_refused_with_the_code_of_ocpp_21() {
         let base = || profile(1, 0, "TxDefaultProfile", "A", &[(0, 6.0)]);
         let refused = |raw: Value| reason(put(&mut Vec::new(), 1, &raw));
-        assert_eq!(
-            refused(with(
-                base(),
-                "chargingProfilePurpose",
-                json!("LocalGeneration")
-            )),
-            "UnsupportedPurpose"
-        );
+        // K01.FR.120: the 2.1 purposes need SupportedAdditionalPurposes.
+        let without = Limits {
+            purposes: Vec::new(),
+            ..limits()
+        };
+        for purpose in ["LocalGeneration", "PriorityCharging"] {
+            let raw = with(base(), "chargingProfilePurpose", json!(purpose));
+            assert_eq!(
+                reason(put_with(
+                    &mut Vec::new(),
+                    1,
+                    &raw,
+                    Origin::Csms,
+                    None,
+                    &without
+                )),
+                "UnsupportedPurpose",
+                "{purpose}"
+            );
+            put(&mut Vec::new(), 1, &raw).expect("listed purposes are accepted");
+        }
         assert_eq!(
             refused(with_period(
                 base(),

@@ -45,17 +45,19 @@ pub(super) fn legacy_of(stored: &StoredProfile2, typed: &ChargingProfile) -> Opt
     let schedule = typed.charging_schedule.first()?;
     let (connector, purpose) = match (typed.charging_profile_purpose, stored.evse) {
         (ChargingProfilePurpose::ChargingStationMaxProfile, _)
-        | (ChargingProfilePurpose::ChargingStationExternalConstraints, 0) => {
-            (0, ChargingProfilePurposeType::ChargePointMaxProfile)
-        }
+        | (
+            ChargingProfilePurpose::ChargingStationExternalConstraints
+            | ChargingProfilePurpose::LocalGeneration,
+            0,
+        ) => (0, ChargingProfilePurposeType::ChargePointMaxProfile),
         (
             ChargingProfilePurpose::ChargingStationExternalConstraints
+            | ChargingProfilePurpose::LocalGeneration
             | ChargingProfilePurpose::TxDefaultProfile
             | ChargingProfilePurpose::PriorityCharging,
             evse,
         ) => (evse, ChargingProfilePurposeType::TxDefaultProfile),
         (ChargingProfilePurpose::TxProfile, evse) => (evse, ChargingProfilePurposeType::TxProfile),
-        _ => return None,
     };
     let mut start = schedule.start_schedule;
     let kind = match typed.charging_profile_kind {
@@ -121,6 +123,54 @@ pub(super) struct Eval<'a> {
     pub entries: &'a [Entry],
     pub model: PowerModel,
     pub evse_count: u32,
+}
+
+/// The classes of profiles evaluated apart: the regular ones are capped by the external
+/// constraints, and local generation is added on top (SC.01, K08.FR.04).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Class {
+    Regular,
+    External,
+    LocalGeneration,
+}
+
+impl Class {
+    fn of(entry: &Entry) -> Self {
+        if entry.is_external() {
+            Self::External
+        } else if entry.is_local_generation() {
+            Self::LocalGeneration
+        } else {
+            Self::Regular
+        }
+    }
+}
+
+/// The 1.6 form of the profiles of each class for one EVSE and window.
+struct Sets {
+    regular: Vec<LegacyStored>,
+    external: Vec<LegacyStored>,
+    /// Local generation of the EVSE itself (a default profile of that EVSE in the 1.6 form)
+    /// and of EVSE 0 (a max profile).
+    local: Vec<LegacyStored>,
+}
+
+impl Sets {
+    fn all(&self) -> impl Iterator<Item = &LegacyStored> {
+        self.regular.iter().chain(&self.external).chain(&self.local)
+    }
+}
+
+/// Whether a 1.6 max profile: the station cap.
+fn is_cap(entry: &LegacyStored) -> bool {
+    entry.profile.charging_profile_purpose == ChargingProfilePurposeType::ChargePointMaxProfile
+}
+
+/// The grid points of a composite at and right after a change at `instant`, in seconds
+/// after `start` (as the 1.6 composite rounds them).
+fn change_offsets(start: DateTime<Utc>, instant: DateTime<Utc>) -> [i64; 2] {
+    let ms = (instant - start).num_milliseconds();
+    [(ms + 999).div_euclid(1000), ms.div_euclid(1000) + 1]
 }
 
 fn min_f64(left: Option<f64>, right: Option<f64>) -> Option<f64> {
@@ -204,23 +254,25 @@ impl Eval<'_> {
         gaps
     }
 
-    /// The 1.6 form of the profiles that can apply: the regular ones, or the external
-    /// constraints. A `TxProfile` stays only when it belongs to the running transaction.
+    /// The 1.6 form of the profiles of one class that can apply: the regular ones, the
+    /// external constraints or the local generation. A `TxProfile` stays only when it belongs
+    /// to the running transaction.
     fn legacy(
         &self,
         evse: u32,
         tx: Option<TxView<'_>>,
-        external: bool,
+        class: Class,
         window: (DateTime<Utc>, DateTime<Utc>),
     ) -> Vec<LegacyStored> {
-        let priority = !external && tx.is_some_and(|tx| tx.priority_charging);
+        let external = class == Class::External;
+        let priority = class == Class::Regular && tx.is_some_and(|tx| tx.priority_charging);
         let mut profiles = Vec::new();
         let mut priority_profiles = Vec::new();
         let mut transaction_profiles = Vec::new();
         for entry in self
             .entries
             .iter()
-            .filter(|entry| entry.is_external() == external)
+            .filter(|entry| Class::of(entry) == class)
         {
             let purpose = entry.purpose();
             if (purpose == ChargingProfilePurpose::PriorityCharging
@@ -309,10 +361,72 @@ impl Eval<'_> {
         at: DateTime<Utc>,
     ) -> Option<f64> {
         let request = self.power_request(evse, tx, charging);
-        min_f64(
-            limit_w_at(&self.legacy(evse, tx, false, (at, at)), &request, at),
-            limit_w_at(&self.legacy(evse, tx, true, (at, at)), &request, at),
-        )
+        self.limit_in(&self.sets(evse, tx, (at, at)), &request, at)
+    }
+
+    fn sets(
+        &self,
+        evse: u32,
+        tx: Option<TxView<'_>>,
+        window: (DateTime<Utc>, DateTime<Utc>),
+    ) -> Sets {
+        let mut local = self.legacy(evse, tx, Class::LocalGeneration, window);
+        local.retain(|entry| entry.connector_id.get() == evse || entry.connector_id.is_station());
+        Sets {
+            regular: self.legacy(evse, tx, Class::Regular, window),
+            external: self.legacy(evse, tx, Class::External, window),
+            local,
+        }
+    }
+
+    /// The limit in watts at `at` from the profile sets: the lower of the regular profiles
+    /// and the external constraints, plus the local generation in force (SC.01). Local
+    /// generation of the EVSE adds to its limit; that of EVSE 0 raises the station cap (the
+    /// max profile and the external constraints of EVSE 0, K04.FR.05) and so does nothing
+    /// without one. What local generation adds never lifts the limit above the nominal power.
+    fn limit_in(&self, sets: &Sets, request: &PowerRequest, at: DateTime<Utc>) -> Option<f64> {
+        let base = min_f64(
+            limit_w_at(&sets.regular, request, at),
+            limit_w_at(&sets.external, request, at),
+        );
+        if sets.local.is_empty() {
+            return base;
+        }
+        // Without a profile the nominal power applies, and local generation cannot exceed it.
+        let base = base?;
+        let (station, own): (Vec<LegacyStored>, Vec<LegacyStored>) = sets
+            .local
+            .iter()
+            .cloned()
+            .partition(|entry| entry.connector_id.is_station());
+        let mut raised = base;
+        if let Some(generation) = limit_w_at(&station, request, at) {
+            let (caps, others): (Vec<LegacyStored>, Vec<LegacyStored>) =
+                sets.regular.iter().cloned().partition(is_cap);
+            let (external_caps, external_others): (Vec<LegacyStored>, Vec<LegacyStored>) =
+                sets.external.iter().cloned().partition(is_cap);
+            let cap = min_f64(
+                limit_w_at(&caps, request, at),
+                limit_w_at(&external_caps, request, at),
+            );
+            if let Some(cap) = cap {
+                let rest = min_f64(
+                    limit_w_at(&others, request, at),
+                    limit_w_at(&external_others, request, at),
+                );
+                raised = min_f64(rest, Some(cap + generation.max(0.0))).unwrap_or(raised);
+            }
+        }
+        if request.connector.get() != 0
+            && let Some(generation) = limit_w_at(&own, request, at)
+        {
+            raised += generation.max(0.0);
+        }
+        Some(if raised > base {
+            raised.min(self.model.nominal_w.max(base))
+        } else {
+            base
+        })
     }
 
     /// The energy in Wh an EVSE draws in `[from, to]`: the integral of the power under the
@@ -342,10 +456,9 @@ impl Eval<'_> {
             return 0.0;
         }
         let request = self.power_request(evse, tx, charging);
-        let regular = self.legacy(evse, tx, false, (from, to));
-        let external = self.legacy(evse, tx, true, (from, to));
+        let sets = self.sets(evse, tx, (from, to));
         let mut cuts = vec![from, to];
-        for entry in regular.iter().chain(&external) {
+        for entry in sets.all() {
             let base = schedule_base(
                 &entry.profile,
                 request.tx_started_at,
@@ -360,10 +473,7 @@ impl Eval<'_> {
             .map(|pair| {
                 let span = pair[1] - pair[0];
                 let middle = pair[0] + span / 2;
-                let limit = min_f64(
-                    limit_w_at(&regular, &request, middle),
-                    limit_w_at(&external, &request, middle),
-                );
+                let limit = self.limit_in(&sets, &request, middle);
                 integrate(self.model.effective_w(limit), span.as_seconds_f64())
             })
             .sum()
@@ -401,8 +511,11 @@ impl Eval<'_> {
         };
         let end =
             start + TimeDelta::seconds(i64::from(duration_s.clamp(0, MAX_COMPOSITE_DURATION_S)));
-        let mut regular = self.legacy(evse, tx, false, (start, end));
-        let mut external = self.legacy(evse, tx, true, (start, end));
+        let Sets {
+            mut regular,
+            mut external,
+            local,
+        } = self.sets(evse, tx, (start, end));
         let selected_unit = unit.unwrap_or_else(|| {
             composite_schedule_full(&regular, &request(None), start)
                 .or_else(|_| composite_schedule_full(&external, &request(None), start))
@@ -421,20 +534,38 @@ impl Eval<'_> {
             }
         }
         let watts = request(Some(ChargingRateUnitType::W));
-        let mut composite = match (
-            composite_schedule_full(&regular, &watts, start),
-            composite_schedule_full(&external, &watts, start),
-        ) {
-            (
-                Err(
-                    error @ (CompositeError::UnknownConnector(_)
-                    | CompositeError::NonPositiveDuration),
-                ),
-                _,
-            ) => return Err(error),
-            (Ok(first), Ok(second)) => merge_min(&first, &second),
-            (Ok(only), Err(_)) | (Err(_), Ok(only)) => only,
-            (Err(_), Err(_)) => return Ok(self.station_schedule(evse, duration_s, unit, start)),
+        // Local generation of the EVSE adds to a limit, that of EVSE 0 only to a cap: without
+        // them it changes nothing and the composite keeps its phases and minimum rate.
+        let has_cap = regular.iter().chain(&external).any(is_cap);
+        let local_ignored = (regular.is_empty() && external.is_empty())
+            || local
+                .iter()
+                .all(|entry| entry.connector_id.is_station() && !has_cap);
+        let mut composite = if local_ignored {
+            match (
+                composite_schedule_full(&regular, &watts, start),
+                composite_schedule_full(&external, &watts, start),
+            ) {
+                (
+                    Err(
+                        error @ (CompositeError::UnknownConnector(_)
+                        | CompositeError::NonPositiveDuration),
+                    ),
+                    _,
+                ) => return Err(error),
+                (Ok(first), Ok(second)) => merge_min(&first, &second),
+                (Ok(only), Err(_)) | (Err(_), Ok(only)) => only,
+                (Err(_), Err(_)) => {
+                    return Ok(self.station_schedule(evse, duration_s, unit, start));
+                }
+            }
+        } else {
+            let sets = Sets {
+                regular,
+                external,
+                local,
+            };
+            self.sampled_composite(evse, duration_s, start, &sets, tx)?
         };
         if selected_unit == ChargingRateUnitType::A {
             let schedule = &mut composite.charging_schedule;
@@ -448,6 +579,74 @@ impl Eval<'_> {
             });
         }
         Ok(composite)
+    }
+
+    /// The composite schedule in watts when local generation applies: the limit the meter
+    /// uses ([`Self::limit_in`]), read at every whole second where a profile may change, and
+    /// the nominal power where no profile applies. Its periods carry no `numberPhases` and the
+    /// schedule no `minChargingRate`.
+    fn sampled_composite(
+        &self,
+        evse: u32,
+        duration_s: i32,
+        start: DateTime<Utc>,
+        sets: &Sets,
+        tx: Option<TxView<'_>>,
+    ) -> Result<LegacyComposite, CompositeError> {
+        if evse > self.evse_count {
+            return Err(CompositeError::UnknownConnector(ConnectorId::new(evse)));
+        }
+        if duration_s <= 0 {
+            return Err(CompositeError::NonPositiveDuration);
+        }
+        let duration_s = duration_s.min(MAX_COMPOSITE_DURATION_S);
+        let end = start + TimeDelta::seconds(i64::from(duration_s));
+        // The composite shows a max profile unshared, as the 1.6 composite does.
+        let request = self.power_request(evse, tx, 1);
+        let mut offsets = vec![0_i64];
+        for entry in sets.all() {
+            let base = schedule_base(
+                &entry.profile,
+                request.tx_started_at,
+                entry.installed_at,
+                start,
+            );
+            for instant in change_instants(&entry.profile, base, start, end) {
+                offsets.extend(change_offsets(start, instant));
+            }
+        }
+        offsets.retain(|offset| (0..i64::from(duration_s)).contains(offset));
+        offsets.sort_unstable();
+        offsets.dedup();
+        let mut periods: Vec<LegacyPeriod> = Vec::new();
+        for offset in offsets {
+            let at = start + TimeDelta::seconds(offset);
+            let limit = self
+                .limit_in(sets, &request, at)
+                .unwrap_or(self.model.nominal_w);
+            if periods
+                .last()
+                .is_some_and(|last| last.limit.to_bits() == limit.to_bits())
+            {
+                continue;
+            }
+            periods.push(LegacyPeriod {
+                start_period: i32::try_from(offset).unwrap_or(i32::MAX),
+                limit,
+                number_phases: None,
+            });
+        }
+        Ok(LegacyComposite {
+            connector_id: ConnectorId::new(evse),
+            schedule_start: start,
+            charging_schedule: LegacySchedule {
+                duration: Some(duration_s),
+                start_schedule: Some(start),
+                charging_rate_unit: ChargingRateUnitType::W,
+                charging_schedule_period: periods,
+                min_charging_rate: None,
+            },
+        })
     }
 
     /// A schedule of the station's nominal power for the whole window.

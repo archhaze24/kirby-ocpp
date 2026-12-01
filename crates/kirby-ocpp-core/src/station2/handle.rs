@@ -143,7 +143,45 @@ impl Station2Handle {
         evse: u32,
         limit: serde_json::Value,
     ) -> Result<Outcome2, StationError> {
-        self.send(Command2::SetExternalLimit { evse, limit }).await
+        self.send(Command2::SetExternalLimit {
+            evse,
+            limit,
+            local_generation: false,
+        })
+        .await
+    }
+
+    /// The external system reports local generation on `evse` (OCPP 2.1, K27): a
+    /// `LocalGeneration` profile; see [`Command2::SetExternalLimit`].
+    pub async fn set_local_generation(
+        &self,
+        evse: u32,
+        limit: serde_json::Value,
+    ) -> Result<Outcome2, StationError> {
+        self.send(Command2::SetExternalLimit {
+            evse,
+            limit,
+            local_generation: true,
+        })
+        .await
+    }
+
+    /// The external system updates a Dynamic limit (OCPP 2.1, K29); see
+    /// [`Command2::UpdateExternalLimit`].
+    pub async fn update_external_limit(
+        &self,
+        evse: u32,
+        profile_id: Option<i32>,
+        limit: Option<f64>,
+    ) -> Result<Outcome2, StationError> {
+        self.send(Command2::UpdateExternalLimit {
+            evse,
+            profile_id,
+            limit,
+            unit: None,
+            local_generation: false,
+        })
+        .await
     }
 
     /// Sets one or more limits of the ongoing OCPP 2.1 transaction on `evse`.

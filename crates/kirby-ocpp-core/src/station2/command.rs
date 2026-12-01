@@ -100,8 +100,14 @@ pub enum Command2 {
     /// purpose becomes `ChargingStationExternalConstraints`). The limit is in force at once;
     /// the CSMS is told with `NotifyChargingLimit` (carrying the schedule when
     /// `SmartChargingCtrlr.NotifyChargingLimitWithSchedules` is true) and the command
-    /// completes with its answer.
-    SetExternalLimit { evse: u32, limit: Value },
+    /// completes with its answer. With `local_generation` (OCPP 2.1) the purpose is
+    /// `LocalGeneration` instead: the limit is added on top of the others (K27).
+    SetExternalLimit {
+        evse: u32,
+        limit: Value,
+        #[serde(default)]
+        local_generation: bool,
+    },
     /// Set one or more limits of the ongoing OCPP 2.1 transaction.
     SetTransactionLimit { evse: u32, limit: TransactionLimit2 },
     /// Activate or deactivate priority charging for the ongoing OCPP 2.1 transaction.
@@ -175,6 +181,26 @@ pub enum Command2 {
         #[serde(default)]
         max_cost: Option<f64>,
     },
+    /// OCPP 2.1 (K29): the external system updates a Dynamic limit on `evse`: the profile
+    /// `profile_id`, else a Dynamic `TxProfile` or `TxDefaultProfile` of the CSMS with
+    /// `operationMode` `ExternalLimits` (of the EVSE, then a `TxDefaultProfile` of EVSE 0),
+    /// else its own Dynamic profile (`LocalGeneration` with `local_generation`). `limit` is in
+    /// the unit of that profile; a `unit` that differs is refused. Without one, `limit` (in
+    /// `unit`, default `W`) becomes a new Dynamic profile of the external system, unless
+    /// `SmartChargingCtrlr.ExternalConstraintsProfileDisallowed` is true. No `limit` renews
+    /// the profile as it is. A change by more than `LimitChangeSignificance` sends
+    /// `NotifyChargingLimit` and the command completes with its answer; otherwise with `Done`.
+    UpdateExternalLimit {
+        evse: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile_id: Option<i32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unit: Option<crate::ocpp::v2::messages::ChargingRateUnit>,
+        #[serde(default)]
+        local_generation: bool,
+    },
     /// Arm an answer for the next inbound CALLs of one action (a scenario `reply` step). See
     /// [`crate::station::scripted_reply`]; the action name is checked against the 2.0.1
     /// registry.
@@ -245,6 +271,7 @@ impl Command2 {
             Self::PayByCard { .. } => "pay_by_card",
             Self::ValidateVatNumber { .. } => "validate_vat_number",
             Self::WebPaymentUrl { .. } => "web_payment_url",
+            Self::UpdateExternalLimit { .. } => "update_external_limit",
             Self::ArmScriptedReply { .. } => "arm_scripted_reply",
             Self::ClearScriptedReplies => "clear_scripted_replies",
             Self::RequestCertificate { .. } => "request_certificate",
@@ -276,7 +303,8 @@ impl Command2 {
             | Self::OpenEventStream { .. }
             | Self::CloseEventStream { .. }
             | Self::PayByCard { .. }
-            | Self::ValidateVatNumber { .. } => true,
+            | Self::ValidateVatNumber { .. }
+            | Self::UpdateExternalLimit { .. } => true,
             Self::Connect
             | Self::Disconnect
             | Self::Reconnect

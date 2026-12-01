@@ -30,9 +30,24 @@ impl Station2Actor {
             .charging
             .entries
             .iter()
-            .position(|entry| entry.id() == id && !entry.is_external())
+            .position(|entry| entry.id() == id && !entry.by_external_system())
             .ok_or_else(|| reject("NotFound", "no CSMS profile with that id"))?;
-        let entry = &self.charging.entries[index];
+        self.apply_dynamic_update(index, update)
+    }
+
+    /// Applies a schedule update to the Dynamic profile at `index` of the entries and sets its
+    /// `dynUpdateTime` (K28.FR.06, K29.FR.05/06). `update` holds `limit`, or nothing for an
+    /// update that only renews the profile.
+    pub(super) fn apply_dynamic_update(
+        &mut self,
+        index: usize,
+        update: Option<&Value>,
+    ) -> Result<(), Rejection> {
+        let entry = self
+            .charging
+            .entries
+            .get(index)
+            .ok_or_else(|| reject("NotFound", "no profile with that id"))?;
         if entry.dynamic.is_none() {
             return Err(reject("InvalidProfile", "the profile is not Dynamic"));
         }
@@ -88,7 +103,11 @@ impl Station2Actor {
 
     fn pull_delay(&self, entry: &Entry, now: DateTime<Utc>) -> Option<Duration> {
         let dynamic = entry.dynamic.as_ref()?;
-        if entry.expired(now) || self.charging.dynamic_pulls.contains(&entry.id()) {
+        // The external system pushes its updates (K29); only CSMS profiles are pulled.
+        if entry.by_external_system()
+            || entry.expired(now)
+            || self.charging.dynamic_pulls.contains(&entry.id())
+        {
             return None;
         }
         if let Some(retry_at) = dynamic.retry_at {

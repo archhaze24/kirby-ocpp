@@ -56,6 +56,8 @@ pub(super) struct Limits {
     pub max_entries: usize,
     /// `SmartChargingCtrlr.RateUnit`.
     pub units: Vec<String>,
+    /// `SmartChargingCtrlr.SupportedAdditionalPurposes` (empty on 2.0.1).
+    pub purposes: Vec<String>,
 }
 
 /// What the admission of one profile depends on.
@@ -67,12 +69,14 @@ pub(super) struct Admit<'a> {
 }
 
 /// Whether the installed profile `existing` makes way for `new` (it has the same id, or the
-/// same EVSE, purpose and stack level).
+/// same EVSE, purpose and stack level and comes from the same side: the CSMS or the external
+/// system, which may both set `LocalGeneration`).
 fn replaces(existing: &Entry, new: &Entry) -> bool {
     existing.id() == new.id()
         || (existing.stored.evse == new.stored.evse
             && existing.purpose() == new.purpose()
-            && existing.typed.stack_level == new.typed.stack_level)
+            && existing.typed.stack_level == new.typed.stack_level
+            && existing.by_external_system() == new.by_external_system())
 }
 
 pub(super) fn has_room(entries: &[Entry], new: &Entry, max: usize) -> bool {
@@ -126,16 +130,6 @@ fn unsupported_fields(raw: &Value) -> Option<Rejection> {
         if period.get("evseSleep").and_then(Value::as_bool) == Some(true) {
             return Some(reject("InvalidSchedule", "evseSleep is not supported"));
         }
-        if period
-            .get("operationMode")
-            .and_then(Value::as_str)
-            .is_some_and(|mode| mode != "ChargingOnly")
-        {
-            return Some(reject(
-                "InvalidOperationMode",
-                "only the operation mode ChargingOnly is supported",
-            ));
-        }
         for key in [
             "dischargeLimit",
             "dischargeLimit_L2",
@@ -162,20 +156,71 @@ fn unsupported_fields(raw: &Value) -> Option<Rejection> {
     None
 }
 
+/// Rule 4 of [`admit`]: the operation modes of the periods (K01.FR.111 to FR.114, K29.FR.03).
+/// `ChargingOnly` is accepted everywhere; `ExternalLimits` in external constraints and local
+/// generation, and in a `Dynamic` `TxProfile` or `TxDefaultProfile` whose limit the external
+/// system sets. Every other mode is `InvalidOperationMode`.
+fn check_operation_mode(typed: &ChargingProfile) -> Result<(), Rejection> {
+    let purpose = typed.charging_profile_purpose;
+    let external_limits = match purpose {
+        ChargingProfilePurpose::ChargingStationExternalConstraints
+        | ChargingProfilePurpose::LocalGeneration => true,
+        ChargingProfilePurpose::TxProfile | ChargingProfilePurpose::TxDefaultProfile => {
+            typed.charging_profile_kind == ChargingProfileKind::Dynamic
+        }
+        _ => false,
+    };
+    let modes = typed
+        .charging_schedule
+        .iter()
+        .flat_map(|schedule| &schedule.charging_schedule_period)
+        .filter_map(|period| period.operation_mode.as_deref());
+    for mode in modes {
+        match mode {
+            "ChargingOnly" => {}
+            "ExternalLimits" if external_limits => {}
+            "ExternalLimits" => {
+                return Err(reject(
+                    "InvalidOperationMode",
+                    format!(
+                        "ExternalLimits needs external constraints, local generation or a \
+                         Dynamic TxProfile or TxDefaultProfile, not a {} {}",
+                        typed.charging_profile_kind.as_str(),
+                        purpose.as_str()
+                    ),
+                ));
+            }
+            _ => {
+                return Err(reject(
+                    "InvalidOperationMode",
+                    "only the operation modes ChargingOnly and ExternalLimits are supported",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Rules 2 and 3 of [`admit`]: what purpose and kind the origin and the EVSE allow.
 fn check_placement(
     purpose: ChargingProfilePurpose,
     kind: ChargingProfileKind,
     evse: u32,
     origin: Origin,
+    limits: &Limits,
 ) -> Result<(), Rejection> {
+    // K01.FR.120: the purposes new in OCPP 2.1 need `SupportedAdditionalPurposes`.
+    if matches!(
+        purpose,
+        ChargingProfilePurpose::LocalGeneration | ChargingProfilePurpose::PriorityCharging
+    ) && !limits.purposes.iter().any(|item| item == purpose.as_str())
+    {
+        return Err(reject(
+            "UnsupportedPurpose",
+            format!("{} is not supported", purpose.as_str()),
+        ));
+    }
     match (purpose, origin) {
-        (ChargingProfilePurpose::LocalGeneration, _) => {
-            return Err(reject(
-                "UnsupportedPurpose",
-                format!("{} is not supported", purpose.as_str()),
-            ));
-        }
         (ChargingProfilePurpose::ChargingStationExternalConstraints, Origin::Csms) => {
             return Err(reject(
                 "InvalidProfile",
@@ -183,7 +228,11 @@ fn check_placement(
             ));
         }
         (ChargingProfilePurpose::TxProfile, Origin::RemoteStart)
-        | (ChargingProfilePurpose::ChargingStationExternalConstraints, Origin::External)
+        | (
+            ChargingProfilePurpose::ChargingStationExternalConstraints
+            | ChargingProfilePurpose::LocalGeneration,
+            Origin::External,
+        )
         | (_, Origin::Csms) => {}
         (_, Origin::RemoteStart) => {
             return Err(reject(
@@ -194,12 +243,6 @@ fn check_placement(
         (_, Origin::External) => {
             return Err(reject("InvalidProfile", "not an external constraint"));
         }
-    }
-    if kind == ChargingProfileKind::Dynamic && origin == Origin::External {
-        return Err(reject(
-            "UnsupportedKind",
-            "Dynamic profiles from an external system are not supported",
-        ));
     }
     match purpose {
         ChargingProfilePurpose::ChargingStationMaxProfile => {
@@ -380,12 +423,15 @@ fn prepare_profile(
 /// The rules, in the order they are checked (the first failure decides):
 ///
 /// 1. The profile parses; the EVSE exists (`UnknownEVSE`).
-/// 2. The purpose: `LocalGeneration` is `UnsupportedPurpose`; the
-///    CSMS may not set `ChargingStationExternalConstraints` (K01.FR.22); a remote start
-///    carries a `TxProfile` only (K05.FR.02). External constraints cannot be `Dynamic`.
+/// 2. The purpose: `LocalGeneration` and `PriorityCharging` need
+///    `SupportedAdditionalPurposes` (`UnsupportedPurpose`, K01.FR.120); the CSMS may not set
+///    `ChargingStationExternalConstraints` (K01.FR.22); a remote start carries a `TxProfile`
+///    only (K05.FR.02); the external system sets external constraints and local generation
+///    only, of any kind (K27, K29).
 /// 3. A max profile belongs on EVSE 0 and is not `Relative` (K01.FR.38); a `TxProfile` on an
 ///    EVSE above 0 (K01.FR.16).
-/// 4. The 2.1 fields the station does not implement ([`unsupported_fields`]).
+/// 4. The operation modes ([`check_operation_mode`]) and the 2.1 fields the station does not
+///    implement ([`unsupported_fields`]).
 /// 5. One schedule only (K01.FR.34); a `Dynamic` schedule has one period (K28.FR.01);
 ///    stack level within `ProfileStackLevel`; at most
 ///    `PeriodsPerSchedule` periods (`TooManyElements`); every period has a limit; the first
@@ -397,7 +443,7 @@ fn prepare_profile(
 ///    (K01.FR.43/48).
 /// 7. A `TxProfile` of the CSMS names the transaction running on the EVSE (`TxNotFound`,
 ///    K01.FR.09/33); from a remote start it names none.
-/// 8. The id is not one of an external constraint (`InvalidProfileId`, K01.FR.05); a
+/// 8. The id is not one of a profile of the external system (`InvalidProfileId`, K01.FR.05); a
 ///    `TxDefaultProfile` does not share its stack level with another id on EVSE 0 or on a
 ///    specific EVSE (`DuplicateProfile`, K01.FR.52/53).
 /// 9. Room: at most `Entries` maximum profiles after what the new one replaces.
@@ -420,8 +466,15 @@ pub(super) fn admit(
         .filter(|evse| *evse <= limits.evse_count)
         .ok_or_else(|| reject("UnknownEVSE", "the EVSE does not exist"))?;
     let purpose = typed.charging_profile_purpose;
-    check_placement(purpose, typed.charging_profile_kind, evse, ctx.origin)?;
+    check_placement(
+        purpose,
+        typed.charging_profile_kind,
+        evse,
+        ctx.origin,
+        limits,
+    )?;
     let profile = prepare_profile(raw, &mut typed, now)?;
+    check_operation_mode(&typed)?;
     if let Some(rejection) = unsupported_fields(raw) {
         return Err(rejection);
     }
@@ -448,11 +501,11 @@ pub(super) fn admit(
         return Err(reject("InvalidSchedule", error.to_string()));
     }
     if entries.iter().any(|existing| {
-        existing.id() == entry.id() && existing.is_external() != entry.is_external()
+        existing.id() == entry.id() && existing.by_external_system() != entry.by_external_system()
     }) {
         return Err(reject(
             "InvalidProfileId",
-            if entry.is_external() {
+            if entry.by_external_system() {
                 "the id belongs to a CSMS profile"
             } else {
                 "the id belongs to an external constraint"
