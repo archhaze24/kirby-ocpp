@@ -223,8 +223,9 @@ async fn station_shapes_and_steps_keep_the_live_connection_and_transaction() {
     assert_eq!(detail["state"]["connectors"][0]["ev_connected"], false);
 
     let result = step(addr, STEPS, json!({"action":"plug","connector":1}), 200).await;
-    assert_keys(&result, &["ok", "step"]);
+    assert_keys(&result, &["ok", "step", "command"]);
     assert_eq!(result["ok"], true);
+    assert_eq!(result["command"], "started");
     assert_eq!(result["step"]["status"], "passed");
     let result = step(
         addr,
@@ -453,6 +454,8 @@ async fn one_step_at_a_time_and_deadline_is_a_failed_report() {
     assert_eq!(expired["ok"], false);
     assert_eq!(expired["step"]["status"], "failed");
     assert_eq!(expired["step"]["reason"], "step timed out after 1 ms");
+    assert_keys(&expired, &["ok", "step", "command"]);
+    assert_eq!(expired["command"], Value::Null, "a sleep sends no command");
 }
 
 #[tokio::test]
@@ -470,6 +473,9 @@ async fn step_reports_always_include_failure_evidence_fields() {
         ),
     ] {
         let result = step(addr, STEPS, body, 200).await;
+        assert_keys(&result, &["ok", "step", "command"]);
+        // The station ran each command, whether the step passed or not.
+        assert_eq!(result["command"], "started", "{result}");
         let Some(report) = result.get("step") else {
             panic!("missing step in {result}");
         };
@@ -665,10 +671,11 @@ async fn fleet_order_and_v2_steps() {
     );
     let result = step(addr, STEPS, json!({"action":"plug","evse":1}), 200).await;
     assert_eq!(result["ok"], true, "{result}");
-    assert_eq!(
-        get(addr, STATION, 200).await["state"]["evses"][0]["connectors"][0]["ev_connected"],
-        true
-    );
+    // The station publishes its snapshot right after it answered the command.
+    settled(addr, STATION, |station| {
+        station["state"]["evses"][0]["connectors"][0]["ev_connected"] == true
+    })
+    .await;
     let other = get(addr, "/v1/stations/CP-2/log", 200).await;
     let entries = other["entries"].as_array().unwrap();
     assert_eq!(other["entries"][0]["data"]["station"], "CP-2");
@@ -759,6 +766,157 @@ async fn reply_step_stays_armed_until_the_csms_call_arrives() {
         refused["error"],
         json!({"code":"bad_request","message":"`must_fire` needs a scenario; run it with `kirby-ocpp run`"})
     );
+}
+
+/// A Heartbeat that the CSMS triggers and leaves unanswered, so it stays on the wire. Returns
+/// the CSMS marks taken before and after it; CALLs queued before the Heartbeat (the boot burst)
+/// went out before it.
+async fn held_heartbeat(csms: &MockCsms) -> (usize, usize) {
+    csms.inject(Fault::silence("Heartbeat").times(1));
+    let mark = csms.mark();
+    let trigger = csms
+        .send_call("TriggerMessage", json!({"requestedMessage":"Heartbeat"}))
+        .await
+        .unwrap()
+        .to_json_string();
+    assert!(trigger.contains("Accepted"), "{trigger}");
+    csms.wait_for_call_after(mark, "Heartbeat", |_| true, DEADLINE)
+        .await
+        .unwrap();
+    (mark, csms.mark())
+}
+
+async fn release_heartbeat(csms: &MockCsms, mark: usize) {
+    csms.send_delayed_result(
+        mark,
+        "Heartbeat",
+        json!({"currentTime":TIME}),
+        Duration::ZERO,
+        DEADLINE,
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_timed_out_step_withdraws_a_command_that_was_not_sent() {
+    for (protocol, start_tx, sent_by_start) in [
+        (
+            "ocpp1.6",
+            json!({"action":"start_tx","connector":1,"id_tag":"VALID"}),
+            ["StartTransaction", "Authorize", "StatusNotification"],
+        ),
+        (
+            "ocpp2.0.1",
+            json!({"action":"start_tx","evse":1,"id_token":"VALID"}),
+            ["TransactionEvent", "Authorize", "StatusNotification"],
+        ),
+    ] {
+        let csms = mock(protocol).await;
+        let mut args = vec!["--call-timeout-ms", "15000"];
+        if protocol != "ocpp1.6" {
+            args.extend(["--protocol", protocol]);
+        }
+        let (_child, addr) = start(&csms, &args).await;
+        let (mark, check_from) = held_heartbeat(&csms).await;
+
+        // The Heartbeat stays unanswered far longer (`--call-timeout-ms`); the deadline only has
+        // to leave the step time to queue its command.
+        let withdrawn = step(addr, &format!("{STEPS}?timeout_ms=1000"), start_tx, 200).await;
+        assert_keys(&withdrawn, &["ok", "step", "command"]);
+        assert_eq!(withdrawn["ok"], false, "{withdrawn}");
+        assert_eq!(withdrawn["command"], "withdrawn", "{withdrawn}");
+        assert_eq!(
+            withdrawn["step"]["reason"],
+            "step timed out after 1000 ms; the command was withdrawn before it was sent"
+        );
+
+        release_heartbeat(&csms, mark).await;
+        let next = step(addr, STEPS, json!({"action":"heartbeat"}), 200).await;
+        assert_eq!(next["ok"], true, "{protocol}: {next}");
+        let sent: Vec<String> = csms
+            .calls_since(check_from)
+            .into_iter()
+            .map(|call| call.action)
+            .collect();
+        for action in sent_by_start {
+            assert!(
+                !sent.iter().any(|call| call == action),
+                "{protocol}: {action} went out: {sent:?}"
+            );
+        }
+        assert_eq!(get(addr, STATION, 200).await["active_transactions"], 0);
+    }
+}
+
+/// The status of a step request.
+async fn step_status(addr: SocketAddr, body: Value) -> u16 {
+    request(addr, "POST", STEPS, &[], Some(body.to_string()))
+        .await
+        .status()
+        .as_u16()
+}
+
+#[tokio::test]
+async fn a_client_that_disconnects_withdraws_a_command_that_was_not_sent() {
+    use tokio::io::AsyncWriteExt;
+
+    let csms = mock("ocpp1.6").await;
+    let (_child, addr) = start(&csms, &["--call-timeout-ms", "15000"]).await;
+    let (mark, check_from) = held_heartbeat(&csms).await;
+
+    let body = json!({"action":"start_tx","connector":1,"id_tag":"VALID"}).to_string();
+    let post = || async {
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        let head = format!(
+            "POST {STEPS}?timeout_ms=60000 HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        client.write_all(head.as_bytes()).await.unwrap();
+        client.write_all(body.as_bytes()).await.unwrap();
+        client.flush().await.unwrap();
+        client
+    };
+    let probe = json!({"action":"sleep","ms":1});
+    let client = timeout(DEADLINE, async {
+        let mut client = post().await;
+        loop {
+            if step_status(addr, probe.clone()).await == 409 {
+                break client;
+            }
+            // A probe that got the station first turned the request away: send it again.
+            let mut answer = [0_u8; 64];
+            match client.try_read(&mut answer) {
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                _ => client = post().await,
+            }
+        }
+    })
+    .await
+    .expect("the step runs");
+
+    drop(client);
+    timeout(DEADLINE, async {
+        while step_status(addr, probe.clone()).await != 200 {}
+    })
+    .await
+    .expect("the step ends with its client");
+
+    release_heartbeat(&csms, mark).await;
+    let next = step(addr, STEPS, json!({"action":"heartbeat"}), 200).await;
+    assert_eq!(next["ok"], true, "{next}");
+    let sent: Vec<String> = csms
+        .calls_since(check_from)
+        .into_iter()
+        .map(|call| call.action)
+        .collect();
+    assert!(
+        !sent
+            .iter()
+            .any(|call| call == "StartTransaction" || call == "StatusNotification"),
+        "{sent:?}"
+    );
+    assert_eq!(get(addr, STATION, 200).await["active_transactions"], 0);
 }
 
 #[tokio::test]

@@ -115,7 +115,7 @@
             "name": "timeout_ms",
             "in": "query",
             "schema": { "type": "integer", "minimum": 1, "maximum": 86400000, "default": 30000 },
-            "description": "Execution deadline in milliseconds."
+            "description": "Execution deadline in milliseconds. A station command still waiting for its turn when it passes is withdrawn."
           }
         ],
         "requestBody": {
@@ -131,9 +131,14 @@
                   "type": "object",
                   "properties": {
                     "ok": { "type": "boolean", "description": "True when the step status is passed." },
-                    "step": { "$ref": "#/components/schemas/StepReport" }
+                    "step": { "$ref": "#/components/schemas/StepReport" },
+                    "command": {
+                      "type": ["string", "null"],
+                      "enum": ["started", "withdrawn", null],
+                      "description": "What became of the station command the step sent: started when the station ran it, withdrawn when the step ended (timeout or closed connection) before its turn came, null when the step sends no command."
+                    }
                   },
-                  "required": ["ok", "step"],
+                  "required": ["ok", "step", "command"],
                   "additionalProperties": false
                 }
               }

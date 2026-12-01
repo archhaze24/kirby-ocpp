@@ -19,7 +19,7 @@ use kirby_ocpp_core::control::{
 use kirby_ocpp_core::ocpp::Protocol;
 use kirby_ocpp_core::ocpp::frame::redact_malformed_text;
 use kirby_ocpp_core::recording::redact_value;
-use kirby_ocpp_core::scenario::{CancelToken, Step, StepReport, StepStatus, run_attached_step};
+use kirby_ocpp_core::scenario::{AttachedStep, CancelToken, Step, StepStatus, run_attached_step};
 use kirby_ocpp_core::station::Event;
 use kirby_ocpp_core::ws::{server_config_from_pem, server_config_with_client_ca};
 use kirby_ocpp_core::{Station2Handle, StationHandle};
@@ -245,8 +245,8 @@ impl Handle {
         step: Step,
         timeout: Duration,
         mut stopped: watch::Receiver<bool>,
-    ) -> Option<StepReport> {
-        let cancel = CancelToken::new();
+        cancel: CancelToken,
+    ) -> Option<AttachedStep> {
         let mut run = std::pin::pin!(async {
             match self {
                 Self::V16(handle) => run_attached_step(handle, step, &cancel, timeout).await,
@@ -378,6 +378,15 @@ fn number(text: Option<&str>, default: u64, max: u64, name: &str) -> Result<u64,
     }
 }
 
+/// Cancels a step's runner when the request that started it ends, finished or not.
+struct CancelOnDrop(CancelToken);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
+
 async fn run_step(
     State(state): State<ApiState>,
     id: Result<RoutePath<String>, PathRejection>,
@@ -415,15 +424,23 @@ async fn run_step(
             &format!("a step is already running on {}", sanitize(&station.id)),
         );
     };
-    // Keep the slot until the runner finishes, even if the client closes its connection.
+    // A client that closes its connection drops this handler: the runner is cancelled, and a
+    // command still waiting for its turn is withdrawn. The slot is kept until the runner
+    // finishes.
+    let cancel = CancelToken::new();
+    let _disconnect = CancelOnDrop(cancel.clone());
     let task = tokio::spawn(async move {
         let _guard = guard;
         state.stations[index]
             .handle
-            .run_step(step, timeout, state.stopped)
+            .run_step(step, timeout, state.stopped, cancel)
             .await
     });
-    let Ok(Some(step)) = task.await else {
+    let Ok(Some(AttachedStep {
+        report: step,
+        command,
+    })) = task.await
+    else {
         return error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal_error",
@@ -431,7 +448,7 @@ async fn run_step(
         );
     };
     let ok = step.status == StepStatus::Passed;
-    let mut result = json!({"ok":ok,"step":step});
+    let mut result = json!({"ok":ok,"step":step,"command":command});
     if let Some(Value::Object(fields)) = result.get_mut("step") {
         for key in ["reason", "params", "expected", "actual"] {
             fields.entry(key).or_insert(Value::Null);
