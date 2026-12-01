@@ -907,6 +907,13 @@ const OFFLINE_SUBCOMMANDS: &[(&str, &[&str])] = &[
 /// them; a copy defined up front wins over the propagated one and parses identically.)
 fn hide_global_args(mut command: clap::Command, hidden: &[clap::Arg]) -> clap::Command {
     for arg in hidden {
+        // An argument of the command's own with the same id wins (clap skips the global).
+        if command
+            .get_arguments()
+            .any(|own| own.get_id() == arg.get_id())
+        {
+            continue;
+        }
         command = command.arg(arg.clone().hide(true));
     }
     let nested: Vec<String> = command
@@ -920,7 +927,8 @@ fn hide_global_args(mut command: clap::Command, hidden: &[clap::Arg]) -> clap::C
 }
 
 /// The clap command with per-subcommand help tuned: `run` and `suite` point at the
-/// top-level help for the station flags; offline subcommands do not list them.
+/// top-level help for the station flags; offline subcommands do not list them. `ctl` is
+/// parsed on its own (see `main`); it is registered here for `--help` and the man pages.
 pub fn command() -> clap::Command {
     use clap::CommandFactory;
     let mut command = Cli::command();
@@ -929,6 +937,14 @@ pub fn command() -> clap::Command {
         .filter(|arg| arg.is_global_set())
         .cloned()
         .collect();
+    // The station flags mean nothing to `ctl`. Its own `--url` (same id) keeps clap from
+    // propagating the station one.
+    let ctl_hidden: Vec<clap::Arg> = globals
+        .iter()
+        .filter(|arg| arg.get_id() != "url")
+        .cloned()
+        .collect();
+    command = command.subcommand(hide_global_args(crate::ctl::command(), &ctl_hidden));
     for name in ["run", "replay", "suite", "check"] {
         command = command.mut_subcommand(name, |sub| sub.after_help(STATION_FLAGS_NOTE));
     }
@@ -1033,7 +1049,7 @@ pub fn completion_command() -> clap::Command {
     if let Some(json) = globals.iter().find(|arg| arg.get_id() == "json") {
         command = command.mut_subcommand("version", |sub| sub.arg(json.clone().global(false)));
     }
-    command
+    command.subcommand(crate::ctl::command())
 }
 
 impl Cli {
@@ -1042,6 +1058,12 @@ impl Cli {
     pub fn parse_args() -> Self {
         use clap::FromArgMatches;
         let mut matches = crate::settings::parse_matches(std::env::args_os().collect());
+        if matches.subcommand_name() == Some("ctl") {
+            eprintln!(
+                "error: `ctl` must be the first argument (kirby-ocpp ctl ...); station flags do not apply to it"
+            );
+            std::process::exit(i32::from(crate::EXIT_USAGE));
+        }
         let id_explicit = matches!(
             matches.value_source("id"),
             Some(clap::parser::ValueSource::CommandLine | clap::parser::ValueSource::EnvVariable)
@@ -1375,48 +1397,7 @@ impl Cli {
     }
 }
 
-/// Reads a file that holds one key: a trailing line end is dropped, an empty key is an error.
-fn read_key_file(path: &std::path::Path, what: &str) -> Result<String, String> {
-    use std::io::Read as _;
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .and_then(|file| file.take(KEY_FILE_MAX + 1).read_to_end(&mut bytes))
-        .map_err(|error| format!("{what}: cannot read {}: {error}", path.display()))?;
-    if bytes.len() as u64 > KEY_FILE_MAX {
-        return Err(format!(
-            "{what}: {} is larger than {KEY_FILE_MAX} bytes",
-            path.display()
-        ));
-    }
-    let text = String::from_utf8(bytes)
-        .map_err(|_| format!("{what}: {} is not valid UTF-8", path.display()))?;
-    let key = text.trim_end_matches(['\n', '\r']);
-    if key.is_empty() {
-        return Err(format!("{what}: {} is empty", path.display()));
-    }
-    warn_if_shared(path);
-    Ok(key.to_owned())
-}
-
-/// Largest key file that is read, in bytes.
-const KEY_FILE_MAX: u64 = 64 * 1024;
-
-/// Prints a warning when the token file can be read by the group or by others.
-#[cfg(unix)]
-fn warn_if_shared(path: &std::path::Path) {
-    use std::os::unix::fs::PermissionsExt;
-    if let Ok(meta) = std::fs::metadata(path)
-        && meta.permissions().mode() & 0o044 != 0
-    {
-        eprintln!(
-            "warning: {} is readable by group or others; chmod 600 it",
-            path.display()
-        );
-    }
-}
-
-#[cfg(not(unix))]
-fn warn_if_shared(_path: &std::path::Path) {}
+use kirby_ocpp_http::key_file::read_key_file;
 
 fn parse_rule(value: &str) -> Result<ResponseRule, String> {
     value

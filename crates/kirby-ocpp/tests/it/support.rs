@@ -2,7 +2,7 @@
 //! that outlives it is killed, so a hung process fails one test instead of hanging the run.
 
 use std::io::Read;
-use std::process::{Child, ChildStdout, Command, Output, Stdio};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -24,6 +24,36 @@ impl ChildGuard {
             .stdout
             .take()
             .expect("piped stdout")
+    }
+
+    pub fn take_stderr(&mut self) -> ChildStderr {
+        self.0
+            .as_mut()
+            .unwrap()
+            .stderr
+            .take()
+            .expect("piped stderr")
+    }
+
+    pub fn stdin(&mut self) -> &mut ChildStdin {
+        self.0
+            .as_mut()
+            .unwrap()
+            .stdin
+            .as_mut()
+            .expect("piped stdin")
+    }
+
+    /// Closes standard input: the child reads its end.
+    pub fn close_stdin(&mut self) {
+        drop(self.0.as_mut().unwrap().stdin.take());
+    }
+
+    /// Whether the child has exited.
+    pub fn exited(&mut self) -> bool {
+        self.0
+            .as_mut()
+            .is_none_or(|child| child.try_wait().ok().flatten().is_some())
     }
 
     #[cfg(unix)]

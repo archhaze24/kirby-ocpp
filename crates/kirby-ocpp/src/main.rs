@@ -12,6 +12,7 @@ macro_rules! eprintln {
 mod api;
 mod check;
 mod cli;
+mod ctl;
 mod fleet;
 mod headless;
 mod record;
@@ -100,6 +101,11 @@ async fn async_main() -> ExitCode {
 
 #[allow(clippy::too_many_lines)]
 async fn real_main() -> ExitCode {
+    // `ctl` is a client of a running emulator. It is dispatched before the station flags and
+    // the configuration file are read, so neither applies to it.
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "ctl") {
+        return ctl::run().await;
+    }
     let mut cli = Cli::parse_args();
     if cli.licenses {
         print_lossy(LICENSES);
