@@ -314,6 +314,7 @@ fn station_with(subprotocol: &str, transactions: Vec<Tx2Record>) -> App {
             meters: std::collections::BTreeMap::new(),
             counters: Counters2::default(),
             last_report: None,
+            ev_charging_needs: std::collections::BTreeMap::new(),
             v21: kirby_csms_core::State21::default(),
         })),
         ..StationState::default()

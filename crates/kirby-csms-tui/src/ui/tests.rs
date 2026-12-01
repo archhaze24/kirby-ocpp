@@ -140,6 +140,7 @@ pub(crate) fn app_v2_on(protocol: &str) -> App {
             tbc: true,
             at: at(30),
         }),
+        ev_charging_needs: std::collections::BTreeMap::new(),
         v21: kirby_csms_core::State21::default(),
     }));
     app.state = Some(s);
@@ -219,6 +220,65 @@ fn a_2_1_station_shows_its_payment_der_and_stream_reports_on_one_line() {
     // A 2.0.1 station without such reports has no such line.
     let plain = render(&app_v2(), 200, 40);
     assert!(!plain.contains("settlements"), "{plain}");
+}
+
+#[test]
+fn ev_charging_needs_and_battery_swaps_show_only_when_reported() {
+    let plain = render(&app_v2_on("ocpp2.1"), 200, 40);
+    assert!(!plain.contains("EV needs"), "{plain}");
+    assert!(!plain.contains("battery swaps"), "{plain}");
+    let mut app = app_v2_on("ocpp2.1");
+    let now = app.now;
+    let state = app.state.as_mut().and_then(|s| s.v2.as_mut()).expect("v2");
+    for evse in 1..=5 {
+        state.ev_charging_needs.insert(
+            evse,
+            kirby_csms_core::EvChargingNeeds2 {
+                requested_energy_transfer: "AC_BPT".to_owned(),
+                control_mode: Some("DynamicControl".to_owned()),
+                departure_time: Some(now),
+                parameters: Some("V2X target 18000 Wh\u{1b}[2J".to_owned()),
+                status: (evse == 1).then(|| "Accepted".to_owned()),
+                at: now,
+            },
+        );
+    }
+    state
+        .v21
+        .battery_swaps
+        .push(kirby_csms_core::BatterySwap21 {
+            event_type: "BatteryIn".to_owned(),
+            request_id: 3,
+            id_token: "DRIVER-1".to_owned(),
+            token_type: "ISO14443".to_owned(),
+            batteries: vec![kirby_csms_core::SwapBattery21 {
+                evse: 2,
+                serial: "BAT-\u{1b}0100".to_owned(),
+                soc: 12.0,
+                soh: 100.0,
+            }],
+            at: now,
+        });
+    let clock = now.format("%H:%M:%S").to_string();
+    let screen = render(&app, 200, 50);
+    for want in [
+        format!("EV needs EVSE 1 AC_BPT DynamicControl, departs {clock} (Accepted)  V2X target"),
+        "EV needs EVSE 3 AC_BPT".to_owned(),
+        "(unanswered)".to_owned(),
+        "EV needs of 2 more EVSEs".to_owned(),
+        "battery swaps 1, last BatteryIn #3 (0s ago) BAT-".to_owned(),
+        "12%".to_owned(),
+    ] {
+        assert!(screen.contains(&want), "missing {want}:\n{screen}");
+    }
+    assert!(!screen.contains("EV needs EVSE 4"), "{screen}");
+    assert!(!screen.contains('\u{1b}'), "{screen}");
+    // At 80x24 the pane still draws and says what it cut.
+    let small = render(&app, 80, 24);
+    assert!(!small.contains('\u{1b}'), "{small}");
+    // The extra lines give way: the transaction table keeps its place.
+    assert!(small.contains("more lines"), "{small}");
+    assert!(small.contains("0123456"), "{small}");
 }
 
 #[test]

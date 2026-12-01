@@ -322,11 +322,45 @@ fn extras(app: &App, info: Option<&StationInfo>, s: &StationState) -> Vec<String
     }
     out.extend(security_lines(app, s));
     out.extend(s.v2.as_ref().and_then(|v2| v21_line(app, &v2.v21)));
+    if let Some(v2) = &s.v2 {
+        out.extend(needs_lines(v2));
+    }
     out
 }
 
-/// What an OCPP 2.1 station reported about payment, DER and event streams, on one line:
-/// nothing when it reported nothing.
+/// EVSEs whose charging needs the pane lists; the rest are counted.
+const NEEDS_SHOWN: usize = 3;
+
+/// The last charging needs per EVSE, one line each: nothing when no EV reported any.
+fn needs_lines(v2: &StationState2) -> Vec<String> {
+    let mut out: Vec<String> = v2
+        .ev_charging_needs
+        .iter()
+        .take(NEEDS_SHOWN)
+        .map(|(evse, n)| {
+            let mut line = format!("EV needs EVSE {evse} {}", n.requested_energy_transfer);
+            if let Some(mode) = &n.control_mode {
+                let _ = write!(line, " {mode}");
+            }
+            if let Some(t) = n.departure_time {
+                let _ = write!(line, ", departs {}", clock(t));
+            }
+            let _ = write!(line, " ({})", n.status.as_deref().unwrap_or("unanswered"));
+            if let Some(p) = &n.parameters {
+                let _ = write!(line, "  {p}");
+            }
+            line
+        })
+        .collect();
+    let more = v2.ev_charging_needs.len().saturating_sub(NEEDS_SHOWN);
+    if more > 0 {
+        out.push(format!("  EV needs of {more} more EVSEs"));
+    }
+    out
+}
+
+/// What an OCPP 2.1 station reported about payment, DER, event streams and battery swaps, on
+/// one line: nothing when it reported nothing.
 fn v21_line(app: &App, s: &kirby_csms_core::State21) -> Option<String> {
     let mut parts = Vec::new();
     if let Some(last) = s.settlements.last() {
@@ -354,6 +388,25 @@ fn v21_line(app: &App, s: &kirby_csms_core::State21) -> Option<String> {
     }
     if !s.event_streams.is_empty() {
         parts.push(format!("event streams {} open", s.event_streams.len()));
+    }
+    if let Some(last) = s.battery_swaps.last() {
+        let batteries: Vec<String> = last
+            .batteries
+            .iter()
+            .take(3)
+            .map(|b| format!("{} {:.0}%", truncate(&b.serial, 16), b.soc))
+            .collect();
+        let mut text = format!(
+            "battery swaps {}, last {} #{} ({} ago)",
+            s.battery_swaps.len(),
+            last.event_type,
+            last.request_id,
+            age(app.now, last.at)
+        );
+        if !batteries.is_empty() {
+            let _ = write!(text, " {}", batteries.join(", "));
+        }
+        parts.push(text);
     }
     (!parts.is_empty()).then(|| parts.join("  "))
 }
