@@ -883,7 +883,7 @@ The scenarios in `registration/` start once the first BootNotification got any a
 | `TC_B_30_CSMS` | Answer the boot `Pending` or `Rejected`, then a StatusNotification the station sends anyway with CALLERROR `SecurityError` |
 | `TC_B_31_CSMS` | Answer the boot `Pending`; at the operator's request send TriggerMessage `BootNotification` and accept the triggered boot |
 
-`kirby-csms` answers this way when a one-time `invalid_payload` fault on `BootNotification` gives the first answer (with the HTTP API on: `kirby-csms ctl faults add BootNotification --kind invalid_payload --times 1 --station CP-REG --payload '{"status":"Pending","interval":300,"currentTime":"2026-12-01T00:00:00Z"}'`); its [registration gate](csms.md#registration-gate) refuses the early StatusNotification.
+`kirby-csms` answers this way when a one-time `result` fault on `BootNotification` gives the first answer (with the HTTP API on: `kirby-csms ctl faults add BootNotification --kind result --times 1 --station CP-REG --payload '{"status":"Pending","interval":300,"currentTime":"2026-12-01T00:00:00Z"}'`); its [registration gate](csms.md#registration-gate) refuses the early StatusNotification.
 
 ## Fleet runs
 
@@ -975,7 +975,7 @@ Every step takes an optional `name`. `timeout_ms` must be between 1 and 86400000
 | --- | --- | --- |
 | `wait_station` | optional `station`, `count`, `booted` (default `false`), `timeout_ms` (default 30000) | Wait until `station` is connected and/or at least `count` stations are (default: 1). `booted = true` also needs the BootNotification, not just the open socket |
 | `wait_call` | `call`, optional `station`, `payload_contains`, `capture`, `timeout_ms` (default 5000) | Wait for an inbound CALL (from a given station, containing a payload subset); `capture` stores values of the matched payload |
-| `call` | `station`, `call`, `payload` (default `{}`), `expect_status`, `expect_payload`, `expect_error`, `capture`, `timeout_ms` (default 5000) | Send a CALL to a connected station and check the answer. `expect_status` checks `payload.status`; `expect_payload` checks a payload subset (see below); `expect_error = true` wants a CALLERROR. `expect_error` together with `expect_status`, `expect_payload` or `capture` is a script error. Without either, any CALLRESULT passes and a CALLERROR fails. Payloads are sent as given, not schema-checked |
+| `call` | `station`, `call`, `payload` (default `{}`), `expect_status`, `expect_payload`, `expect_error`, `capture`, `timeout_ms` (default 5000) | Send a CALL to a connected station and check the answer. `expect_status` checks `payload.status`; `expect_payload` checks a payload subset (see below); `expect_error = true` wants a CALLERROR. `expect_error` together with `expect_status`, `expect_payload` or `capture` is a script error. Without either, any CALLRESULT passes and a CALLERROR fails. Payloads are sent as given, not schema-checked. A `call` name close to a central-system action of the declared `ocpp_version` (of any version without one) but not equal to it is a load error with a suggestion (`RequestStartTransacton`: did you mean `RequestStartTransaction`?); a name like no action is sent as is |
 | `sign_certificate` | `station`, optional `valid_days` (1 to 3650, default 365), `expired` (default `false`), `expect_status`, `expect_error`, `timeout_ms` (default 5000) | Sign the last CSR the station sent in a `SignCertificate` again with the signing CA (`--signing-ca-cert`) and send `CertificateSigned`, then check the answer like `call`. `expired = true` issues a certificate that has already expired. Fails without a signing CA or a CSR; see [Signing CA](csms.md#signing-ca) |
 | `sleep` | `ms` | Wait (at most 86400000) |
 | `respond` | `call`, `payload`, optional `station`, `protocol` | Answer every inbound CALL of that action with this CALLRESULT payload; with `station` (and/or `protocol`) only that station's (that protocol's) CALLs, see [Response rules and fault injection](csms.md#response-rules-and-fault-injection) |
@@ -1042,6 +1042,7 @@ capture = { result = "/status" }
 | `silence` | Never answer |
 | `close` | Close the connection |
 | `invalid_payload` | Answer with a CALLRESULT carrying the given `payload` as is (`payload` is required; use it to send schema-invalid data) |
+| `result` | The same, for a regular answer to the next `times` CALLs only, such as a boot answered `Pending` once; listed with kind `result` |
 
 The default step names in reports are `wait_station CP-1`, `wait_call StartTransaction`, `call CP-1 ChangeConfiguration`, `sleep 100 ms`, `respond DataTransfer`, and so on.
 

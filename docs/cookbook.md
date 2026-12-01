@@ -265,7 +265,7 @@ times = 2
 [profile.fast.behavior]
 heartbeat_interval = 5
 EOF
-kirby-csms --config csms.toml --profile fast --check-config   # OK: ... (profile fast): configuration is valid
+kirby-csms --config csms.toml --profile fast --check-config   # OK: configuration is valid (..., profile fast)
 kirby-csms --config csms.toml --profile fast --print-config=toml
 kirby-csms --config csms.toml --profile fast
 ```

@@ -527,8 +527,8 @@ Key files are read at start (and by `--check-config`), never by `--print-config`
 | Key | Meaning |
 | --- | --- |
 | `action` | Required. The action name, 1 to 128 bytes without control characters |
-| `behavior` | Required. `respond` (answer every CALL of the action with `payload`), or a fault: `call_error`, `silence`, `close`, `invalid_payload` (CALLRESULT with `payload` as given) |
-| `payload` | JSON text. Required for `respond` (a JSON object) and `invalid_payload`; refused for the other behaviors |
+| `behavior` | Required. `respond` (answer every CALL of the action with `payload`), or a fault: `call_error`, `silence`, `close`, `invalid_payload` (CALLRESULT with `payload` as given), `result` (the same for a regular answer, such as the first boot answered `Pending`) |
+| `payload` | JSON text. Required for `respond` (a JSON object), `invalid_payload` and `result`; refused for the other behaviors |
 | `times` | Faults only: occurrences the fault applies to, 1 to 1000000, default 1. Refused for `respond` |
 | `station` | Optional. One station id, exactly as in the URL (1 to 128 bytes, no control characters; patterns are not supported). The rule or fault applies to that station only and wins over a rule or fault without `station`. Without it the rule applies to all stations |
 | `protocol` | Optional, `"ocpp1.6"`, `"ocpp2.0.1"` or `"ocpp2.1"`. The rule or fault applies only to stations that negotiated that subprotocol. With `station` and a `respond` rule, `action` must be an action a station of the protocol sends |
@@ -542,10 +542,10 @@ Faults are used in the order of the file (a station's faults before global ones)
 ```bash
 kirby-csms --config lab.toml --profile ci --print-config=toml > effective.toml
 kirby-csms --config effective.toml --print-config=toml | diff - effective.toml
-kirby-csms --config lab.toml --profile ci --check-config   # OK: /path/lab.toml (profile ci): configuration is valid
+kirby-csms --config lab.toml --profile ci --check-config   # OK: configuration is valid (/path/lab.toml, profile ci)
 ```
 
-`--check-config` runs every check that happens before the server binds, including reading the key files, loading the certificates and the `--script` file, and exits 0 or 2. It does not open the listener or the API port, so it also works while the server runs.
+`--check-config` runs every check that happens before the server binds, including reading the key files, loading the certificates and the `--script` file, and exits 0 or 2. It does not open the listener or the API port, so it also works while the server runs. A `--subprotocol` name that is no OCPP version the server serves (such as `ocpp2.2`) is valid but prints a warning on stderr, also at startup: such a session is handled as OCPP 1.6.
 
 ### Example
 
@@ -679,7 +679,7 @@ The options apply to every `ctl` command and may stand before or after it.
 | `rules set <ACTION>` | `--payload` or `--payload-file` (required); `--station <ID>`; `--only-protocol <NAME>` | `PUT /v1/rules/{action}`, `PUT /v1/stations/{id}/rules/{action}` |
 | `rules clear <ACTION>` | `--station <ID>`; `--only-protocol <NAME>` (global rules only, excludes `--station`) | `DELETE /v1/rules/{action}`, `DELETE /v1/stations/{id}/rules/{action}` |
 | `faults list` | | `GET /v1/faults` |
-| `faults add <ACTION>` | `--kind <call_error\|silence\|close\|invalid_payload>` (required); `--times <COUNT>` (1 to 1000000); `--station <ID>`; `--only-protocol <NAME>`; `--payload` or `--payload-file` (required for `invalid_payload`) | `POST /v1/faults` |
+| `faults add <ACTION>` | `--kind <call_error\|silence\|close\|invalid_payload\|result>` (required); `--times <COUNT>` (1 to 1000000); `--station <ID>`; `--only-protocol <NAME>`; `--payload` or `--payload-file` (required for `invalid_payload` and `result`) | `POST /v1/faults` |
 | `faults remove <ID>` | | `DELETE /v1/faults/{id}` |
 | `faults clear` | | `DELETE /v1/faults` |
 | `metrics` | | `GET /v1/metrics` |
