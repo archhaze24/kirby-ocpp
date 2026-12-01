@@ -161,15 +161,13 @@ pub fn LogTab(id: String) -> impl IntoView {
 
     view! {
         <div class="log">
+            // The same controls, words and order as the log of the emulator.
             <div class="toolbar">
-                <label class="field-inline">
-                    <span>"Direction"</span>
-                    <select class="input" prop:value=move || direction.get()
-                        on:change=move |e| direction.set(event_target_value(&e))>
-                        <option value="">"All"</option>
-                        <option value="in">{direction_title("in")}</option>
-                        <option value="out">{direction_title("out")}</option>
-                    </select>
+                <label class="field-inline grow">
+                    <span>"Filter"</span>
+                    <input class="input" type="search" placeholder="Action, e.g. MeterValues" autocomplete="off"
+                        prop:value=move || action_filter.get()
+                        on:input=move |e| action_filter.set(event_target_value(&e))/>
                 </label>
                 <label class="field-inline">
                     <span>"Kind"</span>
@@ -182,27 +180,36 @@ pub fn LogTab(id: String) -> impl IntoView {
                             .collect_view()}
                     </select>
                 </label>
-                <label class="field-inline grow">
-                    <span>"Action"</span>
-                    <input class="input" type="search" placeholder="e.g. MeterValues" autocomplete="off"
-                        prop:value=move || action_filter.get()
-                        on:input=move |e| action_filter.set(event_target_value(&e))/>
+                <label class="field-inline">
+                    <span>"Direction"</span>
+                    <select class="input" prop:value=move || direction.get()
+                        on:change=move |e| direction.set(event_target_value(&e))>
+                        <option value="">"Both"</option>
+                        <option value="in">{direction_title("in")}</option>
+                        <option value="out">{direction_title("out")}</option>
+                    </select>
                 </label>
-                <button class="button" aria-pressed=move || paused.get().is_some().to_string() on:click=toggle_pause>
+                <button
+                    class="button"
+                    title="Stop the list where it is; frames keep arriving in the background"
+                    aria-pressed=move || paused.get().is_some().to_string()
+                    on:click=toggle_pause
+                >
                     {move || if paused.get().is_some() { "Resume" } else { "Pause" }}
                 </button>
-                <label class="check">
+                <label class="check" title="Keep the newest row in view">
                     <input type="checkbox" prop:checked=move || follow.get()
                         on:change=move |e| follow.set(event_target_checked(&e))/>
                     <span>"Follow"</span>
                 </label>
-                <button class="button" on:click=clear>"Clear"</button>
-                <span class="muted count-note">{move || {
+                <button class="button" title="Hide the rows shown so far" on:click=clear>"Clear"</button>
+                <span class="muted count-note" role="status">{move || {
                     let total = matching.with(Vec::len);
+                    let held = if paused.get().is_some() { " (paused)" } else { "" };
                     if total > ROW_CAP {
-                        format!("Last {ROW_CAP} of {total}")
+                        format!("Last {ROW_CAP} of {total}{held}")
                     } else {
-                        count_noun(total, "frame", "frames")
+                        format!("{}{held}", count_noun(total, "row", "rows"))
                     }
                 }}</span>
             </div>
@@ -230,7 +237,7 @@ pub fn LogTab(id: String) -> impl IntoView {
                                 <span
                                     class=if incoming { "dir dir-in" } else { "dir dir-out" }
                                     title=direction_title(&row.frame.direction)
-                                >{if incoming { "in" } else { "out" }}</span>
+                                >{if incoming { "In" } else { "Out" }}</span>
                                 <span class=kind_class>{kind_label(&row.frame.kind)}</span>
                                 <span class="frame-action">{clean(row.frame.action.as_deref().unwrap_or(""))}</span>
                                 <span class="frame-summary">{summary(&row.frame)}</span>

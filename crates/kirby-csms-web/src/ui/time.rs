@@ -31,6 +31,22 @@ pub fn short(at: &Parts, now: &Parts) -> String {
     }
 }
 
+/// How long ago something happened, `seconds` before now: `12 s ago`, `3 min ago`, `2 h ago`.
+/// `None` from a day on (or for no number), where the time rule above applies instead.
+pub fn ago(seconds: f64) -> Option<String> {
+    if seconds.is_nan() || seconds >= 86_400.0 {
+        return None;
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let whole = seconds.max(0.0).floor() as u64;
+    Some(match whole {
+        0 => "just now".to_owned(),
+        1..=59 => format!("{whole} s ago"),
+        60..=3_599 => format!("{} min ago", whole / 60),
+        _ => format!("{} h ago", whole / 3_600),
+    })
+}
+
 /// The full text of `at`, for tooltips and detail views.
 pub fn full(at: &Parts) -> String {
     format!(
@@ -42,6 +58,20 @@ pub fn full(at: &Parts) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recent_activity_reads_as_an_age() {
+        assert_eq!(ago(0.4), Some("just now".to_owned()));
+        assert_eq!(ago(-3.0), Some("just now".to_owned()));
+        assert_eq!(ago(12.7), Some("12 s ago".to_owned()));
+        assert_eq!(ago(59.9), Some("59 s ago".to_owned()));
+        assert_eq!(ago(61.0), Some("1 min ago".to_owned()));
+        assert_eq!(ago(3_599.0), Some("59 min ago".to_owned()));
+        assert_eq!(ago(7_300.0), Some("2 h ago".to_owned()));
+        // From a day on, the time rule applies again.
+        assert_eq!(ago(86_400.0), None);
+        assert_eq!(ago(f64::NAN), None);
+    }
 
     fn at(day: u32, hour: u32) -> Parts {
         Parts {

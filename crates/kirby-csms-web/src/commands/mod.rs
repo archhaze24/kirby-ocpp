@@ -255,7 +255,9 @@ pub fn CommandsTab(id: String) -> impl IntoView {
                     let station_id = form_station.clone();
                     match selected.get() {
                         None => view! {
-                            <Empty>"Pick an action to build a request."</Empty>
+                            <div class="action-form action-empty">
+                                <Empty>"Pick an action at the left to build a request. Nothing is sent before Send."</Empty>
+                            </div>
                         }.into_any(),
                         Some(name) if name == CUSTOM => view! {
                             <CustomForm send=send online=online/>
@@ -280,14 +282,14 @@ pub fn CommandsTab(id: String) -> impl IntoView {
 #[component]
 fn Outcomes(outcomes: RwSignal<Vec<Outcome>>) -> impl IntoView {
     view! {
-        <section class="outcomes" aria-live="polite">
+        <section class="outcomes" aria-label="Results" aria-live="polite">
             <header class="section-head">
-                <h3>"Answers"</h3>
+                <h3>"Results"</h3>
                 <button class="button small" on:click=move |_| outcomes.set(Vec::new())
                     disabled=move || outcomes.with(Vec::is_empty)>"Clear"</button>
             </header>
             <Show when=move || outcomes.with(Vec::is_empty)>
-                <Empty>"The answer of each call appears here."</Empty>
+                <Empty>"Calls you send report here, newest first, each with the answer of the station."</Empty>
             </Show>
             <For each=move || outcomes.get() key=|o| o.seq children=move |o| view! { <OutcomeItem outcome=o/> }/>
         </section>

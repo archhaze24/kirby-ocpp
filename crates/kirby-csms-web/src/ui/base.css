@@ -1,92 +1,134 @@
 /* Tokens, reset and the page frame. Light by default, dark from the system setting, and
-   either one when the toggle sets data-theme on <html>. */
+   either one when the toggle sets data-theme on <html>. The kirby-ocpp and kirby-csms web UIs
+   carry the same copy of this file and of ui.css: keep them identical.
+
+   Scale: spacing on a 4 px grid (4, 8, 12, 16, 24), text 11.5 / 12.5 / 14 / 16 / 20 px,
+   radius 6 px for controls and 8 px for panels, 1 px borders, no shadows except overlays. */
 
 :root {
   color-scheme: light;
-  --bg: #f5f6f8;
+  --bg: #f7f7f8;
   --surface: #ffffff;
-  --surface-2: #eef0f4;
-  --border: #d9dde4;
-  --border-strong: #bcc2cd;
-  --text: #1b1f27;
-  --muted: #5d6676;
-  --accent: #0f766e;
+  --surface-2: #f3f4f6;
+  --surface-3: #eaebee;
+  --border: #e4e5e9;
+  --border-strong: #d0d2d8;
+  --text: #1c1f24;
+  --muted: #5f646d;
+  --faint: #8b9099;
+  --accent: #3e63dd;
+  --accent-hover: #3457cf;
   --accent-text: #ffffff;
-  --accent-soft: #d8f0ed;
-  --ok: #15803d;
-  --ok-soft: #dcf5e4;
-  --busy: #b45309;
-  --busy-soft: #fdecc8;
-  --info: #1d4ed8;
-  --info-soft: #dce7fd;
-  --bad: #b91c1c;
-  --bad-soft: #fde0e0;
+  --accent-fg: #3557c4;
+  --accent-soft: #eef2fd;
+  --accent-line: #c6d3fa;
+  --lead-bg: #f5f6f8;
+  --lead-line: #e1e3e8;
+  --ok: #1b7a4b;
+  --ok-dot: #30a46c;
+  --ok-soft: #e8f5ed;
+  --busy: #94570a;
+  --busy-dot: #e09a2b;
+  --busy-soft: #fcf2dc;
+  --info: #0b66c3;
+  --info-dot: #2b8ef0;
+  --info-soft: #e7f1fc;
+  --bad: #c22d32;
+  --bad-dot: #e5484d;
+  --bad-soft: #fdeded;
+  --bad-line: #f4c4c5;
   --on-bad: #ffffff;
-  --off: #8a93a3;
-  --off-soft: #e6e9ee;
-  --focus: #2563eb;
-  --shadow: 0 8px 28px rgb(15 23 42 / 18%);
-  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --off: #8b9099;
+  --off-soft: #f0f1f3;
+  --focus: #3e63dd;
+  --shadow: 0 10px 28px rgb(17 24 39 / 12%), 0 1px 3px rgb(17 24 39 / 8%);
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Ubuntu, Cantarell,
+    "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   --topbar: 48px;
   --radius: 6px;
+  --radius-lg: 8px;
   --gap: 12px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #12151b;
-    --surface: #1a1e26;
-    --surface-2: #232834;
-    --border: #2d3340;
-    --border-strong: #434b5c;
-    --text: #e4e7ee;
-    --muted: #9aa3b5;
-    --accent: #2dd4bf;
-    --accent-text: #06201d;
-    --accent-soft: #11332f;
-    --ok: #4ade80;
-    --ok-soft: #12301e;
-    --busy: #fbbf24;
-    --busy-soft: #38290c;
-    --info: #7ea6ff;
-    --info-soft: #172545;
-    --bad: #f87171;
-    --bad-soft: #3b1717;
-    --on-bad: #2b0b0b;
-    --off: #7b8497;
-    --off-soft: #262b36;
-    --focus: #6ea0ff;
-    --shadow: 0 8px 28px rgb(0 0 0 / 55%);
+    --bg: #111214;
+    --surface: #18191c;
+    --surface-2: #202125;
+    --surface-3: #282a2f;
+    --border: #2b2d32;
+    --border-strong: #3b3e45;
+    --text: #e9eaed;
+    --muted: #a0a4ac;
+    --faint: #7c808a;
+    --accent: #4669e0;
+    --accent-hover: #5577e8;
+    --accent-text: #ffffff;
+    --accent-fg: #a8b8fc;
+    --accent-soft: #1b2341;
+    --accent-line: #2f3f7d;
+    --lead-bg: #222429;
+    --lead-line: #383b43;
+    --ok: #5bc893;
+    --ok-dot: #30a46c;
+    --ok-soft: #142a20;
+    --busy: #eeb04a;
+    --busy-dot: #d99a33;
+    --busy-soft: #2e230e;
+    --info: #78b7f5;
+    --info-dot: #3d94ef;
+    --info-soft: #11243b;
+    --bad: #f5908c;
+    --bad-dot: #e5484d;
+    --bad-soft: #351719;
+    --bad-line: #6b2a2d;
+    --on-bad: #ffffff;
+    --off: #72767f;
+    --off-soft: #222327;
+    --focus: #7d97f2;
+    --shadow: 0 12px 32px rgb(0 0 0 / 50%), 0 0 0 1px rgb(255 255 255 / 4%);
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #12151b;
-  --surface: #1a1e26;
-  --surface-2: #232834;
-  --border: #2d3340;
-  --border-strong: #434b5c;
-  --text: #e4e7ee;
-  --muted: #9aa3b5;
-  --accent: #2dd4bf;
-  --accent-text: #06201d;
-  --accent-soft: #11332f;
-  --ok: #4ade80;
-  --ok-soft: #12301e;
-  --busy: #fbbf24;
-  --busy-soft: #38290c;
-  --info: #7ea6ff;
-  --info-soft: #172545;
-  --bad: #f87171;
-  --bad-soft: #3b1717;
-  --on-bad: #2b0b0b;
-  --off: #7b8497;
-  --off-soft: #262b36;
-  --focus: #6ea0ff;
-  --shadow: 0 8px 28px rgb(0 0 0 / 55%);
+  --bg: #111214;
+  --surface: #18191c;
+  --surface-2: #202125;
+  --surface-3: #282a2f;
+  --border: #2b2d32;
+  --border-strong: #3b3e45;
+  --text: #e9eaed;
+  --muted: #a0a4ac;
+  --faint: #7c808a;
+  --accent: #4669e0;
+  --accent-hover: #5577e8;
+  --accent-text: #ffffff;
+  --accent-fg: #a8b8fc;
+  --accent-soft: #1b2341;
+  --accent-line: #2f3f7d;
+  --lead-bg: #222429;
+  --lead-line: #383b43;
+  --ok: #5bc893;
+  --ok-dot: #30a46c;
+  --ok-soft: #142a20;
+  --busy: #eeb04a;
+  --busy-dot: #d99a33;
+  --busy-soft: #2e230e;
+  --info: #78b7f5;
+  --info-dot: #3d94ef;
+  --info-soft: #11243b;
+  --bad: #f5908c;
+  --bad-dot: #e5484d;
+  --bad-soft: #351719;
+  --bad-line: #6b2a2d;
+  --on-bad: #ffffff;
+  --off: #72767f;
+  --off-soft: #222327;
+  --focus: #7d97f2;
+  --shadow: 0 12px 32px rgb(0 0 0 / 50%), 0 0 0 1px rgb(255 255 255 / 4%);
 }
 
 *,
@@ -114,6 +156,7 @@ body {
   color: var(--text);
   font: 14px/1.45 var(--font);
   font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
   -webkit-text-size-adjust: 100%;
 }
 
@@ -121,8 +164,18 @@ h1,
 h2,
 h3,
 h4,
+h5,
 p {
   margin: 0;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5 {
+  font-weight: 600;
+  letter-spacing: -0.005em;
 }
 
 button,
@@ -154,7 +207,7 @@ code,
 }
 
 a {
-  color: var(--accent);
+  color: var(--accent-fg);
 }
 
 .icon {
@@ -191,31 +244,51 @@ a {
   flex: 0 0 var(--topbar);
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 12px;
+  gap: 8px;
+  padding: 0 16px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   min-width: 0;
 }
 
 .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px;
   border-radius: var(--radius);
   color: var(--text);
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: 0.01em;
+  font-size: 14px;
+  font-weight: 600;
   text-decoration: none;
 }
 
+/* The product mark: a small square in the accent color. */
+.brand-mark {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+.brand-mark-bg {
+  fill: var(--accent);
+}
+
+.brand-mark-fg {
+  fill: var(--accent-text);
+}
+
 .version {
-  color: var(--muted);
+  color: var(--faint);
   font-size: 12px;
 }
 
 .views {
   display: flex;
   gap: 2px;
-  margin-left: 8px;
+  margin-left: 12px;
+  padding-left: 12px;
+  border-left: 1px solid var(--border);
 }
 
 .view-button {
@@ -224,56 +297,46 @@ a {
   border-radius: var(--radius);
   background: transparent;
   color: var(--muted);
+  font-weight: 500;
   text-decoration: none;
 }
 
 .view-button:hover {
   background: var(--surface-2);
+  color: var(--text);
 }
 
 .view-button.active {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 600;
+  background: var(--surface-3);
+  color: var(--text);
 }
 
-.count {
+/* The state of the page's event stream: a dot and a word, no fill. */
+.live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px;
   color: var(--muted);
   font-size: 12.5px;
   white-space: nowrap;
 }
 
-.live {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 9px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
 .live-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: currentcolor;
-}
-
-.live-live {
-  background: var(--ok-soft);
-  color: var(--ok);
+  background: var(--ok-dot);
 }
 
 .live-connecting,
 .live-reconnecting {
-  background: var(--busy-soft);
   color: var(--busy);
 }
 
-.live-reconnecting .live-dot,
-.live-connecting .live-dot {
+.live-connecting .live-dot,
+.live-reconnecting .live-dot {
+  background: var(--busy-dot);
   animation: pulse 1.2s ease-in-out infinite;
 }
 
@@ -294,103 +357,68 @@ a {
   place-items: center;
   width: 32px;
   height: 32px;
-  border: 1px solid var(--border);
+  border: 1px solid transparent;
   border-radius: var(--radius);
-  background: var(--surface);
+  background: transparent;
   color: var(--muted);
   line-height: 1;
 }
 
 .icon-button:hover {
+  background: var(--surface-2);
   color: var(--text);
 }
 
-.icon-button:hover {
-  background: var(--surface-2);
+.icon-button .icon {
+  width: 17px;
+  height: 17px;
 }
 
-.menu-button {
-  display: none;
-}
-
-/* Page layout: station list at the left, the working area at the right */
-
-.layout {
-  position: relative;
-  flex: 1 1 auto;
-  display: grid;
-  grid-template-columns: 290px minmax(0, 1fr);
-  min-height: 0;
-}
+/* Page layout: the working area under the top bar. The page scrolls inside it, never the
+   window, so the top bar stays where it is. */
 
 .main {
+  flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  padding: 16px 18px 28px;
+  padding: 20px 24px 32px;
 }
 
-/* The transactions table needs the width: the station list steps aside. */
-@media (min-width: 861px) {
-  .layout.wide {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .layout.wide .sidebar {
-    display: none;
-  }
-}
-
-.scrim {
-  display: none;
+/* Wide screens keep a readable measure. */
+.main > * {
+  max-width: 1480px;
+  margin-right: auto;
+  margin-left: auto;
 }
 
 @media (max-width: 860px) {
-  .menu-button {
-    display: inline-grid;
-  }
-
-  .count,
   .version {
     display: none;
   }
 
-  .layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .main {
-    padding: 12px 12px 24px;
-  }
-
-  .scrim {
-    position: absolute;
-    inset: 0;
-    z-index: 20;
-    border: 0;
-    background: rgb(0 0 0 / 40%);
-  }
-
-  .drawer-open .scrim {
-    display: block;
+    padding: 16px 16px 24px;
   }
 }
 
+/* Phone: the mark alone stands for the product, which leaves room for the views. */
 @media (max-width: 480px) {
+  .brand-name {
+    display: none;
+  }
+
   .topbar {
     gap: 6px;
-    padding: 0 8px;
+    padding: 0 12px;
   }
 
   .views {
-    margin-left: 0;
+    margin-left: 4px;
+    padding-left: 8px;
   }
 
   .view-button {
-    padding: 5px 7px;
-  }
-
-  .brand {
-    display: none;
+    padding: 5px 8px;
   }
 }

@@ -75,6 +75,14 @@ pub fn when(ts: &str) -> String {
     )
 }
 
+/// How long before `now_ms` (milliseconds since the epoch) `ts` was: `12 s ago`; from a day on
+/// the time rule of [`when`].
+pub fn age(ts: &str, now_ms: f64) -> String {
+    parse_date(ts)
+        .and_then(|d| time::ago((now_ms - d.get_time()) / 1000.0))
+        .unwrap_or_else(|| when(ts))
+}
+
 /// The time rule with milliseconds for today (`HH:MM:SS.mmm`), for log rows where several frames
 /// share a second; other days as [`when`].
 pub fn when_precise(ts: &str) -> String {

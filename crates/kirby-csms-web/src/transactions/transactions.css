@@ -1,18 +1,143 @@
 /* Transactions view: the table itself uses the shared .table styles. */
 
+.table a.link {
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.table a.link:hover {
+  text-decoration: underline;
+}
+
+.table td.blank {
+  color: var(--faint);
+}
+
 .transactions {
   min-width: 0;
 }
 
 .transactions .table-wrap {
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   background: var(--surface);
 }
 
+/* A station id is short: the filter needs no more room than this. */
+.transactions .toolbar .field-inline.grow {
+  flex: 0 1 320px;
+}
+
+/* Phone: each transaction is a card of three lines. First the station and the id, with the
+   status and Stop at the right; then where and the token; then the numbers. Empty values are
+   left out, and only the times keep a label. The two pseudo-elements of the row break the
+   lines. */
 @media (max-width: 720px) {
   .transactions .table-wrap {
     border: 0;
     background: transparent;
+  }
+
+  .table.stack.tx-table tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    padding: 10px 12px;
+  }
+
+  .table.stack.tx-table tr::before,
+  .table.stack.tx-table tr::after {
+    flex-basis: 100%;
+    height: 0;
+    content: "";
+  }
+
+  .table.stack.tx-table tr::before {
+    order: 10;
+  }
+
+  .table.stack.tx-table tr::after {
+    order: 20;
+  }
+
+  .table.stack.tx-table td {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 0;
+    padding: 0;
+    text-align: left;
+  }
+
+  .table.stack.tx-table td::before {
+    content: none;
+  }
+
+  .table.stack.tx-table td.blank {
+    display: none;
+  }
+
+  .table.stack.tx-table .c-station {
+    order: 1;
+  }
+
+  .table.stack.tx-table .c-id {
+    order: 2;
+  }
+
+  .table.stack.tx-table .c-status {
+    order: 3;
+    margin-left: auto;
+  }
+
+  .table.stack.tx-table .c-actions {
+    order: 4;
+  }
+
+  .table.stack.tx-table tr:not(:has(.c-status)) .c-actions {
+    margin-left: auto;
+  }
+
+  .table.stack.tx-table .c-where {
+    order: 11;
+    color: var(--muted);
+  }
+
+  .table.stack.tx-table .c-token {
+    order: 12;
+  }
+
+  .table.stack.tx-table .c-energy {
+    order: 21;
+    font-weight: 600;
+  }
+
+  .table.stack.tx-table .c-power {
+    order: 22;
+  }
+
+  .table.stack.tx-table .c-started,
+  .table.stack.tx-table .c-stopped,
+  .table.stack.tx-table .c-cost {
+    color: var(--muted);
+  }
+
+  .table.stack.tx-table .c-started {
+    order: 23;
+  }
+
+  .table.stack.tx-table .c-stopped {
+    order: 24;
+  }
+
+  .table.stack.tx-table .c-cost {
+    order: 25;
+  }
+
+  .table.stack.tx-table .c-started::before,
+  .table.stack.tx-table .c-stopped::before,
+  .table.stack.tx-table .c-cost::before {
+    content: attr(data-label);
   }
 }

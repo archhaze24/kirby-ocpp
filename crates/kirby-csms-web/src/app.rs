@@ -96,7 +96,9 @@ pub fn App() -> impl IntoView {
         <div
             class="layout"
             class:drawer-open=move || store.drawer.get()
-            class:wide=move || store.on_transactions.get()
+            // The transactions table needs the width, and the fleet page lists the stations
+            // itself: the station list steps aside on both.
+            class:wide=move || store.on_transactions.get() || store.route.with(|r| *r == Route::Fleet)
         >
             <Sidebar/>
             <button
@@ -158,7 +160,13 @@ fn Header() -> impl IntoView {
                 aria-label="Station list"
                 on:click=move |_| store.drawer.update(|open| *open = !*open)
             ><Icon glyph=Glyph::Menu/></button>
-            <a class="brand" href=Route::Fleet.hash()>"kirby-csms"</a>
+            <a class="brand" href=Route::Fleet.hash() aria-label="kirby-csms">
+                <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+                    <rect class="brand-mark-bg" width="32" height="32" rx="7"/>
+                    <path class="brand-mark-fg" d="M18 5 9 18h6l-1 9 9-13h-6z"/>
+                </svg>
+                <span class="brand-name">"kirby-csms"</span>
+            </a>
             <span class="version">{move || {
                 let version = store.version.get();
                 if version.is_empty() { String::new() } else { format!("v{version}") }
@@ -178,13 +186,16 @@ fn Header() -> impl IntoView {
                 >"Transactions"</a>
             </nav>
             <span class="spacer"></span>
-            <span class="count">
-                {move || {
-                    let total = store.stations.with(Vec::len);
-                    let noun = if total == 1 { "station" } else { "stations" };
-                    format!("{total} {noun}, {} connected", connected())
-                }}
-            </span>
+            // The fleet page says the same in its header.
+            <Show when=move || store.route.with(|r| *r != Route::Fleet)>
+                <span class="count">
+                    {move || {
+                        let total = store.stations.with(Vec::len);
+                        let noun = if total == 1 { "station" } else { "stations" };
+                        format!("{total} {noun} · {} connected", connected())
+                    }}
+                </span>
+            </Show>
             <span class=move || format!("live live-{}", live().0) role="status">
                 <span class="live-dot" aria-hidden="true"></span>
                 {move || live().1}

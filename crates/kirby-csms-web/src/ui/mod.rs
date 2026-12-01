@@ -24,7 +24,7 @@ pub fn protocol_label(protocol: Option<&str>) -> String {
 pub fn station_subtitle(station: &crate::api::Station) -> String {
     use crate::util::clean;
     match (&station.vendor, &station.model) {
-        (Some(vendor), Some(model)) => clean(&format!("{vendor} {model}")),
+        (Some(vendor), Some(model)) => clean(&format!("{model} by {vendor}")),
         (Some(only), None) | (None, Some(only)) => clean(only),
         (None, None) if station.connected => "Booting".to_owned(),
         (None, None) => "Offline".to_owned(),
@@ -35,9 +35,8 @@ pub fn station_subtitle(station: &crate::api::Station) -> String {
 pub fn status_class(status: &str) -> &'static str {
     match status {
         "Available" => "ok",
-        "Preparing" | "Charging" | "Occupied" | "SuspendedEV" | "SuspendedEVSE" | "Finishing" => {
-            "busy"
-        }
+        "Charging" | "Occupied" => "active",
+        "Preparing" | "SuspendedEV" | "SuspendedEVSE" | "Finishing" => "busy",
         "Reserved" => "info",
         "Faulted" => "bad",
         "Unavailable" => "off",
@@ -124,4 +123,35 @@ pub fn delivered_wh(tx: &crate::api::Transaction) -> Option<f64> {
 /// `1.23 EUR` style amount.
 pub fn money(amount: f64, currency: &str) -> String {
     format!("{amount:.2} {currency}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vendor_and_model_read_as_one_phrase() {
+        let mut station = crate::api::Station {
+            vendor: Some("Acme".to_owned()),
+            model: Some("Wallbox 22".to_owned()),
+            connected: true,
+            ..crate::api::Station::default()
+        };
+        assert_eq!(station_subtitle(&station), "Wallbox 22 by Acme");
+        station.model = None;
+        assert_eq!(station_subtitle(&station), "Acme");
+        station.vendor = None;
+        assert_eq!(station_subtitle(&station), "Booting");
+    }
+
+    #[test]
+    fn statuses_have_tones() {
+        assert_eq!(status_class("Available"), "ok");
+        assert_eq!(status_class("Charging"), "active");
+        assert_eq!(status_class("Occupied"), "active");
+        assert_eq!(status_class("SuspendedEVSE"), "busy");
+        assert_eq!(status_class("Reserved"), "info");
+        assert_eq!(status_class("Faulted"), "bad");
+        assert_eq!(status_class("Unavailable"), "off");
+    }
 }

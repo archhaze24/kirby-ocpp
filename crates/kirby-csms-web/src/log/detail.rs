@@ -101,7 +101,7 @@ fn Chips(frame: Frame) -> impl IntoView {
         <span
             class=if incoming { "dir dir-in" } else { "dir dir-out" }
             title=direction_title(&frame.direction)
-        >{if incoming { "in" } else { "out" }}</span>
+        >{if incoming { "In" } else { "Out" }}</span>
     }
 }
 

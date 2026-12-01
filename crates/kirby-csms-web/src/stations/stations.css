@@ -9,27 +9,25 @@
 }
 
 .sidebar-head {
-  padding: 10px;
-  border-bottom: 1px solid var(--border);
+  padding: 12px 12px 8px;
 }
 
 .station-list {
   flex: 1 1 auto;
   margin: 0;
-  padding: 6px;
+  padding: 0 8px 8px;
   list-style: none;
   overflow-y: auto;
 }
 
-/* Every row has the same height: the id and its line, the badges on one line. */
+/* Every row has the same height: the id and its state line. */
 .station-item {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   width: 100%;
-  height: 50px;
-  padding: 0 8px;
-  border: 1px solid transparent;
+  height: 46px;
+  padding: 0 8px 0 10px;
   border-radius: var(--radius);
   background: transparent;
   color: var(--text);
@@ -42,8 +40,7 @@
 }
 
 .station-item.selected {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+  background: var(--surface-3);
 }
 
 .station-main {
@@ -53,14 +50,18 @@
 }
 
 .station-id {
-  font-weight: 600;
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.station-item.selected .station-id {
+  font-weight: 600;
+}
+
+/* Its color comes from the tone of the state it names. */
 .station-sub {
-  color: var(--muted);
   font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -74,8 +75,13 @@
   gap: 4px;
 }
 
+.station-proto {
+  color: var(--faint);
+  font-size: 12px;
+}
+
 .station-list li + li {
-  margin-top: 2px;
+  margin-top: 1px;
 }
 
 @media (max-width: 860px) {
@@ -116,9 +122,34 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  min-height: 34px;
-  margin-bottom: 10px;
+  gap: 8px 16px;
+  min-height: 32px;
+  margin-bottom: 16px;
+}
+
+.page-heading {
+  display: grid;
+  flex: 1 1 320px;
+  gap: 2px;
+  min-width: 0;
+}
+
+.title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.page-sub {
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.sep {
+  color: var(--faint);
 }
 
 /* The page is as tall as the window, so only the tab body may shrink. */
@@ -134,32 +165,50 @@
   visibility: hidden;
 }
 
-.status-line time {
-  color: var(--text);
+/* On a narrow screen the Forget slot sits at the right of the title instead of on a line of
+   its own. */
+@media (max-width: 860px) {
+  .station-head {
+    position: relative;
+  }
+
+  .station-head .title-row {
+    padding-right: 128px;
+  }
+
+  .station-head .head-slot {
+    position: absolute;
+    top: 0;
+    right: 0;
+  }
 }
 
 .page-title {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 18px;
+  font-size: 20px;
+  line-height: 28px;
   overflow-wrap: anywhere;
 }
 
 .tabs {
   display: flex;
-  gap: 2px;
-  margin-bottom: 14px;
+  gap: 4px;
+  margin-bottom: 16px;
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
 }
 
 .tab {
-  padding: 8px 14px;
+  position: relative;
+  margin-bottom: -1px;
+  padding: 8px 10px 10px;
   border: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--muted);
+  font-weight: 500;
   text-decoration: none;
   white-space: nowrap;
 }
@@ -171,7 +220,6 @@
 .tab.active {
   border-bottom-color: var(--accent);
   color: var(--text);
-  font-weight: 600;
 }
 
 .tab-body {
@@ -186,42 +234,21 @@
   min-height: 420px;
 }
 
-/* On a phone the connection text takes its own line under the title and the Forget slot. */
-@media (max-width: 860px) {
-  .page-head .status-line {
-    order: 3;
-    flex-basis: 100%;
-  }
-
-  .page-head .spacer {
-    order: 1;
-  }
-
-  .page-head .head-slot {
-    order: 2;
-  }
-}
-
 @media (max-width: 480px) {
   .tab {
-    padding: 8px 9px;
+    padding: 8px 8px 10px;
     font-size: 13px;
   }
 }
 
 /* Overview */
 
-.cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
-  gap: 0 var(--gap);
-}
-
 .facts {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: 4px 14px;
+  gap: 6px 20px;
   margin: 0;
+  font-size: 13px;
 }
 
 .facts dt {
@@ -233,38 +260,68 @@
   overflow-wrap: anywhere;
 }
 
-.tiles {
+/* The facts of the station: connection and boot data side by side, stacked on a phone. */
+.details {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 12px 32px;
 }
 
-/* A tile has the card background and a left edge in the color of its status. */
+/* The tiles share the width of the panel; a few connectors get wide tiles, many wrap. */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 8px;
+}
+
+/* A connector: its name and status chip, what runs on it, and the quick actions. */
 .tile {
   display: grid;
   align-content: start;
   gap: 6px;
-  padding: 10px 12px;
+  min-width: 0;
+  padding: 12px;
   border: 1px solid var(--border);
-  border-left: 4px solid var(--off);
   border-radius: var(--radius);
   background: var(--surface);
 }
 
-.tile-ok {
-  border-left-color: var(--ok);
+/* A running transaction leads: the tile takes the lead surface of the emulator cards. */
+.tile-running {
+  border-color: var(--lead-line);
+  background: var(--lead-bg);
 }
 
-.tile-busy {
-  border-left-color: var(--busy);
+.tile-figures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
 }
 
-.tile-info {
-  border-left-color: var(--info);
+.tile-energy {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 26px;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
 }
 
-.tile-bad {
-  border-left-color: var(--bad);
+.tile-power {
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.tile-sub {
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.tile-sub .mono {
+  color: var(--text);
+  font-size: 12px;
 }
 
 .tile-head {
@@ -275,14 +332,14 @@
 }
 
 .tile-label {
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .tile-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 2px;
+  margin-top: 4px;
 }
 
 .tile-note {
@@ -290,7 +347,7 @@
   overflow-wrap: anywhere;
 }
 
-.tile-time {
-  color: var(--muted);
-  font-size: 12px;
+.tile-meter {
+  font-size: 13px;
+  font-weight: 500;
 }

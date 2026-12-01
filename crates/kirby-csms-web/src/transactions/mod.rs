@@ -7,7 +7,7 @@ use leptos::prelude::*;
 
 use crate::api::{Transaction, TransactionList};
 use crate::store::use_tx_fetch;
-use crate::ui::{Empty, ErrorLine, count_noun, delivered_wh};
+use crate::ui::{Empty, ErrorLine, delivered_wh};
 use crate::util::{download, now_rfc3339};
 pub use table::{Columns, StopAction, TxTable};
 
@@ -135,9 +135,9 @@ pub fn TransactionsView() -> impl IntoView {
         <div class="transactions">
             <header class="page-head">
                 <h2 class="page-title">"Transactions"</h2>
-                <span class="muted">{move || format!("{} shown", count_noun(rows.with(Vec::len), "transaction", "transactions"))}</span>
+                <span class="muted">{move || format!("{} shown", rows.with(Vec::len))}</span>
                 <span class="spacer"></span>
-                <button class="button primary" on:click=save disabled=move || rows.with(Vec::is_empty)>"Download CSV"</button>
+                <button class="button" on:click=save disabled=move || rows.with(Vec::is_empty)>"Download CSV"</button>
             </header>
             <div class="toolbar">
                 <label class="field-inline">

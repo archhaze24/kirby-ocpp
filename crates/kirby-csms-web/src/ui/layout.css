@@ -1,0 +1,61 @@
+/* Page layout of the CSMS: the station list at the left, the working area at the right; on a
+   phone the list is a drawer. */
+
+.count {
+  color: var(--muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.menu-button {
+  display: none;
+}
+
+.layout {
+  position: relative;
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: 272px minmax(0, 1fr);
+  min-height: 0;
+}
+
+/* The transactions table needs the width: the station list steps aside. */
+@media (min-width: 861px) {
+  .layout.wide {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .layout.wide .sidebar {
+    display: none;
+  }
+}
+
+.scrim {
+  display: none;
+}
+
+@media (max-width: 860px) {
+  .menu-button {
+    display: inline-grid;
+  }
+
+  .count {
+    display: none;
+  }
+
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .scrim {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    border: 0;
+    background: rgb(10 12 16 / 40%);
+  }
+
+  .drawer-open .scrim {
+    display: block;
+  }
+}

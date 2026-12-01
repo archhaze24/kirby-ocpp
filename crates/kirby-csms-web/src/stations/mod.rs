@@ -7,7 +7,7 @@ use leptos::prelude::*;
 
 use crate::api::{Station, encode};
 use crate::commands::CommandsTab;
-use crate::fleet::FleetView;
+use crate::fleet::{DeviationLine, FleetView, deviation, deviation_parts, dot_tone};
 use crate::log::LogTab;
 use crate::route::{Route, Tab};
 use crate::rules::RulesTab;
@@ -77,6 +77,11 @@ pub fn Sidebar() -> impl IntoView {
                             let id = id.clone();
                             move || store.station(&id).unwrap_or_default()
                         };
+                        // The same line as the fleet card: only what deviates.
+                        let state = {
+                            let current = current.clone();
+                            Memo::new(move |_| deviation(&current()))
+                        };
                         let active_id = id.clone();
                         let href = Route::station(&id, Tab::Overview).hash();
                         let is_current = move || store.station_id.get().as_deref() == Some(active_id.as_str());
@@ -88,34 +93,26 @@ pub fn Sidebar() -> impl IntoView {
                                     class:selected=is_current.clone()
                                     aria-current=move || is_current().then_some("page")
                                 >
-                                    <Dot
-                                        class=Signal::derive({
-                                            let current = current.clone();
-                                            move || if current().connected { "ok" } else { "off" }
-                                        })
-                                        title="connection"
-                                    />
+                                    <Dot class=Signal::derive(move || dot_tone(state.get().1))/>
                                     <span class="station-main">
                                         <span class="station-id">{clean(&id)}</span>
-                                        <span class="station-sub">{
-                                            let current = current.clone();
-                                            move || station_subtitle(&current())
-                                        }</span>
+                                        <DeviationLine
+                                            class="station-sub"
+                                            parts={
+                                                let current = current.clone();
+                                                Signal::derive(move || deviation_parts(&current()))
+                                            }
+                                            title={
+                                                let current = current.clone();
+                                                Signal::derive(move || Some(station_subtitle(&current())))
+                                            }
+                                        />
                                     </span>
                                     <span class="station-meta">
-                                        {
-                                            let current = current.clone();
-                                            move || {
-                                                let count = current().active_transactions.len();
-                                                (count > 0).then(|| view! {
-                                                    <span class="badge tx" title="Running transactions">{format!("{count} tx")}</span>
-                                                })
-                                            }
-                                        }
-                                        <Badge text=Signal::derive({
+                                        <span class="station-proto" title="OCPP version">{
                                             let current = current.clone();
                                             move || protocol_label(current().protocol.as_deref())
-                                        })/>
+                                        }</span>
                                     </span>
                                 </a>
                             </li>
@@ -206,22 +203,39 @@ fn StationPage(id: String) -> impl IntoView {
     let connected = move || station.get().is_some_and(|s| s.connected);
     view! {
         <div class="station-page">
-            <header class="page-head">
-                <h2 class="page-title">
-                    <Dot class=Signal::derive(move || if connected() { "ok" } else { "off" })/>
-                    {clean(&id)}
-                </h2>
-                <Badge text=Signal::derive(move || {
-                    format!("OCPP {}", protocol_label(station.get().and_then(|s| s.protocol).as_deref()))
-                })/>
-                <span class="muted status-line">
-                    {move || if connected() { "Connected" } else { "Disconnected" }}
-                    {move || seen.get().map(|ts| view! {
-                        {if connected() { " · last activity " } else { " · last seen " }}
-                        <Time ts=ts/>
-                    })}
-                </span>
-                <span class="spacer"></span>
+            <header class="page-head station-head">
+                <div class="page-heading">
+                    <div class="title-row">
+                        <h2 class="page-title">
+                            <Dot class=Signal::derive(move || if connected() { "ok" } else { "off" })/>
+                            {clean(&id)}
+                        </h2>
+                        <Badge text=Signal::derive(move || {
+                            format!("OCPP {}", protocol_label(station.get().and_then(|s| s.protocol).as_deref()))
+                        })/>
+                    </div>
+                    <p class="page-sub status-line">
+                        <span class:tone-off=move || !connected()>
+                            {move || if connected() { "Connected" } else { "Disconnected" }}
+                        </span>
+                        // What deviates, as in the station list: faults, connectors in use,
+                        // running transactions.
+                        {move || station.get().filter(|s| s.connected).map(|s| deviation_parts(&s)).filter(|parts| parts.iter().all(|(_, tone)| *tone != "idle")).map(|parts| view! {
+                            <span class="sep" aria-hidden="true">" · "</span>
+                            <DeviationLine class="head-state" parts=parts/>
+                        })}
+                        // Vendor and model, once the station has booted.
+                        {move || station.get().filter(|s| s.vendor.is_some() || s.model.is_some()).map(|s| station_subtitle(&s)).map(|s| view! {
+                            <span class="sep" aria-hidden="true">" · "</span>
+                            {s}
+                        })}
+                        {move || seen.get().map(|ts| view! {
+                            <span class="sep" aria-hidden="true">" · "</span>
+                            {if connected() { "last activity " } else { "last seen " }}
+                            <Time ts=ts/>
+                        })}
+                    </p>
+                </div>
                 // The slot keeps its place while the station is connected, so the header does
                 // not change height from one station to the next.
                 <span class="head-slot" class:vacant=connected>

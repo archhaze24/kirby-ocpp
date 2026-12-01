@@ -31,24 +31,24 @@
   min-height: 0;
   overflow: auto;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   background: var(--surface);
 }
 
 .frame {
   display: grid;
-  grid-template-columns: 124px 34px 92px minmax(0, 180px) minmax(0, 1fr);
+  grid-template-columns: 112px 40px 88px minmax(0, 200px) minmax(0, 1fr);
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   width: 100%;
-  padding: 3px 10px;
+  min-height: 30px;
+  padding: 4px 12px 4px 9px;
   border: 0;
   border-bottom: 1px solid var(--border);
   border-left: 3px solid transparent;
   background: transparent;
   text-align: left;
-  font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .frame:hover {
@@ -61,7 +61,7 @@
 
 /* A CALLERROR stands out in red. */
 .frame-failure {
-  border-left-color: var(--bad);
+  border-left-color: var(--bad-dot);
   background: var(--bad-soft);
 }
 
@@ -80,7 +80,8 @@
 }
 
 .kind {
-  font-weight: 600;
+  font-size: 12.5px;
+  font-weight: 500;
 }
 
 .kind-call,
@@ -97,8 +98,15 @@
   color: var(--bad);
 }
 
+/* The action and the payload are protocol data: monospace. */
+.frame-action,
+.frame-summary {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
 .frame-action {
-  font-weight: 600;
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
