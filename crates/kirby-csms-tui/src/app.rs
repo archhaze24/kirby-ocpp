@@ -283,6 +283,8 @@ pub struct App {
     pub upstream_failures: u64,
     last_upstream_notice: Option<DateTime<Utc>>,
     next_request_id: i32,
+    /// The last `SignCertificate` of each station and what followed it.
+    pub(crate) csr: crate::csr::CsrTracker,
 }
 
 /// A command sent to a station that has no answer yet.
@@ -461,6 +463,7 @@ impl App {
             upstream_failures: 0,
             last_upstream_notice: None,
             next_request_id: 1,
+            csr: crate::csr::CsrTracker::default(),
         }
     }
 
@@ -668,6 +671,7 @@ impl App {
         let row = self.cursor();
         self.stations.remove(pos);
         self.forget_results(id);
+        self.csr.forget(id);
         self.refilter();
         self.dirty_states.remove(id);
         if was_selected {
@@ -685,19 +689,28 @@ impl App {
 
     // ---- log --------------------------------------------------------------------------
 
-    fn push_frame(&mut self, station: &str, direction: CsmsDir, frame: &Frame, into_station: bool) {
+    /// `ts` is the time the engine stamped the frame with (the same as in its history), not the
+    /// tick clock, so live rows, reloaded rows and round-trip times agree.
+    fn push_frame(
+        &mut self,
+        station: &str,
+        ts: DateTime<Utc>,
+        direction: CsmsDir,
+        frame: &Frame,
+        into_station: bool,
+    ) {
         let dir = match direction {
             CsmsDir::In => Direction::In,
             CsmsDir::Out => Direction::Out,
         };
         let key = format!("{station}{KEY_SEP}{}", frame.id());
-        let record = self.all_tracker.record(self.now, dir, key, frame);
+        let record = self.all_tracker.record(ts, dir, key, frame);
         self.all_log.push(Event::Frame(record));
         self.tags.push(self.all_log.capacity(), station.to_owned());
         if into_station {
             let record = self
                 .station_tracker
-                .record(self.now, dir, frame.id().to_owned(), frame);
+                .record(ts, dir, frame.id().to_owned(), frame);
             self.station_log.push(Event::Frame(record));
         }
     }
@@ -1073,9 +1086,9 @@ fn on_event(app: &mut App, event: CsmsEvent, fx: &mut Vec<Effect>) {
         }
         CsmsEvent::Frame {
             station,
+            ts,
             direction,
             frame,
-            ..
         } => {
             match direction {
                 CsmsDir::In => app.frames_in += 1,
@@ -1085,7 +1098,8 @@ fn on_event(app: &mut App, event: CsmsEvent, fx: &mut Vec<Effect>) {
             // A frame the history load already contained stays out of the station log (the
             // all-stations log never replays history).
             let into_station = selected && !app.is_duplicate(direction, &frame);
-            app.push_frame(&station, direction, &frame, into_station);
+            app.csr.frame(&station, direction, &frame, app.now);
+            app.push_frame(&station, ts, direction, &frame, into_station);
             if selected && direction == CsmsDir::In {
                 app.info_dirty = true;
             }
@@ -1098,6 +1112,7 @@ fn on_event(app: &mut App, event: CsmsEvent, fx: &mut Vec<Effect>) {
             );
         }
         CsmsEvent::SigningRefused { station, reason } => {
+            app.csr.refused(&station, &reason);
             app.push_line(
                 &station,
                 LogLevel::Warn,

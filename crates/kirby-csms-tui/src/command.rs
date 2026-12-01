@@ -239,6 +239,10 @@ impl Command {
     /// raw command of a table other than OCPP 1.6 opens the popup only when its answer is
     /// content (a report, a status, a payload of a raw entry), not for a plain status.
     pub fn answer_is_content_in(&self, protocol: &str, response: &Value) -> bool {
+        if is_bare_status(response) {
+            // The status line says it all (with the reason code of a refusal).
+            return false;
+        }
         match self {
             Self::Raw { action, .. } if protocol != ACTIONS_PROTOCOL => {
                 content_by_name(protocol, action, response)
@@ -262,14 +266,25 @@ impl Command {
 
 /// Actions of a table other than OCPP 1.6 that ask for confirmation before they are sent.
 const CONFIRM_BY_NAME: &[&str] = &["Reset"];
-/// Actions whose answer opens a popup (it lists what the station reported).
+/// Actions whose answer opens a popup (it lists what the station reported). A report request
+/// (`GetBaseReport`) is answered with a bare status: its content comes in `NotifyReport`s.
 const CONTENT_BY_NAME: &[&str] = &[
     "GetVariables",
     "SetVariables",
-    "GetBaseReport",
     "GetTransactionStatus",
     "GetInstalledCertificateIds",
 ];
+
+/// Whether an answer carries nothing but its `status` (and the `statusInfo` and `customData`
+/// that may come with it).
+fn is_bare_status(response: &Value) -> bool {
+    response.as_object().is_some_and(|members| {
+        members.contains_key("status")
+            && members
+                .keys()
+                .all(|key| matches!(key.as_str(), "status" | "statusInfo" | "customData"))
+    })
+}
 
 /// Whether the registry entry `spec` of `protocol` takes its payload as raw JSON: it has no
 /// form fields and is not an action that simply takes no input.

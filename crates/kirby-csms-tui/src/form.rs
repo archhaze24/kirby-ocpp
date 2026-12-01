@@ -129,6 +129,9 @@ pub struct Field {
     pub fresh: bool,
     /// What was typed on a selector since another key last ended the run.
     pub typed: String,
+    /// The registry condition of the field does not hold (a `SetDERControl` object of another
+    /// control type): the form neither draws, focuses, checks nor sends it.
+    pub inactive: bool,
 }
 
 impl Field {
@@ -143,7 +146,17 @@ impl Field {
     /// A selector with a single option that names no target: nothing to choose, so the form
     /// neither draws nor focuses it.
     pub fn is_hidden(&self) -> bool {
-        self.kind == FieldKind::Select && self.options.len() == 1 && !self.keep_single
+        self.inactive
+            || (self.kind == FieldKind::Select && self.options.len() == 1 && !self.keep_single)
+    }
+
+    /// An empty text field that the form cannot be sent without: the focus starts on the
+    /// first one.
+    fn needs_value(&self) -> bool {
+        !self.is_hidden()
+            && self.is_text()
+            && self.input.text().trim().is_empty()
+            && self.error.is_some()
     }
 
     /// An empty field nobody edited yet: its problem (`required`) is shown as a hint.
@@ -167,6 +180,7 @@ impl Field {
             keep_single: false,
             fresh: replaces_on_typing(kind, value),
             typed: String::new(),
+            inactive: false,
         }
     }
 
@@ -429,13 +443,68 @@ impl Form {
         };
         form.validate_all();
         form.error = None;
-        form.focus = form.first_visible();
+        form.focus = form.start_focus();
         form
     }
 
     /// The first field that is not hidden (0 when every field is).
     fn first_visible(&self) -> usize {
         self.fields.iter().position(|f| !f.is_hidden()).unwrap_or(0)
+    }
+
+    /// Where the focus starts, as in the emulator's forms: the first empty field the form
+    /// needs, else the first visible one.
+    fn start_focus(&self) -> usize {
+        self.fields
+            .iter()
+            .position(Field::needs_value)
+            .unwrap_or_else(|| self.first_visible())
+    }
+
+    /// The value of the select of a registry form whose JSON key is `name`.
+    fn select_value(&self, name: &str) -> Option<&str> {
+        self.fields
+            .iter()
+            .find(|f| f.kind == FieldKind::Select && f.spec.is_some_and(|s| s.name == name))
+            .and_then(Field::chosen_value)
+    }
+
+    /// Hides the registry fields whose condition does not hold and shows the others.
+    fn refresh_conditions(&mut self) {
+        let active: Vec<bool> = self
+            .fields
+            .iter()
+            .map(|f| {
+                f.spec
+                    .is_none_or(|spec| spec.applies_with(|name| self.select_value(name)))
+            })
+            .collect();
+        for (field, active) in self.fields.iter_mut().zip(active) {
+            field.inactive = !active;
+        }
+    }
+
+    /// Picks `value` in the select of a registry form whose JSON key is `name`, as typing it
+    /// would. `false` when there is no such select or value.
+    #[cfg(test)]
+    pub(crate) fn choose(&mut self, name: &str, value: &str) -> bool {
+        let Some(i) = self
+            .fields
+            .iter()
+            .position(|f| f.kind == FieldKind::Select && f.spec.is_some_and(|s| s.name == name))
+        else {
+            return false;
+        };
+        let Some(field) = self.fields.get_mut(i) else {
+            return false;
+        };
+        let Some(option) = field.options.iter().position(|o| o == value) else {
+            return false;
+        };
+        field.option = option;
+        self.focus = i;
+        self.touched(i);
+        true
     }
 
     /// The visible field `step` places from the focus (forward when `step` is 1, backward
@@ -1037,6 +1106,10 @@ impl Form {
         let mut form = Self::build(FormKind::Spec, spec.title, station, fields);
         form.spec = Some(spec);
         form.protocol = ctx.protocol;
+        // The fields whose condition does not hold start hidden.
+        form.refresh_conditions();
+        form.validate_all();
+        form.focus = form.start_focus();
         form.check_request();
         form.error = None;
         form
@@ -1050,7 +1123,7 @@ impl Form {
     /// The payload a `Spec` form would send now (without checking it).
     pub fn spec_payload(&self) -> Option<Value> {
         let mut root = serde_json::Map::new();
-        for f in &self.fields {
+        for f in self.fields.iter().filter(|f| !f.inactive) {
             let Some(spec) = f.spec else { continue };
             let value = if f.kind == FieldKind::Select {
                 match f.chosen_value() {
@@ -1325,6 +1398,23 @@ impl Form {
         if let Some(i) = self.dependent() {
             self.validate_field(i);
         }
+        if self
+            .fields
+            .iter()
+            .any(|f| f.spec.is_some_and(|s| s.when.is_some()))
+        {
+            // A choice decides which conditional fields apply (and so must be filled).
+            self.refresh_conditions();
+            for i in 0..self.fields.len() {
+                if self
+                    .fields
+                    .get(i)
+                    .is_some_and(|f| f.kind == FieldKind::Spec)
+                {
+                    self.validate_field(i);
+                }
+            }
+        }
         if self.lead == 1 && self.focus == 0 {
             self.refresh_actions();
         }
@@ -1408,6 +1498,13 @@ impl Form {
             .map(str::to_owned);
         let form_kind = self.kind;
         let protocol = self.protocol;
+        // Whether a registry field must be filled: always when required, else while its
+        // condition holds.
+        let required = self
+            .fields
+            .get(i)
+            .and_then(|f| f.spec)
+            .is_some_and(|spec| spec.required_with(|name| self.select_value(name)));
         let Some(f) = self.fields.get_mut(i) else {
             return;
         };
@@ -1417,9 +1514,10 @@ impl Form {
             FieldKind::OptionalText => None,
             FieldKind::Select => (f.spec.is_some() && f.options.is_empty())
                 .then(|| "nothing to choose from".to_owned()),
+            FieldKind::Spec if f.inactive => None,
             FieldKind::Spec => f
                 .spec
-                .and_then(|spec| spec_text_error(spec, f.input.text())),
+                .and_then(|spec| spec_text_error(spec, required, f.input.text())),
             FieldKind::IdTag => {
                 if text.is_empty() {
                     Some("idTag is required".to_owned())
@@ -2012,11 +2110,12 @@ fn transaction_options(transactions: &[TxChoice]) -> (Vec<String>, Vec<String>) 
         .unzip()
 }
 
-/// Why `raw` is not an acceptable value of the registry field `spec`, or `None`.
-fn spec_text_error(spec: &registry::FieldSpec, raw: &str) -> Option<String> {
+/// Why `raw` is not an acceptable value of the registry field `spec` (which must be filled
+/// when `required`), or `None`.
+fn spec_text_error(spec: &registry::FieldSpec, required: bool, raw: &str) -> Option<String> {
     let text = raw.trim();
     if text.is_empty() {
-        return spec.required.then(|| "required".to_owned());
+        return required.then(|| "required".to_owned());
     }
     match spec.ty {
         registry::FieldType::Integer => (!matches!(text.parse::<i32>(), Ok(n) if n >= 0))
@@ -2462,8 +2561,29 @@ mod tests {
         assert_eq!(f.fields[1].error.as_deref(), Some(CAP_NOTICE));
     }
 
+    /// A reservation form with the focus on its prefilled connector.
     fn reserve() -> Form {
-        Form::reserve_now("CP-1", 7, Utc::now())
+        let mut form = Form::reserve_now("CP-1", 7, Utc::now());
+        form.focus = 0;
+        form
+    }
+
+    /// As in the emulator, the focus starts on the first empty field the form needs, so the
+    /// obvious value typed first lands there.
+    #[test]
+    fn focus_starts_on_the_first_empty_required_field() {
+        let mut f = Form::reserve_now("CP-1", 7, Utc::now());
+        assert_eq!(f.fields[f.focus].label, "idTag");
+        type_text(&mut f, "RES1");
+        assert_eq!(f.fields[2].input.text(), "RES1");
+        assert_eq!(f.fields[0].input.text(), "1", "the connector is untouched");
+        assert_eq!(Form::remote_start("CP-1").focus, 0, "idTag comes first");
+        assert_eq!(
+            Form::reset("CP-1").focus,
+            0,
+            "nothing to fill: the first field"
+        );
+        assert_eq!(Form::data_transfer("CP-1").focus, 0, "vendorId is empty");
     }
 
     #[test]

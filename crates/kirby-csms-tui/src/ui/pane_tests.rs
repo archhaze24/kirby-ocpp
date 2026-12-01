@@ -214,6 +214,75 @@ fn log_rows_carry_the_key_fields_of_the_command() {
     }
 }
 
+/// A detail popup wraps a long line (a JSON string with the station's reason) instead of
+/// cutting it, and the keys scroll down to its last row.
+#[test]
+fn a_detail_popup_wraps_long_strings_and_scrolls_to_the_end() {
+    let reason = "the station is not a battery swap station now (BatterySwapCtrlr.Enabled is false), see the device model";
+    let mut lines: Vec<String> = (0..30).map(|i| format!("line {i}")).collect();
+    lines.push(format!("    \"additionalInfo\": \"{reason}\""));
+    let mut app = loaded();
+    app.size = (80, 24);
+    app.mode = Mode::Detail(kirby_ocpp_tui::app::Detail {
+        title: "RequestBatterySwap: Rejected".to_owned(),
+        lines,
+        scroll: 0,
+        copy: String::new(),
+    });
+    press(&mut app, KeyCode::End);
+    let screen = render(&app, 80, 24);
+    for part in [
+        "    \"additionalInfo\": \"the station is not a battery swap station now",
+        "      (BatterySwapCtrlr.Enabled is false), see the device model\"",
+    ] {
+        assert!(screen.contains(part), "the reason is cut:\n{screen}");
+    }
+}
+
+/// A SEND frame of OCPP 2.1 reads as a row of its own kind with its key fields, not as raw
+/// JSON.
+#[test]
+fn send_frames_show_as_send_rows_with_their_key_fields() {
+    use kirby_csms_core::{Direction, Frame};
+    let mut app = loaded();
+    let payload = serde_json::json!({
+        "id": 1, "pending": 0, "basetime": "2026-01-01T00:00:00Z",
+        "data": [{"t": 0, "v": "1"}, {"t": 1, "v": "2"}],
+    });
+    crate::app::update(
+        &mut app,
+        crate::tests::frame_msg(
+            "CP-1",
+            Direction::In,
+            Frame::send("s1", "NotifyPeriodicEventStream", payload),
+        ),
+    );
+    app.size = (120, 30);
+    let screen = render(&app, 120, 30);
+    let row = line_with(&screen, "NotifyPeriodicEventStream");
+    assert!(row.contains("SEND NotifyPeriodicEventStream id=1"), "{row}");
+    assert!(!row.contains("RAW") && !row.contains("[6,"), "{row}");
+}
+
+/// The Error column fits the longest error code; the Info column takes what is left.
+#[test]
+fn the_error_column_shows_the_whole_error_code() {
+    use kirby_ocpp_core::ocpp::types::ChargePointErrorCode;
+    let mut app = loaded();
+    if let Some(connector) = app.state.as_mut().and_then(|s| s.connectors.get_mut(&1)) {
+        connector.error_code = ChargePointErrorCode::ConnectorLockFailure;
+        connector.info = None;
+    }
+    for w in [160, 110] {
+        app.size = (w, 40);
+        let screen = render(&app, w, 40);
+        assert!(
+            line_with(&screen, "Charging").contains("ConnectorLockFailure"),
+            "{w}:\n{screen}"
+        );
+    }
+}
+
 #[test]
 fn the_frame_detail_shows_the_request_before_the_answer() {
     let mut app = loaded();

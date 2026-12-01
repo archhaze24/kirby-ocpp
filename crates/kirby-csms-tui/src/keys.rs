@@ -153,6 +153,9 @@ fn normal(app: &mut App, key: KeyEvent, fx: &mut Vec<Effect>) {
         KeyCode::Char(c) => {
             if let Some(id) = app.action_for_key(c) {
                 app.run_action(id, fx);
+            } else if let Some(text) = app.unknown_key_notice(c) {
+                // A key of the 2.x actions never does nothing silently.
+                app.notify(NoticeLevel::Error, text);
             }
         }
         KeyCode::Esc => {
@@ -290,7 +293,9 @@ fn text_input(app: &mut App, mut input: Input, key: KeyEvent, fx: &mut Vec<Effec
 }
 
 fn detail_mode(app: &mut App, mut d: Detail, key: KeyEvent, fx: &mut Vec<Effect>) {
-    let max = d.lines.len().saturating_sub(1);
+    // The popup wraps long lines: scroll over the rows it draws.
+    let rows = crate::ui::detail_rows(&d.lines, app.size.0).len();
+    let max = rows.max(d.lines.len()).saturating_sub(1);
     match key.code {
         KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => return,
         KeyCode::Up | KeyCode::Char('k') => d.scroll = d.scroll.saturating_sub(1),

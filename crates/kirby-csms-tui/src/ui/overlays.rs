@@ -59,15 +59,45 @@ pub(super) fn palette(f: &mut Frame<'_>, app: &App, p: &Palette, area: Rect) {
         .collect();
     let mut state =
         ListState::default().with_selected((!p.results.is_empty()).then_some(p.selected));
+    let rows = inner.height - 1;
     f.render_stateful_widget(
         List::new(items).highlight_style(SELECTED),
         Rect {
             y: inner.y + 1,
-            height: inner.height - 1,
+            height: rows,
             ..inner
         },
         &mut state,
     );
+    // Rows cut off above and below say so on the border, as the panes do.
+    let above = state.offset();
+    let below = p.results.len().saturating_sub(above + usize::from(rows));
+    border_markers(f, rect, above, below);
+}
+
+/// `▲ N more` on the top border and `▼ N more` on the bottom border of the popup `rect`,
+/// right-aligned; nothing for a count of zero.
+fn border_markers(f: &mut Frame<'_>, rect: Rect, above: usize, below: usize) {
+    use kirby_ocpp_tui::ui::{more_above, more_below};
+    if rect.width < 4 || rect.height < 2 {
+        return;
+    }
+    let row = |y: u16| Rect::new(rect.x + 1, y, rect.width - 2, 1);
+    for (count, text, y) in [
+        (above, more_above(above), rect.y),
+        (below, more_below(below), rect.bottom() - 1),
+    ] {
+        if count > 0 {
+            let text = format!(" {text} ");
+            let w = u16::try_from(width(&text)).unwrap_or(u16::MAX);
+            let area = row(y);
+            let x = area.right().saturating_sub(w).max(area.x);
+            f.render_widget(
+                Paragraph::new(Line::styled(text, dim())),
+                Rect::new(x, y, area.right() - x, 1),
+            );
+        }
+    }
 }
 
 fn field_value(fl: &Field, w: usize, focused: bool, secret: bool) -> (String, Option<usize>) {
@@ -91,35 +121,47 @@ fn field_value(fl: &Field, w: usize, focused: bool, secret: bool) -> (String, Op
     }
 }
 
-/// Lines under a field: its error wrapped to three lines, the hint of a hidden value, or the
-/// hint of the focused field. A required field nobody edited yet shows `required` (its hint
-/// while focused) as a hint, not as an error.
+/// Lines a hint or an error may take under its field.
+const NOTE_LINES: usize = 3;
+/// The widest a form gets: room for long hints and JSON values on a wide terminal.
+const FORM_MAX: u16 = 120;
+/// The width a form asks for on a terminal of the usual sizes.
+const FORM_MIN: u16 = 90;
+
+/// Lines under a field: its error, the hint of a hidden value, or the hint of the focused
+/// field, each wrapped to three lines. A required field nobody edited yet shows `required`
+/// (its hint while focused) as a hint, not as an error.
 fn field_notes(fl: &Field, secret: bool, focused: bool, w: usize) -> Vec<(String, bool)> {
+    let wrapped = |text: &str, is_error: bool| -> Vec<(String, bool)> {
+        wrap_text(&sanitize(text), w, NOTE_LINES)
+            .into_iter()
+            .map(|l| (l, is_error))
+            .collect()
+    };
     if fl.error.is_some() && fl.is_quiet() {
         let text = if focused && !fl.hint.is_empty() {
-            sanitize(fl.hint)
+            fl.hint
         } else {
-            "required".to_owned()
+            "required"
         };
-        vec![(truncate(&text, w), false)]
+        wrapped(text, false)
     } else if let Some(err) = &fl.error {
-        wrap_text(&sanitize(err), w, 3)
-            .into_iter()
-            .map(|l| (l, true))
-            .collect()
+        wrapped(err, true)
     } else if secret {
         vec![(truncate(SECRET_HINT, w), false)]
     } else if focused && !fl.hint.is_empty() {
-        vec![(truncate(&sanitize(fl.hint), w), false)]
+        wrapped(fl.hint, false)
     } else {
         vec![(String::new(), false)]
     }
 }
 
 /// Widths of a form at terminal width `area_width`: the popup, the label column and the room
-/// for the value or note beside it. Hidden fields take no column.
+/// for the value or note beside it. Hidden fields take no column. The form grows with the
+/// terminal from 90 up to 120 columns.
 pub(super) fn form_columns(form: &Form, area_width: u16) -> (u16, usize, usize) {
-    let width_cells = popup_width(area_width, 90);
+    let want = area_width.saturating_sub(4).clamp(FORM_MIN, FORM_MAX);
+    let width_cells = popup_width(area_width, want);
     let inner_w = usize::from(width_cells.saturating_sub(2));
     let label_w = form
         .fields

@@ -214,14 +214,17 @@ fn row_line(app: &App, e: &LogEntry, inner_w: usize, selected: bool) -> Line<'st
     }
     let (arrow, color, body) = match (e.frame(), e.station_line()) {
         (Some(fr), _) => {
+            let extra = super::logsum::extra_tag(&fr.frame);
             let tag = match e.kind {
                 Some(FrameKind::Call) => "CALL",
                 Some(FrameKind::Result) => "RES ",
                 Some(FrameKind::Error) => "ERR ",
-                _ => "RAW ",
+                Some(FrameKind::Send) => "SEND",
+                _ => extra.unwrap_or("RAW "),
             };
             let color = match (e.kind, fr.direction) {
                 (Some(FrameKind::Error), _) => Color::Red,
+                _ if extra == Some("ERR ") => Color::Red,
                 (_, Direction::Out) => Color::Blue,
                 (_, Direction::In) => Color::Magenta,
             };

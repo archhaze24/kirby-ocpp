@@ -206,6 +206,14 @@ async fn cancel_abandons_a_call_the_station_never_answers() {
     };
     assert!(execute(send, &csms, &mut exec).await.is_empty());
     assert!(exec.calls.contains_key(&5));
+    // Cancel once the CALL is on the wire, so the station owes it an answer.
+    timeout(Duration::from_secs(10), async {
+        while csms.outstanding_call("CP-P").is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the CALL is sent");
     assert!(
         execute(Effect::CancelCall { id: 5 }, &csms, &mut exec)
             .await
@@ -221,6 +229,30 @@ async fn cancel_abandons_a_call_the_station_never_answers() {
     assert!(
         rx.try_recv().is_err(),
         "no answer is reported for a cancelled call"
+    );
+    // The next command waits behind the abandoned call, and says so. The session notices the
+    // dropped caller on its own task.
+    timeout(Duration::from_secs(10), async {
+        while !csms.outstanding_call("CP-P").is_some_and(|c| c.abandoned) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the engine marks the call abandoned");
+    let next = Effect::Send {
+        id: 6,
+        station: "CP-P".into(),
+        command: Command::ClearCache,
+    };
+    let msgs = execute(next, &csms, &mut exec).await;
+    let notice = msgs.iter().find_map(|m| match m {
+        Msg::Notice(_, text) => Some(text.clone()),
+        _ => None,
+    });
+    let notice = notice.expect("a notice about the cancelled call");
+    assert!(
+        notice.contains("cancelled ClearCache") && notice.contains("CP-P"),
+        "{notice}"
     );
 
     station.shutdown().await.expect("station shutdown");

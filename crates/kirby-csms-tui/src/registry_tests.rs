@@ -298,6 +298,7 @@ fn running_tx(id: &str, token: &str) -> Tx2Record {
         cost: None,
         priority_charging: false,
         seq: SeqTracker::default(),
+        inferred_stop: None,
     }
 }
 
@@ -374,11 +375,13 @@ fn open(app: &mut App, name: &str) -> Form {
     }
 }
 
+/// Types `text` into the shown field whose JSON key is `name` (a key can have one field per
+/// condition, only one of them shown).
 fn set(form: &mut Form, name: &str, text: &str) {
     let field = form
         .fields
         .iter_mut()
-        .find(|f| f.spec.is_some_and(|s| s.name == name))
+        .find(|f| !f.inactive && f.spec.is_some_and(|s| s.name == name))
         .unwrap_or_else(|| panic!("no field {name}"));
     field.input = TextInput::new(text);
 }
@@ -515,6 +518,19 @@ fn the_2_0_1_hotkeys_follow_the_table() {
         ("SetVariables", 'c'),
         ("GetBaseReport", 'b'),
         ("GetTransactionStatus", 's'),
+        // The 1.6 keys of smart charging, reservations, the local list, certificates,
+        // firmware and logs open the 2.x form of the same task.
+        ("SetChargingProfile", 'P'),
+        ("ClearChargingProfile", 'K'),
+        ("GetCompositeSchedule", 'H'),
+        ("ReserveNow", 'V'),
+        ("SendLocalList", 'B'),
+        ("InstallCertificate", 'I'),
+        ("DeleteCertificate", 'd'),
+        ("GetInstalledCertificateIds", 'L'),
+        ("CertificateSigned", 'X'),
+        ("UpdateFirmware", 'U'),
+        ("GetLog", 'l'),
     ];
     for (name, key) in keys {
         let Some(ActionId::Call(i)) = app.action_for_key(key) else {
@@ -585,27 +601,48 @@ fn a_1_6_only_hotkey_on_a_2_0_1_station_says_so() {
         );
         assert!(fx.is_empty(), "{key}");
         assert!(matches!(app.mode, Mode::Normal), "{key}");
-        assert!(
-            notice_text(&app).ends_with(": no hotkey for OCPP 2.0.1 stations; use the palette (:)"),
-            "{key}: {}",
-            notice_text(&app)
-        );
+        // The 2.x action of the same task is named with its key.
+        let expected = match key {
+            'E' => "Extended trigger message: use Trigger message (T) on OCPP 2.0.1 stations",
+            'S' => "Signed update firmware: use Update firmware (U) on OCPP 2.0.1 stations",
+            'O' => "Get diagnostics: use Get log (l) on OCPP 2.0.1 stations",
+            other => panic!("{other}: a 1.6 key without a 2.x key"),
+        };
+        assert_eq!(notice_text(&app), expected);
         // It stays as long as any other status message (about 3 s of 33 ms ticks).
         for _ in 0..90 {
             update(&mut app, Msg::Tick(Utc::now()));
         }
-        assert!(
-            notice_text(&app).ends_with("use the palette (:)"),
-            "{key}: {}",
-            notice_text(&app)
-        );
+        assert_eq!(notice_text(&app), expected, "{key}");
         checked += 1;
     }
-    assert!(checked >= 14, "{checked}");
+    assert_eq!(checked, 3);
     // a 1.6 hotkey on a 1.6 station still opens its form
     let mut app = crate::ui::tests::loaded();
     press(&mut app, KeyCode::Char('P'));
     assert!(matches!(app.mode, Mode::Form(_)));
+}
+
+/// A key that only 2.x stations have never does nothing silently on a 1.6 station.
+#[test]
+fn a_2_x_only_hotkey_on_a_1_6_station_says_so() {
+    let mut app = crate::ui::tests::loaded();
+    for (key, title) in [('b', "Get base report"), ('s', "Get transaction status")] {
+        let fx = press(&mut app, KeyCode::Char(key));
+        assert!(fx.is_empty(), "{key}");
+        assert!(matches!(app.mode, Mode::Normal), "{key}");
+        assert_eq!(
+            notice_text(&app),
+            format!("{title}: not available for OCPP 1.6 stations")
+        );
+    }
+    // Without a station the same key says what it needs.
+    let (mut app, _) = app_with(&[]);
+    press(&mut app, KeyCode::Char('b'));
+    assert_eq!(
+        notice_text(&app),
+        "Get base report: needs an OCPP 2.0.1 or 2.1 station"
+    );
 }
 
 #[test]
@@ -832,13 +869,23 @@ fn dotted_keys_nest_and_the_whole_request_is_checked() {
     assert!(form.submit().is_none());
     assert!(form.error.is_some());
 
+    // StatusNotification needs an EVSE and a connector (F06.FR.12): both are prefilled and
+    // required.
     let mut trigger = open(&mut app, "TriggerMessage");
     assert_eq!(trigger.fields[0].chosen(), Some("StatusNotification"));
-    set(&mut trigger, "evse.id", "1");
+    let (_, payload) = sent(&mut trigger.clone());
+    assert_eq!(
+        payload,
+        json!({"requestedMessage": "StatusNotification", "evse": {"id": 1, "connectorId": 1}})
+    );
+    set(&mut trigger, "evse.connectorId", "");
+    set(&mut trigger, "evse.id", "2");
+    assert!(trigger.submit().is_none(), "the connector is required");
+    set(&mut trigger, "evse.connectorId", "3");
     let (_, payload) = sent(&mut trigger);
     assert_eq!(
         payload,
-        json!({"requestedMessage": "StatusNotification", "evse": {"id": 1}})
+        json!({"requestedMessage": "StatusNotification", "evse": {"id": 2, "connectorId": 3}})
     );
 }
 
@@ -1029,10 +1076,21 @@ fn reset_asks_first_and_only_the_reports_open_a_popup() {
     for (name, answer, content) in [
         ("GetVariables", json!({"getVariableResult": []}), true),
         ("SetVariables", json!({"setVariableResult": []}), true),
-        ("GetBaseReport", json!({"status": "Accepted"}), true),
+        // A bare status (with its reason) is said in the status line, never in a popup.
+        ("GetBaseReport", json!({"status": "Accepted"}), false),
+        (
+            "GetBaseReport",
+            json!({"status": "Rejected", "statusInfo": {"reasonCode": "Busy"}}),
+            false,
+        ),
         (
             "GetInstalledCertificateIds",
             json!({"status": "NotFound"}),
+            false,
+        ),
+        (
+            "GetInstalledCertificateIds",
+            json!({"status": "Accepted", "certificateHashDataChain": []}),
             true,
         ),
         ("InstallCertificate", json!({"status": "Accepted"}), false),
@@ -1041,7 +1099,12 @@ fn reset_asks_first_and_only_the_reports_open_a_popup() {
             json!({"messagesInQueue": false}),
             true,
         ),
-        ("GetLog", json!({"status": "Accepted"}), true),
+        ("GetLog", json!({"status": "Accepted"}), false),
+        (
+            "GetLog",
+            json!({"status": "Accepted", "filename": "log.txt"}),
+            true,
+        ),
         ("Reset", json!({"status": "Accepted"}), false),
         ("ClearCache", json!({"status": "Accepted"}), false),
         (
@@ -1062,8 +1125,9 @@ fn reset_asks_first_and_only_the_reports_open_a_popup() {
             "{name} {answer}"
         );
     }
-    // the same raw command on a 1.6 station keeps its popup
+    // the same raw command on a 1.6 station keeps its popup, unless it is a bare status
     assert!(raw("Reset").answer_is_content_in("ocpp1.6", &json!({})));
+    assert!(!raw("Reset").answer_is_content_in("ocpp1.6", &json!({"status": "Accepted"})));
 }
 
 #[test]
@@ -1196,6 +1260,58 @@ fn a_2_1_station_offers_the_2_1_table_with_the_2_0_1_hotkeys() {
     assert_eq!(tariffs.key, None);
     // the 1.6 entries are not offered, and one says why
     assert!(app.reason_for(ActionId::Reset).is_some());
+}
+
+/// The palette says how many rows are cut off below and above, as the panes do.
+#[test]
+fn the_palette_marks_the_rows_it_cannot_show() {
+    // The top and bottom border lines of the palette popup.
+    let borders = |app: &App| {
+        let screen = crate::ui::tests::render(app, 80, 24);
+        let lines: Vec<Vec<char>> = screen.lines().map(|l| l.chars().collect()).collect();
+        let (top, col) = lines
+            .iter()
+            .enumerate()
+            .find_map(|(i, l)| {
+                let s: String = l.iter().collect();
+                let byte = s.find("┌Actions")?;
+                Some((i, s[..byte].chars().count()))
+            })
+            .unwrap_or_else(|| panic!("no palette:\n{screen}"));
+        let bottom = (top + 1..lines.len())
+            .find(|i| lines[*i].get(col) == Some(&'└'))
+            .expect("bottom border");
+        let text = |i: usize| lines[i].iter().collect::<String>();
+        (text(top), text(bottom), screen)
+    };
+    let mut app = station21();
+    app.open_palette();
+    let (top, bottom, screen) = borders(&app);
+    assert!(
+        bottom.contains("\u{25bc} 4") && bottom.contains(" more"),
+        "{screen}"
+    );
+    assert!(!top.contains('\u{25b2}'), "{screen}");
+    let Mode::Palette(p) = &mut app.mode else {
+        panic!("palette");
+    };
+    p.move_by(40);
+    let (top, _, screen) = borders(&app);
+    assert!(
+        top.contains("\u{25b2} ") && top.contains(" more"),
+        "{screen}"
+    );
+    // A short list shows no marker.
+    let Mode::Palette(p) = &mut app.mode else {
+        panic!("palette");
+    };
+    p.query = TextInput::new("reset");
+    p.refresh();
+    let (top, bottom, screen) = borders(&app);
+    assert!(
+        !top.contains('\u{25b2}') && !bottom.contains('\u{25bc}'),
+        "{screen}"
+    );
 }
 
 #[test]
@@ -1597,13 +1713,17 @@ fn set_der_control_has_a_typed_form_that_fits_80x24() {
         "{labels:?}"
     );
     assert_eq!(form.fields.len(), 11);
-    let droop = form
+    // Only the control object of the chosen type shows, prefilled with a valid control.
+    let shown: Vec<&str> = form
         .fields
         .iter()
-        .position(|f| f.label == "freqDroop (optional)")
-        .expect("freqDroop");
-    form.fields[droop].input = TextInput::new(
-        r#"{"priority":1,"overFreq":50.5,"underFreq":49.5,"overDroop":5,"underDroop":5,"responseTime":1}"#,
+        .filter(|f| !f.is_hidden())
+        .map(|f| f.label)
+        .collect();
+    assert_eq!(
+        shown,
+        ["controlType", "isDefault", "controlId", "freqDroop"],
+        "{shown:?}"
     );
     assert_eq!(
         form.spec_payload(),
@@ -1611,11 +1731,33 @@ fn set_der_control_has_a_typed_form_that_fits_80x24() {
             "controlType": "FreqDroop",
             "isDefault": true,
             "controlId": "DER-1",
-            "freqDroop": {"priority": 1, "overFreq": 50.5, "underFreq": 49.5,
+            "freqDroop": {"priority": 1, "overFreq": 50.2, "underFreq": 49.8,
                 "overDroop": 5, "underDroop": 5, "responseTime": 1},
         }))
     );
     assert!(form.clone().submit().is_some(), "the request is valid");
+    // Another type swaps the object; an emptied object is required, not left out.
+    assert!(form.choose("controlType", "VoltVar"));
+    let shown: Vec<&str> = form
+        .fields
+        .iter()
+        .filter(|f| !f.is_hidden())
+        .map(|f| f.label)
+        .collect();
+    assert_eq!(shown[3..], ["curve"], "{shown:?}");
+    let payload = form.spec_payload().expect("payload");
+    assert!(payload.get("curve").is_some() && payload.get("freqDroop").is_none());
+    let curve = form
+        .fields
+        .iter()
+        .position(|f| f.label == "curve")
+        .expect("curve");
+    let mut emptied = form.clone();
+    emptied.focus = curve;
+    emptied.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    assert!(emptied.submit().is_none());
+    assert_eq!(emptied.fields[curve].error.as_deref(), Some("required"));
+    assert!(form.choose("controlType", "FreqDroop"));
     app.mode = Mode::Form(Box::new(form));
     let mut terminal =
         ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).expect("terminal");
@@ -1627,9 +1769,59 @@ fn set_der_control_has_a_typed_form_that_fits_80x24() {
         .iter()
         .map(ratatui::buffer::Cell::symbol)
         .collect();
-    for label in labels {
+    for label in ["controlType", "isDefault", "controlId", "freqDroop"] {
         assert!(screen.contains(label), "{label} is cut off");
     }
+    assert!(!screen.contains("fixedVar"), "other objects are hidden");
+}
+
+/// `StatusNotification` needs the EVSE and the connector (F06.FR.12): prefilled and required.
+/// Any other message covers the whole station unless an EVSE is typed in.
+#[test]
+fn trigger_message_prefills_the_evse_only_for_status_notification() {
+    let mut app = station201();
+    let mut form = open(&mut app, "TriggerMessage");
+    let shown = |form: &Form| -> Vec<&str> {
+        form.fields
+            .iter()
+            .filter(|f| !f.is_hidden())
+            .map(|f| f.label)
+            .collect()
+    };
+    assert_eq!(shown(&form), ["requestedMessage", "EVSE", "connector"]);
+    assert_eq!(
+        form.spec_payload(),
+        Some(json!({"requestedMessage": "StatusNotification",
+            "evse": {"id": 1, "connectorId": 1}}))
+    );
+    assert!(form.choose("requestedMessage", "TransactionEvent"));
+    assert_eq!(
+        shown(&form),
+        [
+            "requestedMessage",
+            "EVSE (optional)",
+            "connector (optional)"
+        ]
+    );
+    assert_eq!(
+        form.spec_payload(),
+        Some(json!({"requestedMessage": "TransactionEvent"}))
+    );
+    assert_eq!(
+        sent(&mut form.clone()).1,
+        json!({"requestedMessage": "TransactionEvent"})
+    );
+    set(&mut form, "evse.id", "2");
+    assert_eq!(
+        sent(&mut form.clone()).1,
+        json!({"requestedMessage": "TransactionEvent", "evse": {"id": 2}})
+    );
+    // Back to StatusNotification: its own EVSE and connector, still prefilled.
+    assert!(form.choose("requestedMessage", "StatusNotification"));
+    assert_eq!(
+        sent(&mut form).1,
+        json!({"requestedMessage": "StatusNotification", "evse": {"id": 1, "connectorId": 1}})
+    );
 }
 
 /// Runs the 2.1 table entry `name` and returns the form it opens.
@@ -1649,9 +1841,15 @@ fn open_21(app: &mut App, name: &str) -> Form {
 }
 
 /// Every hint of every form of both tables is shown whole at 80x24 when its field has the
-/// focus.
+/// focus, wrapped over up to three lines.
 #[test]
-fn hints_fit_in_one_line_at_80x24() {
+fn hints_are_shown_whole_at_80x24() {
+    // The text of the screen without spaces and borders: a wrapped hint reads on.
+    let squeeze = |text: &str| -> String {
+        text.chars()
+            .filter(|c| !c.is_whitespace() && *c != '│')
+            .collect()
+    };
     for (mut app, table) in [(station201(), table201()), (station21(), table21())] {
         for (index, spec) in table.csms_actions.iter().enumerate() {
             let mut fx = Vec::new();
@@ -1670,7 +1868,7 @@ fn hints_fit_in_one_line_at_80x24() {
                 app.mode = Mode::Form(shown);
                 let screen = crate::ui::tests::render(&app, 80, 24);
                 assert!(
-                    screen.contains(field.hint),
+                    squeeze(&screen).contains(&squeeze(field.hint)),
                     "{}: hint of {:?} is cut:\n{screen}",
                     spec.name,
                     field.label

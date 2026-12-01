@@ -239,8 +239,9 @@ pub const CATALOG: &[ActionDef] = &[
 ];
 
 /// The hotkeys of the actions of the OCPP 2.0.1 table, which the 2.1 table shares (its other
-/// actions have none). The ones that exist for 1.6 too keep their key; `g`, `c`, `b` and `s`
-/// are new.
+/// actions have none). An action of the same task keeps its 1.6 key (`t` starts a
+/// transaction, `P` sets a charging profile, `l` asks for a log); `g`, `c`, `b` and `s` are
+/// new.
 const KEYS_V201: &[(&str, char)] = &[
     ("Reset", 'R'),
     ("TriggerMessage", 'T'),
@@ -254,7 +255,31 @@ const KEYS_V201: &[(&str, char)] = &[
     ("SetVariables", 'c'),
     ("GetBaseReport", 'b'),
     ("GetTransactionStatus", 's'),
+    ("SetChargingProfile", 'P'),
+    ("ClearChargingProfile", 'K'),
+    ("GetCompositeSchedule", 'H'),
+    ("ReserveNow", 'V'),
+    ("SendLocalList", 'B'),
+    ("InstallCertificate", 'I'),
+    ("DeleteCertificate", 'd'),
+    ("GetInstalledCertificateIds", 'L'),
+    ("CertificateSigned", 'X'),
+    ("UpdateFirmware", 'U'),
+    ("GetLog", 'l'),
 ];
+
+/// OCPP 1.6 actions whose task a 2.x action of another name does: a 1.6 key of one of them
+/// on a 2.x station names the 2.x action and its key.
+const V2_EQUIVALENTS: &[(&str, &str)] = &[
+    ("ExtendedTriggerMessage", "TriggerMessage"),
+    ("SignedUpdateFirmware", "UpdateFirmware"),
+    ("GetDiagnostics", "GetLog"),
+];
+
+/// A palette title without the security whitepaper mark, for a notice or a form title.
+fn plain_label(label: &str) -> &str {
+    label.strip_suffix(" (security)").unwrap_or(label)
+}
 
 /// The hotkey of `action` in the table of `protocol`.
 fn hotkey_in(protocol: &str, action: &str) -> Option<char> {
@@ -800,16 +825,41 @@ impl App {
             .or_else(|| by_key(c))
     }
 
+    /// What a key that runs nothing for the selected station says: the 2.x action it opens
+    /// elsewhere is not available on a 1.6 station (or without a station). `None` for a key
+    /// no table uses.
+    pub fn unknown_key_notice(&self, c: char) -> Option<String> {
+        let (name, _) = KEYS_V201.iter().find(|(_, key)| *key == c)?;
+        let title = registry::csms_action("ocpp2.0.1", name).map_or(*name, |spec| spec.title);
+        match (self.selected.is_some(), self.offer()) {
+            (false, _) => Some(format!("{title}: needs an OCPP 2.0.1 or 2.1 station")),
+            (true, Offer::V16) => Some(format!("{title}: not available for OCPP 1.6 stations")),
+            (true, Offer::NoTable(name)) => {
+                Some(format!("{title}: no action table for {}", sanitize(&name)))
+            }
+            (true, Offer::Table(_)) => None,
+        }
+    }
+
     /// Why an OCPP 1.6 action cannot run for the selected station's protocol.
     fn protocol_reason(&self, id: ActionId) -> Option<String> {
         let v16_action = def_of(id).is_some_and(|d| d.ocpp.is_some());
         match self.offer() {
             Offer::V16 => None,
             Offer::Table(table) => v16_action.then(|| {
-                format!(
-                    "no hotkey for {} stations; use the palette (:)",
-                    version_text(table.protocol)
-                )
+                let version = version_text(table.protocol);
+                // The 2.x action of the same task, with its key.
+                let equivalent = def_of(id)
+                    .and_then(|d| d.ocpp)
+                    .and_then(|name| V2_EQUIVALENTS.iter().find(|(old, _)| *old == name))
+                    .and_then(|(_, new)| {
+                        let spec = registry::csms_action(table.protocol, new)?;
+                        Some((spec.title, hotkey_in(table.protocol, new)?))
+                    });
+                match equivalent {
+                    Some((title, key)) => format!("use {title} ({key}) on {version} stations"),
+                    None => format!("no hotkey for {version} stations; use the palette (:)"),
+                }
             }),
             Offer::NoTable(name) => (v16_action || matches!(id, ActionId::Call(_) | ActionId::Raw))
                 .then(|| format!("no action table for {}", sanitize(&name))),
@@ -1011,7 +1061,7 @@ impl App {
                 .find(|d| d.id == id)
                 .or_else(|| def_of(id))
                 .map_or("action", ActionDef::label);
-            self.notify(NoticeLevel::Error, format!("{label}: {why}"));
+            self.notify(NoticeLevel::Error, format!("{}: {why}", plain_label(label)));
             return;
         }
         let station = self.selected.clone().unwrap_or_default();
@@ -1036,7 +1086,7 @@ impl App {
             .or_else(|| def_of(id))
             .map(ActionDef::label)?;
         // The palette marks the Security Whitepaper actions; a title has the version instead.
-        let label = label.strip_suffix(" (security)").unwrap_or(label);
+        let label = plain_label(label);
         let protocol = self.protocol_name(station);
         let version = protocol
             .strip_prefix("ocpp")

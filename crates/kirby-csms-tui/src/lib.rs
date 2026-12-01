@@ -18,6 +18,7 @@
 mod actions;
 pub mod app;
 pub mod command;
+mod csr;
 pub mod form;
 mod help;
 mod keys;
@@ -185,6 +186,24 @@ fn fault_for(action: &str, kind: FaultKind, times: usize, payload: serde_json::V
     .times(times)
 }
 
+/// A notice when a command to `station` has to wait for a call the user cancelled: the station
+/// still owes that call an answer, and OCPP allows one outstanding CALL at a time.
+fn behind_cancelled(handle: &CsmsHandle, station: &str, command: &command::Command) -> Option<Msg> {
+    let call = handle.outstanding_call(station).filter(|c| c.abandoned)?;
+    let limit = call.release_in.map_or_else(String::new, |d| {
+        format!(", at most {} s", d.as_secs().max(1))
+    });
+    Some(Msg::Notice(
+        NoticeLevel::Info,
+        format!(
+            "{} to {} waits for the station to answer the cancelled {}{limit}",
+            command.label(),
+            kirby_ocpp_tui::text::truncate(&kirby_ocpp_tui::text::sanitize(station), 32),
+            kirby_ocpp_tui::text::sanitize(&call.action),
+        ),
+    ))
+}
+
 /// Performs one effect; the messages it produces are fed back into [`update`] at once. A
 /// command is only spawned here; its answer arrives later through the [`Exec`] channel.
 async fn execute(effect: Effect, handle: &CsmsHandle, exec: &mut Exec) -> Vec<Msg> {
@@ -194,6 +213,7 @@ async fn execute(effect: Effect, handle: &CsmsHandle, exec: &mut Exec) -> Vec<Ms
             station,
             command,
         } => {
+            let waits = behind_cancelled(handle, &station, &command);
             let (handle, tx) = (handle.clone(), exec.tx.clone());
             let abort = exec.tasks.spawn(async move {
                 let outcome = command::run(&handle, &station, &command).await;
@@ -205,7 +225,7 @@ async fn execute(effect: Effect, handle: &CsmsHandle, exec: &mut Exec) -> Vec<Ms
                 });
             });
             exec.calls.insert(id, abort);
-            vec![]
+            waits.into_iter().collect()
         }
         Effect::CancelCall { id } => {
             // Dropping the call's future is the engine's own "abandon": the station queue is
@@ -430,5 +450,7 @@ mod pending_tests;
 mod registry_tests;
 #[cfg(test)]
 mod security_tests;
+#[cfg(test)]
+mod station_tests;
 #[cfg(test)]
 mod tests;

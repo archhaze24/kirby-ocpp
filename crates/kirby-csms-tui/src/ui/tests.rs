@@ -83,6 +83,7 @@ pub(crate) fn tx2(id: &str, connector: Option<u32>, token: &str) -> kirby_csms_c
         cost: None,
         priority_charging: false,
         seq: kirby_csms_core::SeqTracker::default(),
+        inferred_stop: None,
     }
 }
 
@@ -158,11 +159,28 @@ fn v2_station_shows_wire_names_short_ids_and_report_progress() {
         "0123456…",
         "PowerUp",
         "1/-",
-        "report #7 seqNo 2 tbc true",
+        "report #7: 3 parts so far, more to come",
     ] {
         assert!(screen.contains(want), "missing {want}:\n{screen}");
     }
     assert!(!screen.contains("0123456789abcdef-running"), "{screen}");
+    assert!(!screen.contains("seqNo"), "plain words, not wire fields");
+    // The last part makes it complete.
+    let mut done = app_v2();
+    if let Some(report) = done
+        .state
+        .as_mut()
+        .and_then(|s| s.v2.as_mut())
+        .and_then(|v2| v2.last_report.as_mut())
+    {
+        report.tbc = false;
+        report.seq_no = 0;
+    }
+    let screen = render(&done, 160, 40);
+    assert!(
+        screen.contains("report #7 complete: 1 part"),
+        "missing completion:\n{screen}"
+    );
     for unwanted in ["idTag", "Preparing", "Finishing", "\u{1b}", "\u{202e}"] {
         assert!(!screen.contains(unwanted), "found {unwanted:?}:\n{screen}");
     }
@@ -445,7 +463,7 @@ fn a_2_1_station_uses_the_v2_views_and_shows_its_protocol() {
         "0123456…",
         "PowerUp",
         "1/-",
-        "report #7 seqNo 2 tbc true",
+        "report #7: 3 parts so far, more to come",
     ] {
         assert!(screen.contains(want), "missing {want}:\n{screen}");
     }
@@ -503,6 +521,7 @@ pub(crate) fn state() -> StationState {
         energy_wh: Some(1500.0),
         power_w: Some(7200.0),
         last_meter_at: None,
+        inferred_stop: None,
     });
     s.failed_calls = 2;
     s.unknown_stops = 1;

@@ -31,6 +31,33 @@ pub fn visible_transaction_rows(app: &App) -> usize {
     details::transaction_rows(app, layout::panes(app, body).details)
 }
 
+/// The lines of a detail popup on a terminal `area_width` cells wide: a line wider than the
+/// popup wraps at word boundaries, its continuation indented two cells past its own indent
+/// (a long JSON string stays readable). The keys scroll over these rows.
+pub fn detail_rows(lines: &[String], area_width: u16) -> Vec<String> {
+    use kirby_ocpp_tui::text::{width, wrap_text};
+    // The popup leaves two cells each side and has a border.
+    let w = usize::from(area_width.saturating_sub(4).saturating_sub(2)).max(1);
+    let mut out = Vec::with_capacity(lines.len());
+    for line in lines {
+        if width(line) <= w {
+            out.push(line.clone());
+            continue;
+        }
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        let indent = indent.min(w / 2);
+        let room = w.saturating_sub(indent + 2).max(1);
+        for (i, piece) in wrap_text(line.trim(), room, usize::MAX)
+            .into_iter()
+            .enumerate()
+        {
+            let lead = if i == 0 { indent } else { indent + 2 };
+            out.push(format!("{}{piece}", " ".repeat(lead)));
+        }
+    }
+    out
+}
+
 pub fn draw(f: &mut Frame<'_>, app: &App) {
     draw_colored(f, app);
     if app.mono {
@@ -323,16 +350,16 @@ fn overlay(f: &mut Frame<'_>, app: &App, area: Rect) {
             kirby_ocpp_tui::help::draw(f, area, &crate::help::sections(app), state);
         }
         Mode::Detail(d) => {
+            let rows = detail_rows(&d.lines, area.width);
             let rect = centered(
                 area,
                 area.width.saturating_sub(4),
-                content_height(area.height, d.lines.len()),
+                content_height(area.height, rows.len()),
             );
             let inner = popup(f, rect, &sanitize(&d.title));
-            let lines: Vec<Line<'_>> = d
-                .lines
+            let lines: Vec<Line<'_>> = rows
                 .iter()
-                .skip(visible_scroll(d.scroll, d.lines.len(), inner.height))
+                .skip(visible_scroll(d.scroll, rows.len(), inner.height))
                 .take(usize::from(inner.height))
                 .map(|l| Line::raw(truncate(l, usize::from(inner.width))))
                 .collect();

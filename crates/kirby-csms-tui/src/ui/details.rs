@@ -104,7 +104,7 @@ pub fn details(f: &mut Frame<'_>, app: &App, area: Rect) {
     let outer = block(
         truncate(&format!("Station {}", sanitize(id)), inner_w.max(1)),
         // Cut text lines say so on the border; a cut table has its own marker row.
-        (cut > 0).then(|| format!(" \u{25bc} {cut} more lines ")),
+        (cut > 0).then(|| more_lines(cut)),
         app.focus == Focus::Details,
     );
     let inner = outer.inner(area);
@@ -315,10 +315,7 @@ fn extras(app: &App, info: Option<&StationInfo>, s: &StationState) -> Vec<String
         out.push(statuses.join("  "));
     }
     if let Some(r) = s.v2.as_ref().and_then(|v2| v2.last_report.as_ref()) {
-        out.push(format!(
-            "report #{} seqNo {} tbc {}",
-            r.request_id, r.seq_no, r.tbc
-        ));
+        out.push(report_progress(r, now));
     }
     out.extend(security_lines(app, s));
     out.extend(s.v2.as_ref().and_then(|v2| v21_line(app, &v2.v21)));
@@ -326,6 +323,47 @@ fn extras(app: &App, info: Option<&StationInfo>, s: &StationState) -> Vec<String
         out.extend(needs_lines(v2));
     }
     out
+}
+
+/// What an accepted CSR needs when nothing signed it: the server signs only with a signing CA
+/// (with one, a CSR it cannot sign is reported as refused), else the certificate goes out by
+/// hand (`X` on every protocol). Fits the 78 columns of the pane at 80x24.
+const CSR_HINT: &str =
+    "CSR not signed: needs --signing-ca-cert/-key, or send CertificateSigned (X)";
+
+/// The line about the selected station's last CSR, when it was not signed.
+fn csr_line(app: &App) -> Option<String> {
+    let station = app.selected.as_deref()?;
+    match app.csr.note(station, app.now)? {
+        crate::csr::CsrNote::Unsigned => Some(CSR_HINT.to_owned()),
+        crate::csr::CsrNote::Refused(reason) => Some(format!("CSR not signed: {reason}")),
+    }
+}
+
+/// The border marker of `cut` text lines that do not fit: ` ▼ 1 more line `, ` ▼ 3 more
+/// lines `.
+fn more_lines(cut: usize) -> String {
+    let noun = if cut == 1 { "line" } else { "lines" };
+    format!(" \u{25bc} {cut} more {noun} ")
+}
+
+/// The progress of the last report in words: `report #6 complete: 1 part (5s ago)` or
+/// `report #6: 3 parts so far, more to come (1s ago)` (`seqNo` counts the parts from 0).
+fn report_progress(r: &kirby_csms_core::ReportInfo, now: chrono::DateTime<chrono::Utc>) -> String {
+    let parts = i64::from(r.seq_no).saturating_add(1).max(1);
+    let noun = if parts == 1 { "part" } else { "parts" };
+    let when = age(now, r.at);
+    if r.tbc {
+        format!(
+            "report #{}: {parts} {noun} so far, more to come ({when} ago)",
+            r.request_id
+        )
+    } else {
+        format!(
+            "report #{} complete: {parts} {noun} ({when} ago)",
+            r.request_id
+        )
+    }
 }
 
 /// EVSEs whose charging needs the pane lists; the rest are counted.
@@ -451,6 +489,9 @@ fn security_lines(app: &App, s: &StationState) -> Vec<String> {
     if !parts.is_empty() {
         out.push(parts.join("  "));
     }
+    if s.certificate_request.is_some() {
+        out.extend(csr_line(app));
+    }
     // The last three events, newest first (`e` lists them all).
     for e in s.security_events.iter().rev().take(3) {
         let info = e
@@ -513,6 +554,16 @@ fn table<'a, const N: usize>(
 fn connectors(f: &mut Frame<'_>, app: &App, state: &StationState, area: Rect) {
     let total = state.connectors.len();
     let shown = layout::rows_shown(area.height, total);
+    // The Error column fits the longest code shown (20 cells at most, `ConnectorLockFailure`);
+    // Info takes the rest.
+    let error_w = state
+        .connectors
+        .values()
+        .take(shown)
+        .map(|c| c.error_code.to_string().len())
+        .max()
+        .unwrap_or(0)
+        .clamp("Error".len(), 20);
     let rows = state
         .connectors
         .iter()
@@ -538,7 +589,7 @@ fn connectors(f: &mut Frame<'_>, app: &App, state: &StationState, area: Rect) {
         [
             Constraint::Length(4),
             Constraint::Length(13),
-            Constraint::Length(12),
+            Constraint::Length(u16::try_from(error_w).unwrap_or(20)),
             Constraint::Min(4),
             Constraint::Length(5),
         ],
@@ -730,5 +781,31 @@ fn charging_state_text(wire: &str, short: bool) -> &str {
         "SuspendedEV" => "SuspEV",
         "SuspendedEVSE" => "SuspEVSE",
         other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_agree_with_their_nouns() {
+        assert_eq!(more_lines(1), " \u{25bc} 1 more line ");
+        assert_eq!(more_lines(3), " \u{25bc} 3 more lines ");
+        let report = |seq_no, tbc| kirby_csms_core::ReportInfo {
+            request_id: 6,
+            seq_no,
+            tbc,
+            at: chrono::DateTime::UNIX_EPOCH,
+        };
+        let now = chrono::DateTime::UNIX_EPOCH + chrono::Duration::seconds(5);
+        assert_eq!(
+            report_progress(&report(0, false), now),
+            "report #6 complete: 1 part (5s ago)"
+        );
+        assert_eq!(
+            report_progress(&report(1, true), now),
+            "report #6: 2 parts so far, more to come (5s ago)"
+        );
     }
 }

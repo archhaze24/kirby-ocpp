@@ -154,9 +154,9 @@ fn certificate_forms_rebuild_pasted_pem_and_check_it() {
     );
     assert_eq!(certificate.lines().count(), 5);
 
-    // Too long: over 5500 characters.
+    // Too long: over 5500 characters. The focus starts on the empty certificate.
     press(&mut app, KeyCode::Char('I'));
-    tabs(&mut app, 1);
+    assert_eq!(form_of(&app).focus, 1);
     let long = format!(
         "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----",
         "A".repeat(6000)
@@ -198,9 +198,10 @@ fn delete_ids_trigger_and_firmware_forms() {
         command.payload()["certificateHashData"]["serialNumber"],
         "01ff"
     );
-    // The schema limits the hash length: a form-level error, nothing sent.
+    // The schema limits the hash length: a form-level error, nothing sent. The focus starts
+    // on the first empty hash.
     press(&mut app, KeyCode::Char('d'));
-    tabs(&mut app, 1);
+    assert_eq!(form_of(&app).focus, 1);
     type_text(&mut app, &"a".repeat(130));
     tabs(&mut app, 1);
     type_text(&mut app, "cd34");
@@ -440,6 +441,118 @@ fn details_and_header_show_security_information() {
         "{text}"
     );
     assert!(!text.contains("Event1 tech"), "only the last three: {text}");
+}
+
+/// The selected station `CP-1` with a CSR in its state, its `SignCertificate` (id `id`)
+/// received at `secs` and answered with `status`.
+fn csr_answered(id: &str, secs: i64, status: &str) -> App {
+    let mut app = loaded();
+    let mut st = state();
+    st.certificate_request = Some(kirby_csms_core::CertificateRequest {
+        csr: "x".to_owned(),
+        received_at: at(secs),
+        certificate_type: None,
+        request_id: None,
+    });
+    update(
+        &mut app,
+        Msg::Refreshed {
+            states: vec![("CP-1".into(), Some(Box::new(st)))],
+            info: None,
+        },
+    );
+    csr_round(&mut app, id, secs, status);
+    app
+}
+
+/// `CP-1` sends a `SignCertificate` (id `id`) at `secs`, answered with `status`.
+fn csr_round(app: &mut App, id: &str, secs: i64, status: &str) {
+    use kirby_csms_core::{Direction, Frame};
+    app.now = at(secs);
+    let csr = serde_json::json!({"csr": "x"});
+    for (dir, frame) in [
+        (Direction::In, Frame::call(id, "SignCertificate", csr)),
+        (
+            Direction::Out,
+            Frame::call_result(id, serde_json::json!({"status": status})),
+        ),
+    ] {
+        update(app, crate::tests::frame_msg("CP-1", dir, frame));
+    }
+}
+
+/// The Station pane with the focus on it and zoomed, so every line of it shows.
+fn station_pane(app: &mut App, w: u16, h: u16) -> String {
+    app.focus = crate::app::Focus::Details;
+    app.zoom = true;
+    let text = render(app, w, h);
+    app.zoom = false;
+    text
+}
+
+const CSR_HINT: &str =
+    "CSR not signed: needs --signing-ca-cert/-key, or send CertificateSigned (X)";
+
+/// An accepted CSR that no `CertificateSigned` followed says how to get it signed, whole at
+/// 80x24; once one is sent, the hint goes and stays gone when the log no longer holds it.
+#[test]
+fn an_unsigned_csr_says_how_to_sign_it() {
+    use kirby_csms_core::{Direction, Frame};
+    let mut app = csr_answered("s1", 0, "Accepted");
+    app.now = at(14);
+    for (w, h) in [(80, 24), (120, 40), (200, 40)] {
+        let text = station_pane(&mut app, w, h);
+        assert!(text.contains(CSR_HINT), "{w}x{h}: {text}");
+    }
+    // Just received: the signing CA may still be at it.
+    app.now = at(1);
+    assert!(!station_pane(&mut app, 200, 40).contains("CSR not signed"));
+    // The station asks again: the hint stays, no grace for a repeat.
+    csr_round(&mut app, "s2", 20, "Accepted");
+    assert!(station_pane(&mut app, 200, 40).contains(CSR_HINT));
+    // A CertificateSigned sent after the CSR: signed (or at least answered).
+    update(
+        &mut app,
+        crate::tests::frame_msg(
+            "CP-1",
+            Direction::Out,
+            Frame::call(
+                "c1",
+                "CertificateSigned",
+                serde_json::json!({"certificateChain": "x"}),
+            ),
+        ),
+    );
+    app.now = at(40);
+    assert!(!station_pane(&mut app, 200, 40).contains("CSR not signed"));
+    // The log rolled past the CertificateSigned (or was reloaded from a short history).
+    app.station_log = kirby_ocpp_tui::logview::LogStore::new(4);
+    assert!(!station_pane(&mut app, 200, 40).contains("CSR not signed"));
+}
+
+/// A CSR the server did not accept, or one the signing CA refused, never asks for the
+/// signing CA flags; a refusal names its reason.
+#[test]
+fn a_rejected_or_refused_csr_does_not_ask_for_a_signing_ca() {
+    let mut app = csr_answered("s1", 0, "Rejected");
+    app.now = at(14);
+    assert!(!station_pane(&mut app, 200, 40).contains("CSR not signed"));
+
+    let mut app = csr_answered("s1", 0, "Accepted");
+    update(
+        &mut app,
+        Msg::Event(CsmsEvent::SigningRefused {
+            station: "CP-1".into(),
+            reason: "CN \"CP-9\" is not the station id".into(),
+        }),
+    );
+    app.now = at(14);
+    let text = station_pane(&mut app, 200, 40);
+    assert!(!text.contains("--signing-ca"), "{text}");
+    assert!(
+        text.contains("CSR not signed: CN \"CP-9\" is not the station id"),
+        "{text}"
+    );
 }
 
 #[test]

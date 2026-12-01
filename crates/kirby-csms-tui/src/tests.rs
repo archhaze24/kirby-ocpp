@@ -186,6 +186,32 @@ fn frames_go_to_the_all_log_and_to_the_selected_station_log_only() {
 }
 
 #[test]
+fn live_frames_keep_the_time_the_engine_stamped() {
+    let (mut app, _) = app_with(&["A"]);
+    let stamped = |secs: i64, frame: Frame, dir: Direction| {
+        Msg::Event(CsmsEvent::Frame {
+            station: "A".to_owned(),
+            ts: at(secs) + chrono::Duration::milliseconds(secs * 7),
+            direction: dir,
+            frame,
+        })
+    };
+    // The tick clock lags behind; rows must not take its time.
+    app.now = at(100);
+    update(&mut app, stamped(1, authorize("1"), Direction::In));
+    update(
+        &mut app,
+        stamped(2, Frame::call_result("1", json!({"x": 1})), Direction::Out),
+    );
+    let rows = app.station_log.visible();
+    assert_eq!(rows[0].ts, at(1) + chrono::Duration::milliseconds(7));
+    assert_eq!(rows[1].ts, at(2) + chrono::Duration::milliseconds(14));
+    assert_eq!(rows[1].rtt_ms, Some(1007));
+    let all = app.all_log.visible();
+    assert_eq!(all[0].ts, at(1) + chrono::Duration::milliseconds(7));
+}
+
+#[test]
 fn results_carry_the_action_of_their_call_so_search_finds_them() {
     let (mut app, _) = app_with(&["A"]);
     update(&mut app, frame_msg("A", Direction::In, authorize("1")));
