@@ -15,6 +15,7 @@ mod cli;
 mod ctl;
 mod fleet;
 mod headless;
+mod operator;
 mod record;
 mod replay;
 mod settings;
@@ -35,8 +36,8 @@ use kirby_ocpp_core::link_view::{LinkSnapshot, StationLike};
 use kirby_ocpp_core::ocpp::Protocol;
 use kirby_ocpp_core::recording::RecordSink;
 use kirby_ocpp_core::scenario::{
-    CancelToken, JunitRun, JunitSuite, Scenario, ScenarioReport, ScenarioTarget, StepStatus, Vars,
-    builtin, junit_xml_runs_for, run_scenario_subscribed,
+    CancelToken, JunitRun, JunitSuite, Scenario, ScenarioProgress, ScenarioReport, ScenarioTarget,
+    StepStatus, Vars, WaitBoot, builtin, junit_xml_runs_for, run_scenario_subscribed,
 };
 use kirby_ocpp_core::{
     Station, Station2, Station2Handle, StationConfig, StationHandle, SystemClock,
@@ -841,16 +842,22 @@ impl AnyStation {
         }
     }
 
-    /// Connects, waits for the boot and runs `scenario`.
+    /// Connects, waits for the boot and runs `scenario`, reporting step progress (operator
+    /// prompts included) to `progress`.
     pub(crate) async fn run_scenario(
         &self,
         scenario: &Scenario,
         cancel: &CancelToken,
         overrides: &Vars,
+        progress: Option<&ProgressSender>,
     ) -> Result<ScenarioReport, String> {
         match self {
-            Self::V16(handle, _) => connect_and_run(handle, scenario, cancel, overrides, 1).await,
-            Self::V2(handle, _) => connect_and_run(handle, scenario, cancel, overrides, 1).await,
+            Self::V16(handle, _) => {
+                connect_and_run(handle, scenario, cancel, overrides, 1, progress).await
+            }
+            Self::V2(handle, _) => {
+                connect_and_run(handle, scenario, cancel, overrides, 1, progress).await
+            }
         }
     }
 
@@ -1104,6 +1111,7 @@ async fn execute_recorded(
     sink: Option<RecordSink>,
 ) -> ExitCode {
     let protocol = config.protocol;
+    let station_id = config.charge_point_id.clone();
     let station = AnyStation::spawn(config, sink);
     let sink = match station.spawn_sink(json, log_file, headless::events_on_stdout(json)) {
         Ok(sink) => sink,
@@ -1114,28 +1122,30 @@ async fn execute_recorded(
     };
 
     let cancel = CancelToken::new();
-    let limit = Duration::from_secs(outputs.timeout);
-    let timer = {
-        let cancel = cancel.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(limit).await;
-            cancel.cancel();
-        })
-    };
+    // The `--timeout` timer pauses while a `manual_action` waits for the operator.
+    let watch = operator::RunWatch::start(
+        cancel.clone(),
+        Duration::from_secs(outputs.timeout),
+        operator::Prompt {
+            scenario: scenario.name.clone(),
+            station: station_id,
+            json,
+        },
+    );
 
     let overrides = override_vars(outputs.vars);
     let mut interrupted = false;
     let mut shutdown = Shutdown::new();
     let run_started = std::time::Instant::now();
     let outcome = tokio::select! {
-        outcome = station.run_scenario(&scenario, &cancel, &overrides) => outcome,
+        outcome = station.run_scenario(&scenario, &cancel, &overrides, Some(watch.progress())) => outcome,
         sigint = shutdown.recv() => {
             interrupted = sigint;
             cancel.cancel();
             Err("interrupted".to_owned())
         }
     };
-    timer.abort();
+    watch.stop();
     station.stop().await;
     sink.finish().await;
 
@@ -1186,8 +1196,9 @@ async fn execute_recorded(
     }
 }
 
-/// Connects the station and waits until the central system accepted its boot. `link` was
-/// created before the connection, so a failure that happens at once is not missed.
+/// Connects the station and waits until the central system accepted its boot, or with
+/// `WaitBoot::Answered` answered it in any way. `link` was created before the connection, so a
+/// failure that happens at once is not missed.
 ///
 /// # Errors
 /// The connection could not start, the station ended, the reconnect loop gave up, or `cancel`
@@ -1196,18 +1207,26 @@ async fn connect_and_wait_boot<H: StationLike>(
     handle: &H,
     link: &mut LinkWatch<H::Snap>,
     cancel: &CancelToken,
+    wait: WaitBoot,
 ) -> Result<(), String> {
     handle.connect().await.map_err(|e| e.to_string())?;
     let mut snapshots = handle.watch_snapshot();
     tokio::select! {
-        registered = snapshots.wait_for(H::Snap::booted) => {
+        registered = snapshots.wait_for(|s| s.boot_reached(wait)) => {
             registered.map(|_| ()).map_err(|_| "the station stopped".to_owned())
         }
         // No reconnect left (`--no-reconnect`, attempts used up): fail now, not at the timeout.
         dead = link.dead() => Err(dead),
         () = cancel.cancelled() => {
-            let mut message =
-                "timed out waiting for the central system to accept the BootNotification".to_owned();
+            let mut message = match wait {
+                WaitBoot::Accepted => {
+                    "timed out waiting for the central system to accept the BootNotification"
+                }
+                WaitBoot::Answered => {
+                    "timed out waiting for the central system to answer the BootNotification"
+                }
+            }
+            .to_owned();
             if let Some(last) = link.last_error() {
                 message.push_str("; last error: ");
                 message.push_str(&last);
@@ -1217,15 +1236,19 @@ async fn connect_and_wait_boot<H: StationLike>(
     }
 }
 
+/// The sender of scenario progress events (step starts, operator prompts, step results).
+pub(crate) type ProgressSender = tokio::sync::mpsc::UnboundedSender<ScenarioProgress>;
+
 pub(crate) async fn connect_and_run<H: StationLike + ScenarioTarget>(
     handle: &H,
     scenario: &Scenario,
     cancel: &CancelToken,
     overrides: &Vars,
     index: u64,
+    progress: Option<&ProgressSender>,
 ) -> Result<ScenarioReport, String> {
-    let report = connect_and_run_with(handle, cancel, |events| {
-        run_scenario_subscribed(handle, scenario, cancel, None, overrides, index, events)
+    let report = connect_and_run_with(handle, cancel, scenario.wait_boot, |events| {
+        run_scenario_subscribed(handle, scenario, cancel, progress, overrides, index, events)
     })
     .await?;
     drain_transaction_events(handle, cancel).await;
@@ -1253,6 +1276,7 @@ async fn drain_transaction_events<H: StationLike>(handle: &H, cancel: &CancelTok
 pub(crate) async fn connect_and_run_with<H, F, Fut>(
     handle: &H,
     cancel: &CancelToken,
+    wait: WaitBoot,
     run: F,
 ) -> Result<ScenarioReport, String>
 where
@@ -1263,7 +1287,7 @@ where
     // Subscribed before connecting: a connection that fails at once must not be missed.
     let mut link = LinkWatch::new(handle);
     let events = StationLike::subscribe(handle);
-    connect_and_wait_boot(handle, &mut link, cancel).await?;
+    connect_and_wait_boot(handle, &mut link, cancel, wait).await?;
     // The link can also go away while the scenario runs: end the run with that reason.
     tokio::select! {
         report = run(events) => Ok(report),
@@ -1542,11 +1566,46 @@ mod tests {
         );
         let mut link = LinkWatch::new(&handle);
         let cancel = CancelToken::new();
-        let result =
-            tokio::time::timeout(LIMIT, connect_and_wait_boot(&handle, &mut link, &cancel))
-                .await
-                .expect("the station boots in time");
+        let result = tokio::time::timeout(
+            LIMIT,
+            connect_and_wait_boot(&handle, &mut link, &cancel, WaitBoot::Accepted),
+        )
+        .await
+        .expect("the station boots in time");
         assert_eq!(result, Ok(()));
+        stop_station(&handle, join).await;
+        csms.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_answered_boot_wait_returns_on_a_pending_answer() {
+        let csms = MockCsms::start(CsmsOptions {
+            subprotocol: SubprotocolPolicy::Require("ocpp2.0.1".to_owned()),
+            ..CsmsOptions::default()
+        })
+        .await
+        .unwrap();
+        csms.respond("BootNotification", |_| {
+            kirby_ocpp_testkit::Reply::Result(serde_json::json!({
+                "status": "Pending",
+                "interval": 300,
+                "currentTime": "2026-12-01T00:00:00Z"
+            }))
+        });
+        let (handle, join) = Station2::spawn(
+            config_for(csms.url(), Protocol::V201, true),
+            Arc::new(SystemClock),
+        );
+        let mut link = LinkWatch::new(&handle);
+        let cancel = CancelToken::new();
+        let result = tokio::time::timeout(
+            LIMIT,
+            connect_and_wait_boot(&handle, &mut link, &cancel, WaitBoot::Answered),
+        )
+        .await
+        .expect("the answer comes in time");
+        assert_eq!(result, Ok(()));
+        assert!(!handle.snapshot().booted());
         stop_station(&handle, join).await;
         csms.shutdown().await;
     }
@@ -1560,10 +1619,12 @@ mod tests {
         );
         let mut link = LinkWatch::new(&handle);
         let cancel = CancelToken::new();
-        let result =
-            tokio::time::timeout(LIMIT, connect_and_wait_boot(&handle, &mut link, &cancel))
-                .await
-                .expect("the wait ends without the cancel token");
+        let result = tokio::time::timeout(
+            LIMIT,
+            connect_and_wait_boot(&handle, &mut link, &cancel, WaitBoot::Accepted),
+        )
+        .await
+        .expect("the wait ends without the cancel token");
         let message = result.unwrap_err();
         assert!(message.starts_with("reconnect stopped"), "{message}");
         assert!(message.contains("last error"), "{message}");
@@ -1592,10 +1653,12 @@ mod tests {
                 }
             }
         });
-        let result =
-            tokio::time::timeout(LIMIT, connect_and_wait_boot(&handle, &mut link, &cancel))
-                .await
-                .expect("the wait ends at the deadline");
+        let result = tokio::time::timeout(
+            LIMIT,
+            connect_and_wait_boot(&handle, &mut link, &cancel, WaitBoot::Accepted),
+        )
+        .await
+        .expect("the wait ends at the deadline");
         let message = result.unwrap_err();
         assert!(
             message.starts_with(

@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 
 use crate::cli::SuiteArgs;
 use crate::headless::stdout_line;
+use crate::operator::{Prompt, RunWatch, jobs_warning};
 use crate::suite_ci::{self, CiRow, Selection};
 use crate::{
     AnyStation, EXIT_INTERRUPTED, Shutdown, check_output_paths, names_a_path, override_vars,
@@ -340,22 +341,24 @@ async fn run_one(
         None
     };
     let cancel = CancelToken::new();
-    let limit = Duration::from_secs(ctx.args.timeout);
-    let timer = {
-        let cancel = cancel.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(limit).await;
-            cancel.cancel();
-        })
-    };
+    // The `--timeout` timer pauses while a `manual_action` waits for the operator.
+    let watch = RunWatch::start(
+        cancel.clone(),
+        Duration::from_secs(ctx.args.timeout),
+        Prompt {
+            scenario: entry.scenario.name.clone(),
+            station: config.charge_point_id.clone(),
+            json: ctx.json,
+        },
+    );
     let result = tokio::select! {
-        result = station.run_scenario(&entry.scenario, &cancel, ctx.overrides) => result,
+        result = station.run_scenario(&entry.scenario, &cancel, ctx.overrides, Some(watch.progress())) => result,
         () = ctx.abort.cancelled() => {
             cancel.cancel();
             Err("interrupted".to_owned())
         }
     };
-    timer.abort();
+    watch.stop();
     station.stop().await;
     if let Some(sink) = sink {
         sink.finish().await;
@@ -543,6 +546,13 @@ pub async fn run(
     let jobs = u32::try_from(entries.len())
         .unwrap_or(u32::MAX)
         .min(args.jobs.max(1));
+    let waiting = entries
+        .iter()
+        .filter(|entry| entry.scenario.waits_for_operator())
+        .count();
+    if let Some(warning) = jobs_warning(jobs, waiting) {
+        eprintln!("{warning}");
+    }
     let mut interrupted = false;
     {
         let workers = futures_util::future::join_all((0..jobs).map(|slot| worker(slot, &ctx)));

@@ -496,7 +496,7 @@ async fn run_stations<H: StationLike + ScenarioTarget>(
                 let delay = stagger.saturating_mul(u32::try_from(index).unwrap_or(u32::MAX));
                 wait_or_cancel(delay, cancel).await;
                 let index = first_index.saturating_add(index as u64);
-                connect_and_run(handle, scenario, cancel, overrides, index).await
+                connect_and_run(handle, scenario, cancel, overrides, index, None).await
             }),
     )
     .await

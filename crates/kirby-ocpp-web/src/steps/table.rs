@@ -1,7 +1,7 @@
 //! The steps the runner offers, per protocol: name, fields, types, defaults and hints. The
 //! table follows `docs/scenarios.md` (the 1.6 actions and the OCPP 2.x steps). It leaves out the
-//! steps that only make sense inside a scenario (`expect_call`, `expect_reply`, `repeat`): the
-//! API answers them with `unsupported_step`.
+//! steps that only make sense inside a scenario (`expect_call`, `expect_reply`, `manual_action`,
+//! `repeat`): the API answers them with `unsupported_step`.
 
 /// The protocol of a station, as far as the steps differ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -798,7 +798,7 @@ mod tests {
     #[test]
     fn steps_that_need_a_scenario_are_not_offered() {
         for proto in PROTOS {
-            for gone in ["expect_call", "expect_reply", "repeat"] {
+            for gone in ["expect_call", "expect_reply", "manual_action", "repeat"] {
                 assert!(find(proto, gone).is_none(), "{gone}");
             }
         }

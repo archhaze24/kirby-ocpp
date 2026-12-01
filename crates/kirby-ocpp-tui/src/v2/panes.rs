@@ -419,6 +419,9 @@ fn scenario_lines(app: &App2) -> Vec<Line<'static>> {
         ),
         Span::raw(format!("  {state}")),
     ])];
+    if let Some(prompt) = &sc.operator {
+        v.push(crate::ui::panes::operator_line(prompt));
+    }
     for (i, (name, st)) in sc.steps.iter().enumerate() {
         let (mark, color, extra) = match st {
             StepState::Pending => (" ", crate::theme::SECONDARY, String::new()),

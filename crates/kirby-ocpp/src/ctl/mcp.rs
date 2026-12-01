@@ -69,7 +69,7 @@ const TOOLS: &[ToolSpec<Tool>] = &[
         Tool::ListSteps,
         "list_steps",
         "List steps",
-        "List the steps run_step accepts for a protocol, with their keys, allowed values and a minimal valid example of each. expect_call, expect_reply and repeat need a scenario and are not available here.",
+        "List the steps run_step accepts for a protocol, with their keys, allowed values and a minimal valid example of each. expect_call, expect_reply, manual_action and repeat need a scenario and are not available here.",
         &[Field::new("protocol", FieldKind::Choice(PROTOCOLS)).required()],
     ),
     ToolSpec {

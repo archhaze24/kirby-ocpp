@@ -914,6 +914,45 @@ fn scenarios_tab_wraps_the_description_instead_of_clipping_it() {
 }
 
 #[test]
+fn a_manual_action_shows_its_prompt_until_the_step_finishes() {
+    use kirby_ocpp_core::scenario::{ScenarioProgress, StepReport, StepStatus};
+    let mut a = app();
+    keys(&mut a, "6");
+    a.scenario = crate::app::ScenarioView {
+        name: "TC_B_20_CSMS".to_owned(),
+        running: true,
+        ..crate::app::ScenarioView::default()
+    };
+    update(
+        &mut a,
+        Msg::Scenario(Box::new(ScenarioProgress::ManualAction {
+            index: 0,
+            name: "the CSMS sends Reset".to_owned(),
+            text: "At the CSMS, reset station CP-1.\u{1b}[2J".to_owned(),
+            call: "Reset".to_owned(),
+            example: None,
+            timeout_ms: 300_000,
+        })),
+    );
+    let text = render(&a, 80, 24);
+    // The prompt wraps in the pane; control characters are replaced.
+    assert!(
+        text.contains("ACTION: At the CSMS, reset station"),
+        "{text}"
+    );
+    assert!(text.contains("Waiting up to 300 s for Reset."), "{text}");
+    assert!(!text.contains('\u{1b}'), "{text}");
+    assert!(text.contains("> 1. the CSMS sends Reset"), "{text}");
+    let step = StepReport::new(0, "the CSMS sends Reset".into(), StepStatus::Passed, 5);
+    update(
+        &mut a,
+        Msg::Scenario(Box::new(ScenarioProgress::StepFinished(step))),
+    );
+    assert_eq!(a.scenario.operator, None);
+    assert!(!render(&a, 80, 24).contains("ACTION:"));
+}
+
+#[test]
 fn header_shows_the_protocol_chip() {
     let a = app();
     assert!(render(&a, 80, 24).contains("OCPP 1.6"));

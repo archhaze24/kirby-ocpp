@@ -237,6 +237,19 @@ pub struct ScenarioView {
     pub steps: Vec<(String, StepState)>,
     pub running: bool,
     pub report: Option<ScenarioReport>,
+    /// What the operator must do now: the prompt of a `manual_action` step that waits.
+    pub operator: Option<String>,
+}
+
+/// The highlighted line of a `manual_action` step that waits for the operator.
+#[must_use]
+pub fn operator_prompt(text: &str, call: &str, timeout_ms: u64) -> String {
+    let wait = match (timeout_ms / 1000, timeout_ms % 1000) {
+        (0, ms) => format!("{ms} ms"),
+        (s, 0) => format!("{s} s"),
+        (s, rest) => format!("{s}.{} s", rest / 100),
+    };
+    format!("ACTION: {text} Waiting up to {wait} for {call}.")
 }
 
 /// Something the event loop must do on behalf of the model.
@@ -668,6 +681,7 @@ impl App {
                 .collect(),
             running: true,
             report: None,
+            operator: None,
         };
         self.notify(NoticeLevel::Info, format!("running scenario {}", s.name));
         fx.push(Effect::RunScenario(Box::new(s)));
@@ -967,6 +981,7 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
         }
         Msg::ScenarioError(e) => {
             app.scenario.running = false;
+            app.scenario.operator = None;
             app.notify(NoticeLevel::Error, e);
         }
         Msg::CommandDone {
@@ -1016,7 +1031,8 @@ fn first_failure(r: &ScenarioReport) -> String {
         .unwrap_or_else(|| "unknown".to_owned())
 }
 
-fn apply_progress(view: &mut ScenarioView, p: ScenarioProgress) {
+pub(crate) fn apply_progress(view: &mut ScenarioView, p: ScenarioProgress) {
+    view.operator = None;
     match p {
         ScenarioProgress::StepStarted { index, name } => {
             if view.steps.len() <= index {
@@ -1024,6 +1040,21 @@ fn apply_progress(view: &mut ScenarioView, p: ScenarioProgress) {
                     .resize(index + 1, (String::new(), StepState::Pending));
             }
             view.steps[index] = (name, StepState::Running);
+        }
+        ScenarioProgress::ManualAction {
+            index,
+            name,
+            text,
+            call,
+            timeout_ms,
+            ..
+        } => {
+            if view.steps.len() <= index {
+                view.steps
+                    .resize(index + 1, (String::new(), StepState::Pending));
+            }
+            view.steps[index] = (name, StepState::Running);
+            view.operator = Some(operator_prompt(&text, &call, timeout_ms));
         }
         ScenarioProgress::StepFinished(StepReport {
             index,

@@ -184,7 +184,7 @@ fn colorize(line: &str) -> String {
     let color = match level {
         "PASS" | "PASSED" | "[Success]" => GREEN,
         "FAIL" | "FAILED" | "ERROR" | "[Error]" => RED,
-        "WARN" | "SKIP" | "[Warn]" => YELLOW,
+        "WARN" | "SKIP" | "ACTION" | "[Warn]" => YELLOW,
         _ => return line.to_owned(),
     };
     let head = &body[..tag_len + skip];
@@ -664,6 +664,10 @@ mod tests {
         assert_eq!(
             colorize("PASSED in 5 ms"),
             format!("{green}PASSED{reset} in 5 ms")
+        );
+        assert_eq!(
+            colorize("ACTION TC_B_20_CSMS [CP-1]: Reset it."),
+            format!("\x1b[33mACTION{reset} TC_B_20_CSMS [CP-1]: Reset it.")
         );
         assert_eq!(
             colorize("12:00:01.300 [Warn] slow"),

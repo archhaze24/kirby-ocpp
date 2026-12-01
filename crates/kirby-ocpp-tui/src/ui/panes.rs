@@ -317,6 +317,17 @@ pub(crate) fn idle_scenario_lines(selected: Option<(&str, &str)>) -> Vec<Line<'s
     v
 }
 
+/// The prompt of a `manual_action` step that waits for the operator, highlighted.
+pub(crate) fn operator_line(prompt: &str) -> Line<'static> {
+    Line::styled(
+        sanitize(prompt),
+        Style::new()
+            .fg(Color::Black)
+            .bg(Color::Yellow)
+            .add_modifier(Modifier::BOLD),
+    )
+}
+
 fn scenario_lines(app: &App) -> Vec<Line<'static>> {
     let sc = &app.scenario;
     if sc.name.is_empty() {
@@ -336,6 +347,9 @@ fn scenario_lines(app: &App) -> Vec<Line<'static>> {
         Span::styled(sc.name.clone(), Style::new().add_modifier(Modifier::BOLD)),
         Span::raw(format!("  {state}")),
     ])];
+    if let Some(prompt) = &sc.operator {
+        v.push(operator_line(prompt));
+    }
     for (i, (name, st)) in sc.steps.iter().enumerate() {
         let (mark, color, extra) = match st {
             StepState::Pending => (" ", crate::theme::SECONDARY, String::new()),

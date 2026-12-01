@@ -2,9 +2,7 @@
 
 use std::time::Instant;
 
-use kirby_ocpp_core::scenario::{
-    Scenario, ScenarioProgress, ScenarioReport, StepReport, StepStatus,
-};
+use kirby_ocpp_core::scenario::{Scenario, ScenarioProgress, ScenarioReport, StepStatus};
 use kirby_ocpp_core::station::{Direction, Event};
 use kirby_ocpp_core::station2::{Command2, Outcome2};
 use kirby_ocpp_core::ws::ConnectionState;
@@ -81,6 +79,7 @@ pub fn update2(app: &mut App2, msg: Msg2) -> Vec<Effect2> {
         Msg2::ScenarioDone(report) => scenario_done(app, *report),
         Msg2::ScenarioError(e) => {
             app.scenario.running = false;
+            app.scenario.operator = None;
             app.notify(NoticeLevel::Error, e);
         }
         Msg2::CommandDone {
@@ -190,35 +189,7 @@ fn first_failure(r: &ScenarioReport) -> String {
 }
 
 fn apply_progress(view: &mut ScenarioView, p: ScenarioProgress) {
-    match p {
-        ScenarioProgress::StepStarted { index, name } => {
-            if view.steps.len() <= index {
-                view.steps
-                    .resize(index + 1, (String::new(), StepState::Pending));
-            }
-            view.steps[index] = (name, StepState::Running);
-        }
-        ScenarioProgress::StepFinished(StepReport {
-            index,
-            name,
-            status,
-            duration_ms,
-            ..
-        }) => {
-            if view.steps.len() <= index {
-                view.steps
-                    .resize(index + 1, (String::new(), StepState::Pending));
-            }
-            view.steps[index] = (
-                name,
-                match status {
-                    StepStatus::Passed => StepState::Passed(duration_ms),
-                    StepStatus::Failed(why) => StepState::Failed(why),
-                    StepStatus::Skipped => StepState::Skipped,
-                },
-            );
-        }
-    }
+    crate::app::apply_progress(view, p);
 }
 
 fn command_done(
@@ -456,6 +427,7 @@ impl App2 {
                 .collect(),
             running: true,
             report: None,
+            operator: None,
         };
         self.notify(NoticeLevel::Info, format!("running scenario {}", s.name));
         fx.push(Effect2::RunScenario(Box::new(s)));

@@ -9,6 +9,7 @@ mod ctl;
 mod fleet;
 mod hardening;
 mod headless;
+mod manual;
 mod mcp;
 mod protocol2;
 mod protocol21;
