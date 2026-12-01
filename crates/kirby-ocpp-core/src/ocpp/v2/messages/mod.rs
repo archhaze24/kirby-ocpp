@@ -15,6 +15,7 @@
 //! | `reservation` | `ReserveNow`, `CancelReservation`, `ReservationStatusUpdate` |
 //! | `smart_charging` | `SetChargingProfile`, `ClearChargingProfile`, `GetChargingProfiles`, `ReportChargingProfiles`, `GetCompositeSchedule`, `NotifyChargingLimit`, `ClearedChargingLimit` |
 //! | `data_security` | `DataTransfer`, `SecurityEventNotification` |
+//! | `certificates` | `CertificateSigned`, `SignCertificate`, `InstallCertificate`, `DeleteCertificate`, `GetInstalledCertificateIds`, `GetCertificateStatus`, `Get15118EVCertificate` (marker `Get15118EvCertificate`), `GetCertificateChainStatus` (2.1) |
 //!
 //! Each test block holds a table of fixtures that exercise every optional
 //! branch and `customData`, validate against the bundled 2.0.1 schema and
@@ -43,6 +44,7 @@ macro_rules! action {
 
 mod authorization;
 mod boot_status;
+mod certificates;
 mod data_security;
 mod device_model;
 mod local_list;
@@ -61,6 +63,20 @@ pub use boot_status::{
     BootNotification, BootNotificationRequest, BootNotificationResponse, BootReason,
     ConnectorStatus, Heartbeat, HeartbeatRequest, HeartbeatResponse, RegistrationStatus,
     StatusNotification, StatusNotificationRequest, StatusNotificationResponse,
+};
+pub use certificates::{
+    CertificateAction, CertificateSigned, CertificateSignedRequest, CertificateSignedResponse,
+    CertificateSignedStatus, CertificateSigningUse, CertificateStatus, CertificateStatusEntry,
+    CertificateStatusRequestInfo, CertificateStatusSource, DeleteCertificate,
+    DeleteCertificateRequest, DeleteCertificateResponse, DeleteCertificateStatus,
+    Get15118EvCertificate, Get15118EvCertificateRequest, Get15118EvCertificateResponse,
+    GetCertificateChainStatus, GetCertificateChainStatusRequest, GetCertificateChainStatusResponse,
+    GetCertificateStatus, GetCertificateStatusRequest, GetCertificateStatusResponse,
+    GetCertificateStatusResult, GetInstalledCertificateIds, GetInstalledCertificateIdsRequest,
+    GetInstalledCertificateIdsResponse, GetInstalledCertificateStatus, InstallCertificate,
+    InstallCertificateRequest, InstallCertificateResponse, InstallCertificateStatus,
+    InstallCertificateUse, Iso15118EvCertificateStatus, SignCertificate, SignCertificateRequest,
+    SignCertificateResponse, SignCertificateStatus,
 };
 pub use data_security::{
     DataTransfer, DataTransferRequest, DataTransferResponse, DataTransferStatus,

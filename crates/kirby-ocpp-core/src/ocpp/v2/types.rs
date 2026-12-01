@@ -259,7 +259,8 @@ wire_enum! {
 }
 
 wire_enum! {
-    /// Hash algorithm of [`OcspRequestData`] (`HashAlgorithmEnumType`).
+    /// Hash algorithm of [`OcspRequestData`] and [`CertificateHashData`]
+    /// (`HashAlgorithmEnumType`).
     HashAlgorithm {
         Sha256 = "SHA256",
         Sha384 = "SHA384",
@@ -557,6 +558,44 @@ payload! {
 }
 
 payload! {
+    /// Identifies a certificate by the OCSP `CertID` fields (`CertificateHashDataType`).
+    CertificateHashData {
+        pub hash_algorithm: HashAlgorithm,
+        /// Hex of the hash of the issuer's distinguished name (DER). Max 128 characters.
+        pub issuer_name_hash: String,
+        /// Hex of the hash of the issuer's public key. Max 128 characters.
+        pub issuer_key_hash: String,
+        /// Serial number in hex without leading zeros. Max 40 characters.
+        pub serial_number: String,
+    }
+}
+
+wire_enum! {
+    /// Certificate kind of `GetInstalledCertificateIds` (`GetCertificateIdUseEnumType`).
+    GetCertificateIdUse {
+        V2gRootCertificate = "V2GRootCertificate",
+        MoRootCertificate = "MORootCertificate",
+        CsmsRootCertificate = "CSMSRootCertificate",
+        V2gCertificateChain = "V2GCertificateChain",
+        ManufacturerRootCertificate = "ManufacturerRootCertificate",
+        /// OCPP 2.1.
+        OemRootCertificate = "OEMRootCertificate",
+    }
+}
+
+payload! {
+    /// An installed certificate and, for a `V2GCertificateChain`, its sub-CA certificates
+    /// (`CertificateHashDataChainType`).
+    CertificateHashDataChain {
+        pub certificate_type: GetCertificateIdUse,
+        pub certificate_hash_data: CertificateHashData,
+        /// At most 4 entries.
+        #[serde(default, skip_serializing_if = "helpers::omit_empty")]
+        pub child_certificate_hash_data: Option<Vec<CertificateHashData>>,
+    }
+}
+
+payload! {
     /// Transaction details of a `TransactionEvent` (`TransactionType`).
     Transaction {
         /// Station-generated id, a string of up to 36 characters.
@@ -682,6 +721,10 @@ mod tests {
         check_enum::<AuthorizationStatus>("AuthorizeResponse.json", "AuthorizationStatusEnumType");
         check_enum::<MessageFormat>("AuthorizeResponse.json", "MessageFormatEnumType");
         check_enum::<HashAlgorithm>("AuthorizeRequest.json", "HashAlgorithmEnumType");
+        check_enum::<GetCertificateIdUse>(
+            "GetInstalledCertificateIdsRequest.json",
+            "GetCertificateIdUseEnumType",
+        );
         check_enum::<ChargingState>("TransactionEventRequest.json", "ChargingStateEnumType");
         check_enum::<StopReason>("TransactionEventRequest.json", "ReasonEnumType");
         check_enum::<Location>("MeterValuesRequest.json", "LocationEnumType");
