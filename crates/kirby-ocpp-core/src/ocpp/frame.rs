@@ -650,12 +650,13 @@ const SECRET_VARIABLES: [(&str, &str); 6] = [
     ("WebPaymentsCtrlr", "SharedSecret"),
 ];
 
-/// Secret fields relative to `SetNetworkProfile.connectionData`.
-const NETWORK_SECRET_PATHS: [&str; 4] = [
+/// Secret fields relative to `SetNetworkProfile.connectionData` (`basicAuthPassword` is 2.1).
+const NETWORK_SECRET_PATHS: [&str; 5] = [
     "/apn/apnPassword",
     "/apn/simPin",
     "/vpn/password",
     "/vpn/key",
+    "/basicAuthPassword",
 ];
 
 /// `true` when `fields` names or could match a secret device-model variable.
@@ -826,6 +827,34 @@ mod tests {
         );
         assert_eq!(redact_malformed_text("[2,", true), "[2,");
         assert_eq!(redact_malformed_text("[2,17,{}]", false), "[2,17,{}]");
+    }
+
+    #[test]
+    fn the_basic_auth_password_of_a_2_1_network_profile_is_redacted() {
+        let secret = "basic-auth-sentinel";
+        let frame = Frame::call(
+            "network",
+            "SetNetworkProfile",
+            json!({
+                "configurationSlot": 1,
+                "connectionData": {
+                    "ocppCsmsUrl": "wss://csms.example/ocpp",
+                    "basicAuthPassword": secret,
+                    "identity": "keep-me"
+                }
+            }),
+        );
+        assert!(carries_device_model_secret(&frame.to_value()));
+        let text = redact_secrets(&frame).to_json_string();
+        assert!(!text.contains(secret), "{text}");
+        assert!(text.contains(REDACTED), "{text}");
+        assert!(text.contains("keep-me"), "{text}");
+        let mut payload = frame.to_value();
+        redact_payload(&mut payload);
+        assert_eq!(
+            payload.pointer("/3/connectionData/basicAuthPassword"),
+            Some(&Value::from(REDACTED))
+        );
     }
 
     fn roundtrip(frame: &Frame) {
