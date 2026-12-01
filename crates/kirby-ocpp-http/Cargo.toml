@@ -1,6 +1,6 @@
 [package]
 name = "kirby-ocpp-http"
-description = "HTTP control API plumbing shared by kirby-ocpp and kirby-csms: hardened listener, bearer and loopback auth, event ring and Server-Sent Events"
+description = "HTTP control API plumbing shared by kirby-ocpp and kirby-csms: hardened listener, bearer and loopback auth, event ring and Server-Sent Events, and the HTTP client and MCP server of their ctl commands"
 readme = "README.md"
 version.workspace = true
 edition.workspace = true
@@ -13,14 +13,21 @@ categories = ["network-programming", "web-programming::http-server"]
 
 [dependencies]
 axum.workspace = true
+chrono.workspace = true
 futures-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 kirby-ocpp-core.workspace = true
+percent-encoding.workspace = true
+rustls-native-certs.workspace = true
 serde_json.workspace = true
 socket2.workspace = true
 tokio = { workspace = true, features = ["io-util", "net"] }
 tokio-rustls.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

@@ -1369,9 +1369,7 @@ dependencies = [
  "kirby-ocpp-core",
  "kirby-ocpp-http",
  "kirby-ocpp-tui",
- "percent-encoding",
  "rcgen",
- "rustls-native-certs",
  "serde",
  "serde_json",
  "tempfile",
@@ -1488,14 +1486,19 @@ name = "kirby-ocpp-http"
 version = "0.9.0-dev"
 dependencies = [
  "axum",
+ "chrono",
  "futures-util",
  "hyper",
  "hyper-util",
  "kirby-ocpp-core",
+ "percent-encoding",
+ "rustls-native-certs",
  "serde_json",
  "socket2",
+ "tempfile",
  "tokio",
  "tokio-rustls",
+ "url",
 ]
 
 [[package]]

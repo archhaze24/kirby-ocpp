@@ -1,9 +1,21 @@
-//! Shared HTTP control API plumbing for listeners, authentication, and event streams.
+//! Shared HTTP control API plumbing for listeners, authentication, and event streams, and the
+//! client side of the `ctl` commands (HTTP client, event-stream reader, MCP server).
+
+/// Stderr lines are written whole, with one write each, and a closed stderr is ignored. The
+/// std macro issues several small writes per line and panics when stderr is gone. Declared
+/// before the modules so they all use it.
+macro_rules! eprintln {
+    ($($arg:tt)*) => {
+        $crate::stderr_line(&format!($($arg)*))
+    };
+}
 
 pub mod auth;
+pub mod ctl;
 pub mod error;
 pub mod event_log;
 pub mod json;
+pub mod key_file;
 pub mod limits;
 pub mod meta;
 pub mod server;
@@ -82,6 +94,16 @@ impl fmt::Debug for HttpCore {
             .field("https", &self.https)
             .finish_non_exhaustive()
     }
+}
+
+/// Writes one line to stderr with a single write (see the `eprintln!` macro above), ignoring
+/// errors such as a closed stderr.
+fn stderr_line(line: &str) {
+    use std::io::Write as _;
+    let mut text = String::with_capacity(line.len() + 1);
+    text.push_str(line);
+    text.push('\n');
+    let _ = std::io::stderr().lock().write_all(text.as_bytes());
 }
 
 /// The time in microseconds since the Unix epoch: the seed of the event ids, so that an id

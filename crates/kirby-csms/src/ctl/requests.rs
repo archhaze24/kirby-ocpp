@@ -2,80 +2,9 @@
 //! given are sent: the API refuses unknown fields on some bodies and `null` on others.
 
 use clap::Args;
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+pub use kirby_ocpp_http::ctl::request::{Kind, Spec, parse_millis};
+use kirby_ocpp_http::ctl::request::{enc, events_path, with_query};
 use serde_json::{Map, Value, json};
-
-/// Everything but the unreserved characters is percent-encoded, in paths and query values.
-const COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
-    .remove(b'-')
-    .remove(b'.')
-    .remove(b'_')
-    .remove(b'~');
-
-fn enc(text: &str) -> String {
-    // A dot segment is unreserved, but a normalizing proxy would resolve it into another route.
-    match text {
-        "." => "%2E".to_owned(),
-        ".." => "%2E%2E".to_owned(),
-        _ => utf8_percent_encode(text, COMPONENT).to_string(),
-    }
-}
-
-/// How the answer is printed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    Json,
-    Text,
-}
-
-/// One API request.
-#[derive(Debug)]
-pub struct Spec {
-    pub method: &'static str,
-    /// The route as written in the OpenAPI document.
-    #[allow(dead_code, reason = "the tests check it against the OpenAPI document")]
-    pub route: &'static str,
-    /// Path and query, encoded.
-    pub path: String,
-    pub body: Option<Value>,
-    pub kind: Kind,
-}
-
-impl Spec {
-    fn new(method: &'static str, route: &'static str, path: String, kind: Kind) -> Self {
-        Self {
-            method,
-            route,
-            path,
-            body: None,
-            kind,
-        }
-    }
-
-    fn json(method: &'static str, route: &'static str, path: &str) -> Self {
-        Self::new(method, route, path.to_owned(), Kind::Json)
-    }
-
-    fn with_body(mut self, body: Value) -> Self {
-        self.body = Some(body);
-        self
-    }
-}
-
-fn with_query(path: &str, pairs: &[(&str, Option<String>)]) -> String {
-    let mut out = path.to_owned();
-    let mut sep = '?';
-    for (name, value) in pairs {
-        if let Some(value) = value {
-            out.push(sep);
-            out.push_str(name);
-            out.push('=');
-            out.push_str(&enc(value));
-            sep = '&';
-        }
-    }
-    out
-}
 
 /// A history cursor: `c` and decimal digits.
 pub fn parse_cursor(text: &str) -> Result<String, String> {
@@ -98,16 +27,6 @@ fn non_empty(text: &str) -> Result<String, String> {
         Err("must not be empty".to_owned())
     } else {
         Ok(text.to_owned())
-    }
-}
-
-/// Parses `--timeout-ms`: 1 to 86400000.
-pub fn parse_millis(text: &str) -> Result<u32, String> {
-    let value: u32 = text.parse().map_err(|_| "expected a number".to_owned())?;
-    if (1..=86_400_000).contains(&value) {
-        Ok(value)
-    } else {
-        Err("expected 1 to 86400000".to_owned())
     }
 }
 
@@ -407,7 +326,7 @@ pub fn faults_clear() -> Spec {
 
 /// The event stream, optionally for one station.
 pub fn events(station: Option<&str>) -> String {
-    with_query("/v1/events", &[("station", station.map(str::to_owned))])
+    events_path(station)
 }
 
 #[cfg(test)]

@@ -595,30 +595,7 @@ impl Cli {
 }
 
 /// Reads a file that holds one key: a trailing line end is dropped, an empty key is an error.
-pub fn read_key_file(path: &std::path::Path, what: &str) -> Result<String, String> {
-    use std::io::Read as _;
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .and_then(|file| file.take(KEY_FILE_MAX + 1).read_to_end(&mut bytes))
-        .map_err(|error| format!("{what}: cannot read {}: {error}", path.display()))?;
-    if bytes.len() as u64 > KEY_FILE_MAX {
-        return Err(format!(
-            "{what}: {} is larger than {KEY_FILE_MAX} bytes",
-            path.display()
-        ));
-    }
-    let text = String::from_utf8(bytes)
-        .map_err(|_| format!("{what}: {} is not valid UTF-8", path.display()))?;
-    let key = text.trim_end_matches(['\n', '\r']);
-    if key.is_empty() {
-        return Err(format!("{what}: {} is empty", path.display()));
-    }
-    warn_if_shared(path);
-    Ok(key.to_owned())
-}
-
-/// Largest key file that is read, in bytes.
-const KEY_FILE_MAX: u64 = 64 * 1024;
+pub use kirby_ocpp_http::key_file::{read_key_file, warn_if_shared};
 
 fn non_empty_text(value: &str) -> Result<String, String> {
     if value.is_empty() {
@@ -627,23 +604,6 @@ fn non_empty_text(value: &str) -> Result<String, String> {
         Ok(value.to_owned())
     }
 }
-
-/// Prints a warning when the token file can be read by the group or by others.
-#[cfg(unix)]
-pub fn warn_if_shared(path: &std::path::Path) {
-    use std::os::unix::fs::PermissionsExt;
-    if let Ok(meta) = std::fs::metadata(path)
-        && meta.permissions().mode() & 0o044 != 0
-    {
-        eprintln!(
-            "warning: {} is readable by group or others; chmod 600 it",
-            path.display()
-        );
-    }
-}
-
-#[cfg(not(unix))]
-pub fn warn_if_shared(_path: &std::path::Path) {}
 
 /// Parses a `--var` argument.
 fn script_var(text: &str) -> Result<(String, serde_json::Value), String> {

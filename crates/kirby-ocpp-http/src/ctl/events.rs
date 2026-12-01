@@ -3,11 +3,9 @@
 
 use std::time::Duration;
 
-use clap::Args;
-
+use super::Fail;
 use super::client::{Client, Request};
 use super::out::escape_json_text;
-use super::requests;
 
 /// The server sends a keep-alive comment every 15 s; a stream silent for this long is dead.
 const IDLE: Duration = Duration::from_secs(60);
@@ -21,22 +19,18 @@ const MAX_FAILURES: u32 = 5;
 /// Largest event (the server keeps at most 8 MiB of event text).
 const MAX_EVENT: usize = 9 * 1024 * 1024;
 
-#[derive(Debug, Args)]
-pub struct EventsArgs {
-    /// Only the events of this station (and the notes of the stream)
-    #[arg(long, value_name = "ID")]
-    pub station: Option<String>,
-    /// Resume after this event id (the `id` of an earlier event, see --with-id)
-    #[arg(long, value_name = "ID")]
+/// What a tail reads and when it stops.
+#[derive(Debug, Clone, Default)]
+pub struct TailOptions {
+    /// Path and query of the stream, for example `/v1/events?station=CP-1`.
+    pub path: String,
+    /// Resume after this event id.
     pub last_event_id: Option<u64>,
-    /// Stop with exit code 0 after this many events
-    #[arg(long, value_name = "COUNT", value_parser = clap::value_parser!(u64).range(1..))]
+    /// Stop after this many events.
     pub count: Option<u64>,
-    /// Do not reconnect: stop when the stream ends or breaks
-    #[arg(long)]
+    /// Do not reconnect: stop when the stream ends or breaks.
     pub once: bool,
-    /// Print `{"id":"...","event":"...","data":{...}}` instead of the bare event object
-    #[arg(long)]
+    /// Print `{"id":"...","event":"...","data":{...}}` instead of the bare event object.
     pub with_id: bool,
 }
 
@@ -142,8 +136,8 @@ enum End {
 pub type Emit<'a> = &'a mut dyn FnMut(&str) -> Result<(), String>;
 
 /// Runs the tail. `Ok(())` is a clean stop.
-pub async fn tail(client: &Client, args: &EventsArgs, emit: Emit<'_>) -> Result<(), super::Fail> {
-    let path = requests::events(args.station.as_deref());
+pub async fn tail(client: &Client, args: &TailOptions, emit: Emit<'_>) -> Result<(), Fail> {
+    let path = &args.path;
     let mut last_id = args.last_event_id;
     let mut printed = 0_u64;
     let mut failures = 0_u32;
@@ -151,7 +145,7 @@ pub async fn tail(client: &Client, args: &EventsArgs, emit: Emit<'_>) -> Result<
     let mut noted = false;
     loop {
         let before = printed;
-        let attempt = attempt(client, &path, args, &mut last_id, &mut printed, &mut *emit).await;
+        let attempt = attempt(client, path, args, &mut last_id, &mut printed, &mut *emit).await;
         match attempt {
             Ok(End::Done) => return Ok(()),
             Ok(End::Lost(reason)) => {
@@ -209,7 +203,7 @@ pub async fn tail(client: &Client, args: &EventsArgs, emit: Emit<'_>) -> Result<
 async fn attempt(
     client: &Client,
     path: &str,
-    args: &EventsArgs,
+    args: &TailOptions,
     last_id: &mut Option<u64>,
     printed: &mut u64,
     emit: Emit<'_>,
@@ -377,21 +371,12 @@ mod tests {
                 socket.shutdown().await.unwrap();
             }
         });
-        let endpoint =
-            super::super::client::Endpoint::parse(&format!("http://127.0.0.1:{port}")).unwrap();
-        let client = Client::new(
-            endpoint,
-            None,
-            &super::super::client::TlsFiles::default(),
-            Duration::from_secs(10),
-        )
-        .unwrap();
-        (client, heads)
+        (crate::ctl::client::tests::local_client(port), heads)
     }
 
-    fn args(count: Option<u64>, once: bool, with_id: bool) -> EventsArgs {
-        EventsArgs {
-            station: None,
+    fn args(count: Option<u64>, once: bool, with_id: bool) -> TailOptions {
+        TailOptions {
+            path: "/v1/events".to_owned(),
             last_event_id: None,
             count,
             once,
@@ -501,16 +486,7 @@ mod tests {
                 });
             }
         });
-        let endpoint =
-            super::super::client::Endpoint::parse(&format!("http://127.0.0.1:{port}")).unwrap();
-        let client = Client::new(
-            endpoint,
-            None,
-            &super::super::client::TlsFiles::default(),
-            Duration::from_secs(10),
-        )
-        .unwrap();
-        (client, count)
+        (crate::ctl::client::tests::local_client(port), count)
     }
 
     fn stream(body: &str) -> String {

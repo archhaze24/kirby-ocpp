@@ -15,8 +15,9 @@ cargo install kirby-csms kirby-ocpp
 - Strict JSON body and query parsing, JSON error replies, `OPTIONS` and `405` handling from a route table.
 - A bounded event ring with ids, resume and gap notes, served as Server-Sent Events.
 - Serving an embedded static asset table.
+- The client side of `kirby-csms ctl` and `kirby-ocpp ctl`: a small HTTP/1.1 and TLS client, terminal-safe output, an event-stream tail that resumes with `Last-Event-ID`, and a Model Context Protocol server engine (tool schemas and argument checks, a serial and a parallel lane, event waits, cancel, token redaction).
 
-The routes and the meaning of the events belong to each tool. The API contract is documented in [`docs/api.md`](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/api.md).
+The routes, the tools and the meaning of the events belong to each tool. The API contract is documented in [`docs/api.md`](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/api.md).
 
 ## License
 

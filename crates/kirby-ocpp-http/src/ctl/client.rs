@@ -48,7 +48,9 @@ pub struct Endpoint {
 }
 
 impl Endpoint {
-    pub fn parse(text: &str) -> Result<Self, String> {
+    /// Parses `--url`; `token_env` is the environment variable named in the hint of a URL
+    /// with credentials.
+    pub fn parse(text: &str, token_env: &str) -> Result<Self, String> {
         let url = Url::parse(text).map_err(|error| format!("invalid --url: {error}"))?;
         let tls = match url.scheme() {
             "http" => false,
@@ -56,11 +58,10 @@ impl Endpoint {
             other => return Err(format!("--url must be http:// or https://, not {other}://")),
         };
         if !url.username().is_empty() || url.password().is_some() {
-            return Err(
+            return Err(format!(
                 "--url must not contain credentials; pass the token with --token-file or \
-                 KIRBY_CSMS_API_TOKEN"
-                    .to_owned(),
-            );
+                 {token_env}"
+            ));
         }
         if url.query().is_some() || url.fragment().is_some() {
             return Err("--url must not contain a query or a fragment".to_owned());
@@ -216,12 +217,34 @@ pub struct Reply {
     pub body: Vec<u8>,
 }
 
+/// Who the client is: the program name and version sent as `User-Agent`, and the
+/// environment variable that holds its token (named in messages).
+#[derive(Debug, Clone, Copy)]
+pub struct ClientIdentity {
+    /// `User-Agent` product name, for example `kirby-csms-ctl`.
+    pub user_agent: &'static str,
+    /// Version sent after the product name.
+    pub version: &'static str,
+    /// The environment variable of the token, for example `KIRBY_CSMS_API_TOKEN`.
+    pub token_env: &'static str,
+}
+
 /// The API client: endpoint, token, TLS and the default deadline.
 pub struct Client {
     endpoint: Endpoint,
     token: Option<String>,
     tls: Option<TlsConnector>,
+    user_agent: String,
     pub timeout: Duration,
+}
+
+impl std::fmt::Debug for Client {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Client")
+            .field("endpoint", &self.endpoint.display)
+            .field("timeout", &self.timeout)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Client {
@@ -230,6 +253,7 @@ impl Client {
         token: Option<String>,
         files: &TlsFiles,
         timeout: Duration,
+        identity: ClientIdentity,
     ) -> Result<Self, String> {
         let tls = if endpoint.tls {
             Some(TlsConnector::from(tls_config(files)?))
@@ -240,6 +264,7 @@ impl Client {
             endpoint,
             token,
             tls,
+            user_agent: format!("{}/{}", identity.user_agent, identity.version),
             timeout,
         })
     }
@@ -270,12 +295,12 @@ impl Client {
     fn head_text(&self, request: &Request<'_>) -> String {
         let mut text = format!(
             "{} {}{} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nAccept: */*\r\n\
-             User-Agent: kirby-csms-ctl/{}\r\n",
+             User-Agent: {}\r\n",
             request.method,
             self.endpoint.prefix,
             request.path,
             self.endpoint.host_header,
-            env!("CARGO_PKG_VERSION"),
+            self.user_agent,
         );
         if let Some(token) = &self.token {
             let _ = write!(text, "Authorization: Bearer {token}\r\n");
@@ -332,7 +357,8 @@ impl Client {
             .map_err(|_| self.timeout_error(deadline))?
     }
 
-    pub(super) fn timeout_error(&self, deadline: Duration) -> String {
+    /// The message of a request that ran out of time.
+    pub fn timeout_error(&self, deadline: Duration) -> String {
         format!(
             "no complete answer from {} within {} s (raise --timeout)",
             self.endpoint.display,
@@ -466,6 +492,14 @@ pub struct Body {
     framing: Framing,
 }
 
+impl std::fmt::Debug for Body {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Body")
+            .field("framing", &self.framing)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Up to `max` bytes of the stream; an end of the stream is an error.
 async fn read_some(stream: &mut Stream, max: usize) -> Result<Vec<u8>, String> {
     let piece = {
@@ -575,28 +609,51 @@ impl Body {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use tokio::io::AsyncWriteExt;
     use tokio::net::TcpListener;
 
     use super::*;
 
+    /// The identity of the clients in the tests of this crate.
+    pub(crate) const TEST_IDENTITY: ClientIdentity = ClientIdentity {
+        user_agent: "test-ctl",
+        version: "0",
+        token_env: "TEST_API_TOKEN",
+    };
+
+    /// A plain client of `http://127.0.0.1:{port}`.
+    pub(crate) fn local_client(port: u16) -> Client {
+        let endpoint = Endpoint::parse(&format!("http://127.0.0.1:{port}"), "T").unwrap();
+        Client::new(
+            endpoint,
+            None,
+            &TlsFiles::default(),
+            Duration::from_secs(10),
+            TEST_IDENTITY,
+        )
+        .unwrap()
+    }
+
     #[test]
     fn endpoints_are_parsed_and_checked() {
-        let plain = Endpoint::parse("http://127.0.0.1:9100").unwrap();
+        let parse = |text| Endpoint::parse(text, "TEST_API_TOKEN");
+        let plain = parse("http://127.0.0.1:9100").unwrap();
         assert_eq!(plain.host_header, "127.0.0.1:9100");
         assert_eq!(plain.prefix, "");
         assert!(plain.is_loopback() && !plain.is_tls());
-        let v6 = Endpoint::parse("https://[::1]:9443/api/").unwrap();
+        let v6 = parse("https://[::1]:9443/api/").unwrap();
         assert_eq!(v6.host_header, "[::1]:9443");
         assert_eq!(v6.connect_host, "::1");
         assert_eq!(v6.prefix, "/api");
         assert!(v6.is_tls() && v6.is_loopback());
-        let named = Endpoint::parse("https://csms.example").unwrap();
+        let named = parse("https://csms.example").unwrap();
         assert_eq!(named.host_header, "csms.example");
         assert_eq!(named.port, 443);
         assert!(!named.is_loopback());
-        assert!(Endpoint::parse("http://LOCALHOST:1").unwrap().is_loopback());
+        assert!(parse("http://LOCALHOST:1").unwrap().is_loopback());
+        let credentials = parse("http://user@host").unwrap_err();
+        assert!(credentials.ends_with("TEST_API_TOKEN"), "{credentials}");
         for bad in [
             "ftp://x",
             "http://user:secret@host",
@@ -606,7 +663,7 @@ mod tests {
             "host",
             "http://",
         ] {
-            let error = Endpoint::parse(bad).unwrap_err();
+            let error = parse(bad).unwrap_err();
             assert!(!error.contains("secret"), "{error}");
         }
     }
@@ -631,14 +688,28 @@ mod tests {
             socket.write_all(answer).await.unwrap();
             socket.shutdown().await.unwrap();
         });
-        let endpoint = Endpoint::parse(&format!("http://127.0.0.1:{port}")).unwrap();
-        Client::new(
-            endpoint,
-            None,
-            &TlsFiles::default(),
-            Duration::from_secs(10),
-        )
-        .unwrap()
+        local_client(port)
+    }
+
+    #[tokio::test]
+    async fn the_user_agent_names_the_program() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let head = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = [0_u8; 4096];
+            let read = tokio::io::AsyncReadExt::read(&mut socket, &mut buffer)
+                .await
+                .unwrap();
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                .await
+                .unwrap();
+            String::from_utf8_lossy(&buffer[..read]).into_owned()
+        });
+        get(&local_client(port)).await.unwrap();
+        let head = head.await.unwrap();
+        assert!(head.contains("\r\nUser-Agent: test-ctl/0\r\n"), "{head}");
     }
 
     async fn get(client: &Client) -> Result<Reply, String> {
