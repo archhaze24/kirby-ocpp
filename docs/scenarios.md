@@ -230,7 +230,7 @@ Steps that send a CALL (`start_tx`, `send_raw`, ...) finish when the CSMS has an
 
 `ocpp_version = "2.0.1"` selects the 2.0.1 grammar. EVSE numbers start at 1, tokens are `id_token` plus `type`, and `reason` and `state` use the 2.0.1 names. A scenario without `ocpp_version` is never run on a 2.0.1 station.
 
-`ocpp_version = "2.1"` reads the same grammar and runs on a station started with `--protocol ocpp2.1`. Three things differ: `id_token` may have up to 255 characters (2.0.1: 36); `type` may be any text of at most 20 characters, not only the eight 2.0.1 kinds; `reason` of `stop_tx` also accepts `ReqEnergyTransferRejected`. A 2.0.1 file that uses a value only 2.1 has is a load error, worded as for any unknown value. 2.1 files also have the steps `der_alarm`, `open_event_stream` and `close_event_stream` (marked 2.1 in the table below); in a 2.0.1 file they are load errors that name the version they need. `reply` checks `call` against the commands of the file's version, so a command that only 2.1 defines needs a 2.1 file. Messages that name the version name `2.1` in a 2.1 file. A 2.0.1 file never runs on a 2.1 station, nor a 2.1 file on a 2.0.1 station (see [Running scenarios](#running-scenarios)).
+`ocpp_version = "2.1"` reads the same grammar and runs on a station started with `--protocol ocpp2.1`, plus the payment steps listed below. Three things differ: `id_token` may have up to 255 characters (2.0.1: 36); `type` may be any text of at most 20 characters, not only the eight 2.0.1 kinds; `reason` of `stop_tx` also accepts `ReqEnergyTransferRejected`. A 2.0.1 file that uses a value only 2.1 has is a load error, worded as for any unknown value. 2.1 files also have the steps `der_alarm`, `open_event_stream` and `close_event_stream` (marked 2.1 in the table below); in a 2.0.1 file they are load errors that name the version they need. `reply` checks `call` against the commands of the file's version, so a command that only 2.1 defines needs a 2.1 file. Messages that name the version name `2.1` in a 2.1 file. A 2.0.1 file never runs on a 2.1 station, nor a 2.1 file on a 2.0.1 station (see [Running scenarios](#running-scenarios)).
 
 ```toml
 name = "charge-and-stop"
@@ -312,7 +312,32 @@ Conditions (`condition = { kind = "...", ... }`):
 | `no_pending_messages` | none | No transaction events are queued for delivery |
 | `certificate_installed` | `certificate_type` (default `ChargingStationCertificate`; also `V2GCertificate`, `CSMSRootCertificate`, `V2GRootCertificate`, `MORootCertificate`, `ManufacturerRootCertificate` and, in 2.1, `OEMRootCertificate`) | A certificate of that kind is installed (the station state lists it) |
 
-`capture` is valid on `send_raw`, `data_transfer`, `expect_call`, `manual_action`, `authorize`, `start_tx` and `present_token`. The three token steps answer with `{"status", "transaction_id", "evse"}`, so `capture = { tx = "/transaction_id" }` can feed a later `expect_call` for `TransactionEvent`.
+`capture` is valid on `send_raw`, `data_transfer`, `expect_call`, `manual_action`, `authorize`, `start_tx` and `present_token` (in a 2.1 file also on the three payment steps below). The three token steps answer with `{"status", "transaction_id", "evse"}`, so `capture = { tx = "/transaction_id" }` can feed a later `expect_call` for `TransactionEvent`.
+
+A 2.1 file has three more steps for payments ([OCPP 2.1 conformance](OCPP_2.1_CONFORMANCE.md#payment)); in a 2.0.1 file each is a load error (`not available for OCPP 2.0.1 (an OCPP 2.1 step)`).
+
+| Action | Fields | What it does |
+| --- | --- | --- |
+| `pay_by_card` | optional `evse` (1 or more), `psp_ref` (1 to 255 characters; generated when absent), `details` (a table of `PaymentCtrlr.PaymentDetails` names to text of 1 to 255 characters), `settlement` (`Settled`, the default, `Rejected` or `Failed`) | The driver pays at the integrated payment terminal (C18): the card becomes a `DirectPayment` token, authorized locally or by `Authorize` (`PaymentCtrlr.AuthorizeDirectPayment`), then handled like a presented token. `settlement` is what the terminal reports when the transaction ends. Implicitly expects `Accepted`; answers `{"status", "transaction_id", "evse", "psp_ref"}` |
+| `validate_vat_number` | `vat_number` (1 to 20 characters), optional `evse` (1 or more) | Send `VatNumberValidation`; an accepted number goes on the settlement of the card payment of that EVSE (of any EVSE without `evse`). Answers with the CSMS's payload |
+| `web_payment_url` | `evse` (1 or more), optional `max_energy_wh`, `max_time_s`, `max_cost` (positive numbers) | Build the URL of the dynamic QR code of the EVSE from `WebPaymentsCtrlr` (C25); each limit needs its name in `URLParameters`. Answers `{"url"}`, so `capture = { url = "/url" }` keeps it |
+
+`details` keys are `PspRef`, `SessionRef`, `MerchantRef`, `PaymentBrand`, `ReadingMethod`, `PaymentRecognition`, `CardBin`, `CardLast4Digits`, `CardExpiryDate`, `HashedCardNr` and `WalletUserId`; a name that `PaymentCtrlr.PaymentDetails` does not list is not sent, and a listed name without a value gets a simulated one (`CardLast4Digits` `4242`, `CardBin` `424242`, ...). The steps need `PaymentCtrlr.Enabled` or `WebPaymentsCtrlr.Enabled` (and a `URLTemplate`), which `set_variable` can turn on.
+
+```toml
+[[steps]]
+action = "web_payment_url"
+evse = 1
+max_time_s = 600
+capture = { url = "/url" }          # https://.../{totp}/v1?maxtime=600
+
+[[steps]]
+action = "pay_by_card"
+evse = 1
+details = { CardLast4Digits = "1234" }
+settlement = "Rejected"
+capture = { psp = "/psp_ref" }
+```
 
 `reply` keeps its keys. `call` is one of the commands the CSMS sends in OCPP 2.0.1 (case-insensitive); `result` is checked against the 2.0.1 response schema, and `error.code` is one of the 2.0.1 CALLERROR codes: `FormatViolation`, `GenericError`, `InternalError`, `MessageTypeNotSupported`, `NotImplemented`, `NotSupported`, `OccurrenceConstraintViolation`, `PropertyConstraintViolation`, `ProtocolError`, `RpcFrameworkError`, `SecurityError`, `TypeConstraintViolation`.
 
