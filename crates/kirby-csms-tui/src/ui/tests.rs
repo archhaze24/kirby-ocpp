@@ -140,6 +140,7 @@ pub(crate) fn app_v2_on(protocol: &str) -> App {
             tbc: true,
             at: at(30),
         }),
+        v21: kirby_csms_core::State21::default(),
     }));
     app.state = Some(s);
     app
@@ -168,6 +169,56 @@ fn v2_station_shows_wire_names_short_ids_and_report_progress() {
         let screen = render(&app, w, h);
         assert!(!screen.contains('\u{1b}'));
     }
+}
+
+#[test]
+fn a_2_1_station_shows_its_payment_der_and_stream_reports_on_one_line() {
+    let mut app = app_v2_on("ocpp2.1");
+    let now = app.now;
+    let state = app.state.as_mut().and_then(|s| s.v2.as_mut()).expect("v2");
+    state.v21.settlements.push(kirby_csms_core::Settlement21 {
+        psp_ref: "PSP-1".to_owned(),
+        status: "Settled".to_owned(),
+        amount: 12.5,
+        transaction_id: None,
+        at: now,
+    });
+    state.v21.vat_numbers.push(kirby_csms_core::VatNumber21 {
+        vat_number: "DE1\u{1b}[2J".to_owned(),
+        evse: Some(1),
+        status: Some("Accepted".to_owned()),
+        at: now,
+    });
+    state.v21.der_alarm = Some(kirby_csms_core::DerAlarm21 {
+        control_type: "FreqDroop".to_owned(),
+        grid_event_fault: Some("OverFrequency".to_owned()),
+        since: now,
+    });
+    state.v21.der_running.push("DER-1".to_owned());
+    state
+        .v21
+        .event_streams
+        .push(kirby_csms_core::EventStream21 {
+            id: 1,
+            variable_monitoring_id: 11,
+            interval: Some(60),
+            values: None,
+            opened_at: now,
+        });
+    let screen = render(&app, 200, 40);
+    for want in [
+        "settlements 1, last Settled 12.50 (0s ago)",
+        "VAT DE1",
+        "DER alarm FreqDroop OverFrequency",
+        "DER running 1",
+        "event streams 1 open",
+    ] {
+        assert!(screen.contains(want), "missing {want}:\n{screen}");
+    }
+    assert!(!screen.contains('\u{1b}'), "{screen}");
+    // A 2.0.1 station without such reports has no such line.
+    let plain = render(&app_v2(), 200, 40);
+    assert!(!plain.contains("settlements"), "{plain}");
 }
 
 #[test]

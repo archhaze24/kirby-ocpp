@@ -321,7 +321,41 @@ fn extras(app: &App, info: Option<&StationInfo>, s: &StationState) -> Vec<String
         ));
     }
     out.extend(security_lines(app, s));
+    out.extend(s.v2.as_ref().and_then(|v2| v21_line(app, &v2.v21)));
     out
+}
+
+/// What an OCPP 2.1 station reported about payment, DER and event streams, on one line:
+/// nothing when it reported nothing.
+fn v21_line(app: &App, s: &kirby_csms_core::State21) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(last) = s.settlements.last() {
+        parts.push(format!(
+            "settlements {}, last {} {:.2} ({} ago)",
+            s.settlements.len(),
+            last.status,
+            last.amount,
+            age(app.now, last.at)
+        ));
+    }
+    if let Some(last) = s.vat_numbers.last() {
+        parts.push(format!(
+            "VAT {} {}",
+            last.vat_number,
+            last.status.as_deref().unwrap_or("unanswered")
+        ));
+    }
+    if let Some(alarm) = &s.der_alarm {
+        let fault = alarm.grid_event_fault.as_deref().unwrap_or("-");
+        parts.push(format!("DER alarm {} {fault}", alarm.control_type));
+    }
+    if !s.der_running.is_empty() {
+        parts.push(format!("DER running {}", s.der_running.len()));
+    }
+    if !s.event_streams.is_empty() {
+        parts.push(format!("event streams {} open", s.event_streams.len()));
+    }
+    (!parts.is_empty()).then(|| parts.join("  "))
 }
 
 /// What the station reported under the Security Whitepaper: nothing when it reported nothing.
