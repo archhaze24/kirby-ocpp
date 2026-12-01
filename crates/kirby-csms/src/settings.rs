@@ -92,6 +92,8 @@ pub const SCHEMA: Schema = Schema {
                     },
                 ),
                 KeySpec::new("default_auth_key_file", Kind::Path),
+                KeySpec::new("signing_ca_cert", Kind::Path),
+                KeySpec::new("signing_ca_key", Kind::Path),
                 KeySpec::new("show_secrets", Kind::Switch),
             ],
         },
@@ -663,6 +665,8 @@ impl Cli {
         for (key, file) in [
             ("auth_keys_file", &self.auth_keys_file),
             ("default_auth_key_file", &self.default_auth_key_file),
+            ("signing_ca_cert", &self.signing_ca_cert),
+            ("signing_ca_key", &self.signing_ca_key),
         ] {
             if let Some(file) = file {
                 values.push((key, path(file)));

@@ -1275,6 +1275,41 @@ async fn mcp_calls_a_connected_station_and_reads_its_history() {
 }
 
 #[test]
+fn mcp_waits_for_every_event_type_of_the_event_stream() {
+    let csms = Csms::start(&[]);
+    let mut mcp = Mcp::start(&csms.api_url, None);
+    let reply = mcp.request("tools/list", &json!({}));
+    let wait = reply["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "wait_for_event")
+        .unwrap()
+        .clone();
+    // The event types of `GET /v1/events` (docs/api.md).
+    let event_types = [
+        "connected",
+        "disconnected",
+        "frame",
+        "state",
+        "malformed",
+        "forgotten",
+        "auth_failed",
+        "upstream_failed",
+        "signing_refused",
+    ];
+    assert_eq!(
+        wait["inputSchema"]["properties"]["types"]["items"]["enum"],
+        json!(event_types)
+    );
+    let description = wait["description"].as_str().unwrap();
+    for name in event_types {
+        assert!(description.contains(name), "{name}: {description}");
+    }
+    mcp.finish();
+}
+
+#[test]
 fn mcp_manages_rules_and_faults() {
     let csms = Csms::start(&[]);
     let mut mcp = Mcp::start(&csms.api_url, None);

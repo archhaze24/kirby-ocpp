@@ -404,6 +404,19 @@ impl Renderer {
                     ),
                 );
             }
+            CsmsEvent::SigningRefused { station, reason } => {
+                self.push(
+                    &json!({
+                        "type": "signing_refused", "ts": stamp, "station": station,
+                        "reason": reason,
+                    }),
+                    &format!(
+                        "{clock}{} certificate not signed: {}",
+                        sanitize(station),
+                        sanitize(reason)
+                    ),
+                );
+            }
             // An event kind added to the engine later is not printed yet.
             _ => {}
         }

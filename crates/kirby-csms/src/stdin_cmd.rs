@@ -5,6 +5,8 @@
 //!   and echoed back) and prints `{"type":"result","station":..,"action":..,"ok":true,"result":{..}}`
 //!   or `{"type":"result",..,"ok":false,"error":"..."}`.
 //! * `{"cmd":"stations"}` prints `{"type":"stations","stations":[..]}`.
+//! * `{"cmd":"sign_certificate","station":"CP-1","valid_days":30,"expired":false}` signs the
+//!   station's last CSR again with the signing CA and answers like a `CertificateSigned` call.
 //!
 //! Every line gets exactly one answer line; a bad line never stops the processing.
 
@@ -150,13 +152,14 @@ pub async fn handle_line(handle: &CsmsHandle, line: &str) -> Value {
             Some("forget") => forget(handle, object),
             Some("rules") => rules(handle, object),
             Some("faults") => faults(handle, object),
+            Some("sign_certificate") => sign_certificate(handle, object).await,
             _ => failure(
                 None,
                 None,
                 None,
                 &format!(
                     "unknown cmd {cmd}; supported: \"stations\", \"history\", \"forget\", \
-                     \"rules\", \"faults\""
+                     \"rules\", \"faults\", \"sign_certificate\""
                 ),
             ),
         };
@@ -343,6 +346,28 @@ fn faults(handle: &CsmsHandle, object: &Object) -> Value {
         }
     };
     run().unwrap_or_else(|error| cmd_failure(object, &error))
+}
+
+/// `{"cmd":"sign_certificate","station":..,"valid_days":..,"expired":..,"timeout_ms":..}`:
+/// signs the station's last CSR again and sends `CertificateSigned`; answers like a call.
+async fn sign_certificate(handle: &CsmsHandle, object: &Object) -> Value {
+    let station = match req_text(object, "station") {
+        Ok(station) => station,
+        Err(error) => return cmd_failure(object, &error),
+    };
+    let parsed = commands::parse_sign_options(object).and_then(|options| {
+        commands::parse_timeout(object.get("timeout_ms"))
+            .map(|timeout| (options, timeout))
+            .map_err(str::to_owned)
+    });
+    match parsed {
+        Ok((options, timeout)) => {
+            commands::sign_certificate(handle, station, options, timeout)
+                .await
+                .value
+        }
+        Err(error) => failure(None, Some(station), Some("CertificateSigned"), &error),
+    }
 }
 
 fn failure(tag: Option<Value>, station: Option<&str>, action: Option<&str>, error: &str) -> Value {

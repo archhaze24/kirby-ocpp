@@ -3,11 +3,12 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use clap::builder::BoolishValueParser;
 use clap::{ArgAction, Parser};
-use kirby_csms_core::{CsmsConfig, SecurityProfile, SubprotocolPolicy, TransactionIds};
+use kirby_csms_core::{CsmsConfig, SecurityProfile, SigningCa, SubprotocolPolicy, TransactionIds};
 
 /// Terminal OCPP 1.6J, 2.0.1 and 2.1 central system (CSMS) for charge point firmware
 /// development and load tests.
@@ -162,6 +163,22 @@ pub struct Cli {
         default_value_t = 0, value_parser = clap::value_parser!(u8).range(0..=3)
     )]
     pub security_profile: u8,
+
+    /// CA certificate (PEM) that signs station CSRs: every SignCertificate answered Accepted
+    /// gets a CertificateSigned with the leaf and this certificate; needs --signing-ca-key
+    #[arg(
+        long, env = "KIRBY_CSMS_SIGNING_CA_CERT", value_name = "FILE",
+        value_parser = non_empty_path, requires = "signing_ca_key"
+    )]
+    pub signing_ca_cert: Option<PathBuf>,
+
+    /// Private key (PEM) of --signing-ca-cert. Keep it private: a warning is printed when it is
+    /// readable by group or others (Unix)
+    #[arg(
+        long, env = "KIRBY_CSMS_SIGNING_CA_KEY", value_name = "FILE",
+        value_parser = non_empty_path, requires = "signing_ca_cert"
+    )]
+    pub signing_ca_key: Option<PathBuf>,
 
     /// Basic Auth key of one station as ID=KEY (repeatable). The station sends the key as the
     /// password and its id as the user name. Environment KIRBY_CSMS_AUTH_KEY holds several
@@ -498,6 +515,8 @@ const HEADINGS: &[(&str, &[&str])] = &[
             "auth_keys_file",
             "default_auth_key",
             "default_auth_key_file",
+            "signing_ca_cert",
+            "signing_ca_key",
             "show_secrets",
         ],
     ),
@@ -583,6 +602,24 @@ impl Cli {
 }
 
 impl Cli {
+    /// Reads `--signing-ca-cert` and `--signing-ca-key` (the key like other key files, with
+    /// the permission warning). Errors name the file and the setting, never key material.
+    pub fn load_signing_ca(&self) -> Result<Option<Arc<SigningCa>>, String> {
+        let (Some(cert_path), Some(key_path)) = (&self.signing_ca_cert, &self.signing_ca_key)
+        else {
+            return Ok(None);
+        };
+        let cert_name = self.source_name("security.signing_ca_cert", "--signing-ca-cert");
+        let cert = std::fs::read_to_string(cert_path)
+            .map_err(|e| format!("{cert_name}: cannot read {}: {e}", cert_path.display()))?;
+        let key = read_key_file(
+            key_path,
+            &self.source_name("security.signing_ca_key", "--signing-ca-key"),
+        )?;
+        let ca = SigningCa::from_pem(&cert, &key).map_err(|e| e.to_string())?;
+        Ok(Some(Arc::new(ca)))
+    }
+
     /// How an error names a setting: the configuration file key when the value came from the
     /// file, the flag otherwise.
     fn source_name(&self, key_path: &str, flag: &str) -> String {

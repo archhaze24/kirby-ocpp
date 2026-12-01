@@ -45,7 +45,7 @@ use self::event_log::spawn_pump;
 use self::meta::{ROUTES, health, index};
 use self::metrics::{Metrics, metrics};
 use self::routes_actions::actions;
-use self::routes_calls::{bulk, call};
+use self::routes_calls::{bulk, call, sign_certificate};
 use self::routes_history::{history, transactions};
 use self::routes_rules::{
     clear_faults, delete_rule, delete_station_rule, faults_remaining, get_station_rule,
@@ -148,6 +148,10 @@ fn router(state: ApiState) -> Router {
         .route("/v1/actions", get(actions))
         .route("/v1/calls", post(bulk))
         .route("/v1/stations/{id}/calls", post(call))
+        .route(
+            "/v1/stations/{id}/certificates/sign",
+            post(sign_certificate),
+        )
         .route("/v1/events", get(events))
         .route("/v1/stations/{id}/rules", get(list_station_rules))
         .route(

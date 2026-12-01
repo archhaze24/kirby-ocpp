@@ -61,7 +61,81 @@ pub(super) async fn call(
     if let Some(body) = answer.api_body() {
         return reply(StatusCode::OK, &body);
     }
+    failed_call(answer.outcome)
+}
+
+/// `POST /v1/stations/{id}/certificates/sign`: signs the station's last CSR again with the
+/// signing CA and sends `CertificateSigned`; answers like a call of that action.
+pub(super) async fn sign_certificate(
+    State(state): State<ApiState>,
+    id: Result<Path<String>, PathRejection>,
+    request: Request<Body>,
+) -> Response {
+    let id = match station_id(id) {
+        Ok(id) => id,
+        Err(response) => return *response,
+    };
+    let (body, body_bytes) = match read_json(&state.http, request).await {
+        Ok(body) => body,
+        Err(response) => return *response,
+    };
+    let Value::Object(object) = body else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            "the body must be a JSON object",
+        );
+    };
+    if let Some(key) = object
+        .keys()
+        .find(|key| !["valid_days", "expired", "timeout_ms"].contains(&key.as_str()))
+    {
+        let key = kirby_ocpp_tui::text::sanitize(key);
+        return error(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            &format!("unknown field `{key}`; supported: valid_days, expired, timeout_ms"),
+        );
+    }
+    let options = match commands::parse_sign_options(&object) {
+        Ok(options) => options,
+        Err(message) => return error(StatusCode::BAD_REQUEST, "bad_request", &message),
+    };
+    let timeout = match commands::parse_timeout(object.get("timeout_ms")) {
+        Ok(timeout) => timeout,
+        Err(message) => return error(StatusCode::BAD_REQUEST, "bad_request", message),
+    };
+    let _permit = match state.commands.try_reserve(1, body_bytes) {
+        Ok(permit) => permit,
+        Err(message) => {
+            return error(StatusCode::TOO_MANY_REQUESTS, "too_many_requests", message);
+        }
+    };
+    let answer = commands::sign_certificate(&state.handle, &id, options, timeout).await;
+    if let Some(body) = answer.api_body() {
+        return reply(StatusCode::OK, &body);
+    }
     match answer.outcome {
+        Outcome::Failed(error @ CsmsError::NoSigningCa) => {
+            self::error(StatusCode::CONFLICT, "no_signing_ca", &error.to_string())
+        }
+        Outcome::Failed(error @ CsmsError::NoCertificateRequest { .. }) => self::error(
+            StatusCode::CONFLICT,
+            "no_certificate_request",
+            &error.to_string(),
+        ),
+        Outcome::Failed(error @ CsmsError::SigningFailed { .. }) => self::error(
+            StatusCode::CONFLICT,
+            "signing_failed",
+            &kirby_ocpp_tui::text::sanitize(&error.to_string()),
+        ),
+        _ => failed_call(answer.outcome),
+    }
+}
+
+/// The error answer of a call that ended without a protocol outcome.
+fn failed_call(outcome: Outcome) -> Response {
+    match outcome {
         Outcome::Failed(CsmsError::UnknownStation { .. }) => unknown_station(),
         Outcome::Failed(
             error @ (CsmsError::NotConnected { .. } | CsmsError::ConnectionClosed { .. }),

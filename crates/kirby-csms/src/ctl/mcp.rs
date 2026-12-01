@@ -24,6 +24,7 @@ const EVENT_TYPES: &[&str] = &[
     "forgotten",
     "auth_failed",
     "upstream_failed",
+    "signing_refused",
 ];
 
 const STATION: Field = Field::text("station_id");
@@ -248,7 +249,7 @@ const TOOLS: &[ToolSpec<Tool>] = &[
         Tool::WaitForEvent,
         "wait_for_event",
         "Wait for an event",
-        "Wait for the next server event (connected, disconnected, frame, state, malformed, forgotten, auth_failed, upstream_failed), optionally of given types and for one station, and return it. Returns timed_out true if none arrives in time.",
+        "Wait for the next server event (connected, disconnected, frame, state, malformed, forgotten, auth_failed, upstream_failed, signing_refused), optionally of given types and for one station, and return it. Returns timed_out true if none arrives in time.",
         &[
             Field::new("types", FieldKind::EventTypes(EVENT_TYPES)),
             STATION,

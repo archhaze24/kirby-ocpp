@@ -8,7 +8,8 @@ use chrono::SecondsFormat;
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use kirby_csms_core::registry;
 use kirby_csms_core::{
-    CsmsError, CsmsHandle, Direction, Fault, FaultInfo, Frame, FrameEntry, Reply, RuleInfo, Scope,
+    CsmsError, CsmsHandle, Direction, Fault, FaultInfo, Frame, FrameEntry, MAX_VALID_DAYS, Reply,
+    RuleInfo, Scope, SignOptions,
 };
 use kirby_ocpp_core::ocpp::redact_payload;
 use kirby_ocpp_core::text::is_unsafe_char;
@@ -363,6 +364,55 @@ pub async fn call(
         Some(timeout) => handle.call_timeout(station, action, payload, timeout).await,
         None => handle.call(station, action, payload).await,
     };
+    answer(handle, station, action, result)
+}
+
+/// Signs the station's last CSR again and sends `CertificateSigned`; the answer has the shape
+/// of a [`call`] of that action. `timeout` defaults to the server's call timeout.
+pub async fn sign_certificate(
+    handle: &CsmsHandle,
+    station: &str,
+    options: SignOptions,
+    timeout: Option<Duration>,
+) -> CallAnswer {
+    let result = handle.sign_certificate(station, options, timeout).await;
+    answer(handle, station, "CertificateSigned", result)
+}
+
+/// Reads `valid_days` (1 to 3650) and `expired` (a boolean) of a `sign_certificate`
+/// command; both are optional.
+pub fn parse_sign_options(object: &serde_json::Map<String, Value>) -> Result<SignOptions, String> {
+    let valid_days = match object.get("valid_days") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(
+            value
+                .as_u64()
+                .and_then(|days| u32::try_from(days).ok())
+                .ok_or_else(|| {
+                    format!("`valid_days` must be a whole number from 1 to {MAX_VALID_DAYS}")
+                })?,
+        ),
+    };
+    let expired = match object.get("expired") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(expired)) => *expired,
+        Some(_) => return Err("`expired` must be true or false".to_owned()),
+    };
+    let options = SignOptions {
+        valid_days,
+        expired,
+    };
+    options.check()?;
+    Ok(options)
+}
+
+/// The `result` object and outcome of a CALL answer.
+fn answer(
+    handle: &CsmsHandle,
+    station: &str,
+    action: &str,
+    result: Result<Frame, CsmsError>,
+) -> CallAnswer {
     let (value, outcome) = match result {
         Ok(Frame::CallResult { mut payload, .. }) => {
             if !handle.show_secrets() {

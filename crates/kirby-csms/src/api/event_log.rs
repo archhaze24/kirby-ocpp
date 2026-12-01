@@ -21,7 +21,8 @@ pub(super) fn event_station(event: &CsmsEvent) -> Option<&str> {
         | CsmsEvent::Malformed { station, .. }
         | CsmsEvent::UpstreamFailed { station, .. }
         | CsmsEvent::Forgotten { station }
-        | CsmsEvent::StateChanged { station } => Some(station),
+        | CsmsEvent::StateChanged { station }
+        | CsmsEvent::SigningRefused { station, .. } => Some(station),
         CsmsEvent::AuthFailed { station, .. } => station.as_deref(),
         _ => None,
     }

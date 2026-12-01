@@ -23,7 +23,8 @@
 //! `inject_fault {call, kind = "call_error"|"silence"|"close"|"invalid_payload", payload?, times,
 //! station?, protocol?, capture_id?}`, `remove_fault {id}`, `forget {station}`,
 //! `history {station, limit?, expect_action?}`, `rules {station?, expect_actions?}`,
-//! `faults {station?, expect_count?}`. Every step takes an optional `name`.
+//! `faults {station?, expect_count?}`, `sign_certificate {station, valid_days?, expired?,
+//! expect_status?, expect_error?, timeout_ms}`. Every step takes an optional `name`.
 //!
 //! Variables: an optional top-level `[vars]` table (strings, numbers, booleans; `--var`
 //! overrides it) and `capture = { name = "/json/pointer" }` on `call` (from the CALLRESULT
@@ -43,7 +44,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use kirby_csms_core::{CsmsEvent, CsmsHandle, Direction, Frame};
+use kirby_csms_core::{CsmsEvent, CsmsHandle, Direction, Frame, SignOptions};
 use kirby_ocpp_core::ocpp::Protocol;
 use kirby_ocpp_core::scenario::vars::{self, Vars};
 use kirby_ocpp_core::scenario::{
@@ -152,6 +153,23 @@ pub enum Action {
         /// Variable name -> JSON pointer into the CALLRESULT payload.
         #[serde(default)]
         capture: BTreeMap<String, String>,
+        #[serde(default = "default_timeout_ms")]
+        timeout_ms: u64,
+    },
+    /// Sign the station's last CSR again with the signing CA, send `CertificateSigned` and
+    /// check its answer.
+    SignCertificate {
+        station: String,
+        /// Validity in days (default 365).
+        #[serde(default)]
+        valid_days: Option<u32>,
+        /// Issue a certificate that has already expired.
+        #[serde(default)]
+        expired: bool,
+        #[serde(default)]
+        expect_status: Option<String>,
+        #[serde(default)]
+        expect_error: bool,
         #[serde(default = "default_timeout_ms")]
         timeout_ms: u64,
     },
@@ -491,6 +509,27 @@ fn validate(action: &Action) -> Result<(), String> {
                 return bad("`expect_status` and `expect_error` exclude each other");
             }
         }
+        Action::SignCertificate {
+            station,
+            valid_days,
+            expect_status,
+            expect_error,
+            timeout_ms,
+            ..
+        } => {
+            check_wait(*timeout_ms)?;
+            if station.is_empty() {
+                return bad("`station` must not be empty");
+            }
+            if *expect_error && expect_status.is_some() {
+                return bad("`expect_status` and `expect_error` exclude each other");
+            }
+            let options = SignOptions {
+                valid_days: *valid_days,
+                expired: false,
+            };
+            options.check()?;
+        }
         Action::Sleep { ms } if *ms > MAX_WAIT_MS => {
             return bad("`ms` must be at most 86400000 (one day)");
         }
@@ -580,6 +619,7 @@ impl Step {
             Action::WaitStation { .. } => "wait_station",
             Action::WaitCall { .. } => "wait_call",
             Action::Call { .. } => "call",
+            Action::SignCertificate { .. } => "sign_certificate",
             Action::Sleep { .. } => "sleep",
             Action::Respond { .. } => "respond",
             Action::ClearRespond { .. } => "clear_respond",
@@ -608,6 +648,7 @@ impl Step {
                 None => format!("wait_call {call}"),
             },
             Action::Call { station, call, .. } => format!("call {station} {call}"),
+            Action::SignCertificate { station, .. } => format!("sign_certificate {station}"),
             Action::Sleep { ms } => format!("sleep {ms} ms"),
             Action::Respond { call, .. } => format!("respond {call}"),
             Action::ClearRespond { call, .. } => format!("clear_respond {call}"),
@@ -1101,6 +1142,42 @@ impl Runner<'_> {
                     ));
                 }
                 self.capture(capture, &answer)
+            }
+            Action::SignCertificate {
+                station,
+                valid_days,
+                expired,
+                expect_status,
+                expect_error,
+                timeout_ms,
+            } => {
+                let station = self.sub_str("station", station)?;
+                let expect_status = expect_status
+                    .as_deref()
+                    .map(|s| self.sub_str("expect_status", s))
+                    .transpose()?;
+                let options = SignOptions {
+                    valid_days: *valid_days,
+                    expired: *expired,
+                };
+                let timeout = Duration::from_millis(*timeout_ms);
+                let sent = self
+                    .handle
+                    .sign_certificate(&station, options, Some(timeout));
+                let Ok(result) = tokio::time::timeout(timeout + Duration::from_secs(1), sent).await
+                else {
+                    return Err(format!(
+                        "CertificateSigned was still queued after {timeout_ms} ms"
+                    ));
+                };
+                check_answer(
+                    result,
+                    "CertificateSigned",
+                    expect_status.as_deref(),
+                    *expect_error,
+                    &mut self.evidence,
+                )
+                .map(drop)
             }
             Action::Sleep { ms } => {
                 tokio::time::sleep(Duration::from_millis(*ms)).await;

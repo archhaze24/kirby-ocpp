@@ -379,6 +379,7 @@ fn build_config(cli: &mut Cli) -> Result<CsmsConfig, String> {
     if let (Some(cert), Some(key)) = (&cli.tls_cert, &cli.tls_key) {
         load_tls(&mut config, cert, key, cli.tls_client_ca.as_deref())?;
     }
+    config.signing_ca = cli.load_signing_ca()?;
     Ok(config)
 }
 

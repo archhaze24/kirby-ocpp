@@ -25,6 +25,7 @@ pub(super) const ROUTES: Routes = &[
     ("/v1/actions", &["GET"]),
     ("/v1/calls", &["POST"]),
     ("/v1/stations/{id}/calls", &["POST"]),
+    ("/v1/stations/{id}/certificates/sign", &["POST"]),
     ("/v1/stations/{id}/rules", &["GET"]),
     (
         "/v1/stations/{id}/rules/{action}",
