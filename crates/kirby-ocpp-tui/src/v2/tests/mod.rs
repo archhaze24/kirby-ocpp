@@ -1,6 +1,8 @@
-//! Tests of the OCPP 2.x UI: `app.rs` (model) and `ui.rs` (render).
+//! Tests of the OCPP 2.x UI: `app.rs` (model), `ui.rs` (render) and `features.rs` (the
+//! certificate, DER, event stream, payment and dynamic external limit actions).
 
 mod app;
+mod features;
 mod ui;
 
 use kirby_ocpp_core::StationConfig;

@@ -10,7 +10,9 @@ use kirby_ocpp_core::station::Event;
 use kirby_ocpp_core::station2::{Command2, EvseSnapshot, Outcome2, Snapshot2};
 use kirby_ocpp_core::timefmt::TimeMode;
 
-use super::actions::{ActionDef2, ActionId2, Context2, Tab2, catalog2, disabled_reason2};
+use super::actions::{
+    ActionDef2, ActionId2, Context2, Tab2, catalog2, disabled_reason2, is_v21_only,
+};
 use super::browser::DeviceBrowser;
 use crate::app::{Detail, DetailsView, Focus, Notice, NoticeLevel, PendingCall, ScenarioView};
 use crate::forms::{Choice, Form};
@@ -186,14 +188,10 @@ impl App2 {
                 def.desc = def.desc.replace("OCPP 2.0.1", "OCPP 2.1");
             }
         } else {
-            // Transaction limits and priority charging exist only in 2.1; without an entry the
-            // keys and the palette do nothing for them.
-            catalog.retain(|def| {
-                !matches!(
-                    def.id,
-                    ActionId2::TransactionLimit | ActionId2::PriorityCharging
-                )
-            });
+            // Transaction limits, priority charging, DER alarms, dynamic external limits,
+            // payment and event streams exist only in 2.1; without an entry the keys and the
+            // palette do nothing for them.
+            catalog.retain(|def| !is_v21_only(def.id));
         }
         let evse = snapshot.evses.first().map_or(0, |e| e.id);
         Self {

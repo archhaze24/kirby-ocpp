@@ -153,19 +153,22 @@ pub(super) fn meter_custom_form(evse: u32, max_evse: u32) -> Form {
     )
 }
 
-/// A limit of the external system: the EVSE (0 is the whole station), the value and its unit.
-pub(super) fn external_limit_form(max_evse: u32) -> Form {
-    Form::generic(
-        EXTERNAL_LIMIT,
-        "External limit",
-        vec![
-            Field::new("EVSE (0 = whole station)", FieldKind::StationEvse, "0"),
-            Field::new("limit", FieldKind::Limit, "16"),
-            Field::new("unit", FieldKind::Select, "")
-                .with_options(vec!["A".to_owned(), "W".to_owned()]),
-        ],
-        max_evse,
-    )
+/// A limit of the external system: the EVSE (0 is the whole station), the value and its unit;
+/// on OCPP 2.1 also its kind, a constraint or local generation (K27, added on top).
+pub(super) fn external_limit_form(max_evse: u32, protocol: Protocol) -> Form {
+    let mut fields = vec![
+        Field::new("EVSE (0 = whole station)", FieldKind::StationEvse, "0"),
+        Field::new("limit", FieldKind::Limit, "16"),
+        Field::new("unit", FieldKind::Select, "")
+            .with_options(vec!["A".to_owned(), "W".to_owned()]),
+    ];
+    if protocol == Protocol::V21 {
+        fields.push(Field::new("kind", FieldKind::Select, "").with_options(vec![
+            "external constraint".to_owned(),
+            "local generation (added on top)".to_owned(),
+        ]));
+    }
+    Form::generic(EXTERNAL_LIMIT, "External limit", fields, max_evse)
 }
 
 /// A station-side limit of the ongoing transaction (2.1); every limit is optional.
@@ -365,14 +368,14 @@ pub(super) fn choice_effect(c: &Choice) -> Option<Effect2> {
 }
 
 /// What a submitted form sends.
-struct Planned {
-    label: String,
-    commands: Vec<Command2>,
-    show_response: bool,
+pub(super) struct Planned {
+    pub(super) label: String,
+    pub(super) commands: Vec<Command2>,
+    pub(super) show_response: bool,
 }
 
 impl Planned {
-    fn one(label: impl Into<String>, command: Command2, show_response: bool) -> Self {
+    pub(super) fn one(label: impl Into<String>, command: Command2, show_response: bool) -> Self {
         Self {
             label: label.into(),
             commands: vec![command],
@@ -382,27 +385,27 @@ impl Planned {
 }
 
 /// A problem with one field of a submitted form: the field index and the text for it.
-type FieldProblem = (usize, String);
+pub(super) type FieldProblem = (usize, String);
 
-fn text(values: &[FieldValue], i: usize) -> &str {
+pub(super) fn text(values: &[FieldValue], i: usize) -> &str {
     match values.get(i) {
         Some(FieldValue::Text(t)) => t,
         _ => "",
     }
 }
 
-fn selected(values: &[FieldValue], i: usize) -> (usize, &str) {
+pub(super) fn selected(values: &[FieldValue], i: usize) -> (usize, &str) {
     match values.get(i) {
         Some(FieldValue::Select { index, value }) => (*index, value),
         _ => (0, ""),
     }
 }
 
-fn optional(s: &str) -> Option<String> {
+pub(super) fn optional(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_owned())
 }
 
-fn number<T: std::str::FromStr>(
+pub(super) fn number<T: std::str::FromStr>(
     values: &[FieldValue],
     i: usize,
     what: &str,
@@ -413,7 +416,7 @@ fn number<T: std::str::FromStr>(
 }
 
 /// An optional finite number above 0: `None` for an empty field.
-fn optional_positive_f64(
+pub(super) fn optional_positive_f64(
     values: &[FieldValue],
     i: usize,
     what: &str,
@@ -429,7 +432,7 @@ fn optional_positive_f64(
 }
 
 /// An optional whole number above 0: `None` for an empty field.
-fn optional_positive_i64(
+pub(super) fn optional_positive_i64(
     values: &[FieldValue],
     i: usize,
     what: &str,
@@ -512,12 +515,18 @@ fn plan(
                 "chargingRateUnit": unit,
                 "chargingSchedulePeriod": [{"startPeriod": 0, "limit": limit}],
             });
+            // The kind field exists on 2.1 only; without it the limit is a constraint.
+            let local_generation = selected(values, 3).0 == 1;
             Ok(Planned::one(
-                "set external limit",
+                if local_generation {
+                    "set local generation"
+                } else {
+                    "set external limit"
+                },
                 Command2::SetExternalLimit {
                     evse,
                     limit: schedule,
-                    local_generation: false,
+                    local_generation,
                 },
                 false,
             ))
@@ -627,7 +636,7 @@ fn plan(
                 false,
             ))
         }
-        _ => Err((0, "unknown form".to_owned())),
+        _ => super::feature_forms::plan(kind, values, evse, protocol),
     }
 }
 

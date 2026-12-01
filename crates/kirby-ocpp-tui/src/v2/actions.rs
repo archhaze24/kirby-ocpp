@@ -57,7 +57,8 @@ impl Tab2 {
 }
 
 /// Every action of the 2.x UI. Actions without a 2.x meaning (connector status, rules,
-/// configuration keys, local list, profiles, certificates, diagnostics, firmware) have no id.
+/// configuration keys, local list, profiles, the certificate browser, diagnostics, firmware)
+/// have no id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ActionId2 {
     // Station
@@ -95,6 +96,28 @@ pub enum ActionId2 {
     DataTransfer,
     VendorPing,
     RawCall,
+    // Certificates, DER, event streams, payment and dynamic limits; their forms are in
+    // `feature_forms.rs`, the 2.1-only ones are listed by [`is_v21_only`].
+    /// Station: a key pair, a CSR and `SignCertificate`.
+    RequestCertificate,
+    /// Station: `GetCertificateStatus` for the V2G chain (OCSP).
+    CertificateStatus,
+    /// Station: `Get15118EVCertificate` for an EV contract certificate.
+    EvCertificate,
+    /// Station: `NotifyDERAlarm` for a simulated grid event (2.1).
+    DerAlarm,
+    /// EVSE: a Dynamic limit of the external system (2.1).
+    UpdateExternalLimit,
+    /// Transaction: the driver pays at the payment terminal (2.1).
+    PayByCard,
+    /// Transaction: `VatNumberValidation` (2.1).
+    ValidateVatNumber,
+    /// Transaction: the URL of the dynamic QR code (2.1).
+    WebPaymentUrl,
+    /// Data: a hardwired monitor with a periodic event stream (2.1).
+    OpenEventStream,
+    /// Data: flush and close a periodic event stream (2.1).
+    CloseEventStream,
     // Logs
     LogCopySelected,
     LogCopyVisible,
@@ -152,8 +175,10 @@ fn def(id: ActionId2, tab: Tab2, key: char, label: &str, desc: &str) -> ActionDe
 ///
 /// Letters keep their 1.6 meaning when the action is the same. Nothing is listed that has no
 /// OCPP 2.0.1 counterpart: connector status is derived from the EVSE state, rules name 1.6
-/// actions, configuration keys are the device model, and the local list, charging profiles,
-/// certificates, diagnostics and firmware are not part of the emulated station.
+/// actions, configuration keys are the device model, the local list and charging profiles
+/// have no browser, and diagnostics and firmware are not part of the emulated station. The
+/// certificates have actions but no browser. A 2.0.1 station drops the 2.1-only entries
+/// (see [`is_v21_only`]).
 #[must_use]
 pub fn catalog2(scenarios: &[Scenario]) -> Vec<ActionDef2> {
     use ActionId2 as A;
@@ -330,6 +355,77 @@ pub fn catalog2(scenarios: &[Scenario]) -> Vec<ActionDef2> {
             "Compose any station-to-CSMS CALL, validated against the OCPP 2.0.1 schema.",
         ),
         def(
+            A::RequestCertificate,
+            T::Station,
+            'C',
+            "Request certificate...",
+            "Make a key pair and a CSR and send SignCertificate: the charging station certificate, the V2G certificate (needs ISO15118Ctrlr.SeccId) or one for both.",
+        ),
+        def(
+            A::CertificateStatus,
+            T::Station,
+            'O',
+            "Check certificate status (OCSP)",
+            "Send GetCertificateStatus for each certificate of the V2G chain that names an OCSP responder; shows the last answer.",
+        ),
+        def(
+            A::EvCertificate,
+            T::Station,
+            'E',
+            "EV contract certificate...",
+            "Send Get15118EVCertificate with an EXI request of the EV (install or update a contract certificate); shows the answer.",
+        ),
+        def(
+            A::DerAlarm,
+            T::Station,
+            'A',
+            "DER alarm...",
+            "Report a simulated grid event for an active DER control, or its end (NotifyDERAlarm, 2.1).",
+        ),
+        def(
+            A::UpdateExternalLimit,
+            T::Evse,
+            'u',
+            "Update external limit...",
+            "Update a Dynamic limit of the external system on an EVSE or the whole station (2.1); a significant change notifies the CSMS.",
+        ),
+        def(
+            A::PayByCard,
+            T::Transaction,
+            // `p` plugs in on the EVSE tab and starts the flow the help of this tab describes.
+            'y',
+            "Pay by card...",
+            "The driver pays at the payment terminal (2.1): the card becomes a DirectPayment token and acts as a presented token.",
+        ),
+        def(
+            A::ValidateVatNumber,
+            T::Transaction,
+            'V',
+            "Validate VAT number...",
+            "Send VatNumberValidation (2.1); an accepted number goes on the settlement of the card payment.",
+        ),
+        def(
+            A::WebPaymentUrl,
+            T::Transaction,
+            'u',
+            "Web payment URL...",
+            "Build the URL of the dynamic QR code of an EVSE (2.1), with optional limits; c copies it.",
+        ),
+        def(
+            A::OpenEventStream,
+            T::Data,
+            'o',
+            "Open event stream...",
+            "Monitor a device-model variable and stream its values with NotifyPeriodicEventStream (2.1).",
+        ),
+        def(
+            A::CloseEventStream,
+            T::Data,
+            'O',
+            "Close event stream...",
+            "Send the buffered values of a periodic event stream, then ClosePeriodicEventStream (2.1).",
+        ),
+        def(
             A::LogCopySelected,
             T::Logs,
             'y',
@@ -410,6 +506,40 @@ pub fn catalog2(scenarios: &[Scenario]) -> Vec<ActionDef2> {
         "Stop the running scenario.",
     ));
     v
+}
+
+/// Whether `id` exists only on an OCPP 2.1 station; a 2.0.1 station has no catalogue entry
+/// for it, so its key and the palette do nothing.
+#[must_use]
+pub fn is_v21_only(id: ActionId2) -> bool {
+    use ActionId2 as A;
+    matches!(
+        id,
+        A::TransactionLimit
+            | A::PriorityCharging
+            | A::DerAlarm
+            | A::UpdateExternalLimit
+            | A::PayByCard
+            | A::ValidateVatNumber
+            | A::WebPaymentUrl
+            | A::OpenEventStream
+            | A::CloseEventStream
+    )
+}
+
+/// Why a DER alarm or an event stream close cannot run: nothing in the snapshot to act on.
+fn feature_reason(id: ActionId2, snap: &Snapshot2) -> Option<String> {
+    match id {
+        ActionId2::DerAlarm
+            if !snap.der_controls.iter().any(|c| c.active) && snap.der_alarm.is_none() =>
+        {
+            Some("no DER control is active".to_owned())
+        }
+        ActionId2::CloseEventStream if snap.event_streams.is_empty() => {
+            Some("no event stream is open".to_owned())
+        }
+        _ => None,
+    }
 }
 
 /// The palette rows of a catalogue; palette results index into the catalogue.
@@ -493,6 +623,14 @@ pub(super) fn disabled_reason2(id: ActionId2, cx: &Context2<'_>) -> Option<Strin
             need_evse()
         }
         A::StopTransaction | A::ChargingState | A::PriorityCharging => need_evse().or_else(need_tx),
+        A::RequestCertificate
+        | A::CertificateStatus
+        | A::EvCertificate
+        | A::DerAlarm
+        | A::ValidateVatNumber
+        | A::OpenEventStream
+        | A::CloseEventStream => need_conn().or_else(|| feature_reason(id, snap)),
+        A::PayByCard | A::WebPaymentUrl => need_evse(),
         A::LogCopySelected if !cx.log_has_selection => {
             Some("the log has no selected row".to_owned())
         }

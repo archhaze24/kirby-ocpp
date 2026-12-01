@@ -189,14 +189,14 @@ pub(super) fn evses(f: &mut Frame<'_>, app: &App2, area: Rect) {
     f.render_stateful_widget(table, area, &mut state);
 }
 
-fn kv(k: &str, v: impl Into<String>) -> Line<'static> {
+pub(super) fn kv(k: &str, v: impl Into<String>) -> Line<'static> {
     Line::from(vec![
         Span::styled(format!("{k:<17}"), dim()),
         Span::raw(truncate(&v.into(), 120)),
     ])
 }
 
-fn when(t: DateTime<Utc>) -> String {
+pub(super) fn when(t: DateTime<Utc>) -> String {
     t.format("%H:%M:%S").to_string()
 }
 
@@ -262,6 +262,7 @@ fn station_lines(app: &App2) -> Vec<Line<'static>> {
     if let Some(why) = &s.reconnect_stopped {
         v.push(kv("reconnect", format!("stopped: {}", sanitize(why))));
     }
+    v.extend(super::feature_panes::station_lines(s));
     v.push(kv("vendor", sanitize(&app.vendor)));
     v
 }
@@ -387,6 +388,7 @@ fn evse_lines(app: &App2, transaction_first: bool) -> Vec<Line<'static>> {
         .as_ref()
         .map_or_else(|| vec![kv("transaction", "none")], transaction_lines);
     tx.extend(evse_extra_lines(evse));
+    tx.extend(super::feature_panes::evse_lines(&app.snapshot, evse.id));
     if transaction_first {
         let mut v = tx;
         v.extend(base);

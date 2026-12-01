@@ -119,7 +119,7 @@ pub fn update2(app: &mut App2, msg: Msg2) -> Vec<Effect2> {
                     }
                     Command2::DataTransfer { .. } => Some("DataTransfer".to_owned()),
                     Command2::SendRaw { action, .. } => Some(action.clone()),
-                    _ => None,
+                    _ => super::feature_forms::pending_action(command).map(str::to_owned),
                 }),
                 since: Instant::now(),
                 done: crate::done::done_text2(commands, &app.snapshot),
@@ -199,6 +199,12 @@ fn command_done(
     result: Result<Outcome2, String>,
     done: Option<String>,
 ) {
+    // The answers of the certificate, payment and event stream actions have their own texts.
+    if let Ok(Outcome2::Response { payload }) = &result
+        && super::feature_forms::response(app, label, payload)
+    {
+        return;
+    }
     match result {
         Err(e) => app.notify(NoticeLevel::Error, format!("{label}: {e}")),
         Ok(Outcome2::Response { payload }) if show_response => {
@@ -312,7 +318,9 @@ impl App2 {
                     .map_or(1, |c| c.id);
                 plain(fx, Command2::StatusNotification { evse, connector });
             }
-            ActionId2::ExternalLimit => self.mode = Mode2::Form(external_limit_form(max_evse)),
+            ActionId2::ExternalLimit => {
+                self.mode = Mode2::Form(external_limit_form(max_evse, self.protocol));
+            }
             ActionId2::ClearExternalLimit => {
                 self.mode = Mode2::Form(clear_external_limit_form(max_evse));
             }
@@ -359,6 +367,16 @@ impl App2 {
                 true,
             ),
             ActionId2::RawCall => self.mode = Mode2::Form(raw_call_form(self.protocol)),
+            ActionId2::RequestCertificate
+            | ActionId2::CertificateStatus
+            | ActionId2::EvCertificate
+            | ActionId2::DerAlarm
+            | ActionId2::UpdateExternalLimit
+            | ActionId2::PayByCard
+            | ActionId2::ValidateVatNumber
+            | ActionId2::WebPaymentUrl
+            | ActionId2::OpenEventStream
+            | ActionId2::CloseEventStream => super::feature_forms::run(self, id, fx),
             ActionId2::LogCopySelected => {
                 if let Some(e) = self.log.selected() {
                     fx.push(Effect2::Copy {

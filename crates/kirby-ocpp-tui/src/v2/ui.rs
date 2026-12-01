@@ -1,6 +1,7 @@
 //! Drawing of the OCPP 2.x UI. `draw2` is a pure function of the [`App2`]; it never mutates
 //! it.
 
+use kirby_ocpp_core::ocpp::Protocol;
 use kirby_ocpp_core::ocpp::v2::types::WireEnum;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -393,7 +394,11 @@ pub fn help_sections2(app: &App2) -> Vec<HelpSection> {
         )),
         Tab2::Data => lines.push(row(
             "",
-            "Vendor messages and raw CALLs checked against the OCPP schema.",
+            if app.protocol == Protocol::V21 {
+                "Vendor messages, raw CALLs checked against the OCPP schema, and periodic event streams of device-model variables."
+            } else {
+                "Vendor messages and raw CALLs checked against the OCPP schema."
+            },
         )),
         Tab2::Logs => lines.push(row(
             "",

@@ -222,7 +222,8 @@ fn actions_without_a_2_0_1_meaning_are_not_in_the_catalogue_or_the_palette() {
         "config keys",
         "local auth",
         "charging profiles",
-        "certificate",
+        // The certificates have actions (request, status, EV certificate) but no browser.
+        "view certificates",
         "diagnostics",
         "firmware",
         "idtag",

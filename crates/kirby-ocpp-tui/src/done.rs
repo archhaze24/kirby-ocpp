@@ -162,7 +162,38 @@ pub fn done_text2(commands: &[Command2], snapshot: &Snapshot2) -> Option<String>
         }
         Command2::DataTransfer { .. } => "Sent DataTransfer".to_owned(),
         Command2::SendRaw { action, .. } => format!("Sent {}", sanitize(action)),
+        Command2::SetExternalLimit {
+            evse,
+            local_generation: true,
+            ..
+        } => format!("Set local generation on EVSE {evse}"),
         Command2::SetExternalLimit { evse, .. } => format!("Set the external limit on EVSE {evse}"),
+        Command2::UpdateExternalLimit { evse, .. } => {
+            format!("Updated the external limit on EVSE {evse}")
+        }
+        Command2::DerAlarm {
+            control_type,
+            grid_event_fault,
+            ended,
+            ..
+        } => {
+            if *ended {
+                format!("Reported the end of the {} alarm", sanitize(control_type))
+            } else {
+                format!(
+                    "Sent NotifyDERAlarm ({}, {})",
+                    sanitize(control_type),
+                    sanitize(grid_event_fault)
+                )
+            }
+        }
+        Command2::CloseEventStream { id, remove_monitor } => {
+            if *remove_monitor {
+                format!("Closed event stream {id} and removed its monitor")
+            } else {
+                format!("Closed event stream {id}; its monitor reports with NotifyEvent")
+            }
+        }
         Command2::ClearExternalLimit { evse } => {
             format!("Cleared the external limit on EVSE {evse}")
         }

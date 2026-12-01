@@ -5,13 +5,17 @@
 //! ([`crate::forms`]), the overlay drawing functions ([`crate::ui::overlays`]), the palette
 //! ([`crate::palette`]), the log view ([`crate::logview`]) and the terminal guard.
 //!
-//! File ownership: `app.rs`, `actions.rs`, `keys.rs`, `forms.rs`, `update.rs` and
-//! `tests/app.rs` are the model; `ui.rs`, `panes.rs`, `browser.rs`, `run.rs` and
-//! `tests/ui.rs` are the view and the loop.
+//! File ownership: `app.rs`, `actions.rs`, `keys.rs`, `forms.rs`, `feature_forms.rs`
+//! (certificates, DER, event streams, payment, dynamic external limits), `update.rs` and
+//! `tests/app.rs` are the model; `ui.rs`, `panes.rs`, `feature_panes.rs`, `browser.rs`,
+//! `run.rs` and `tests/ui.rs` are the view and the loop; `tests/features.rs` covers both
+//! for the feature actions.
 
 mod actions;
 mod app;
 mod browser;
+mod feature_forms;
+mod feature_panes;
 mod fleet;
 mod forms;
 mod keys;
