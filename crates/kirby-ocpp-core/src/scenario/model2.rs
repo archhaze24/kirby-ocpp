@@ -222,10 +222,23 @@ pub enum Action2 {
         unit: Option<crate::ocpp::v2::messages::ChargingRateUnit>,
         #[serde(default)]
         local_generation: bool,
+        /// V2X: the setpoint of a profile with `operationMode` `ExternalSetpoint` (Q05).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        setpoint: Option<f64>,
     },
     /// The external system releases its limits on an EVSE (0 is the whole station).
     ClearExternalLimit {
         evse: u32,
+    },
+    /// ISO 15118: the EV announces a new departure time and/or target SoC and sends its
+    /// charging needs again; see
+    /// [`Command2::EvChargingNeeds`](crate::station2::Command2::EvChargingNeeds).
+    EvChargingNeeds {
+        evse: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        departure_s: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_soc: Option<u8>,
     },
     /// Wait until the station snapshot satisfies `condition`.
     WaitFor {
@@ -323,6 +336,9 @@ const NEUTRAL_TAGS: [&str; 11] = [
 /// Steps of the external system (smart charging) in every 2.x file.
 const EXTERNAL_TAGS: [&str; 2] = ["external_limit", "clear_external_limit"];
 
+/// Steps of the ISO 15118 EV in every 2.x file.
+const ISO15118_TAGS: [&str; 1] = ["ev_charging_needs"];
+
 /// Steps typed by [`Action2`], with their aliases.
 const V201_TAGS: [&str; 20] = [
     "plug",
@@ -387,6 +403,7 @@ fn known_tags(protocol: Protocol) -> impl Iterator<Item = &'static str> {
         .chain(["repeat"])
         .chain(V201_TAGS)
         .chain(EXTERNAL_TAGS)
+        .chain(ISO15118_TAGS)
         .chain(v21.iter().copied())
 }
 
@@ -441,7 +458,11 @@ pub(super) fn parse_action(
             protocol.ocpp_version()
         ));
     }
-    if !V201_TAGS.contains(&tag) && !EXTERNAL_TAGS.contains(&tag) && !V21_TAGS.contains(&tag) {
+    if !V201_TAGS.contains(&tag)
+        && !EXTERNAL_TAGS.contains(&tag)
+        && !ISO15118_TAGS.contains(&tag)
+        && !V21_TAGS.contains(&tag)
+    {
         let list = known_tags(protocol)
             .map(|name| format!("`{name}`"))
             .collect::<Vec<_>>()
@@ -604,6 +625,7 @@ pub(super) fn retarget_steps(steps: &mut [Step], evse: Option<u32>, id_token: Op
                 | Action2::WebPaymentUrl { evse: e, .. }
                 | Action2::PayByCard { evse: Some(e), .. }
                 | Action2::ValidateVatNumber { evse: Some(e), .. }
+                | Action2::EvChargingNeeds { evse: e, .. }
                 | Action2::WaitFor {
                     condition:
                         Condition2::ConnectorStatus { evse: e, .. }
@@ -673,6 +695,7 @@ impl Action2 {
             Self::ExternalLimit { .. } => "external_limit",
             Self::UpdateExternalLimit { .. } => "update_external_limit",
             Self::ClearExternalLimit { .. } => "clear_external_limit",
+            Self::EvChargingNeeds { .. } => "ev_charging_needs",
             Self::WaitFor { .. } => "wait_for",
             Self::RequestCertificate { .. } => "request_certificate",
             Self::CertificateStatus {} => "certificate_status",
@@ -969,6 +992,7 @@ impl Action2 {
             return Err("`max_chains` must be 0 or more".to_owned());
         }
         self.validate_payment_and_limit_numbers()?;
+        self.validate_ev_needs()?;
         if let Self::WaitFor { timeout_ms, .. } = self {
             if *timeout_ms == 0 {
                 return Err("`timeout_ms` must be positive".to_owned());
@@ -1022,6 +1046,30 @@ impl Action2 {
             && !(limit.is_finite() && *limit >= 0.0)
         {
             return Err("`limit` must be 0 or more".to_owned());
+        }
+        if let Self::UpdateExternalLimit {
+            setpoint: Some(setpoint),
+            ..
+        } = self
+            && !setpoint.is_finite()
+        {
+            return Err("`setpoint` must be a number".to_owned());
+        }
+        Ok(())
+    }
+
+    /// The numbers of `ev_charging_needs`.
+    fn validate_ev_needs(&self) -> Result<(), String> {
+        if let Self::EvChargingNeeds {
+            evse, target_soc, ..
+        } = self
+        {
+            if *evse == 0 {
+                return Err("`evse` must be 1 or more".to_owned());
+            }
+            if target_soc.is_some_and(|soc| soc == 0 || soc > 100) {
+                return Err("`target_soc` must be 1 to 100".to_owned());
+            }
         }
         Ok(())
     }

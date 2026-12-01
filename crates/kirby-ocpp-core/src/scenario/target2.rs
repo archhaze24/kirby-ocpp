@@ -379,14 +379,25 @@ fn v201_commands(action: &Action2) -> Result<Vec<Command2>, String> {
             limit,
             unit,
             local_generation,
+            setpoint,
         } => vec![Command2::UpdateExternalLimit {
             evse,
             profile_id,
             limit,
             unit,
             local_generation,
+            setpoint,
         }],
         Action2::ClearExternalLimit { evse } => vec![Command2::ClearExternalLimit { evse }],
+        Action2::EvChargingNeeds {
+            evse,
+            departure_s,
+            target_soc,
+        } => vec![Command2::EvChargingNeeds {
+            evse,
+            departure_s,
+            target_soc,
+        }],
         Action2::WaitFor { .. } => return Err("not a command".to_owned()),
         Action2::RequestCertificate { certificate_type } => {
             vec![Command2::RequestCertificate { certificate_type }]
