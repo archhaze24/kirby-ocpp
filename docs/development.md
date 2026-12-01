@@ -109,7 +109,7 @@ Start from the table in [Architecture](architecture.md#where-each-concern-lives)
 ### Add an emulator command
 
 1. Add a variant to `Command` in `station/command.rs` (plain serde data) and, if useful, a typed helper on `StationHandle`.
-2. Execute it in `station/commands.rs`; put pure logic in its own module with unit tests.
+2. Execute it in `station/commands.rs`; put pure logic in its own module with unit tests. Classify it in `Command::awaits_call` (`station/command.rs`; `Command2::awaits_call` for a 2.x command): `true` when its answer can wait on a CALL, so a ticketed send defers it until the CALL queue is idle and a timed-out step can still withdraw it.
 3. If the UI needs new state, add it to `station/snapshot.rs` (and `views.rs`); bump `STORE_VERSION` if it is persisted.
 4. Add a scenario action in `scenario/model.rs` / `runner.rs` if scripts should reach it.
 5. Test in `kirby-ocpp-core/tests/it/`.

@@ -68,9 +68,13 @@ curl -s -X POST 'localhost:9200/v1/stations/CP-1/steps?timeout_ms=60000' -d '{"a
 ```
 
 - The step runs on the live station. Its connection, transactions and state stay as they are, exactly as if the next step of a scenario ran.
-- The answer is `200` with `{"ok":<bool>,"step":{...}}`. `step` is the step entry of a [run report](scenarios.md#reports): name, action, status, duration, message and failure evidence. `ok` is `true` when the step passed.
+- The answer is `200` with `{"ok":<bool>,"step":{...},"command":...}`. `step` is the step entry of a [run report](scenarios.md#reports): name, action, status, duration, message and failure evidence. `ok` is `true` when the step passed.
+- `command` tells what became of the station command the step sent: `"started"` when the station ran it (also when the step failed, or timed out after the command went out), `"withdrawn"` when the step ended before the command's turn came, so the station never ran it, and `null` for steps that send no command (`sleep`, `wait_for`, or a step refused before it sent anything).
 - A step that fails on the protocol level is still `200`, with `ok:false`. Examples: a rejected token, a CALLERROR, an expectation that does not hold.
-- `timeout_ms` (1 to 86400000, default 30000) bounds the whole step. A step still running then fails with `step timed out after N ms`. A command the step already gave the station is not withdrawn: a CALL still waiting behind another one goes out later and its answer applies, so read the station or the log before you retry.
+- `timeout_ms` (1 to 86400000, default 30000) bounds the whole step. A step still running then fails with `step timed out after N ms`, followed by what happened to its command:
+  - `; the command was withdrawn before it was sent` (`command:"withdrawn"`). A command whose answer waits on a CALL (`heartbeat`, `authorize`, `start_tx`, `send_raw`, ...) runs only when no other CALL is queued or waiting for an answer. Until then it can be withdrawn: no state change, no CALL, nothing recorded.
+  - `; the command was already sent and still runs, its answer applies` (`command:"started"`). Read the station or the log before you retry.
+- A client that closes its connection before the answer ends the step the same way: a command still waiting for its turn is withdrawn.
 - One step runs at a time per station. A second request meanwhile gets `409` `station_busy`. Different stations of a fleet run steps in parallel.
 - Steps that only make sense inside a scenario get `400` `unsupported_step`: `expect_call`, `expect_reply` and `repeat`.
 - `reply` passes as soon as the reply is armed, and the reply stays armed until it has answered `times` CSMS CALLs. A scenario with `reply` steps that ends in the terminal UI disarms it too. `must_fire` needs a scenario (`400`).

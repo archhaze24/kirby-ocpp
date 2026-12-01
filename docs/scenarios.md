@@ -163,7 +163,7 @@ Rules:
 - Counter names are reserved: a `[vars]` entry or a `capture` name equal to a counter name used by any `repeat` of the scenario (`i`, `i0`, or the `var` name and its `0` twin) is a load error. A `var` must be a valid variable name and not `station_id` or `index`.
 - `capture` inside a loop overwrites the variable on every iteration; later steps see the latest value.
 - Report shape: loops are expanded, so the report, `--report` JSON and JUnit stay flat. The `repeat` step itself has no row; every executed step has one, named `<name> [<n>]` with the iteration path (`plug [2]`, in a nested loop `plug [2.3]`). `index` counts the expanded steps from 0, and the TUI Scenarios tab lists them the same way. Steps outside loops keep their plain name.
-- A failing step stops the whole scenario: the rest of the iteration and all later iterations and steps are reported as `skipped` (never more rows than the 10000 step cap). Cancelling and `--timeout` behave as for flat steps: the step in flight fails with `cancelled`, the rest is skipped.
+- A failing step stops the whole scenario: the rest of the iteration and all later iterations and steps are reported as `skipped` (never more rows than the 10000 step cap). Cancelling and `--timeout` behave as for flat steps: the step in flight fails with a reason that starts with `cancelled` (see [Actions](#actions) for what becomes of its command), the rest is skipped.
 
 ### Actions
 
@@ -201,7 +201,7 @@ Value sets:
 * `error_code`: `ConnectorLockFailure`, `EVCommunicationError`, `GroundFailure`, `HighTemperature`, `InternalError`, `LocalListConflict`, `NoError`, `OtherError`, `OverCurrentFailure`, `PowerMeterFailure`, `PowerSwitchFailure`, `ReaderFailure`, `ResetFailure`, `UnderVoltage`, `OverVoltage`, `WeakSignal`.
 * `reason`: `EmergencyStop`, `EVDisconnected`, `HardReset`, `Local`, `Other`, `PowerLoss`, `Reboot`, `Remote`, `SoftReset`, `UnlockCommand`, `DeAuthorized`.
 
-Steps that send a CALL (`start_tx`, `send_raw`, ...) finish when the CSMS has answered or the call timed out (`--call-timeout-ms`).
+Steps that send a CALL (`start_tx`, `send_raw`, ...) finish when the CSMS has answered or the call timed out (`--call-timeout-ms`). Their command runs only once no other CALL is queued or waiting for an answer, so its CALLs go out right away. A run that is stopped before then (`--timeout`, a signal, the terminal UI) withdraws it: the step fails with `cancelled; the command was withdrawn before it was sent`, and the station never runs it. A command that already went out keeps running, and the reason says so: `cancelled; the command was already sent and still runs, its answer applies`.
 
 ### wait_for conditions
 
@@ -464,7 +464,7 @@ kirby-ocpp [station options] run --scenario NAME_OR_FILE [--report report.json] 
 | `--scenario NAME_OR_FILE` | Required. Built-in name or TOML file |
 | `--report PATH` | Write the report as JSON |
 | `--junit PATH` | Write a JUnit XML report |
-| `--timeout SECONDS` | Overall limit, connecting included (default 60). On expiry the running step fails with `cancelled` and the rest are skipped |
+| `--timeout SECONDS` | Overall limit, connecting included (default 60). On expiry the running step fails with a reason that starts with `cancelled` (it may add what became of the step's command, see [Actions](#actions)) and the rest are skipped |
 | `--id-tag TAG` | Replace the idTag in the scenario (the `id_token`, 1 to 36 characters for OCPP 2.0.1, 1 to 255 for 2.1) |
 | `--json` | Print events and the report as JSON lines |
 | `--persist` | Keep station state in the state file (a `run` is ephemeral by default) |
