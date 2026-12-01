@@ -5,11 +5,53 @@
 //! (a fault, for example, must know whether it ends a running transaction).
 
 use kirby_ocpp_core::ids::ConnectorId;
+use kirby_ocpp_core::ocpp::types::Measurand;
 use kirby_ocpp_core::ocpp::v2::types::WireEnum;
 use kirby_ocpp_core::station::{Command, ConnectorSnapshot, Snapshot};
 use kirby_ocpp_core::station2::{Command2, Snapshot2};
 
 use crate::text::sanitize;
+
+/// The status line of a 1.6 `MeterValues`: the meter advances by `wh_delta` either way, but
+/// the CSMS sees that energy only with `Energy.Active.Import.Register` in the measurands (the
+/// picked ones, or else `MeterValuesSampledData`).
+fn meter_text(wh_delta: u64, measurands: Option<&[Measurand]>, snapshot: &Snapshot) -> String {
+    const REGISTER: Measurand = Measurand::EnergyActiveImportRegister;
+    let reported = match measurands {
+        Some(picked) => picked.contains(&REGISTER),
+        None => snapshot
+            .config
+            .iter()
+            .find(|item| item.key.eq_ignore_ascii_case("MeterValuesSampledData"))
+            .map(|item| {
+                item.value
+                    .split(',')
+                    .filter_map(|m| m.trim().parse::<Measurand>().ok())
+                    .collect::<Vec<_>>()
+            })
+            // A list without a valid entry falls back to the defaults, which carry the register.
+            .filter(|items| !items.is_empty())
+            .is_none_or(|items| items.contains(&REGISTER)),
+    };
+    let extra = if measurands.is_some() {
+        ", custom measurands"
+    } else {
+        ""
+    };
+    if reported || wh_delta == 0 {
+        format!("Sent meter values (+{wh_delta} Wh{extra})")
+    } else {
+        format!(
+            "Sent meter values ({}); +{wh_delta} Wh counted on the local meter only: {} is not among the measurands",
+            if measurands.is_some() {
+                "custom measurands"
+            } else {
+                "MeterValuesSampledData"
+            },
+            REGISTER.as_str()
+        )
+    }
+}
 
 /// What the status line says when `command` succeeded; `None` leaves the generic text.
 #[must_use]
@@ -58,14 +100,7 @@ pub fn done_text(command: &Command, snapshot: &Snapshot) -> Option<String> {
             wh_delta,
             measurands,
             ..
-        } => {
-            let extra = if measurands.is_some() {
-                ", custom measurands"
-            } else {
-                ""
-            };
-            format!("Sent meter values (+{wh_delta} Wh{extra})")
-        }
+        } => meter_text(*wh_delta, measurands.as_deref(), snapshot),
         Command::DataTransfer { .. } => "Sent DataTransfer".to_owned(),
         Command::DiagnosticsStatusNotification { status } => {
             format!("Sent DiagnosticsStatusNotification ({})", status.as_str())
@@ -290,5 +325,48 @@ mod tests {
         )
         .unwrap();
         assert_eq!(stop, "Stopped the transaction on connector 1 (Local)");
+    }
+
+    #[test]
+    fn a_meter_delta_without_the_energy_register_says_it_stays_local() {
+        use kirby_ocpp_core::ocpp::types::Measurand;
+        use kirby_ocpp_core::station::ConfigItem;
+        let mut snap = Snapshot::initial(&StationConfig::new("ws://h/p"));
+        let c = ConnectorId::new(1);
+        let meter = |measurands: Option<Vec<Measurand>>, snap: &Snapshot| {
+            done_text(
+                &Command::MeterValues {
+                    connector: c,
+                    wh_delta: 120,
+                    measurands,
+                },
+                snap,
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            meter(Some(vec![Measurand::EnergyActiveImportRegister]), &snap),
+            "Sent meter values (+120 Wh, custom measurands)"
+        );
+        let local = meter(Some(vec![Measurand::CurrentExport]), &snap);
+        assert!(
+            local.starts_with("Sent meter values (custom measurands)"),
+            "{local}"
+        );
+        assert!(
+            local.contains("+120 Wh counted on the local meter only"),
+            "{local}"
+        );
+        assert!(local.contains("Energy.Active.Import.Register"), "{local}");
+        // The configured measurands decide when none are picked.
+        snap.config = vec![ConfigItem {
+            key: "MeterValuesSampledData".to_owned(),
+            value: "Voltage".to_owned(),
+            readonly: false,
+            hint: String::new(),
+        }];
+        assert!(meter(None, &snap).contains("local meter only"));
+        snap.config[0].value = "Voltage,Energy.Active.Import.Register".to_owned();
+        assert_eq!(meter(None, &snap), "Sent meter values (+120 Wh)");
     }
 }

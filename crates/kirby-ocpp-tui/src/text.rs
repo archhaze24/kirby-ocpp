@@ -187,7 +187,6 @@ fn wrap_paragraph(p: &str, max: usize, hang: usize, out: &mut Vec<String>) {
         }
     }
     for (gap, word) in tokens {
-        let mut word = word;
         let ww = width(&word);
         let need = gap + ww;
         if line_w + need <= max {
@@ -203,35 +202,30 @@ fn wrap_paragraph(p: &str, max: usize, hang: usize, out: &mut Vec<String>) {
         let indent = if out.len() == start { 0 } else { hang };
         line = " ".repeat(indent);
         line_w = indent;
-        while width(&word) > max - line_w {
-            let room = max - line_w;
-            let mut piece = String::new();
-            let mut used = 0;
-            let mut rest = String::new();
-            for g in word.graphemes(true) {
-                let w = width(g);
-                if rest.is_empty() && used + w <= room.max(1) {
-                    piece.push_str(g);
-                    used += w;
-                } else {
-                    rest.push_str(g);
-                }
+        // A word wider than the row fills whole rows, in one pass over its graphemes (a long
+        // unbroken value must not cost a rescan of its rest per row). A row always takes at
+        // least one grapheme, so a grapheme wider than the row cannot stop the wrap.
+        let mut fresh = true;
+        for g in word.graphemes(true) {
+            let gw = width(g);
+            if !fresh && line_w + gw > max {
+                out.push(std::mem::take(&mut line));
+                line = " ".repeat(hang);
+                line_w = hang;
             }
-            line.push_str(&piece);
-            out.push(std::mem::take(&mut line));
-            line = " ".repeat(hang);
-            line_w = hang;
-            word = rest;
-            if word.is_empty() {
-                break;
-            }
+            line.push_str(g);
+            line_w += gw;
+            fresh = false;
         }
-        line.push_str(&word);
-        line_w += width(&word);
     }
     if !line.trim().is_empty() {
         out.push(line);
     }
+}
+
+/// `n` and its noun, singular for one: `count(1, "row", "rows")` is `1 row`.
+pub fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
 }
 
 /// The failure text of a scenario step without a leading `<step name>: `, which the row or
@@ -490,6 +484,44 @@ mod redact_tests {
         assert!(out[1].ends_with('…'), "{out:?}");
         assert!(out.iter().all(|l| width(l) <= 12));
         assert_eq!(wrap_text("short", 12, 3), ["short"]);
+    }
+
+    #[test]
+    fn a_long_word_splits_into_full_rows_and_keeps_every_grapheme() {
+        // A word that does not fit starts a row of its own and fills whole rows.
+        let word = "ab".repeat(40_000);
+        let out = wrap_text(&format!("x {word} tail"), 100, usize::MAX);
+        assert_eq!(out.len(), 802);
+        assert_eq!(out[0], "x");
+        assert!(
+            out[1..801].iter().all(|l| width(l) == 100),
+            "a row is not full"
+        );
+        assert_eq!(out[801], "tail");
+        assert_eq!(out.concat(), format!("x{word}tail"));
+        // A wide grapheme that does not fit the rest of a row starts the next one; one wider
+        // than the whole row still takes a row instead of stopping the wrap.
+        assert_eq!(wrap_text("a界界界", 3, usize::MAX), ["a界", "界", "界"]);
+        assert_eq!(wrap_text("界界", 1, usize::MAX), ["界", "界"]);
+        assert_eq!(
+            wrap_text("go 界界 on", 3, usize::MAX),
+            ["go", "界", "界", "on"]
+        );
+        // Wrapped help keeps its hanging indentation on the split rows.
+        let help = wrap_help(&["  key  xxxxxxxxxxxxxxxxxxxx"], 12);
+        assert_eq!(help.len(), 5, "{help:?}");
+        assert!(help.iter().all(|l| width(l) <= 12), "{help:?}");
+        assert!(
+            help[1..].iter().all(|l| l.starts_with("      x")),
+            "{help:?}"
+        );
+    }
+
+    #[test]
+    fn counts_read_in_the_singular_for_one() {
+        assert_eq!(count(1, "row", "rows"), "1 row");
+        assert_eq!(count(0, "row", "rows"), "0 rows");
+        assert_eq!(count(2, "entry", "entries"), "2 entries");
     }
 
     #[test]

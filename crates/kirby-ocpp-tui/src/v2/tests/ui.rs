@@ -591,7 +591,7 @@ fn monochrome_keeps_text_markers() {
     }
     let text = render(&a, 130, 30);
     assert!(text.contains("x it broke"), "{text}");
-    assert!(text.contains(" x failed"), "{text}");
+    assert!(text.contains(" x Failed"), "{text}");
     // States are words: the status name, the plug marker and the chips.
     assert!(text.contains("Occupied"), "{text}");
     assert!(text.contains("connected"), "{text}");
@@ -1026,4 +1026,99 @@ fn the_token_forms_open_with_the_last_token_and_a_long_value_shows_its_start() {
         let text = render(&a, w, h);
         assert!(text.contains("START-"), "{w}x{h}\n{text}");
     }
+}
+
+#[test]
+fn a_wide_terminal_gives_the_log_half_the_width_and_shows_every_evse_column() {
+    let a = app();
+    let text = render(&a, 160, 48);
+    let top = text
+        .lines()
+        .find(|l| l.contains("EVSEs"))
+        .unwrap_or_else(|| panic!("{text}"));
+    let log_x = top.find("┌Log").map(|x| top[..x].chars().count());
+    assert!(log_x.is_some_and(|x| x >= 79), "{text}");
+    // The EVSE list is wide enough for its last column.
+    assert!(text.contains("Op"), "{text}");
+    assert!(text.contains("Operative"), "{text}");
+}
+
+#[test]
+fn a_detail_popup_wraps_long_values() {
+    let mut a = app();
+    let lines = vec![
+        "{".to_owned(),
+        "  \"additionalInfo\": \"the station is not a battery swap station now (BatterySwapCtrlr.Enabled is false)\",".to_owned(),
+        "  \"status\": \"Rejected\"".to_owned(),
+        "}".to_owned(),
+    ];
+    a.mode = Mode2::Detail(crate::app::Detail {
+        title: "Response to battery swap".to_owned(),
+        copy: lines.join("\n"),
+        lines,
+        scroll: 0,
+    });
+    let text = render(&a, 80, 24);
+    assert!(
+        text.contains("(BatterySwapCtrlr.Enabled is false)"),
+        "{text}"
+    );
+    assert!(text.contains("\"status\": \"Rejected\""), "{text}");
+}
+
+#[test]
+fn a_long_status_line_wraps_onto_the_hint_row() {
+    let mut a = app();
+    a.notify(
+        NoticeLevel::Error,
+        "Rejected (NotEnabled) — the station is not a battery swap station now (BatterySwapCtrlr.Enabled is false)",
+    );
+    let text = render(&a, 80, 24);
+    let rows: Vec<&str> = text.lines().collect();
+    let footer = format!("{}\n{}", rows[22], rows[23]);
+    assert!(footer.contains("Rejected (NotEnabled)"), "{text}");
+    assert!(
+        footer.contains("(BatterySwapCtrlr.Enabled is false)"),
+        "{text}"
+    );
+    // A short one keeps the key hints.
+    a.notify(NoticeLevel::Info, "done");
+    assert!(render(&a, 80, 24).contains("? help"));
+}
+
+#[test]
+fn the_palette_and_the_device_model_say_that_more_rows_follow() {
+    let mut a = app();
+    a.mode = Mode2::Palette(Palette::from_rows(
+        &super::super::actions::palette_rows(&a.catalog),
+        a.tab.title(),
+    ));
+    let text = render(&a, 80, 24);
+    assert!(text.contains("▼") && text.contains("more"), "{text}");
+    // At the end of the list the marker points up.
+    for _ in 0..200 {
+        crate::v2::update2(
+            &mut a,
+            crate::v2::Msg2::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
+        );
+    }
+    let text = render(&a, 80, 24);
+    assert!(text.contains("▲") && text.contains("more"), "{text}");
+
+    let mut a = app();
+    a.snapshot.variables = (0..147)
+        .map(|i| {
+            var(
+                "Ctrlr",
+                None,
+                &format!("Var{i:03}"),
+                Some("1"),
+                Mutability::ReadWrite,
+            )
+        })
+        .collect();
+    a.mode = Mode2::DeviceModel(DeviceBrowser::new());
+    let text = render(&a, 80, 24);
+    assert!(text.contains("147 variables"), "{text}");
+    assert!(text.contains("▼") && text.contains("more"), "{text}");
 }

@@ -16,7 +16,7 @@ use super::forms::{
     external_limit_form, meter_custom_form, present_token_form, raw_call_form, security_event_form,
     stop_reason_choice, transaction_limit_form,
 };
-use super::keys;
+use super::{ev_wait, keys};
 use crate::app::{Detail, Notice, NoticeLevel, PendingCall, ScenarioView, StepState, event_line};
 use crate::forms::Form;
 use crate::logview::LogEntry;
@@ -45,9 +45,13 @@ pub fn update2(app: &mut App2, msg: Msg2) -> Vec<Effect2> {
             let changed = app.pending.iter().any(|p| {
                 now.saturating_duration_since(p.since).as_secs()
                     != app.now.saturating_duration_since(p.since).as_secs()
-            });
+            }) || app
+                .ev_waits
+                .waits
+                .iter()
+                .any(|w| ev_wait::seconds_left(w, now) != ev_wait::seconds_left(w, app.now));
             app.now = now;
-            if changed {
+            if changed | ev_wait::prune(app) {
                 app.dirty = true;
             }
             let expired = app.notice.as_mut().is_some_and(Notice::tick);
@@ -68,9 +72,15 @@ pub fn update2(app: &mut App2, msg: Msg2) -> Vec<Effect2> {
             if app.snapshot.evse(app.evse).is_none() {
                 app.evse = app.snapshot.evses.first().map_or(0, |e| e.id);
             }
+            ev_wait::prune(app);
         }
         Msg2::Event(ev) => {
             count_security_event(app, &ev);
+            match &ev {
+                Event::Frame(frame) => ev_wait::observe_frame(app, frame),
+                Event::Log(record) => ev_wait::observe_log(app, record),
+                Event::StateChanged => {}
+            }
             if !crate::logview::is_acceptance_line(&ev) {
                 app.log.push(ev);
             }
@@ -228,7 +238,7 @@ fn command_done(
             let text = if accepted && label == "present token" {
                 format!("{label}: {status}; the transaction starts when the EV is plugged in")
             } else {
-                format!("{label}: {status}")
+                format!("{label}: {}", status_in_words(&status, None))
             };
             app.notify(level, text);
         }
@@ -247,6 +257,26 @@ fn command_done(
             app.notify(NoticeLevel::Success, text);
         }
     }
+}
+
+/// An authorization status (`AuthorizationStatusEnumType`), with a few words on what it means
+/// when the name does not say it; `evse` names the EVSE when it is known.
+pub(super) fn status_in_words(status: &str, evse: Option<u64>) -> String {
+    let the_evse = evse.map_or_else(|| "the EVSE".to_owned(), |id| format!("EVSE {id}"));
+    let words = match status {
+        // The CSMS uses it for a token busy elsewhere, the station for an EVSE that another
+        // token holds (C01.FR.23): the words cover both.
+        "ConcurrentTx" => format!(
+            "the token is already in another transaction, or another token holds {the_evse}"
+        ),
+        "NoCredit" => "the token has no credit left".to_owned(),
+        "NotAllowedTypeEVSE" => format!("the token may not charge at {the_evse}"),
+        "NotAtThisLocation" => "the token may not charge at this location".to_owned(),
+        "NotAtThisTime" => "the token may not charge at this time".to_owned(),
+        "Unknown" => "the CSMS does not know the token".to_owned(),
+        _ => return status.to_owned(),
+    };
+    format!("{status} ({words})")
 }
 
 impl App2 {
@@ -393,7 +423,7 @@ impl App2 {
                 let text: Vec<String> = self.log.visible().iter().map(|e| event_line(e)).collect();
                 fx.push(Effect2::Copy {
                     text: text.join("\n"),
-                    what: format!("{} rows", text.len()),
+                    what: crate::text::count(text.len(), "row", "rows"),
                 });
             }
             ActionId2::LogFilter => {
@@ -422,7 +452,10 @@ impl App2 {
             }
             ActionId2::LogClear => {
                 self.mode = Mode2::Confirm(Confirm2 {
-                    message: format!("Clear all {} log rows?", self.log.len()),
+                    message: format!(
+                        "Clear all {}?",
+                        crate::text::count(self.log.len(), "log row", "log rows")
+                    ),
                     action: ConfirmAction2::ClearLog,
                 });
             }

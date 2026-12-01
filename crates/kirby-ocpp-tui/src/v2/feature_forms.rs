@@ -746,7 +746,10 @@ pub(super) fn response(app: &mut App2, label: &str, payload: &Value) -> bool {
                 None if status == "Accepted" => format!(
                     "card payment {psp} accepted on EVSE {evse}; the transaction starts when the EV is plugged in"
                 ),
-                _ => format!("card payment {psp} on EVSE {evse}: {status}"),
+                _ => format!(
+                    "card payment {psp} on EVSE {evse}: {}",
+                    super::update::status_in_words(&status, Some(evse))
+                ),
             };
             app.notify(level_of(&status), text);
             true

@@ -295,7 +295,7 @@ pub(super) fn set_variable_form(view: &VariableView) -> Form {
     if secret {
         value = value.hidden();
     }
-    Form::generic(
+    let mut form = Form::generic(
         SET_VARIABLE,
         &format!(
             "Set {}.{}",
@@ -314,7 +314,11 @@ pub(super) fn set_variable_form(view: &VariableView) -> Form {
             value,
         ],
         1,
-    )
+    );
+    // The title names the variable: the value is what the form is opened for, and the
+    // first key typed replaces it.
+    form.focus = 3;
+    form
 }
 
 /// The stop reasons (`ReasonEnumType`) of `protocol`, `Local` first: the reason of a stop the
@@ -669,7 +673,10 @@ pub(super) fn apply_form(app: &mut App2, mut form: Form, done: Submitted, fx: &m
         Submitted::Search(text) => {
             app.log.search = text;
             let n = app.log.visible_count();
-            app.notify(NoticeLevel::Info, format!("{n} matching rows"));
+            app.notify(
+                NoticeLevel::Info,
+                crate::text::count(n, "matching row", "matching rows"),
+            );
         }
         Submitted::Export(path) => {
             let contents: String = app.log.all().map(|e| event_line(e) + "\n").collect();

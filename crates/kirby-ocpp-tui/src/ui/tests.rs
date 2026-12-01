@@ -98,15 +98,133 @@ fn keys(app: &mut App, s: &str) {
 }
 
 #[test]
-fn wide_layout_shows_three_columns() {
-    let text = render(&app(), 150, 30);
-    let row = text.lines().find(|l| l.contains("Connectors")).unwrap();
-    let (c, a, l) = (
-        row.find("Connectors"),
-        row.find("Station"),
-        row.find("Log ["),
+fn custom_meter_values_pick_several_measurands_from_a_checklist() {
+    use kirby_ocpp_core::ids::ConnectorId;
+    use kirby_ocpp_core::ocpp::types::Measurand;
+    use kirby_ocpp_core::station::Command;
+    let mut a = app();
+    a.mode = Mode::Form(crate::forms::Form::meter_custom(ConnectorId::new(1), 2));
+    let text = render(&a, 80, 24);
+    // The delta says when the CSMS sees it; the list shows several rows and what is cut.
+    assert!(text.contains("Energy.Active.Import.Register"), "{text}");
+    assert!(text.contains("[ ] Current.Export"), "{text}");
+    assert!(text.contains("[ ] Current.Import"), "{text}");
+    assert!(text.contains("▼ 17 more"), "{text}");
+    // Tab to the list, pick the first and the third measurand.
+    key(&mut a, KeyCode::Tab);
+    key(&mut a, KeyCode::Tab);
+    keys(&mut a, " ");
+    key(&mut a, KeyCode::Down);
+    key(&mut a, KeyCode::Down);
+    keys(&mut a, " ");
+    let text = render(&a, 80, 24);
+    assert!(
+        text.contains("2 picked: Current.Export, Current.Offered"),
+        "{text}"
     );
-    assert!(c < a && a < l, "{row}");
+    assert!(text.contains("[x] Current.Offered"), "{text}");
+    let fx = update(
+        &mut a,
+        Msg::Key(KeyEvent::new_with_kind(
+            KeyCode::Enter,
+            KeyModifiers::NONE,
+            KeyEventKind::Press,
+        )),
+    );
+    let sent: Vec<&Command> = fx
+        .iter()
+        .filter_map(|e| match e {
+            crate::app::Effect::Send { command, .. } => Some(command),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        matches!(sent.as_slice(), [Command::MeterValues { measurands: Some(m), .. }]
+            if m == &[Measurand::CurrentExport, Measurand::CurrentOffered]),
+        "{fx:?}"
+    );
+}
+
+#[test]
+fn wrapped_pane_text_breaks_between_words() {
+    use ratatui::text::{Line, Span};
+    let text = |lines: Vec<Line<'static>>| -> Vec<String> {
+        lines
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect()
+    };
+    let line = Line::from(vec![
+        Span::styled("heartbeat ", dim()),
+        Span::raw("every 300 s, last 17:28:43"),
+    ]);
+    assert_eq!(
+        text(wrap_lines(vec![line], 30)),
+        ["heartbeat every 300 s, last ", "17:28:43"]
+    );
+    let line = Line::raw("Starts a transaction and keeps it running");
+    for row in text(wrap_lines(vec![line], 12)) {
+        assert!(!row.starts_with(' '), "{row:?}");
+        assert!(row.chars().count() <= 12, "{row:?}");
+        assert!(
+            !row.contains("transacti") || row.contains("transaction"),
+            "{row:?}"
+        );
+    }
+    // A word wider than the row is cut at the edge; the styles stay.
+    let rows = wrap_lines(vec![Line::from(Span::styled("abcdefghij", dim()))], 4);
+    assert_eq!(text(rows.clone()), ["abcd", "efgh", "ij"]);
+    assert!(
+        rows.iter()
+            .all(|l| l.spans.iter().all(|s| s.style == dim()))
+    );
+    assert_eq!(text(wrap_lines(vec![Line::raw("")], 4)), [""]);
+}
+
+#[test]
+fn the_tab_bar_keeps_short_tab_names_at_80_columns() {
+    let mut a = app();
+    let tabs = |a: &App, w: u16| render(a, w, 24).lines().nth(2).unwrap_or("").to_owned();
+    let line = tabs(&a, 80);
+    for name in [
+        "1 Station",
+        "2 Conn",
+        "3 Tx",
+        "4 Data",
+        "5 Logs",
+        "6 Scen",
+        "7 Maint",
+    ] {
+        assert!(line.contains(name), "{name} missing: {line}");
+    }
+    // The active tab keeps its whole name.
+    a.tab = Tab::Transaction;
+    assert!(tabs(&a, 80).contains("3 Transaction"), "{}", tabs(&a, 80));
+    // Wide enough: every name in full.
+    assert!(tabs(&a, 120).contains("2 Connector"), "{}", tabs(&a, 120));
+}
+
+#[test]
+fn wide_layout_puts_the_log_beside_the_stacked_panes() {
+    let text = render(&app(), 150, 30);
+    let lines: Vec<&str> = text.lines().collect();
+    let at = |what: &str| {
+        lines
+            .iter()
+            .enumerate()
+            .find_map(|(y, l)| l.find(what).map(|x| (y, l[..x].chars().count())))
+            .unwrap_or_else(|| panic!("{what} missing:\n{text}"))
+    };
+    let (conn, details, actions, log) = (
+        at("Connectors"),
+        at("┌Station"),
+        at("Actions: Station"),
+        at("Log ["),
+    );
+    // The list, the details and the actions stack on the left; the log has the right half.
+    assert!(conn.0 < details.0 && details.0 < actions.0, "{text}");
+    assert_eq!(conn.0, log.0, "{text}");
+    assert!(log.1 >= 74, "the log starts at the middle:\n{text}");
     assert!(text.contains("CP-1") && text.contains("connected"));
     assert!(text.contains("Actions: Station"));
     assert!(text.contains("→ CALL Authorize idTag=ABC"));
@@ -753,7 +871,7 @@ fn monochrome_draws_without_color_and_marks_levels_with_text() {
     assert!(text.contains("x it broke"), "{text}");
     assert!(text.contains("+ it worked"), "{text}");
     assert!(text.contains("i connected"), "{text}");
-    assert!(text.contains(" x failed"), "{text}");
+    assert!(text.contains(" x Failed"), "{text}");
     // Filled chips are reverse video; the header says the state in words.
     assert!(text.contains("connected"));
     assert!(
@@ -940,7 +1058,9 @@ fn a_manual_action_shows_its_prompt_until_the_step_finishes() {
         text.contains("ACTION: At the CSMS, reset station"),
         "{text}"
     );
-    assert!(text.contains("Waiting up to 300 s for Reset."), "{text}");
+    // Rows break between words.
+    assert!(text.contains("Waiting up to 300 s for"), "{text}");
+    assert!(text.contains("│Reset."), "{text}");
     assert!(!text.contains('\u{1b}'), "{text}");
     assert!(text.contains("> 1. the CSMS sends Reset"), "{text}");
     let step = StepReport::new(0, "the CSMS sends Reset".into(), StepStatus::Passed, 5);
@@ -1029,8 +1149,10 @@ fn zoom_gives_the_focused_pane_the_whole_body_and_escape_restores_it() {
     keys(&mut a, "z");
     let zoomed = render(&a, 80, 24);
     assert!(zoomed.contains("Actions: Station"), "{zoomed}");
+    // The body below the header and the tab bar.
+    let body: String = zoomed.lines().skip(3).collect::<Vec<_>>().join("\n");
     assert!(
-        !zoomed.contains("Connectors") && !zoomed.contains("Log"),
+        !body.contains("Connectors") && !body.contains("Log"),
         "{zoomed}"
     );
     assert!(zoomed.contains("z/Esc back"), "{zoomed}");

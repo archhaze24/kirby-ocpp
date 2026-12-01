@@ -828,7 +828,7 @@ fn an_accepted_token_without_a_transaction_says_it_waits_for_the_plug() {
     assert_eq!(
         notice(&app),
         (
-            "present token: Accepted; the transaction starts when the EV is plugged in".to_owned(),
+            "Present token: Accepted; the transaction starts when the EV is plugged in".to_owned(),
             NoticeLevel::Success
         )
     );
@@ -1083,22 +1083,54 @@ fn logs_tab_keys_work_as_in_1_6() {
     press_code(&mut app, KeyCode::Esc);
     assert!(app.log.search.is_empty(), "Escape clears the search");
     press(&mut app, "f");
-    assert_eq!(notice(&app).0, "log filter: calls");
+    assert_eq!(notice(&app).0, "Log filter: calls");
     press(&mut app, "p");
-    assert_eq!(notice(&app).0, "log paused");
+    assert_eq!(notice(&app).0, "Log paused");
     press(&mut app, "c");
     assert!(matches!(
         &app.mode,
         Mode2::Confirm(c) if c.message == "Clear all 0 log rows?"
     ));
     press(&mut app, "y");
-    assert_eq!(notice(&app).0, "log cleared");
+    assert_eq!(notice(&app).0, "Log cleared");
     press(&mut app, "e");
     assert_eq!(form_of(&app).title, "Export log (JSONL)");
     // Nothing to copy from an empty log.
     press_code(&mut app, KeyCode::Esc);
     assert!(press(&mut app, "y").is_empty());
     assert!(notice(&app).0.contains("no selected row"));
+}
+
+#[test]
+fn log_counts_of_one_read_in_the_singular() {
+    let mut app = app();
+    update2(
+        &mut app,
+        Msg2::Event(Event::Frame(FrameRecord {
+            ts: Utc::now(),
+            direction: Direction::Out,
+            msg_id: Some("1".to_owned()),
+            action: Some("Heartbeat".to_owned()),
+            frame: json!([2, "1", "Heartbeat", {}]),
+        })),
+    );
+    press(&mut app, "5");
+    let copied = press(&mut app, "Y");
+    assert!(
+        matches!(copied.as_slice(), [Effect2::Copy { what, .. }] if what == "1 row"),
+        "{copied:?}"
+    );
+    press(&mut app, "s");
+    press(&mut app, "Heartbeat");
+    press_code(&mut app, KeyCode::Enter);
+    assert_eq!(notice(&app).0, "1 matching row");
+    press_code(&mut app, KeyCode::Esc);
+    press(&mut app, "c");
+    assert!(
+        matches!(&app.mode, Mode2::Confirm(c) if c.message == "Clear all 1 log row?"),
+        "{:?}",
+        app.mode
+    );
 }
 
 #[test]
@@ -1112,7 +1144,7 @@ fn scenarios_run_once_and_can_be_cancelled_or_loaded() {
     assert!(app.scenario.running);
     // The run guard: a second run and a file run are refused while one is going.
     assert!(press(&mut app, "o").is_empty());
-    assert_eq!(notice(&app).0, "a scenario is already running");
+    assert_eq!(notice(&app).0, "A scenario is already running");
     assert!(press(&mut app, "l").is_empty());
     assert!(matches!(app.mode, Mode2::Normal));
     assert_eq!(press(&mut app, "x"), vec![Effect2::CancelScenario]);
@@ -1124,7 +1156,7 @@ fn scenarios_run_once_and_can_be_cancelled_or_loaded() {
     assert_eq!(notice(&app).1, NoticeLevel::Error);
     // Cancel without a run says why.
     assert!(press(&mut app, "x").is_empty());
-    assert_eq!(notice(&app).0, "no scenario is running");
+    assert_eq!(notice(&app).0, "No scenario is running");
     // A file run.
     press(&mut app, "l");
     press(&mut app, "/tmp/scenario.toml");
@@ -1170,7 +1202,7 @@ fn disabled_actions_explain_themselves() {
     assert!(press(&mut app, "b").is_empty());
     assert_eq!(
         notice(&app),
-        ("not connected to the CSMS".to_owned(), NoticeLevel::Error)
+        ("Not connected to the CSMS".to_owned(), NoticeLevel::Error)
     );
 }
 
@@ -1188,7 +1220,7 @@ fn transaction_actions_need_a_transaction_but_a_token_does_not_need_an_ev() {
     // A token before the cable is a valid order of events (TxStartPoint decides).
     assert!(app.reason_for2(ActionId2::PresentToken).is_none());
     assert!(press(&mut app, "3e").is_empty());
-    assert_eq!(notice(&app).0, "no transaction on EVSE 1");
+    assert_eq!(notice(&app).0, "No transaction on EVSE 1");
     assert!(matches!(app.mode, Mode2::Normal));
     with_transaction(&mut app, 1);
     assert!(app.reason_for2(ActionId2::StopTransaction).is_none());
@@ -1324,12 +1356,12 @@ fn results_are_reported_in_wire_words() {
     );
     assert_eq!(
         notice(&app),
-        ("authorize: Blocked".to_owned(), NoticeLevel::Error)
+        ("Authorize: Blocked".to_owned(), NoticeLevel::Error)
     );
     done(&mut app, "boot", false, Err("not connected".to_owned()));
     assert_eq!(
         notice(&app),
-        ("boot: not connected".to_owned(), NoticeLevel::Error)
+        ("Boot: not connected".to_owned(), NoticeLevel::Error)
     );
     done(
         &mut app,
@@ -1431,10 +1463,8 @@ fn editing_a_variable_opens_a_prefilled_form_and_returns_to_the_browser() {
     assert_eq!(f.fields[3].input.text(), "300");
     assert!(!f.fields[3].secret);
     assert!(app.suspended.is_some());
-    press_code(&mut app, KeyCode::End);
-    for _ in 0..3 {
-        press_code(&mut app, KeyCode::Tab);
-    }
+    // The focus starts on the value.
+    assert_eq!(f.focus, 3);
     press_code(&mut app, KeyCode::End);
     press_code(&mut app, KeyCode::Backspace);
     press(&mut app, "5");
@@ -1502,6 +1532,28 @@ fn a_read_only_variable_is_not_edited_and_a_shown_one_hides_secrets() {
         }
         other => panic!("expected a detail, found {}", other.name()),
     }
+}
+
+#[test]
+fn the_set_variable_form_starts_on_the_value_and_typing_replaces_it() {
+    let view = variable(
+        "PaymentCtrlr",
+        "Enabled",
+        Some("false"),
+        Mutability::ReadWrite,
+    );
+    let mut app = app21();
+    app.mode = Mode2::Form(set_variable_form(&view));
+    press(&mut app, "true");
+    let fx = press_code(&mut app, KeyCode::Enter);
+    let [Effect2::Send { commands, .. }] = fx.as_slice() else {
+        panic!("expected one send, got {fx:?}");
+    };
+    assert!(
+        matches!(&commands[0], Command2::SetVariable { component, variable, value }
+            if component.name == "PaymentCtrlr" && variable.name == "Enabled" && value == "true"),
+        "{commands:?}"
+    );
 }
 
 #[test]

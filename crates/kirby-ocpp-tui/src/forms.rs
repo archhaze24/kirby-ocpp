@@ -417,7 +417,11 @@ impl Form {
                     FieldKind::Connector,
                     &connector.get().to_string(),
                 ),
-                Field::new("Wh delta", FieldKind::Wh, "120"),
+                Field::new(
+                    "Wh delta (added to the meter; the CSMS sees it with Energy.Active.Import.Register)",
+                    FieldKind::Wh,
+                    "120",
+                ),
                 Field::new("measurands", FieldKind::Multi, "").with_options(
                     Measurand::ALL
                         .iter()
@@ -467,7 +471,7 @@ impl Form {
             FormKind::Rule,
             "Response rule",
             vec![Field::new(
-                "Action=reject | delay:MS | error:Code[:text] | drop | ignore [*N]; Action=off clears",
+                "rule (Action=reject | delay:MS | error:Code[:text] | drop | ignore [*N]; Action=off clears)",
                 FieldKind::Rule,
                 "",
             )],
@@ -663,6 +667,9 @@ impl Form {
         match key.code {
             KeyCode::Esc => return FormEvent::Cancel,
             KeyCode::Enter => return FormEvent::Submit,
+            // Up and Down walk a multi-select list first; past its ends they leave the field.
+            KeyCode::Down if self.step_in_list(1) => {}
+            KeyCode::Up if self.step_in_list(-1) => {}
             KeyCode::Tab | KeyCode::Down => self.focus = (self.focus + 1) % self.fields.len(),
             KeyCode::BackTab | KeyCode::Up => {
                 self.focus = (self.focus + self.fields.len() - 1) % self.fields.len();
@@ -716,6 +723,24 @@ impl Form {
             }
         }
         FormEvent::None
+    }
+
+    /// Moves the cursor of a focused multi-select list by `delta`; `false` when the focus is
+    /// not on such a list or the cursor is at its end.
+    fn step_in_list(&mut self, delta: isize) -> bool {
+        let Some(f) = self.fields.get_mut(self.focus) else {
+            return false;
+        };
+        if f.kind != FieldKind::Multi {
+            return false;
+        }
+        match f.option.checked_add_signed(delta) {
+            Some(next) if next < f.options.len() => {
+                f.option = next;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Fields that depend on each other (raw action + payload) re-validate together.

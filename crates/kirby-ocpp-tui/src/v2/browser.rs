@@ -12,12 +12,12 @@ use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{List, ListItem, ListState, Paragraph};
+use ratatui::widgets::{ListItem, Paragraph};
 
 use super::forms::is_secret_variable;
 use crate::text::{TextInput, sanitize, truncate};
 use crate::ui::dim;
-use crate::ui::overlays::{SELECTED, popup};
+use crate::ui::overlays::{popup, popup_list};
 
 /// What a key press in the browser asks of the model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,7 +186,10 @@ pub fn draw(f: &mut Frame<'_>, variables: &[VariableView], b: &DeviceBrowser, ar
     } else {
         Line::styled(
             truncate(
-                "EVSE and connector variables: GetVariables from the CSMS",
+                &format!(
+                    "{} variables · EVSE and connector variables: GetVariables from the CSMS",
+                    variables.len()
+                ),
                 w,
             ),
             dim(),
@@ -211,10 +214,5 @@ pub fn draw(f: &mut Frame<'_>, variables: &[VariableView], b: &DeviceBrowser, ar
         .iter()
         .map(|(_, text)| ListItem::new(truncate(text, w)))
         .collect();
-    let mut state = ListState::default().with_selected(Some(b.selected.min(rows.len() - 1)));
-    f.render_stateful_widget(
-        List::new(items).highlight_style(SELECTED),
-        list_area,
-        &mut state,
-    );
+    popup_list(f, rect, list_area, items, Some(b.selected));
 }

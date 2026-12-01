@@ -305,13 +305,8 @@ async fn a_device_model_edit_comes_back_in_the_snapshot() {
         panic!("the editor did not open: {:?}", d.app.mode);
     };
     assert!(form.title.contains("HeartbeatInterval"), "{}", form.title);
-    // Component, instance and variable are prefilled; the value is the last field.
-    for _ in 0..3 {
-        d.key(KeyCode::Tab).await;
-    }
-    for _ in 0..10 {
-        d.key(KeyCode::Backspace).await;
-    }
+    // Component, instance and variable are prefilled; the focus starts on the value, and
+    // the first key typed replaces it.
     d.keys("45").await;
     d.key(KeyCode::Enter).await;
     d.until("the new value in the snapshot", |a| {

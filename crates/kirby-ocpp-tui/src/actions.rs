@@ -40,6 +40,19 @@ impl Tab {
         }
     }
 
+    /// The name in a tab bar that has no room for every [`Self::title`].
+    pub fn short(self) -> &'static str {
+        match self {
+            Self::Station => "Station",
+            Self::Connector => "Conn",
+            Self::Transaction => "Tx",
+            Self::Maintenance => "Maint",
+            Self::Data => "Data",
+            Self::Logs => "Logs",
+            Self::Scenarios => "Scen",
+        }
+    }
+
     pub fn index(self) -> usize {
         Self::ALL.iter().position(|t| *t == self).unwrap_or(0)
     }

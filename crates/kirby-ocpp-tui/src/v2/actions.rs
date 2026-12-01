@@ -617,6 +617,19 @@ fn needs_reason(cx: &Context2<'_>) -> Option<String> {
         .then(|| "ISO15118Ctrlr.Enabled is off".to_owned())
 }
 
+/// Why pay by card is dimmed while the payment terminal is off.
+const PAYMENT_OFF: &str =
+    "the payment terminal is off: set PaymentCtrlr.Enabled to true (K, or SetVariables)";
+
+/// Why a card payment cannot run: `PaymentCtrlr.Enabled` is not `true`. A snapshot without
+/// the variable leaves the decision to the station.
+fn payment_reason(snap: &Snapshot2) -> Option<String> {
+    let enabled = snap.variables.iter().find(|v| {
+        v.component == "PaymentCtrlr" && v.variable == "Enabled" && v.instance.is_none()
+    })?;
+    (enabled.value.as_deref() != Some("true")).then(|| PAYMENT_OFF.to_owned())
+}
+
 /// Why a DER alarm or an event stream close cannot run: nothing in the snapshot to act on.
 fn feature_reason(id: ActionId2, snap: &Snapshot2) -> Option<String> {
     match id {
@@ -715,12 +728,10 @@ pub(super) fn disabled_reason2(id: ActionId2, cx: &Context2<'_>) -> Option<Strin
             need_evse().or_else(|| snap.battery_swap.enabled.then(|| SWAP_ON.to_owned()))
         }
         // A token may come before the cable: `TxStartPoint` decides what it starts (E01, E02).
-        A::FaultToggle
-        | A::Meter120
-        | A::MeterCustom
-        | A::PresentToken
-        | A::PayByCard
-        | A::WebPaymentUrl => need_evse(),
+        A::FaultToggle | A::Meter120 | A::MeterCustom | A::PresentToken | A::WebPaymentUrl => {
+            need_evse()
+        }
+        A::PayByCard => need_evse().or_else(|| payment_reason(snap)),
         A::StopTransaction | A::ChargingState | A::PriorityCharging => need_evse().or_else(need_tx),
         A::BatteryIn | A::BatteryOut | A::BatterySwap => swap_reason(id, snap),
         A::EvChargingNeeds => need_evse().or_else(need_tx).or_else(|| needs_reason(cx)),

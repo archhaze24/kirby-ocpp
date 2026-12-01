@@ -25,6 +25,41 @@ pub(crate) fn centered(area: Rect, w: u16, h: u16) -> Rect {
     )
 }
 
+/// Draws `items` into `list` (inside the popup `rect`) as a window that keeps `selected` in
+/// view, with `▲ N more` / `▼ N more` on the top and bottom border of the popup when rows are
+/// cut off.
+pub(crate) fn popup_list(
+    f: &mut Frame<'_>,
+    rect: Rect,
+    list: Rect,
+    items: Vec<ListItem<'_>>,
+    selected: Option<usize>,
+) {
+    let rows = usize::from(list.height);
+    let len = items.len();
+    let selected = selected.map(|s| s.min(len.saturating_sub(1)));
+    let start = super::window_start(selected.unwrap_or(0), rows, len);
+    let below = len.saturating_sub(start + rows);
+    let shown: Vec<ListItem<'_>> = items.into_iter().skip(start).take(rows).collect();
+    let mut state = ListState::default().with_selected(selected.map(|s| s.saturating_sub(start)));
+    f.render_stateful_widget(List::new(shown).highlight_style(SELECTED), list, &mut state);
+    if rect.height < 3 {
+        return;
+    }
+    let mut mark = |n: usize, text: String, y: u16| {
+        let w = u16::try_from(width(&text)).unwrap_or(u16::MAX);
+        if n > 0 && w + 4 <= rect.width {
+            f.render_widget(
+                Paragraph::new(Line::styled(text, dim())),
+                Rect::new(rect.right() - 2 - w, y, w, 1),
+            );
+        }
+    };
+    // The top marker stays clear of the title on the left.
+    mark(start, super::more_above(start), rect.y);
+    mark(below, super::more_below(below), rect.bottom() - 1);
+}
+
 /// The accelerator column of a palette row: the key, or blanks of the same width.
 pub(crate) fn key_column(key: Option<char>) -> String {
     key.map_or_else(|| "   ".to_owned(), |k| format!("{k}  "))
@@ -162,16 +197,16 @@ pub(crate) fn palette(
             ListItem::new(truncate(&text, w)).style(style)
         })
         .collect();
-    let mut state =
-        ListState::default().with_selected((!p.results.is_empty()).then_some(p.selected));
-    f.render_stateful_widget(
-        List::new(items).highlight_style(SELECTED),
+    popup_list(
+        f,
+        rect,
         Rect {
             y: inner.y + 1,
             height: inner.height - 1,
             ..inner
         },
-        &mut state,
+        items,
+        (!p.results.is_empty()).then_some(p.selected),
     );
 }
 
@@ -185,21 +220,20 @@ fn field_value(fl: &Field, w: usize, focused: bool) -> (String, Option<usize>) {
             )
         }
         FieldKind::Multi => {
-            let cur = fl.options.get(fl.option).map_or("", String::as_str);
-            let mark = if fl.checked.get(fl.option).copied().unwrap_or(false) {
-                "[x]"
+            // The list itself is drawn under the field (see `multi_rows`).
+            let picked: Vec<&str> = fl
+                .options
+                .iter()
+                .zip(&fl.checked)
+                .filter(|(_, on)| **on)
+                .map(|(o, _)| o.as_str())
+                .collect();
+            let text = if picked.is_empty() {
+                "none picked: the configured default; Space picks".to_owned()
             } else {
-                "[ ]"
+                format!("{} picked: {}", picked.len(), picked.join(", "))
             };
-            let n = fl.checked.iter().filter(|c| **c).count();
-            (
-                format!(
-                    "{mark} {cur}  ({}/{}, {n} selected; Space toggles, none = default)",
-                    fl.option + 1,
-                    fl.options.len()
-                ),
-                None,
-            )
+            (truncate(&text, w), None)
         }
         _ => {
             let mut input = if fl.secret {
@@ -218,37 +252,120 @@ fn field_value(fl: &Field, w: usize, focused: bool) -> (String, Option<usize>) {
     }
 }
 
-/// Message lines under a form field: its error (wrapped, up to three lines) or, for a secret
-/// field, a hint that the value is hidden. At least one (possibly empty) line.
-fn field_notes(fl: &Field, w: usize) -> Vec<(String, bool)> {
-    if let Some(err) = &fl.error {
-        wrap_text(&sanitize(err), w, 3)
-            .into_iter()
-            .map(|l| (l, true))
-            .collect()
-    } else if fl.secret {
-        vec![(truncate(SECRET_HINT, w), false)]
-    } else {
-        vec![(String::new(), false)]
+/// Rows of a multi-select list shown under its field.
+const MULTI_ROWS: usize = 5;
+
+/// Cells a form keeps for the values next to its labels.
+const FORM_VALUE_MIN: usize = 36;
+
+/// The label of a form field as drawn and the hint split off it: a label wider than `cap`
+/// keeps the text before its parenthesis, and the parenthesis goes under the field.
+fn split_label(label: &str, cap: usize) -> (&str, Option<&str>) {
+    if width(label) <= cap {
+        return (label, None);
+    }
+    match label.split_once(" (") {
+        Some((short, rest)) if !short.is_empty() => {
+            (short, Some(rest.strip_suffix(')').unwrap_or(rest)))
+        }
+        _ => (label, None),
     }
 }
 
-pub(crate) fn form(f: &mut Frame<'_>, form: &Form, area: Rect) {
-    let width_cells = popup_width(area.width, 76);
-    let inner_w = usize::from(width_cells.saturating_sub(2));
-    let label_w = form
+/// The checklist rows of a multi-select field: a window of [`MULTI_ROWS`] options around the
+/// cursor, the cursor row selected while the field has the focus.
+fn multi_rows(fl: &Field, w: usize, focused: bool) -> Vec<(String, Style)> {
+    let start = super::window_start(fl.option, MULTI_ROWS, fl.options.len());
+    let mut rows: Vec<(String, Style)> = fl
+        .options
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(MULTI_ROWS)
+        .map(|(i, option)| {
+            let mark = if fl.checked.get(i).copied().unwrap_or(false) {
+                "[x]"
+            } else {
+                "[ ]"
+            };
+            let style = if focused && i == fl.option {
+                SELECTED
+            } else {
+                Style::new()
+            };
+            (truncate(&format!("{mark} {option}"), w), style)
+        })
+        .collect();
+    let below = fl.options.len().saturating_sub(start + MULTI_ROWS);
+    let more = match (start, below) {
+        (0, 0) => String::new(),
+        (0, n) => super::more_below(n),
+        (n, 0) => super::more_above(n),
+        (a, b) => format!("{}  {}", super::more_above(a), super::more_below(b)),
+    };
+    rows.push((truncate(&format!("{more}  ↑↓ move, Space picks"), w), dim()));
+    rows
+}
+
+/// Message lines under a form field: its error (wrapped, up to three lines), the hint that a
+/// secret is hidden, the hint split off a long label, or the list of a multi-select field. At
+/// least one (possibly empty) line.
+fn field_notes(fl: &Field, hint: Option<&str>, w: usize, focused: bool) -> Vec<(String, Style)> {
+    if let Some(err) = &fl.error {
+        wrap_text(&sanitize(err), w, 3)
+            .into_iter()
+            .map(|l| (l, Style::new().fg(Color::Red)))
+            .collect()
+    } else if fl.secret {
+        vec![(truncate(SECRET_HINT, w), dim())]
+    } else if fl.kind == FieldKind::Multi {
+        multi_rows(fl, w, focused)
+    } else if let Some(hint) = hint {
+        wrap_text(hint, w, 2)
+            .into_iter()
+            .map(|l| (l, dim()))
+            .collect()
+    } else {
+        vec![(String::new(), dim())]
+    }
+}
+
+/// The width of a form popup: room for the longest label and [`FORM_VALUE_MIN`] cells of
+/// value, at least 76 cells and at most 120, never wider than the terminal.
+fn form_width(form: &Form, area_width: u16) -> u16 {
+    let longest = form
         .fields
         .iter()
         .map(|x| width(x.label))
         .max()
-        .unwrap_or(0)
-        .min(inner_w / 2)
-        + 2;
-    let note_w = inner_w.saturating_sub(label_w).max(1);
-    let notes: Vec<Vec<(String, bool)>> = form
+        .unwrap_or(0);
+    let want = (longest + 2 + FORM_VALUE_MIN + 2).clamp(76, 120);
+    popup_width(area_width, u16::try_from(want).unwrap_or(120))
+}
+
+pub(crate) fn form(f: &mut Frame<'_>, form: &Form, area: Rect) {
+    let width_cells = form_width(form, area.width);
+    let inner_w = usize::from(width_cells.saturating_sub(2));
+    let cap = inner_w.saturating_sub(FORM_VALUE_MIN + 2).max(inner_w / 2);
+    let labels: Vec<(&str, Option<&str>)> = form
         .fields
         .iter()
-        .map(|fl| field_notes(fl, note_w))
+        .map(|fl| split_label(fl.label, cap))
+        .collect();
+    let label_w = labels
+        .iter()
+        .map(|(l, _)| width(l))
+        .max()
+        .unwrap_or(0)
+        .min(cap)
+        + 2;
+    let note_w = inner_w.saturating_sub(label_w).max(1);
+    let notes: Vec<Vec<(String, Style)>> = form
+        .fields
+        .iter()
+        .zip(&labels)
+        .enumerate()
+        .map(|(i, (fl, (_, hint)))| field_notes(fl, *hint, note_w, i == form.focus))
         .collect();
     let rows: usize = notes.iter().map(|n| 1 + n.len()).sum();
     let h = u16::try_from(rows + 2).unwrap_or(u16::MAX).min(area.height);
@@ -267,7 +384,8 @@ pub(crate) fn form(f: &mut Frame<'_>, form: &Form, area: Rect) {
         } else {
             dim()
         };
-        let label = truncate(fl.label, label_w.saturating_sub(2));
+        let shown = labels.get(i).map_or(fl.label, |(l, _)| l);
+        let label = truncate(shown, label_w.saturating_sub(2));
         // A prefilled value that the next key replaces is drawn as selected.
         let value_style = if fl.fresh && focused && fl.is_text() && !value.is_empty() {
             SELECTED
@@ -284,20 +402,15 @@ pub(crate) fn form(f: &mut Frame<'_>, form: &Form, area: Rect) {
             f.set_cursor_position(Position::new(x.min(inner.right().saturating_sub(1)), y));
         }
         y += 1;
-        for (text, is_error) in notes.get(i).map(Vec::as_slice).unwrap_or_default() {
+        for (text, style) in notes.get(i).map(Vec::as_slice).unwrap_or_default() {
             if y >= inner.y + inner.height {
                 break;
             }
-            let style = if *is_error {
-                Style::new().fg(Color::Red)
-            } else {
-                dim()
-            };
             f.render_widget(
-                Paragraph::new(Line::styled(
-                    format!("{}{text}", " ".repeat(label_w)),
-                    style,
-                )),
+                Paragraph::new(Line::from(vec![
+                    Span::raw(" ".repeat(label_w)),
+                    Span::styled(text.clone(), *style),
+                ])),
                 Rect::new(inner.x, y, inner.width, 1),
             );
             y += 1;
@@ -462,18 +575,48 @@ pub(crate) fn detail(
     max_scroll: &std::cell::Cell<usize>,
 ) {
     let w = area.width.saturating_sub(2);
-    let rect = centered(area, w, content_height(area.height, d.lines.len()));
+    // Long values (strings in a JSON answer) wrap instead of running off the popup.
+    let rows = wrap_detail(&d.lines, usize::from(w.saturating_sub(2)));
+    let rect = centered(area, w, content_height(area.height, rows.len()));
     let inner = popup(f, rect, &sanitize(&d.title));
-    max_scroll.set(d.lines.len().saturating_sub(usize::from(inner.height)));
-    let start = visible_scroll(d.scroll, d.lines.len(), inner.height);
-    let lines: Vec<Line<'_>> = d
-        .lines
-        .iter()
+    max_scroll.set(rows.len().saturating_sub(usize::from(inner.height)));
+    let start = visible_scroll(d.scroll, rows.len(), inner.height);
+    let lines: Vec<Line<'_>> = rows
+        .into_iter()
         .skip(start)
         .take(usize::from(inner.height))
-        .map(|l| Line::raw(l.as_str()))
+        .map(Line::raw)
         .collect();
     f.render_widget(Paragraph::new(lines), inner);
+}
+
+/// The lines of a detail view wrapped to `w` cells between words; a continuation row is
+/// indented two cells past the indentation of its line, so JSON keeps its shape.
+fn wrap_detail(lines: &[String], w: usize) -> Vec<String> {
+    let mut out = Vec::with_capacity(lines.len());
+    for line in lines {
+        if width(line) <= w {
+            out.push(line.clone());
+            continue;
+        }
+        let content = line.trim_start_matches(' ');
+        let indent = line.len() - content.len();
+        // A deep indentation leaves the text at least half of the row.
+        let lead = indent.min(w / 2);
+        let hang = (indent + 2).min(w / 2);
+        let first_w = w.saturating_sub(lead).max(1);
+        let mut rows = wrap_text(content, first_w, usize::MAX).into_iter();
+        if let Some(first) = rows.next() {
+            out.push(format!("{}{first}", " ".repeat(lead)));
+        }
+        let rest: Vec<String> = rows.collect();
+        if !rest.is_empty() {
+            for row in wrap_text(&rest.join(" "), w.saturating_sub(hang).max(1), usize::MAX) {
+                out.push(format!("{}{row}", " ".repeat(hang)));
+            }
+        }
+    }
+    out
 }
 
 /// A yes/no question; `quit` shows the keys of the quit question (`y`/`q` quit, `n`/Esc stay).

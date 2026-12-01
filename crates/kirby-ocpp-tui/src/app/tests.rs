@@ -151,7 +151,7 @@ fn disabled_action_shows_its_reason_and_sends_nothing() {
     assert!(fx.is_empty());
     let n = a.notice.as_ref().unwrap();
     assert_eq!(n.level, NoticeLevel::Error);
-    assert!(n.text.contains("not connected"));
+    assert!(n.text.contains("Not connected"));
     assert_eq!(
         a.reason_for(ActionId::Boot).as_deref(),
         Some("not connected to the CSMS")
@@ -199,6 +199,32 @@ fn clearing_the_log_needs_confirmation() {
 }
 
 #[test]
+fn log_counts_of_one_read_in_the_singular() {
+    let mut a = app();
+    update(&mut a, Msg::Event(frame_event(1)));
+    press(&mut a, "5");
+    let copied = press(&mut a, "Y");
+    assert!(
+        matches!(copied.as_slice(), [Effect::Copy { what, .. }] if what == "1 row"),
+        "{copied:?}"
+    );
+    press(&mut a, "/");
+    press(&mut a, "Heartbeat");
+    code(&mut a, KeyCode::Enter);
+    assert_eq!(
+        a.notice.as_ref().map(|n| n.text.as_str()),
+        Some("1 matching row")
+    );
+    code(&mut a, KeyCode::Esc);
+    press(&mut a, "c");
+    assert!(
+        matches!(&a.mode, Mode::Confirm(c) if c.message == "Clear all 1 log row?"),
+        "{:?}",
+        a.mode
+    );
+}
+
+#[test]
 fn palette_filters_fuzzily_and_runs_the_chosen_action() {
     let mut a = app();
     press(&mut a, "/");
@@ -219,7 +245,7 @@ fn palette_runs_disabled_actions_into_a_reason_and_escape_closes() {
     let mut a = app();
     press(&mut a, ":heartb");
     code(&mut a, KeyCode::Enter);
-    assert!(a.notice.as_ref().unwrap().text.contains("not connected"));
+    assert!(a.notice.as_ref().unwrap().text.contains("Not connected"));
     press(&mut a, "/");
     code(&mut a, KeyCode::Esc);
     assert!(matches!(a.mode, Mode::Normal));
@@ -285,7 +311,7 @@ fn escape_cancels_a_form_without_effects() {
 fn stop_reason_choice_sends_stop() {
     let mut a = app();
     press(&mut a, "3e");
-    assert!(a.notice.as_ref().unwrap().text.contains("no transaction"));
+    assert!(a.notice.as_ref().unwrap().text.contains("No transaction"));
     let mut s = a.snapshot.clone();
     s.connectors[0].transaction = kirby_ocpp_core::station::TransactionState::Active(
         kirby_ocpp_core::station::transaction::ActiveTransaction {
@@ -446,6 +472,50 @@ fn command_results_become_notices_not_log_rows() {
 }
 
 #[test]
+fn a_certificate_request_answers_in_the_status_line_as_on_2_x() {
+    let mut a = app();
+    connected(&mut a);
+    let fx = press(&mut a, "C");
+    let [Effect::Send { label, .. }] = fx.as_slice() else {
+        panic!("{fx:?}");
+    };
+    for (status, level) in [
+        ("Accepted", NoticeLevel::Success),
+        ("Rejected", NoticeLevel::Error),
+    ] {
+        update(
+            &mut a,
+            Msg::CommandDone {
+                label: label.clone(),
+                show_response: false,
+                result: Ok(Outcome::Response {
+                    payload: json!({"status": status}),
+                }),
+            },
+        );
+        assert!(matches!(a.mode, Mode::Normal), "no popup");
+        let n = a.notice.as_ref().expect("a notice");
+        assert_eq!(
+            (n.text.as_str(), n.level),
+            (format!("Request certificate: {status}").as_str(), level)
+        );
+    }
+}
+
+#[test]
+fn notices_read_as_sentences_but_keep_ocpp_names() {
+    let text = |t: &str| Notice::new(t, NoticeLevel::Info).text;
+    assert_eq!(
+        text("request certificate: Accepted"),
+        "Request certificate: Accepted"
+    );
+    assert_eq!(text("event stream 1 opened"), "Event stream 1 opened");
+    assert_eq!(text("idTag ABC is blocked"), "idTag ABC is blocked");
+    assert_eq!(text("eMAID: missing"), "eMAID: missing");
+    assert_eq!(text(""), "");
+}
+
+#[test]
 fn notices_expire_on_ticks_and_ticks_alone_do_not_dirty_the_model() {
     let mut a = app();
     a.dirty = false;
@@ -512,7 +582,7 @@ fn clearing_all_rules_needs_an_active_rule() {
     assert!(
         a.notice
             .as_ref()
-            .is_some_and(|n| n.text.contains("no response rules"))
+            .is_some_and(|n| n.text.contains("No response rules"))
     );
     let mut s = a.snapshot.clone();
     s.response_rules.push("Reset=drop".parse().unwrap());
@@ -699,7 +769,7 @@ fn empty_collections_explain_themselves() {
             .as_ref()
             .unwrap()
             .text
-            .contains("no charging profiles")
+            .contains("No charging profiles")
     );
     press(&mut a, "d");
     assert_eq!(browser_page(&a), crate::browser::Page::Profiles);

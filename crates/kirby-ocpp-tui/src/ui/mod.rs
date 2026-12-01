@@ -195,36 +195,74 @@ pub fn count_of(selected: usize, rows: usize, len: usize) -> String {
     }
 }
 
-/// Wraps styled lines to `w` cells by breaking them at the cell edge, keeping the styles.
-/// A pane that scrolls needs the number of rows its text takes, which a word-wrapping
-/// widget does not tell.
+/// Wraps styled lines to `w` cells, keeping the styles: a row breaks after its last space, or
+/// at the cell edge when a word is wider than the row. A pane that scrolls needs the number
+/// of rows its text takes, which a word-wrapping widget does not tell.
 #[must_use]
 pub fn wrap_lines(lines: Vec<Line<'static>>, w: usize) -> Vec<Line<'static>> {
     use unicode_segmentation::UnicodeSegmentation;
     let w = w.max(1);
     let mut out = Vec::new();
     for line in lines {
-        let mut row: Vec<Span<'static>> = Vec::new();
-        let mut used = 0;
-        for span in line.spans {
-            let mut piece = String::new();
-            for g in span.content.graphemes(true) {
-                let gw = width(g);
-                if used + gw > w && used > 0 {
-                    row.push(Span::styled(std::mem::take(&mut piece), span.style));
-                    out.push(Line::from(std::mem::take(&mut row)).style(line.style));
-                    used = 0;
-                }
-                piece.push_str(g);
-                used += gw;
+        // One cell per grapheme: its text, style and width.
+        let cells: Vec<(&str, Style, usize)> = line
+            .spans
+            .iter()
+            .flat_map(|span| {
+                span.content
+                    .graphemes(true)
+                    .map(move |g| (g, span.style, width(g)))
+            })
+            .collect();
+        let mut start = 0;
+        loop {
+            let end = wrap_end(&cells, start, w);
+            out.push(Line::from(cell_spans(&cells[start..end])).style(line.style));
+            if end >= cells.len() {
+                break;
             }
-            if !piece.is_empty() {
-                row.push(Span::styled(piece, span.style));
+            // The space a row broke at does not start the next one.
+            start = if cells[end].0 == " " { end + 1 } else { end };
+            if start >= cells.len() {
+                break;
             }
         }
-        out.push(Line::from(row).style(line.style));
     }
     out
+}
+
+/// Where the row that starts at cell `start` ends (exclusive): after the last space that
+/// fits in `w` cells, or at the edge when the row has no space to break at.
+fn wrap_end(cells: &[(&str, Style, usize)], start: usize, w: usize) -> usize {
+    let mut used = 0;
+    let mut end = start;
+    while end < cells.len() && (used + cells[end].2 <= w || end == start) {
+        used += cells[end].2;
+        end += 1;
+    }
+    if end >= cells.len() {
+        return cells.len();
+    }
+    // A space as the next cell is a break as good as the edge.
+    if cells[end].0 == " " {
+        return end;
+    }
+    match cells[start..end].iter().rposition(|c| c.0 == " ") {
+        Some(i) if i > 0 => start + i + 1,
+        _ => end,
+    }
+}
+
+/// The cells of one row as spans, one per run of the same style.
+fn cell_spans(cells: &[(&str, Style, usize)]) -> Vec<Span<'static>> {
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    for (g, style, _) in cells {
+        match spans.last_mut() {
+            Some(last) if last.style == *style => last.content.to_mut().push_str(g),
+            _ => spans.push(Span::styled((*g).to_owned(), *style)),
+        }
+    }
+    spans
 }
 
 /// Draws `lines` (already wrapped) in a pane from row `scroll`, with the cut-off markers on
@@ -298,6 +336,28 @@ pub(crate) fn list_height(rows: usize, area_height: u16, cap: u16) -> u16 {
     want.min(cap).min(area_height / 3).max(3)
 }
 
+/// The panes of the wide layout as `[list, details, actions, log]`: the list (`rows` rows),
+/// the details and the actions (`actions` of them) stacked on the left half, the log on the
+/// right half. Log rows get the width; a short list or action list leaves its height to the
+/// details.
+pub(crate) fn wide_areas(area: Rect, rows: usize, actions: usize) -> [Rect; 4] {
+    let [left, log] =
+        Layout::horizontal([Constraint::Percentage(50), Constraint::Min(10)]).areas(area);
+    let list_h = list_height(rows, area.height, area.height / 3);
+    let rest = left.height.saturating_sub(list_h);
+    let actions_h = u16::try_from(actions + 2)
+        .unwrap_or(u16::MAX)
+        .min(rest / 2)
+        .max(3);
+    let [list, details, actions] = Layout::vertical([
+        Constraint::Length(list_h),
+        Constraint::Min(3),
+        Constraint::Length(actions_h),
+    ])
+    .areas(left);
+    [list, details, actions, log]
+}
+
 /// Rows of the actions and details band below the list at a narrow width: a little more than
 /// half of what the list leaves.
 pub(crate) fn band_height(area_height: u16, list: u16) -> u16 {
@@ -315,14 +375,8 @@ fn draw_body(f: &mut Frame<'_>, app: &App, area: Rect) {
         return;
     }
     if area.width >= WIDE {
-        let [conn, mid, log] = Layout::horizontal([
-            Constraint::Percentage(25),
-            Constraint::Percentage(37),
-            Constraint::Min(10),
-        ])
-        .areas(area);
-        let [details, actions] =
-            Layout::vertical([Constraint::Percentage(50), Constraint::Min(3)]).areas(mid);
+        let [conn, details, actions, log] =
+            wide_areas(area, app.snapshot.connectors.len(), app.tab_actions().len());
         panes::connectors(f, app, conn);
         panes::details(f, app, details);
         panes::actions(f, app, actions);
@@ -429,7 +483,13 @@ fn draw_header(f: &mut Frame<'_>, app: &App, area: Rect) {
 }
 
 fn tab_line(app: &App, w: usize) -> Line<'static> {
+    // Whole names when they fit, else short ones (the active tab keeps its whole name), else
+    // only the numbers.
     let full: usize = Tab::ALL.iter().map(|t| width(t.title()) + 5).sum();
+    let short: usize = Tab::ALL
+        .iter()
+        .map(|t| width(if *t == app.tab { t.title() } else { t.short() }) + 5)
+        .sum();
     let active = Style::new()
         .fg(Color::Black)
         .bg(Color::Cyan)
@@ -440,6 +500,8 @@ fn tab_line(app: &App, w: usize) -> Line<'static> {
             let on = *t == app.tab;
             let label = if full <= w || on {
                 format!(" {} {} ", t.index() + 1, t.title())
+            } else if short <= w {
+                format!(" {} {} ", t.index() + 1, t.short())
             } else {
                 format!(" {} ", t.index() + 1)
             };
@@ -465,10 +527,14 @@ fn draw_footer(f: &mut Frame<'_>, app: &App, area: Rect) {
         } else {
             String::new()
         };
-        Line::styled(
-            truncate(&format!("{mark} {}", n.text), w),
-            Style::new().fg(color),
-        )
+        let text = format!("{mark} {}", n.text);
+        if matches!(app.mode, Mode::Normal)
+            && let Some(rows) = long_notice(&text, Style::new().fg(color), w)
+        {
+            f.render_widget(Paragraph::new(rows), area);
+            return;
+        }
+        Line::styled(truncate(&text, w), Style::new().fg(color))
     } else if let Some(label) = app.pending.first() {
         let more = match app.pending.len() {
             0 | 1 => String::new(),
@@ -595,6 +661,20 @@ fn hints(app: &App) -> Vec<(&'static str, &'static str)> {
             v
         }
     }
+}
+
+/// The footer of a notice too long for one row: both footer rows, wrapped between words (the
+/// key hints come back when the notice expires). `None` when the notice fits in one row.
+pub(crate) fn long_notice(text: &str, style: Style, w: usize) -> Option<Vec<Line<'static>>> {
+    if width(text) <= w {
+        return None;
+    }
+    let rows = crate::text::wrap_text(text, w.saturating_sub(1), 2);
+    Some(
+        rows.into_iter()
+            .map(|row| Line::styled(format!(" {row}"), style))
+            .collect(),
+    )
 }
 
 /// As many hints as fit in `w` cells; later ones (lower priority) are dropped, never clipped.

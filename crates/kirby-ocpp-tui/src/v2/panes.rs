@@ -100,10 +100,12 @@ fn evse_rows(app: &App2, n: usize) -> (Vec<Row<'static>>, Option<usize>) {
         if evse.id == app.evse {
             selected = Some(rows.len());
         }
-        let tx = evse.transaction.as_ref().map_or_else(
-            || "-".to_owned(),
-            |t| sanitize(&t.transaction_id).chars().take(SHORT_TX).collect(),
-        );
+        let tx = match &evse.transaction {
+            Some(t) => sanitize(&t.transaction_id).chars().take(SHORT_TX).collect(),
+            // An accepted remote start waits for the EV.
+            None if app.ev_waits.at(evse.id).is_some() => "EV wait".to_owned(),
+            None => "-".to_owned(),
+        };
         let first_extra = |evse: &EvseSnapshot| {
             [
                 Span::raw(tx.clone()),
@@ -246,13 +248,14 @@ fn station_lines(app: &App2) -> Vec<Line<'static>> {
         kv(
             "local list",
             format!(
-                "v{}, {} entries",
-                s.local_list_version, s.local_list_entries
+                "v{}, {}",
+                s.local_list_version,
+                crate::text::count(s.local_list_entries, "entry", "entries")
             ),
         ),
         kv(
             "profiles",
-            format!("{} charging profiles", s.charging_profiles),
+            crate::text::count(s.charging_profiles, "charging profile", "charging profiles"),
         ),
         kv(
             "security events",
@@ -383,10 +386,15 @@ fn evse_lines(app: &App2, transaction_first: bool) -> Vec<Line<'static>> {
         };
         base.push(kv("limit", format!("{:.1} kW{external}", w / 1000.0)));
     }
-    let mut tx = evse
-        .transaction
-        .as_ref()
-        .map_or_else(|| vec![kv("transaction", "none")], transaction_lines);
+    let mut tx = match (&evse.transaction, app.ev_waits.at(evse.id)) {
+        (Some(t), _) => transaction_lines(t),
+        // On its own line: it needs the width of the pane.
+        (None, Some(wait)) => vec![Line::styled(
+            super::ev_wait::wait_text(wait, app.now),
+            Style::new().fg(Color::Yellow),
+        )],
+        (None, None) => vec![kv("transaction", "none")],
+    };
     tx.extend(evse_extra_lines(evse));
     tx.extend(super::feature_panes::evse_lines(&app.snapshot, evse.id));
     if transaction_first {
@@ -502,12 +510,7 @@ fn row_line(
     }
     let (arrow, color, body) = match (e.frame(), e.station_line()) {
         (Some(fr), _) => {
-            let tag = match e.kind {
-                Some(FrameKind::Call) => "CALL",
-                Some(FrameKind::Result) => "RES ",
-                Some(FrameKind::Error) => "ERR ",
-                _ => "RAW ",
-            };
+            let tag = e.kind.unwrap_or(FrameKind::Raw).tag();
             let color = match (e.kind, fr.direction) {
                 (Some(FrameKind::Error), _) => Color::Red,
                 (_, Direction::Out) => Color::Blue,

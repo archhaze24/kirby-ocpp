@@ -116,8 +116,17 @@ pub async fn shutdown_signal() {
 
 /// Runs the UI for one station until the user quits. Does not shut the station down; the
 /// caller does.
-pub async fn run(handle: StationHandle, options: TuiOptions) -> Result<(), TuiError> {
-    run_fleet(&[handle], options).await
+///
+/// The UI subscribes to the station's events when `run` is called, before the returned future
+/// is first polled: call it before the station connects, so the log and the counters start
+/// with the boot.
+pub fn run(
+    handle: StationHandle,
+    options: TuiOptions,
+) -> impl Future<Output = Result<(), TuiError>> {
+    let stations = vec![handle];
+    let event_rx = subscribe_all(&stations);
+    async move { fleet_loop(&stations, event_rx, options).await }
 }
 
 /// What the loop receives from the station tasks. `M` is the message type of the model the
@@ -204,7 +213,11 @@ pub(crate) fn resync_with<M>(
 
 /// Forwards one station's events and snapshots into the loop through a bounded queue, so a
 /// stalled draw cannot make memory grow.
-fn forward_station(handle: &StationHandle, station: usize, tx: &mpsc::Sender<Inbound>) {
+fn forward_station(
+    handle: &StationHandle,
+    station: usize,
+    tx: &mpsc::Sender<Inbound>,
+) -> tokio::task::JoinHandle<()> {
     let mut events = handle.subscribe();
     let mut snapshots = handle.watch_snapshot();
     let (handle, tx) = (handle.clone(), tx.clone());
@@ -230,10 +243,13 @@ fn forward_station(handle: &StationHandle, station: usize, tx: &mpsc::Sender<Inb
                 }
                 // Retries the resync while nothing else happens.
                 () = tokio::time::sleep(Duration::from_millis(100)), if dropped > 0 => {}
+                // The UI is gone (it quit, or the terminal could not be set up and the run
+                // goes on headless): nothing reads the queue any more.
+                () = tx.closed() => return,
             }
             resync(&tx, station, &mut dropped, || handle.snapshot());
         }
-    });
+    })
 }
 
 /// Runs the UI over one or more stations until the user quits. With more than one station
@@ -241,10 +257,24 @@ fn forward_station(handle: &StationHandle, station: usize, tx: &mpsc::Sender<Inb
 pub async fn run_fleet(stations: &[StationHandle], options: TuiOptions) -> Result<(), TuiError> {
     // Subscribe before anything slow (the terminal setup): the first station may already be
     // booting, and an event sent before the subscription is lost to the log and the counters.
-    let (event_tx, mut event_rx) = mpsc::channel::<Inbound>(EVENT_QUEUE);
+    let event_rx = subscribe_all(stations);
+    fleet_loop(stations, event_rx, options).await
+}
+
+/// The forwarded events and snapshots of `stations`, subscribed when this is called.
+fn subscribe_all(stations: &[StationHandle]) -> mpsc::Receiver<Inbound> {
+    let (event_tx, event_rx) = mpsc::channel::<Inbound>(EVENT_QUEUE);
     for (station, handle) in stations.iter().enumerate() {
         forward_station(handle, station, &event_tx);
     }
+    event_rx
+}
+
+async fn fleet_loop(
+    stations: &[StationHandle],
+    mut event_rx: mpsc::Receiver<Inbound>,
+    options: TuiOptions,
+) -> Result<(), TuiError> {
     let mut guard = terminal::TerminalGuard::enter()?;
     let apps: Vec<App> = stations
         .iter()
@@ -517,6 +547,27 @@ mod tests {
 
     fn notice() -> Msg {
         Msg::Notice(NoticeLevel::Info, "x".to_owned())
+    }
+
+    #[tokio::test]
+    async fn the_forwarder_ends_once_the_ui_is_gone() {
+        // The UI subscribes before the terminal is set up; when that fails, the run goes on
+        // headless and the forwarder must not outlive the dropped receiver.
+        let config =
+            kirby_ocpp_core::StationConfig::new("ws://127.0.0.1:9/ocpp").without_persistence();
+        let (handle, join) = kirby_ocpp_core::Station::spawn(
+            config,
+            std::sync::Arc::new(kirby_ocpp_core::SystemClock),
+        );
+        let (tx, rx) = mpsc::channel::<Inbound>(EVENT_QUEUE);
+        let forwarder = forward_station(&handle, 0, &tx);
+        drop((tx, rx));
+        tokio::time::timeout(Duration::from_secs(10), forwarder)
+            .await
+            .expect("the forwarder ends while the station runs on")
+            .expect("the forwarder does not panic");
+        handle.shutdown().await.expect("shutdown");
+        let _ = join.await;
     }
 
     #[test]

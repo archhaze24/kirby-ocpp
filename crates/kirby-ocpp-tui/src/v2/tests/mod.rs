@@ -5,6 +5,7 @@
 mod app;
 mod ev_features;
 mod features;
+mod run;
 mod ui;
 
 use kirby_ocpp_core::StationConfig;

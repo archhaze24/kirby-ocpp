@@ -46,7 +46,7 @@ pub(super) fn forward_station(
     handle: &Station2Handle,
     station: usize,
     tx: &mpsc::Sender<Inbound<Msg2>>,
-) {
+) -> tokio::task::JoinHandle<()> {
     let mut events = handle.subscribe();
     let mut snapshots = handle.watch_snapshot();
     let (handle, tx) = (handle.clone(), tx.clone());
@@ -72,6 +72,9 @@ pub(super) fn forward_station(
                 }
                 // Retries the resync while nothing else happens.
                 () = tokio::time::sleep(Duration::from_millis(100)), if dropped > 0 => {}
+                // The UI is gone (it quit, or the terminal could not be set up and the run
+                // goes on headless): nothing reads the queue any more.
+                () = tx.closed() => return,
             }
             crate::resync_with(
                 &tx,
@@ -81,16 +84,40 @@ pub(super) fn forward_station(
                 |text| Msg2::Notice(NoticeLevel::Error, text),
             );
         }
-    });
+    })
+}
+
+/// The forwarded events and snapshots of a single station (index 0), subscribed when this is
+/// called.
+pub(super) fn subscribe(handle: &Station2Handle) -> mpsc::Receiver<Inbound<Msg2>> {
+    let (event_tx, event_rx) = mpsc::channel::<Inbound<Msg2>>(EVENT_QUEUE);
+    forward_station(handle, 0, &event_tx);
+    event_rx
 }
 
 /// Runs the UI for one OCPP 2.x station until the user quits. Does not shut the station
 /// down; the caller does.
 ///
+/// The UI subscribes to the station's events when `run2` is called, before the returned
+/// future is first polled: call it before the station connects, so the log and the counters
+/// start with the boot.
+///
 /// # Errors
 ///
 /// Fails when the terminal cannot be set up or drawn to.
-pub async fn run2(handle: Station2Handle, options: TuiOptions) -> Result<(), TuiError> {
+pub fn run2(
+    handle: Station2Handle,
+    options: TuiOptions,
+) -> impl Future<Output = Result<(), TuiError>> {
+    let event_rx = subscribe(&handle);
+    run2_loop(handle, event_rx, options)
+}
+
+async fn run2_loop(
+    handle: Station2Handle,
+    mut event_rx: mpsc::Receiver<Inbound<Msg2>>,
+    options: TuiOptions,
+) -> Result<(), TuiError> {
     let mut guard = TerminalGuard::enter()?;
     let config = handle.config();
     let mut app = App2::new(
@@ -105,10 +132,8 @@ pub async fn run2(handle: Station2Handle, options: TuiOptions) -> Result<(), Tui
         app.size = (size.width, size.height);
     }
 
-    // User-action results (few, never dropped) and forwarded station events (bounded).
+    // User-action results (few, never dropped); the forwarded station events are bounded.
     let (user_tx, mut user_rx) = mpsc::unbounded_channel::<Inbound<Msg2>>();
-    let (event_tx, mut event_rx) = mpsc::channel::<Inbound<Msg2>>(EVENT_QUEUE);
-    forward_station(&handle, 0, &event_tx);
     let mut ctx = Ctx {
         handle,
         out: Out {

@@ -236,7 +236,10 @@ fn page_action(app: &mut App, b: &Browser, code: KeyCode, c: char) -> Option<Mod
                 return None;
             }
             Some(Mode::Confirm(Confirm {
-                message: format!("Clear the local list ({} entries)?", snap.local_list.total),
+                message: format!(
+                    "Clear the local list ({})?",
+                    crate::text::count(snap.local_list.total, "entry", "entries")
+                ),
                 action: ConfirmAction::ClearLocalList,
             }))
         }
@@ -263,8 +266,12 @@ fn page_action(app: &mut App, b: &Browser, code: KeyCode, c: char) -> Option<Mod
             }
             Some(Mode::Confirm(Confirm {
                 message: format!(
-                    "Clear all {} charging profiles?",
-                    snap.charging_profiles.len()
+                    "Clear all {}?",
+                    crate::text::count(
+                        snap.charging_profiles.len(),
+                        "charging profile",
+                        "charging profiles"
+                    )
                 ),
                 action: ConfirmAction::ClearProfiles,
             }))

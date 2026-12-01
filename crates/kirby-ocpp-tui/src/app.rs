@@ -105,7 +105,7 @@ impl Notice {
     #[must_use]
     pub fn new(text: &str, level: NoticeLevel) -> Self {
         Self {
-            text: crate::text::sanitize(text),
+            text: sentence_case(&crate::text::sanitize(text)),
             level,
             ttl: NOTICE_TICKS,
         }
@@ -547,7 +547,7 @@ impl App {
             ActionId::RequestCertificate => fx.push(Effect::Send {
                 label: "request certificate".to_owned(),
                 command: Command::RequestCertificate,
-                show_response: true,
+                show_response: false,
             }),
             ActionId::SecurityEvent => self.mode = Mode::Form(Form::security_event()),
             ActionId::BrowseCertificates => {
@@ -623,7 +623,7 @@ impl App {
                 let text: Vec<String> = self.log.visible().iter().map(|e| event_line(e)).collect();
                 fx.push(Effect::Copy {
                     text: text.join("\n"),
-                    what: format!("{} rows", text.len()),
+                    what: crate::text::count(text.len(), "row", "rows"),
                 });
             }
             ActionId::LogFilter => {
@@ -654,7 +654,10 @@ impl App {
             }
             ActionId::LogClear => {
                 self.mode = Mode::Confirm(Confirm {
-                    message: format!("Clear all {} log rows?", self.log.len()),
+                    message: format!(
+                        "Clear all {}?",
+                        crate::text::count(self.log.len(), "log row", "log rows")
+                    ),
                     action: ConfirmAction::ClearLog,
                 });
             }
@@ -806,7 +809,10 @@ impl App {
             Submitted::Search(text) => {
                 self.log.search = text;
                 let n = self.log.visible_count();
-                self.notify(NoticeLevel::Info, format!("{n} matching rows"));
+                self.notify(
+                    NoticeLevel::Info,
+                    crate::text::count(n, "matching row", "matching rows"),
+                );
             }
             Submitted::Export(path) => {
                 let contents: String = self.log.all().map(|e| event_line(e) + "\n").collect();
@@ -880,6 +886,20 @@ fn entry_header(e: &LogEntry) -> String {
 /// One JSONL line for a log entry (the same shape the station events serialize to).
 pub fn event_line(e: &LogEntry) -> String {
     serde_json::to_string(&e.event).unwrap_or_default()
+}
+
+/// `text` with a capital first letter, so every status line reads as a sentence. A first word
+/// with a capital letter of its own (an OCPP name such as `idTag`, `eMAID`) is kept as it is.
+pub(crate) fn sentence_case(text: &str) -> String {
+    let first_word = text
+        .split(|c: char| c.is_whitespace() || c == ':')
+        .next()
+        .unwrap_or("");
+    if first_word.chars().skip(1).any(char::is_uppercase) {
+        text.to_owned()
+    } else {
+        capitalize(text)
+    }
 }
 
 pub(crate) fn capitalize(s: &str) -> String {
@@ -1096,6 +1116,19 @@ fn command_done(
                 scroll: 0,
                 copy: pretty,
             });
+        }
+        // The answer to SignCertificate is a status: the status line says it, as on OCPP 2.x.
+        Ok(Outcome::Response { payload }) if label == "request certificate" => {
+            let status = payload
+                .get("status")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("?");
+            let level = if status == "Accepted" {
+                NoticeLevel::Success
+            } else {
+                NoticeLevel::Error
+            };
+            app.notify(level, format!("{label}: {status}"));
         }
         Ok(Outcome::Authorized(d)) => {
             let level = if d.accepted {

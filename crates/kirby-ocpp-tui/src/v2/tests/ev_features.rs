@@ -274,7 +274,7 @@ fn battery_out_lists_the_full_slots_and_words_the_answer() {
     assert_eq!(
         notice(&a),
         (
-            "battery BAT-0002 (40%) out of EVSE 2".to_owned(),
+            "Battery BAT-0002 (40%) out of EVSE 2".to_owned(),
             NoticeLevel::Success
         )
     );
@@ -285,7 +285,7 @@ fn battery_out_lists_the_full_slots_and_words_the_answer() {
     );
     let (text, _) = notice(&a);
     assert!(
-        text.starts_with("battery in EVSE 2: transaction tx-"),
+        text.starts_with("Battery in EVSE 2: transaction tx-"),
         "{text}"
     );
     assert!(!text.contains('\u{1b}'), "{text}");
@@ -388,7 +388,7 @@ fn battery_swap_answers_are_worded() {
     );
     assert_eq!(
         notice(&a).0,
-        "battery swap #3 authorized: return the batteries with s"
+        "Battery swap #3 authorized: return the batteries with s"
     );
     done(
         &mut a,
@@ -399,7 +399,7 @@ fn battery_swap_answers_are_worded() {
     );
     assert_eq!(
         notice(&a).0,
-        "battery swap #3: BAT-0001 (EVSE 1) offered; s takes them"
+        "Battery swap #3: BAT-0001 (EVSE 1) offered; s takes them"
     );
     done(
         &mut a,
@@ -411,7 +411,7 @@ fn battery_swap_answers_are_worded() {
     assert_eq!(
         notice(&a),
         (
-            "battery swap #3 done: in BAT-0100 (EVSE 2), out BAT-0001 (EVSE 1)".to_owned(),
+            "Battery swap #3 done: in BAT-0100 (EVSE 2), out BAT-0001 (EVSE 1)".to_owned(),
             NoticeLevel::Success
         )
     );
@@ -423,7 +423,7 @@ fn battery_swap_answers_are_worded() {
     assert_eq!(
         notice(&a),
         (
-            "battery swap Rejected, NoBatteryAvailable: no charged battery".to_owned(),
+            "Battery swap Rejected, NoBatteryAvailable: no charged battery".to_owned(),
             NoticeLevel::Error
         )
     );

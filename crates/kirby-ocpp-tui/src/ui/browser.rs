@@ -157,7 +157,11 @@ fn summary(b: &Browser, app: &App) -> String {
             } else {
                 String::new()
             };
-            format!("version {}, {} entries{shown}", l.version, l.total)
+            format!(
+                "version {}, {}{shown}",
+                l.version,
+                crate::text::count(l.total, "entry", "entries")
+            )
         }
         Page::Profiles => format!("{} installed", snap.charging_profiles.len()),
         Page::Certificates => format!(

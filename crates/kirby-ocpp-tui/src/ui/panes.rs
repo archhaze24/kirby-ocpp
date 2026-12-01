@@ -428,12 +428,7 @@ fn row_line(
     }
     let (arrow, color, body) = match (e.frame(), e.station_line()) {
         (Some(fr), _) => {
-            let tag = match e.kind {
-                Some(FrameKind::Call) => "CALL",
-                Some(FrameKind::Result) => "RES ",
-                Some(FrameKind::Error) => "ERR ",
-                _ => "RAW ",
-            };
+            let tag = e.kind.unwrap_or(FrameKind::Raw).tag();
             let color = match (e.kind, fr.direction) {
                 (Some(FrameKind::Error), _) => Color::Red,
                 (_, Direction::Out) => Color::Blue,

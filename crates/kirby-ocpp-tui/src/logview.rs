@@ -69,8 +69,23 @@ pub enum FrameKind {
     Call,
     Result,
     Error,
+    /// An OCPP 2.1 SEND (message type 6): a message that gets no answer.
+    Send,
     /// Not a valid frame (raw text).
     Raw,
+}
+
+impl FrameKind {
+    /// The four-character tag of a log row.
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::Call => "CALL",
+            Self::Result => "RES ",
+            Self::Error => "ERR ",
+            Self::Send => "SEND",
+            Self::Raw => "RAW ",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -462,6 +477,7 @@ fn frame_kind(frame: &Value) -> FrameKind {
         Some(2) => FrameKind::Call,
         Some(3) => FrameKind::Result,
         Some(4) => FrameKind::Error,
+        Some(6) => FrameKind::Send,
         _ => FrameKind::Raw,
     }
 }
@@ -473,6 +489,8 @@ pub fn summarize(frame: &Value) -> String {
     };
     match frame_kind(frame) {
         FrameKind::Call => arr.get(3).map(scalar_fields).unwrap_or_default(),
+        // The data of a periodic event stream is a list: its length says how much came.
+        FrameKind::Send => arr.get(3).map(send_fields).unwrap_or_default(),
         FrameKind::Result => arr.get(2).map(scalar_fields).unwrap_or_default(),
         FrameKind::Error => {
             let code = arr.get(2).and_then(Value::as_str).unwrap_or("?");
@@ -481,6 +499,32 @@ pub fn summarize(frame: &Value) -> String {
         }
         FrameKind::Raw => sanitize(&frame.to_string()),
     }
+}
+
+/// A SEND payload: `id` first, then each list as `key[length]`, then other scalar fields.
+fn send_fields(payload: &Value) -> String {
+    let Some(map) = payload.as_object() else {
+        return sanitize(&payload.to_string());
+    };
+    let scalar = |k: &String, v: &Value| match v {
+        Value::String(s) => Some(sanitize(&format!("{k}={s}"))),
+        Value::Number(_) | Value::Bool(_) => Some(sanitize(&format!("{k}={v}"))),
+        _ => None,
+    };
+    let id = map
+        .iter()
+        .filter(|(k, _)| k.as_str() == "id")
+        .filter_map(|(k, v)| scalar(k, v));
+    let lists = map.iter().filter_map(|(k, v)| {
+        v.as_array()
+            .map(|items| sanitize(&format!("{k}[{}]", items.len())))
+    });
+    let rest = map
+        .iter()
+        .filter(|(k, _)| k.as_str() != "id")
+        .filter_map(|(k, v)| scalar(k, v));
+    let parts: Vec<String> = id.chain(lists.take(2)).chain(rest).take(4).collect();
+    parts.join(" ")
 }
 
 fn scalar_fields(payload: &Value) -> String {
@@ -754,5 +798,34 @@ mod tests {
         let mut tiny = LogStore::default().with_byte_budget(1);
         tiny.push(big_call(0, "1", 10));
         assert_eq!(tiny.len(), 1);
+    }
+
+    #[test]
+    fn a_send_frame_gets_a_parsed_summary_and_its_own_tag() {
+        let mut log = LogStore::default();
+        log.push(frame(
+            0,
+            Direction::Out,
+            "s1",
+            Some("NotifyPeriodicEventStream"),
+            json!([6, "s1", "NotifyPeriodicEventStream", {
+                "id": 1,
+                "pending": 0,
+                "basetime": "2026-12-01T00:00:00Z",
+                "data": [{"t": 0, "v": "1"}, {"t": 5, "v": "2"}]
+            }]),
+        ));
+        let e = log.visible()[0];
+        assert_eq!(e.kind, Some(FrameKind::Send));
+        assert_eq!(FrameKind::Send.tag(), "SEND");
+        assert!(e.summary.starts_with("id=1"), "{}", e.summary);
+        assert!(e.summary.contains("data[2]"), "{}", e.summary);
+        assert!(!e.summary.contains("[6"), "{}", e.summary);
+        // A SEND frame is an OCPP frame: the calls filter lists it, and nothing waits for an answer.
+        log.set_filter(LogFilter::Calls);
+        assert_eq!(log.visible_count(), 1);
+        assert!(log.pending.is_empty());
+        assert_eq!(FrameKind::Call.tag(), "CALL");
+        assert_eq!(FrameKind::Raw.tag(), "RAW ");
     }
 }

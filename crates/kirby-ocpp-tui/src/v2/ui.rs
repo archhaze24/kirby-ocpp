@@ -56,26 +56,20 @@ fn draw_body(f: &mut Frame<'_>, app: &App2, area: Rect) {
         }
         return;
     }
+    let rows: usize = app
+        .snapshot
+        .evses
+        .iter()
+        .map(|e| e.connectors.len().max(1))
+        .sum();
     if area.width >= WIDE {
-        let [evses, mid, log] = Layout::horizontal([
-            Constraint::Percentage(28),
-            Constraint::Percentage(40),
-            Constraint::Min(10),
-        ])
-        .areas(area);
-        let [details, actions] =
-            Layout::vertical([Constraint::Percentage(55), Constraint::Min(3)]).areas(mid);
+        let [evses, details, actions, log] =
+            crate::ui::wide_areas(area, rows, app.tab_actions().len());
         panes::evses(f, app, evses);
         panes::details(f, app, details);
         panes::actions(f, app, actions);
         panes::log(f, app, log);
     } else {
-        let rows: usize = app
-            .snapshot
-            .evses
-            .iter()
-            .map(|e| e.connectors.len().max(1))
-            .sum();
         let rows = u16::try_from(rows).unwrap_or(u16::MAX);
         let list_h = crate::ui::list_height(usize::from(rows), area.height, 7);
         let mid_h = crate::ui::band_height(area.height, list_h);
@@ -116,6 +110,17 @@ fn draw_header(f: &mut Frame<'_>, app: &App2, area: Rect) {
     let mut chips = vec![chip(&conn_text, conn_color), chip(&reg_text, reg_color)];
     let protocol = s.protocol.strip_prefix("ocpp").unwrap_or(&s.protocol);
     let mut optional = vec![chip(&format!("OCPP {}", sanitize(protocol)), Color::Blue)];
+    match app.ev_waits.waits.as_slice() {
+        [] => {}
+        [one] => optional.push(chip(
+            &format!("EVSE {} waits for the EV", one.evse),
+            Color::Yellow,
+        )),
+        many => optional.push(chip(
+            &format!("{} EVSEs wait for the EV", many.len()),
+            Color::Yellow,
+        )),
+    }
     if !app.pending.is_empty() {
         optional.push(chip(
             &format!("{} pending", app.pending.len()),
@@ -225,10 +230,14 @@ fn draw_footer(f: &mut Frame<'_>, app: &App2, area: Rect) {
         } else {
             String::new()
         };
-        Line::styled(
-            truncate(&format!("{mark} {}", n.text), w),
-            Style::new().fg(color),
-        )
+        let text = format!("{mark} {}", n.text);
+        if matches!(app.mode, Mode2::Normal)
+            && let Some(rows) = crate::ui::long_notice(&text, Style::new().fg(color), w)
+        {
+            f.render_widget(Paragraph::new(rows), area);
+            return;
+        }
+        Line::styled(truncate(&text, w), Style::new().fg(color))
     } else if let Some(label) = app.pending.first() {
         let more = match app.pending.len() {
             0 | 1 => String::new(),

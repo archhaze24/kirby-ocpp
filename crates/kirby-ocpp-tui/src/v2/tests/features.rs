@@ -300,7 +300,7 @@ fn request_certificate_sends_the_chosen_kind_and_waits_for_sign_certificate() {
     assert_eq!(
         notice(&a),
         (
-            "request certificate: Rejected".to_owned(),
+            "Request certificate: Rejected".to_owned(),
             NoticeLevel::Error
         )
     );
@@ -586,7 +586,7 @@ fn pay_by_card_uses_the_selected_evse_and_words_the_answer() {
     assert_eq!(
         notice(&a),
         (
-            "card payment PSP-1 accepted on EVSE 1; transaction tx-1 runs".to_owned(),
+            "Card payment PSP-1 accepted on EVSE 1; transaction tx-1 runs".to_owned(),
             NoticeLevel::Success
         )
     );
@@ -598,10 +598,206 @@ fn pay_by_card_uses_the_selected_evse_and_words_the_answer() {
     assert_eq!(
         notice(&a),
         (
-            "card payment PSP-1 on EVSE 1: Invalid".to_owned(),
+            "Card payment PSP-1 on EVSE 1: Invalid".to_owned(),
             NoticeLevel::Error
         )
     );
+}
+
+fn payment_terminal(a: &mut App2, enabled: &str) {
+    a.snapshot.variables = vec![kirby_ocpp_core::station2::VariableView {
+        component: "PaymentCtrlr".to_owned(),
+        instance: None,
+        variable: "Enabled".to_owned(),
+        value: Some(enabled.to_owned()),
+        mutability: kirby_ocpp_core::ocpp::v2::messages::Mutability::ReadWrite,
+    }];
+}
+
+#[test]
+fn pay_by_card_is_dimmed_while_the_payment_terminal_is_off_and_says_how_to_enable_it() {
+    let mut a = app21();
+    payment_terminal(&mut a, "false");
+    let reason = a.reason_for2(ActionId2::PayByCard).expect("dimmed");
+    assert!(reason.contains("PaymentCtrlr.Enabled"), "{reason}");
+    assert!(reason.contains('K'), "{reason}");
+    a.set_tab(Tab2::Transaction);
+    assert!(press(&mut a, "y").is_empty());
+    assert!(matches!(a.mode, Mode2::Normal), "no form opens");
+    assert_eq!(
+        notice(&a),
+        (crate::app::capitalize(&reason), NoticeLevel::Error)
+    );
+    payment_terminal(&mut a, "true");
+    assert_eq!(a.reason_for2(ActionId2::PayByCard), None);
+}
+
+#[test]
+fn a_concurrent_tx_answer_is_explained_in_words() {
+    let mut a = app21();
+    a.set_tab(Tab2::Transaction);
+    press(&mut a, "y");
+    let (label, _, _) = sent(&press_code(&mut a, KeyCode::Enter));
+    done(
+        &mut a,
+        &label,
+        json!({"status": "ConcurrentTx", "transaction_id": null, "evse": 1, "psp_ref": "PSP-9"}),
+    );
+    let (text, level) = notice(&a);
+    assert_eq!(level, NoticeLevel::Error);
+    assert!(
+        text.starts_with("Card payment PSP-9 on EVSE 1: ConcurrentTx"),
+        "{text}"
+    );
+    // Both meanings: the CSMS says the token is busy elsewhere (the spec's meaning), the
+    // station says another token holds the EVSE (C01.FR.23).
+    assert!(
+        text.contains("the token is already in another transaction, or another token holds EVSE 1"),
+        "{text}"
+    );
+    assert_eq!(
+        crate::v2::update::status_in_words("ConcurrentTx", None),
+        "ConcurrentTx (the token is already in another transaction, or another token holds the EVSE)"
+    );
+}
+
+// ---- remote start waiting for the EV ---------------------------------------------------
+
+fn frame(
+    direction: kirby_ocpp_core::station::Direction,
+    action: &str,
+    frame: serde_json::Value,
+) -> Msg2 {
+    Msg2::Event(kirby_ocpp_core::station::Event::Frame(
+        kirby_ocpp_core::station::FrameRecord {
+            ts: Utc::now(),
+            direction,
+            msg_id: frame
+                .get(1)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+            action: Some(action.to_owned()),
+            frame,
+        },
+    ))
+}
+
+/// The CSMS asks for a remote start on EVSE 1 and the station accepts it without a cable.
+fn remote_start_accepted(a: &mut App2) {
+    use kirby_ocpp_core::station::Direction;
+    update2(
+        a,
+        frame(
+            Direction::In,
+            "RequestStartTransaction",
+            json!([2, "rs-1", "RequestStartTransaction", {
+                "idToken": {"idToken": "RTAG21", "type": "ISO14443"},
+                "remoteStartId": 7,
+                "evseId": 1
+            }]),
+        ),
+    );
+    update2(
+        a,
+        frame(
+            Direction::Out,
+            "RequestStartTransaction",
+            json!([3, "rs-1", {"status": "Accepted"}]),
+        ),
+    );
+}
+
+#[test]
+fn an_accepted_remote_start_without_a_cable_shows_that_it_waits_for_the_ev() {
+    let mut a = app21();
+    a.snapshot.variables = vec![kirby_ocpp_core::station2::VariableView {
+        component: "TxCtrlr".to_owned(),
+        instance: None,
+        variable: "EVConnectionTimeOut".to_owned(),
+        value: Some("60".to_owned()),
+        mutability: kirby_ocpp_core::ocpp::v2::messages::Mutability::ReadWrite,
+    }];
+    remote_start_accepted(&mut a);
+    let (text, _) = notice(&a);
+    assert!(text.starts_with("Remote start #7 for RTAG21"), "{text}");
+    assert!(text.contains("waiting for the EV"), "{text}");
+    // The panes and the header say it after the status line is gone.
+    a.notice = None;
+    a.set_tab(Tab2::Transaction);
+    let screen = render(&a, 80, 24);
+    assert!(screen.contains("waiting for the EV"), "{screen}");
+    assert!(screen.contains("RTAG21"), "{screen}");
+    assert!(screen.contains("60 s left"), "{screen}");
+    assert!(screen.contains("EV wait"), "the EVSE list:\n{screen}");
+    let wide = render(&a, 160, 48);
+    assert!(wide.contains("EVSE 1 waits for the EV"), "{wide}");
+    // The transaction starts when the EV is plugged in: the wait is over.
+    let mut snap = a.snapshot.clone();
+    snap.evses[0].connectors[0].ev_connected = true;
+    update2(&mut a, Msg2::Snapshot(Box::new(snap)));
+    assert!(!render(&a, 80, 24).contains("waiting for the EV"));
+}
+
+#[test]
+fn a_dropped_remote_authorization_ends_the_wait() {
+    use kirby_ocpp_core::station::Direction;
+    let mut a = app21();
+    remote_start_accepted(&mut a);
+    a.notice = None;
+    a.set_tab(Tab2::Transaction);
+    assert!(render(&a, 80, 24).contains("waiting for the EV"));
+    update2(
+        &mut a,
+        Msg2::Event(kirby_ocpp_core::station::Event::Log(
+            kirby_ocpp_core::station::LogRecord {
+                ts: Utc::now(),
+                level: kirby_ocpp_core::station::LogLevel::Warn,
+                text: "EV did not connect to EVSE 1 in time: authorization dropped".to_owned(),
+            },
+        )),
+    );
+    assert!(!render(&a, 80, 24).contains("waiting for the EV"));
+    // A rejected remote start never waits.
+    update2(
+        &mut a,
+        frame(
+            Direction::In,
+            "RequestStartTransaction",
+            json!([2, "rs-2", "RequestStartTransaction", {
+                "idToken": {"idToken": "RTAG21", "type": "ISO14443"},
+                "remoteStartId": 8,
+                "evseId": 1
+            }]),
+        ),
+    );
+    update2(
+        &mut a,
+        frame(
+            Direction::Out,
+            "RequestStartTransaction",
+            json!([3, "rs-2", {"status": "Rejected"}]),
+        ),
+    );
+    assert!(!render(&a, 80, 24).contains("waiting for the EV"));
+}
+
+#[test]
+fn a_fault_on_the_evse_ends_the_wait() {
+    // The station drops a waiting authorization on a fault without a log line.
+    let mut a = app21();
+    remote_start_accepted(&mut a);
+    a.notice = None;
+    a.set_tab(Tab2::Transaction);
+    assert!(render(&a, 80, 24).contains("waiting for the EV"));
+    let mut snap = a.snapshot.clone();
+    snap.evses[0].connectors[0].fault = true;
+    snap.evses[0].connectors[0].status =
+        kirby_ocpp_core::ocpp::v2::messages::ConnectorStatus::Faulted;
+    update2(&mut a, Msg2::Snapshot(Box::new(snap)));
+    let screen = render(&a, 80, 24);
+    assert!(!screen.contains("waiting for the EV"), "{screen}");
+    assert!(!screen.contains("EV wait"), "{screen}");
+    assert!(a.ev_waits.waits.is_empty());
 }
 
 #[test]
@@ -707,7 +903,7 @@ fn open_event_stream_starts_on_the_power_of_the_selected_evse() {
     assert_eq!(
         notice(&a),
         (
-            "event stream 4: Rejected; the monitor reports with NotifyEvent".to_owned(),
+            "Event stream 4: Rejected; the monitor reports with NotifyEvent".to_owned(),
             NoticeLevel::Error
         )
     );

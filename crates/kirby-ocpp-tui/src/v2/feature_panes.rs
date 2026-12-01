@@ -83,9 +83,10 @@ pub(super) fn station_lines(s: &Snapshot2) -> Vec<Line<'static>> {
         v.push(kv(
             "event streams",
             format!(
-                "{} monitor{}, {open} open, {buffered} values buffered",
+                "{} monitor{}, {open} open, {buffered} value{} buffered",
                 s.event_streams.len(),
-                plural(s.event_streams.len() == 1)
+                plural(s.event_streams.len() == 1),
+                plural(buffered == 1)
             ),
         ));
     }

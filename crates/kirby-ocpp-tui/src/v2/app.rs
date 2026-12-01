@@ -14,6 +14,7 @@ use super::actions::{
     ActionDef2, ActionId2, Context2, Tab2, catalog2, disabled_reason2, is_v21_only,
 };
 use super::browser::DeviceBrowser;
+use super::ev_wait::EvWaits;
 use crate::app::{Detail, DetailsView, Focus, Notice, NoticeLevel, PendingCall, ScenarioView};
 use crate::forms::{Choice, Form};
 use crate::help::HelpState;
@@ -177,6 +178,8 @@ pub struct App2 {
     pub details: DetailsView,
     /// The simulated EV speaks ISO 15118 (`--ev-iso15118`; the snapshot does not say).
     pub ev_iso15118: bool,
+    /// Accepted remote starts that wait for the EV (the snapshot does not say).
+    pub ev_waits: EvWaits,
 }
 
 impl App2 {
@@ -226,6 +229,7 @@ impl App2 {
             zoom: false,
             details: DetailsView::new(),
             ev_iso15118: false,
+            ev_waits: EvWaits::default(),
         }
     }
 

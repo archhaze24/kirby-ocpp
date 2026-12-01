@@ -954,6 +954,9 @@ where
                 }
             }
         }
+        // The UI subscribes to the station's events when it is made: made before the
+        // connection starts, its log and counters begin with the boot.
+        let ui = run_ui(handle.clone());
         // Like the TS CLI: connect at startup (the station does not do it by itself).
         if let Err(error) = handle.connect().await {
             eprintln!(
@@ -961,7 +964,7 @@ where
                 kirby_ocpp_tui::text::sanitize(&error.to_string())
             );
         }
-        match run_ui(handle.clone()).await {
+        match ui.await {
             Ok(()) => {
                 stop_station(&handle, join).await;
                 if let Some(sink) = sink {
@@ -1548,6 +1551,80 @@ mod tests {
         let shown = note(&format!("{}\u{1b}[2J", "A".repeat(100)), Protocol::V201).unwrap();
         assert!(!shown.contains('\u{1b}') && shown.len() < 400, "{shown}");
         assert_eq!(note("CP:1", Protocol::V16), None);
+    }
+
+    /// A 2.0.1 station that notes in `order` when it is told to connect.
+    #[derive(Clone)]
+    struct OrderedStation {
+        inner: Station2Handle,
+        order: Arc<std::sync::Mutex<Vec<&'static str>>>,
+    }
+
+    impl OrderedStation {
+        fn note(&self, what: &'static str) {
+            self.order.lock().expect("order lock").push(what);
+        }
+    }
+
+    impl StationLike for OrderedStation {
+        type Snap = kirby_ocpp_core::station2::Snapshot2;
+
+        fn config(&self) -> &StationConfig {
+            self.inner.config()
+        }
+
+        fn subscribe(&self) -> tokio::sync::broadcast::Receiver<Event> {
+            self.inner.subscribe()
+        }
+
+        fn watch_snapshot(&self) -> tokio::sync::watch::Receiver<Self::Snap> {
+            self.inner.watch_snapshot()
+        }
+
+        fn connect(
+            &self,
+        ) -> impl Future<Output = Result<(), kirby_ocpp_core::StationError>> + Send {
+            self.note("connect");
+            StationLike::connect(&self.inner)
+        }
+
+        fn disconnect(
+            &self,
+        ) -> impl Future<Output = Result<(), kirby_ocpp_core::StationError>> + Send {
+            StationLike::disconnect(&self.inner)
+        }
+
+        fn shutdown(
+            &self,
+        ) -> impl Future<Output = Result<(), kirby_ocpp_core::StationError>> + Send {
+            StationLike::shutdown(&self.inner)
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_terminal_ui_is_made_before_the_station_connects() {
+        // The UI subscribes to the station's events when it is made; made after `connect`,
+        // its log would miss the BootNotification and the first status and security events.
+        let (inner, join) = Station2::spawn(
+            config_for(&unused_url(), Protocol::V201, false),
+            Arc::new(SystemClock),
+        );
+        let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let station = OrderedStation {
+            inner,
+            order: Arc::clone(&order),
+        };
+        let code = tokio::time::timeout(
+            LIMIT,
+            interactive_station(station, join, true, false, None, |station| {
+                station.note("ui");
+                async { Ok(()) }
+            }),
+        )
+        .await
+        .expect("the run ends with the UI");
+        assert_eq!(code, ExitCode::SUCCESS);
+        assert_eq!(*order.lock().expect("order lock"), ["ui", "connect"]);
     }
 
     // The boot wait is generic: these run it with a 2.0.1 station (needs a 2.0.1 station).
