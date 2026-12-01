@@ -38,14 +38,17 @@ const EXPIRY_CHECK: Duration = Duration::from_secs(24 * 3600);
 const RENEW_BEFORE_DAYS: i64 = 30;
 
 impl Station2Actor {
-    /// Whether the CSMS URL is `wss`.
+    /// Whether the CSMS URL (of the network profile in use) is `wss`.
     pub(in crate::station2) fn uses_tls(&self) -> bool {
-        url::Url::parse(&self.config.url).is_ok_and(|url| url.scheme() == "wss")
+        url::Url::parse(self.network_target_url()).is_ok_and(|url| url.scheme() == "wss")
     }
 
-    /// `SecurityProfile`: as [`security_profile_of`] says, and 3 on `wss` with a stored
-    /// client certificate.
+    /// `SecurityProfile`: the one of a network profile the CSMS set, else as
+    /// [`security_profile_of`] says, and 3 on `wss` with a stored client certificate.
     pub(in crate::station2) fn effective_security_profile(&self) -> u8 {
+        if let Some(profile) = self.network_target_security_profile() {
+            return profile;
+        }
         let profile = security_profile_of(&self.config, self.basic_auth_password().is_some());
         if profile < 3 && self.uses_tls() && self.has_stored_identity() {
             3

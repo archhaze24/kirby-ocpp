@@ -21,8 +21,8 @@
 //! dropped), reservations, charging profiles (except `TxProfile`s), active transactions, the
 //! event queue (every entry flagged `offline`: the process was down), the stopped ids, the
 //! energy register of every EVSE, the installed certificates, the security event outbox, and
-//! the OCPP 2.1 default tariffs and DER controls. The certificate keys (and the
-//! `BasicAuthPassword`) are in the secrets file only.
+//! the OCPP 2.1 default tariffs and DER controls, and the network profiles the CSMS set. The
+//! certificate keys (and the `BasicAuthPassword`s) are in the secrets file only.
 
 use std::path::Path;
 
@@ -168,6 +168,7 @@ impl Station2Actor {
             self.restore_basic_auth_password(secrets.basic_auth_password);
             self.restore_certificate_keys(secrets.certificate_keys);
             web_payment_secret = secrets.web_payment_shared_secret;
+            self.network_restore_passwords(secrets.network_passwords);
         }
         // WebPaymentsCtrlr.SharedSecret: a random value on the first start (OCPP 2.1).
         let secrets_locked = self.persistence.writer.secrets_locked;
@@ -178,6 +179,7 @@ impl Station2Actor {
         };
         self.restore_certificates(std::mem::take(&mut persisted.certificates));
         self.restore_security_events(std::mem::take(&mut persisted.security_events));
+        self.network_restore(std::mem::take(&mut persisted.network));
         let now = self.clock.now_utc();
         drop_expired(&mut persisted.auth_cache, now);
         // The process was down: nothing queued has reached the CSMS in this session.
@@ -245,6 +247,7 @@ impl Station2Actor {
             security_events: self.persist_security_events(),
             der_controls: self.persist_der_controls(),
             payment: self.payment_persist(),
+            network: self.network_persist(),
             ..PersistedStation2::default()
         }
     }
@@ -255,6 +258,7 @@ impl Station2Actor {
             basic_auth_password: self.basic_auth_password().map(str::to_owned),
             certificate_keys: self.certs.keys.clone(),
             web_payment_shared_secret: self.dm.web_payment_secret().map(str::to_owned),
+            network_passwords: self.network_passwords(),
         }
     }
 

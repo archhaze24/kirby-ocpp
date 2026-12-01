@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::TransactionLimit2;
+use super::network::NetworkView;
 use super::payment::PaymentView;
 use crate::config::StationConfig;
 use crate::ocpp::Protocol;
@@ -84,6 +85,10 @@ pub struct Snapshot2 {
     /// OCPP 2.1 payments: card sessions, web payments and settlements waiting to be sent.
     #[serde(default)]
     pub payment: PaymentView,
+    /// Network connection profiles: the slot in use, the priority and the configured slots
+    /// (never a password).
+    #[serde(default)]
+    pub network: NetworkView,
 }
 
 /// An OCPP 2.1 DER control as the snapshot shows it.
@@ -249,6 +254,7 @@ impl Snapshot2 {
             der_alarm: None,
             event_streams: Vec::new(),
             payment: PaymentView::default(),
+            network: NetworkView::default(),
         }
     }
 

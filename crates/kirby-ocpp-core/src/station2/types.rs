@@ -121,4 +121,6 @@ pub enum LiveVar {
     LocalListEntries,
     SmartChargingEntries,
     TariffProblem,
+    /// `OCPPCommCtrlr.ActiveNetworkProfile`.
+    ActiveNetworkProfile,
 }

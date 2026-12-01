@@ -116,7 +116,12 @@ pub(in crate::station2) fn get_variables(
         request
             .get_variable_data
             .iter()
-            .map(|data| answer_get(&actor.dm, data, &live))
+            .map(|data| {
+                // B09: the OCPP 2.1 `NetworkConfiguration` slots.
+                actor
+                    .network_get_variable(data)
+                    .unwrap_or_else(|| answer_get(&actor.dm, data, &live))
+            })
             .collect()
     };
     actor.respond(
@@ -146,6 +151,11 @@ pub(in crate::station2) fn set_variables(
     let mut applied_any = false;
     let mut password_changed = false;
     for data in &request.set_variable_data {
+        // B09, B10: the network profiles and their priority.
+        if let Some(result) = actor.network_set_variable(data) {
+            results.push(result);
+            continue;
+        }
         let (result, applied) = answer_set(&mut actor.dm, data);
         if let Some(applied) = applied {
             applied_any = true;
@@ -168,6 +178,8 @@ pub(in crate::station2) fn set_variables(
         actor.mark_dirty();
     }
     if password_changed {
+        // B09.FR.27: the slot in use falls back to the new password.
+        actor.network_security_password_changed();
         // A01: reconnect with the new password once the answer is queued.
         actor.schedule_password_reconnect();
     }
@@ -194,7 +206,10 @@ pub(in crate::station2) fn get_base_report(
     actor.dm.security_profile = actor.state.security_profile;
     let items = {
         let live = |live| actor.live_value(live);
-        actor.dm.report_items(request.report_base, &live)
+        let mut items = actor.dm.report_items(request.report_base, &live);
+        // B09.FR.08: the OCPP 2.1 `NetworkConfiguration` slots.
+        items.extend(actor.network_report_items(request.report_base));
+        items
     };
     if items.is_empty() {
         actor.respond(
@@ -248,7 +263,10 @@ pub(in crate::station2) fn get_report(
     let criteria = request.component_criteria.unwrap_or_default();
     let items = {
         let live = |live| actor.live_value(live);
-        actor.dm.report_items_for(&criteria, &selectors, &live)
+        let mut items = actor.dm.report_items_for(&criteria, &selectors, &live);
+        // B09.FR.08: the OCPP 2.1 `NetworkConfiguration` slots.
+        items.extend(actor.network_report_items_for(&criteria, &selectors));
+        items
     };
     if items.is_empty() {
         actor.respond(

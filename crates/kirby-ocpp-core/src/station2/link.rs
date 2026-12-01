@@ -16,6 +16,8 @@
 //!   already buffered are published first, up to a bound. A `Disconnect` also drops an
 //!   ordinary reset in its `Rebooting` phase, so the next boot is a power-up.
 //! * Every task result carries the link generation; results of an older link are ignored.
+//! * Each attempt takes its URL, identity and password from the network profile that
+//!   `network` picks from `NetworkConfigurationPriority` (B10); slot 0 is the command line.
 //!
 //! # Registration (B01 to B04)
 //!
@@ -245,6 +247,7 @@ impl Station2Actor {
         if self.link.conn.is_some() || self.link.connecting.is_some() {
             return;
         }
+        self.network_restart();
         self.start_connect(None);
     }
 
@@ -298,6 +301,8 @@ impl Station2Actor {
         if let Some(handle) = self.link.connecting.take() {
             handle.abort();
         }
+        // B10.FR.04: a reboot starts at the first priority entry.
+        self.network_restart();
         // The CSMS can replace the old session at the new upgrade. Let it read the
         // ResetResponse on the old socket before starting that upgrade.
         self.start_connect(events);
@@ -308,7 +313,7 @@ impl Station2Actor {
     /// open it again with the new password. The registration stays, so there is no boot.
     pub(super) fn schedule_password_reconnect(&mut self) {
         let url_has_password =
-            url::Url::parse(&self.config.url).map_or(true, |url| url.password().is_some());
+            url::Url::parse(self.network_target_url()).map_or(true, |url| url.password().is_some());
         if url_has_password || self.link.conn.is_none() {
             return;
         }
@@ -352,15 +357,18 @@ impl Station2Actor {
         self.link.generation += 1;
         let generation = self.link.generation;
         self.state.connection = ConnectionState::Connecting;
+        let mut config = self.config.clone();
+        // B10: the network profile of the attempt (slot 0 is the command line) and the
+        // credentials it sends.
+        let credentials = self.network_prepare_connect(&mut config);
         self.log(
             LogLevel::Info,
-            format!("connecting to {}", redact_url(&self.config.url)),
+            format!("connecting to {}", redact_url(&config.url)),
         );
-        let mut config = self.config.clone();
-        // The URL wins; else the password of the device model, applied at the next connect.
-        if let Some(password) = self.basic_auth_password()
-            && let Some(url) =
-                with_basic_credentials(&config.url, &config.charge_point_id, password)
+        // The URL wins; else the password of the profile or of the device model, applied at
+        // the next connect.
+        if let Some((user, password)) = &credentials
+            && let Some(url) = with_basic_credentials(&config.url, user, password)
         {
             config.url = url;
         }
@@ -398,6 +406,8 @@ impl Station2Actor {
                 self.recording_new_session();
                 self.state.connection = ConnectionState::Connected;
                 self.log(LogLevel::Success, "connected".to_owned());
+                // B10.FR.10: another network profile than the registered one boots.
+                self.network_connected();
                 self.on_connection_established();
                 self.on_certificate_connected();
             }
@@ -408,6 +418,8 @@ impl Station2Actor {
                 );
                 self.on_certificate_connect_failure(&error);
                 self.state.connection = ConnectionState::Disconnected;
+                // B10.FR.03: the next network profile after its attempts.
+                self.network_attempt_failed();
                 self.schedule_reconnect();
             }
         }
@@ -497,6 +509,7 @@ impl Station2Actor {
                 );
                 self.link.events = None;
                 self.link_down(&CallError::Closed { code });
+                self.network_link_lost();
                 self.state.connection = ConnectionState::Disconnected;
                 // Every close that reaches this point is unexpected (our own closes drop the
                 // link first); a watchdog termination reports `by_us` as well.
@@ -660,6 +673,7 @@ impl Station2Actor {
 
     fn on_boot_accepted(&mut self, response: &BootNotificationResponse) {
         self.load.accepted();
+        self.network_registered();
         let offset = response.current_time - self.clock.now_utc();
         self.link.attempts = 0;
         self.link.retry_reason = None;

@@ -128,5 +128,6 @@ impl Station2Actor {
         self.refresh_der_view();
         self.refresh_stream_view();
         self.refresh_payment_view();
+        self.refresh_network_view();
     }
 }

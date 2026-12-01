@@ -35,6 +35,7 @@ use super::der;
 use super::event_streams;
 use super::link::sanitize;
 use super::local_list;
+use super::network;
 use super::payment;
 use super::remote;
 use super::reservation;
@@ -44,6 +45,7 @@ use crate::ocpp::Protocol;
 use crate::ocpp::action::{Action, InboundAction};
 use crate::ocpp::frame::ErrorCode;
 use crate::ocpp::responder::{ReplyHandle, Responder};
+use crate::ocpp::v2::messages::SetNetworkProfile;
 use crate::ocpp::v2::messages::{
     AdjustPeriodicEventStream, ClearDerControl, GetDerControl, GetPeriodicEventStream,
     SetDerControl,
@@ -254,6 +256,10 @@ impl Station2Actor {
                     reply,
                     event_streams::adjust_periodic_event_stream,
                 );
+            }
+            // B09: network connection profiles.
+            SetNetworkProfile::NAME => {
+                self.invoke::<SetNetworkProfile>(payload, reply, network::set_network_profile);
             }
             payment::NOTIFY_WEB_PAYMENT_STARTED if self.protocol() == Protocol::V21 => {
                 self.on_notify_web_payment_started(&payload, reply);

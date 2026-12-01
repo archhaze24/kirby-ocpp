@@ -42,6 +42,7 @@ use crate::station::offline::{OfflineQueue, SampleQueue};
 use crate::station::reservation::Reservation;
 use crate::station::security::PendingSecurityEvent;
 use crate::station::transaction::TransactionState;
+use crate::station2::NetworkPersist;
 use crate::station2::{
     AuthCachePersist, DeviceModelPersist, EvseAvail, PaymentPersist, QueuePersist,
     ReservationPersist, SmartChargingPersist, TxId2, TxPersist,
@@ -202,6 +203,10 @@ pub struct PersistedStation2 {
     /// OCPP 2.1 card payment sessions and settlements still to send (version 5).
     #[serde(default)]
     pub payment: PaymentPersist,
+    /// Network connection profiles set by the CSMS (version 5; B09). URLs without
+    /// credentials; the passwords are in the secrets file.
+    #[serde(default)]
+    pub network: NetworkPersist,
 }
 
 impl PersistedStation2 {
@@ -236,6 +241,7 @@ impl Default for PersistedStation2 {
             security_events: Vec::new(),
             der_controls: Vec::new(),
             payment: PaymentPersist::default(),
+            network: NetworkPersist::default(),
         }
     }
 }
@@ -255,6 +261,9 @@ pub struct StationSecrets2 {
     /// `WebPaymentsCtrlr.SharedSecret` (OCPP 2.1), generated on the first start.
     #[serde(default)]
     pub web_payment_shared_secret: Option<String>,
+    /// The Basic Auth passwords of the network connection profiles, by slot (B09).
+    #[serde(default)]
+    pub network_passwords: BTreeMap<u8, String>,
 }
 
 impl std::fmt::Debug for StationSecrets2 {
@@ -725,6 +734,7 @@ impl StationStore {
         if secrets.basic_auth_password.is_none()
             && secrets.certificate_keys.is_empty()
             && secrets.web_payment_shared_secret.is_none()
+            && secrets.network_passwords.is_empty()
         {
             return self.remove_secrets_file(path);
         }

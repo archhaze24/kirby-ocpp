@@ -167,6 +167,8 @@ pub(crate) struct Station2Actor {
     pub(super) streams: super::event_streams::EventStreams,
     /// OCPP 2.1 payment sessions, web payments and settlements to send.
     pub(super) payment: super::payment::PaymentState,
+    /// Network connection profiles and the priority fallback (B09, B10).
+    pub(super) network: super::network::NetworkState,
     pub(super) reset: Option<ResetPlan>,
     pub(super) persistence: Persistence2,
     /// Answers armed by scenario `reply` steps (runtime only, see `scripted`).
@@ -225,6 +227,7 @@ impl Station2Actor {
             der: super::der::DerState::default(),
             streams: super::event_streams::EventStreams::default(),
             payment: super::payment::PaymentState::default(),
+            network: super::network::NetworkState::default(),
             reset: None,
             persistence,
             scripted_replies: ReplyList::default(),

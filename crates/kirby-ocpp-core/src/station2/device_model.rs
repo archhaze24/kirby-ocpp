@@ -382,8 +382,19 @@ pub(crate) static TABLE: &[VarSpec] = &[
         "HTTPS",
         "FTP,FTPS,HTTP,HTTPS,SFTP",
     ),
-    text(OCPP, "NetworkConfigurationPriority", "0").rw(),
+    row(
+        OCPP,
+        Scope::Station,
+        "NetworkConfigurationPriority",
+        DataType::SequenceList,
+        Fixed("0"),
+    )
+    .opts(super::network::PRIORITY_VALUES)
+    .rw(),
     int(OCPP, "NetworkProfileConnectionAttempts", Fixed("1")).rw(),
+    int(OCPP, "ActiveNetworkProfile", Fixed("0"))
+        .hi(2)
+        .live(LiveVar::ActiveNetworkProfile),
     flag(OCPP, "QueueAllMessages", "false").rw(),
     // AuthCtrlr
     flag(AUTH, "Enabled", "true").rw(),
@@ -1484,6 +1495,7 @@ impl Station2Actor {
             LiveVar::LocalListEntries => self.local_list_len().to_string(),
             LiveVar::SmartChargingEntries => self.charging_profile_count().to_string(),
             LiveVar::TariffProblem => self.tariffs.problem.to_string(),
+            LiveVar::ActiveNetworkProfile => self.network_active_slot().to_string(),
         }
     }
 
