@@ -32,7 +32,7 @@ pub(super) fn install_certificate(
     );
     if status == InstallCertificateStatus::Accepted {
         if actor.certs.roots != before {
-            actor.use_fallback_root = false;
+            actor.rotation.use_fallback_root = false;
             actor.certs_dirty = true;
             actor.flush_now();
         }
@@ -114,7 +114,7 @@ pub(super) fn certificate_signed(
             actor.clock.now_utc(),
             actor.registry.certificate_signed_max_chain_size(),
         )
-        .map(|()| key)
+        .map(|_chain| key)
         .map_err(|e| e.0),
     };
     match outcome {

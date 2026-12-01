@@ -21,6 +21,7 @@ mod link_driver;
 pub mod link_view;
 pub mod ocpp;
 mod persist_driver;
+pub mod pki;
 pub mod platform;
 pub mod recording;
 pub mod scenario;

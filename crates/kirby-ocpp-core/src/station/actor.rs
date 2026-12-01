@@ -184,20 +184,12 @@ pub(crate) struct StationActor {
     pub(super) security_seq: u64,
     /// The certificate summaries of the snapshot are out of date.
     pub(super) certs_dirty: bool,
-    /// The next connection trusts the fallback Central System root (runtime only).
-    pub(super) use_fallback_root: bool,
     /// Event types already reported for the current series of failed connection attempts; the
     /// series ends with the next successful connection (runtime only).
     pub(super) failure_series: std::collections::HashSet<&'static str>,
-    /// The next connection uses the previous client certificate (runtime only, `A02.FR.28`).
-    pub(super) use_previous_cert: bool,
-    /// Consecutive failed attempts with a renewed client certificate pending its first
-    /// successful connection (runtime only, `A02.FR.28`).
-    pub(super) cert_failures: u32,
-    /// The server refused the NEW client certificate at least once while it waited for its
-    /// first connection (runtime only; a success with the previous one discards the new one
-    /// only then).
-    pub(super) new_cert_refused: bool,
+    /// The old/new client certificate alternation (`A02.FR.28`) and the fallback Central System
+    /// root toggle (runtime only).
+    pub(super) rotation: crate::pki::rotation::Rotation,
     /// Which stored client certificate the connection attempt in progress presents.
     pub(super) connect_identity: super::secure::StoredIdentity,
     /// The `SignCertificate` back-off series in progress.
@@ -340,11 +332,8 @@ impl StationActor {
             security_in_flight: Vec::new(),
             security_seq: 0,
             certs_dirty: false,
-            use_fallback_root: false,
             failure_series: std::collections::HashSet::new(),
-            use_previous_cert: false,
-            cert_failures: 0,
-            new_cert_refused: false,
+            rotation: crate::pki::rotation::Rotation::default(),
             connect_identity: super::secure::StoredIdentity::None,
             sign_series: None,
             next_sign_series: 0,

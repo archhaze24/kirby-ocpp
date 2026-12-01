@@ -489,7 +489,9 @@ async fn signing_rig(wait: &str, repeats: &str, status: &'static str) -> Rig {
 
 #[tokio::test]
 async fn sign_certificate_is_repeated_with_doubling_waits_and_then_stops() {
-    let mut rig = signing_rig("1", "2", "Accepted").await;
+    // `CertSigningRepeatTimes` counts doublings of the wait (TC_A_23): with 1 the first
+    // request is resent after W and after 2W, then never again.
+    let mut rig = signing_rig("1", "1", "Accepted").await;
     let started = Instant::now();
     rig.send(Command::RequestCertificate).await;
     let mut elapsed = Vec::new();
@@ -515,9 +517,9 @@ async fn a_rejected_sign_certificate_is_repeated_too() {
     let mut rig = signing_rig("1", "1", "Rejected").await;
     rig.send(Command::RequestCertificate).await;
     rig.observed
-        .wait_log("no CertificateSigned after 1 repeat(s)")
+        .wait_log("no CertificateSigned after 2 repeat(s)")
         .await;
-    assert_eq!(rig.calls("SignCertificate", 0).len(), 2);
+    assert_eq!(rig.calls("SignCertificate", 0).len(), 3);
     assert!(!rig.station.snapshot().certificate_request_pending);
     rig.shutdown().await;
 }

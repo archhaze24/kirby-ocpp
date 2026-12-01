@@ -19,6 +19,9 @@
 //!   [`StationActor::request_certificate`].
 //! * **Old/new client certificate** (`A02.FR.28`/`29`, `A03.FR.24`/`25`): see
 //!   [`StationActor::adopt_signed_certificate`].
+//!
+//! The protocol-neutral parts (failure classifiers, the back-off counting, the client
+//! certificate alternation and the fallback root toggle) live in [`crate::pki`].
 
 use std::time::Duration;
 
@@ -38,6 +41,10 @@ use crate::ocpp::messages::{
     SignCertificate, SignCertificateRequest,
 };
 use crate::ocpp::types::RegistrationStatus;
+use crate::pki::failure::{
+    FailureClass, classify_failure, failure_event, is_client_certificate_alert,
+};
+use crate::pki::rotation::{ALTERNATE_AFTER_FAILURES, Settle};
 use crate::station::certificates::generate_csr;
 use crate::station::config_registry::{AUTHORIZATION_KEY, SECURITY_PROFILE};
 use crate::ws::ConnectError;
@@ -52,133 +59,11 @@ fn userinfo_escape(bytes: &[u8]) -> String {
 }
 
 /// Which stored charge point certificate a connection attempt presents.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum StoredIdentity {
-    /// None (not profile 3, or the identity comes from the CLI files).
-    None,
-    /// The current (newest) certificate.
-    Current,
-    /// The previous certificate (the new one failed; `A02.FR.28`).
-    Previous,
-}
+pub(super) use crate::pki::rotation::Presented as StoredIdentity;
 
-/// The `SignCertificate` back-off series that a certificate request starts.
-pub(super) struct SignSeries {
-    id: u64,
-    csr: String,
-    key: String,
-    /// Repeats sent so far.
-    repeats: u32,
-}
-
-/// Why a TLS handshake failed, as far as the whitepaper security events care.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum TlsFailure {
-    /// The server only offers a protocol version below TLS 1.2 (`InvalidTLSVersion`).
-    Version,
-    /// No cipher suite (or key exchange group) in common (`InvalidTLSCipherSuite`).
-    CipherSuite,
-}
-
-/// Maps the text of a failed TLS handshake to a version or cipher suite failure. Conservative:
-/// only the rustls errors that say so. Version: alert `ProtocolVersion`, a server that supports
-/// neither TLS 1.2 nor 1.3 or chose a version we disabled. Cipher suite: alerts
-/// `HandshakeFailure` and `InsufficientSecurity` (the server's answer to a `ClientHello` when it
-/// finds no acceptable parameters; with mutual TLS a missing client certificate can also end in
-/// `HandshakeFailure`, which is then misreported), `NoCipherSuitesInCommon`,
-/// `NoKxGroupsInCommon`. Anything else (certificate errors, I/O errors) is not classified.
-pub(super) fn classify_tls_failure(text: &str) -> Option<TlsFailure> {
-    const VERSION: &[&str] = &[
-        "received fatal alert: ProtocolVersion",
-        "ServerDoesNotSupportTls12Or13",
-        "ServerTlsVersionIsDisabledByOurConfig",
-    ];
-    const CIPHER: &[&str] = &[
-        "received fatal alert: HandshakeFailure",
-        "received fatal alert: InsufficientSecurity",
-        "peer is incompatible: NoCipherSuitesInCommon",
-        "peer is incompatible: NoKxGroupsInCommon",
-    ];
-    if VERSION.iter().any(|m| text.contains(m)) {
-        Some(TlsFailure::Version)
-    } else if CIPHER.iter().any(|m| text.contains(m)) {
-        Some(TlsFailure::CipherSuite)
-    } else {
-        None
-    }
-}
-
-/// Whether a failed attempt looks like the server refusing our client certificate (a fatal
-/// alert about certificates, from the TLS handshake or right after it under TLS 1.3; an HTTP
-/// 401/403 upgrade answer; a close or reset right after the handshake).
-/// `HandshakeFailure` is deliberately not counted here.
-fn is_client_certificate_refusal(error: &ConnectError) -> bool {
-    if is_client_certificate_alert(error) {
-        return true;
-    }
-    // The server completed the TLS handshake and then closed or reset the connection
-    // before answering the upgrade request (see `ws::handshake::read_head`).
-    matches!(error, ConnectError::Handshake(text)
-        if !text.contains("received fatal alert")
-            && (text.contains("closed before the upgrade response")
-                || text.contains("cannot read the upgrade response")))
-}
-
-/// The strict form used by the profile fallback (`A05.FR.08`): an HTTP 401/403 upgrade answer
-/// or a TLS alert that says the server refused OUR client certificate. Closes, resets,
-/// server-certificate errors and generic TLS errors are not evidence about the profile and
-/// can be forged by a man in the middle (downgrade resistance).
-fn is_client_certificate_alert(error: &ConnectError) -> bool {
-    const ALERTS: &[&str] = &[
-        "BadCertificate",
-        "UnsupportedCertificate",
-        "CertificateRevoked",
-        "CertificateExpired",
-        "CertificateUnknown",
-        "UnknownCA",
-        "CertificateRequired",
-        "AccessDenied",
-    ];
-    let has_alert = |text: &str| {
-        ALERTS
-            .iter()
-            .any(|alert| text.contains(&format!("received fatal alert: {alert}")))
-    };
-    match error {
-        ConnectError::HttpStatus {
-            status: 401 | 403, ..
-        } => true,
-        ConnectError::Handshake(text) | ConnectError::Tls(text) | ConnectError::Network(text) => {
-            has_alert(text)
-        }
-        _ => false,
-    }
-}
-
-/// Which dimension of the next attempt a failure speaks about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FailureClass {
-    /// The server certificate was not accepted (root dimension).
-    ServerCertificate,
-    /// The server refused our client certificate (client certificate dimension).
-    ClientRefusal,
-    /// Anything else.
-    Other,
-}
-
-fn classify_failure(error: &ConnectError) -> FailureClass {
-    if matches!(error, ConnectError::Tls(text) if text.contains("invalid peer certificate")) {
-        FailureClass::ServerCertificate
-    } else if is_client_certificate_refusal(error) {
-        FailureClass::ClientRefusal
-    } else {
-        FailureClass::Other
-    }
-}
-
-/// Consecutive failed attempts of any kind after which the client certificate alternates
-/// (`A02.FR.28`) when the failure is not clearly a refusal.
-const ALTERNATE_AFTER_FAILURES: u32 = 3;
+/// The `SignCertificate` back-off series that a certificate request starts (1.6 requests
+/// have no certificate type).
+pub(super) type SignSeries = crate::pki::sign_series::SignSeries<()>;
 
 /// `A05.FR.08`: profile-attributable connection failures after a `SecurityProfile` change
 /// that make the station go back to the previous profile.
@@ -269,9 +154,10 @@ impl StationActor {
     ///
     /// This starts a back-off series (A02.FR.17 to A02.FR.19): when no `CertificateSigned`
     /// arrives within `CertSigningWaitMinimum` seconds of an `Accepted` answer, the same CSR is
-    /// sent again, each time after twice the previous wait, at most `CertSigningRepeatTimes`
-    /// times; then the station stops until it is asked again (a new request or trigger starts a
-    /// fresh series). Beyond the whitepaper text, a `Rejected` or timed-out `SignCertificate`
+    /// sent again, each time after twice the previous wait. `CertSigningRepeatTimes` counts the
+    /// doublings, so `CertSigningRepeatTimes + 1` repeats are sent; then the station stops until
+    /// it is asked again (a new request or trigger starts a fresh series; see
+    /// [`crate::pki::sign_series`]). Beyond the whitepaper text, a `Rejected` or timed-out `SignCertificate`
     /// answer is repeated the same way. A `CertificateSigned`, accepted or not, ends the series
     /// (A02.FR.20). When the timer fires with no registered connection the repeat is deferred by
     /// the same wait without being counted.
@@ -296,12 +182,7 @@ impl StationActor {
         self.next_sign_series += 1;
         let id = self.next_sign_series;
         self.timers.cancel(&TimerKey::CertSigning);
-        self.sign_series = Some(SignSeries {
-            id,
-            csr,
-            key,
-            repeats: 0,
-        });
+        self.sign_series = Some(SignSeries::new(id, csr, key, ()));
         self.send_sign_certificate(id, Some(reply));
     }
 
@@ -354,16 +235,17 @@ impl StationActor {
     }
 
     /// Waits `CertSigningWaitMinimum` doubled once per repeat sent so far, then repeats; stops
-    /// the series when `CertSigningRepeatTimes` repeats were sent. A superseded series does
-    /// nothing.
+    /// the series when `CertSigningRepeatTimes + 1` repeats were sent. A superseded series
+    /// does nothing.
     fn arm_cert_signing_retry(&mut self, id: u64) {
         let limit = self.registry.cert_signing_repeat_times();
         let Some(series) = self.sign_series.as_ref().filter(|s| s.id == id) else {
             return;
         };
-        if series.repeats >= limit {
+        if series.exhausted(limit) {
+            let repeats = series.repeats;
             self.stop_sign_series(&format!(
-                "SignCertificate: no CertificateSigned after {limit} repeat(s); \
+                "SignCertificate: no CertificateSigned after {repeats} repeat(s); \
                  giving up until a new request or trigger"
             ));
             return;
@@ -374,8 +256,7 @@ impl StationActor {
 
     /// The back-off after `repeats` repeats: `CertSigningWaitMinimum` doubled `repeats` times.
     fn cert_signing_wait(&self, repeats: u32) -> Duration {
-        let base = self.registry.cert_signing_wait_minimum_secs();
-        Duration::from_secs(base.saturating_mul(1_u64.checked_shl(repeats).unwrap_or(u64::MAX)))
+        crate::pki::sign_series::wait(self.registry.cert_signing_wait_minimum_secs(), repeats)
     }
 
     /// Ends the back-off series (no timer, no repeats).
@@ -399,15 +280,15 @@ impl StationActor {
             self.timers.set(TimerKey::CertSigning, wait);
             return;
         }
-        let limit = self.registry.cert_signing_repeat_times();
+        let total = self.registry.cert_signing_repeat_times().saturating_add(1);
         if let Some(series) = self.sign_series.as_mut() {
-            series.repeats += 1;
+            series.record_resend();
         }
         self.log(
             LogLevel::Warn,
             format!(
-                "no CertificateSigned yet; sending SignCertificate again (repeat {}/{limit})",
-                repeats + 1
+                "no CertificateSigned yet; sending SignCertificate again (repeat {}/{total})",
+                repeats.saturating_add(1)
             ),
         );
         self.send_sign_certificate(id, None);
@@ -441,9 +322,7 @@ impl StationActor {
         self.certs.charge_point_chain = Some(chain.trim().to_owned());
         self.secrets.charge_point_key_pem = Some(key);
         self.secrets.pending_key_pem = None;
-        self.use_previous_cert = false;
-        self.cert_failures = 0;
-        self.new_cert_refused = false;
+        self.rotation.reset_client();
     }
 
     /// A connection with a stored client certificate succeeded. The new certificate working
@@ -452,18 +331,15 @@ impl StationActor {
     fn client_certificate_connected(&mut self) {
         let used = self.connect_identity;
         let has_previous = self.certs.previous_charge_point_chain.is_some();
-        self.use_previous_cert = false;
-        self.cert_failures = 0;
-        let refused = std::mem::take(&mut self.new_cert_refused);
-        if used == StoredIdentity::Previous && has_previous && !refused {
-            self.log(
-                LogLevel::Info,
-                "connected with the previous client certificate; the new one was not refused and stays".to_owned(),
-            );
-            return;
-        }
-        match used {
-            StoredIdentity::Current if has_previous => {
+        match self.rotation.on_connected(used, has_previous) {
+            Settle::KeepBoth => {
+                self.log(
+                    LogLevel::Info,
+                    "connected with the previous client certificate; the new one was not refused and stays".to_owned(),
+                );
+                return;
+            }
+            Settle::DiscardPrevious => {
                 self.certs.previous_charge_point_chain = None;
                 self.secrets.previous_charge_point_key_pem = None;
                 self.log(
@@ -471,7 +347,7 @@ impl StationActor {
                     "the new client certificate works; the previous one was discarded".to_owned(),
                 );
             }
-            StoredIdentity::Previous if has_previous => {
+            Settle::RestorePrevious => {
                 self.certs.charge_point_chain = self.certs.previous_charge_point_chain.take();
                 self.secrets.charge_point_key_pem =
                     self.secrets.previous_charge_point_key_pem.take();
@@ -485,7 +361,7 @@ impl StationActor {
                     Some("the renewed client certificate could not establish a connection"),
                 );
             }
-            _ => return,
+            Settle::Unchanged => return,
         }
         self.certs_dirty = true;
         self.mark_secrets_dirty();
@@ -581,7 +457,7 @@ impl StationActor {
                 .previous_charge_point_chain
                 .clone()
                 .zip(self.secrets.previous_charge_point_key_pem.clone())
-                .filter(|_| self.use_previous_cert);
+                .filter(|_| self.rotation.use_previous);
             let current = self
                 .certs
                 .charge_point_chain
@@ -597,7 +473,7 @@ impl StationActor {
             }
         }
         // M05.FR.13: after a refused server certificate the next attempt trusts the fallback root.
-        config.tls.extra_roots_pem = if self.use_fallback_root && self.certs.has_fallback() {
+        config.tls.extra_roots_pem = if self.rotation.trusts_fallback(self.certs.has_fallback()) {
             self.certs.fallback_pems()
         } else {
             self.certs
@@ -614,33 +490,19 @@ impl StationActor {
     /// consecutive ones, so a short outage does not flip the choice constantly. Nothing is
     /// discarded here: that needs a successful connection ([`Self::client_certificate_connected`]).
     fn alternate_client_certificate(&mut self, error: &ConnectError) {
-        if self.connect_identity == StoredIdentity::None
-            || self.certs.previous_charge_point_chain.is_none()
-        {
-            self.cert_failures = 0;
+        let has_previous = self.certs.previous_charge_point_chain.is_some();
+        let Some(switch) =
+            self.rotation
+                .on_failure(classify_failure(error), self.connect_identity, has_previous)
+        else {
             return;
-        }
-        let class = classify_failure(error);
-        if class == FailureClass::ServerCertificate {
-            // Says nothing about the client certificate: the root dimension handles it.
-            return;
-        }
-        self.cert_failures += 1;
-        let refused = class == FailureClass::ClientRefusal;
-        if refused && self.connect_identity == StoredIdentity::Current {
-            self.new_cert_refused = true;
-        }
-        if !refused && self.cert_failures < ALTERNATE_AFTER_FAILURES {
-            return;
-        }
-        self.cert_failures = 0;
-        self.use_previous_cert = !self.use_previous_cert;
-        let next = if self.use_previous_cert {
+        };
+        let next = if switch.to_previous {
             "previous"
         } else {
             "new"
         };
-        let why = if refused {
+        let why = if switch.refused {
             "the server refused the client certificate".to_owned()
         } else {
             format!("{ALTERNATE_AFTER_FAILURES} failed attempts in a row")
@@ -665,28 +527,13 @@ impl StationActor {
         let wildcard = matches!(error, ConnectError::Tls(text) if text.contains(WILDCARD_REFUSED));
         #[cfg(target_arch = "wasm32")]
         let wildcard = false;
-        if certificate_error && !wildcard && self.certs.has_fallback() {
-            self.use_fallback_root = !self.use_fallback_root;
+        if certificate_error && !wildcard {
+            self.rotation
+                .on_server_certificate_refused(self.certs.has_fallback());
         }
         self.alternate_client_certificate(error);
-        match error {
-            ConnectError::HttpStatus {
-                status: 401 | 403,
-                line,
-            } => {
-                self.series_security_event("FailedToAuthenticateAtCentralSystem", line);
-            }
-            ConnectError::Tls(text) if certificate_error => {
-                self.series_security_event("InvalidCentralSystemCertificate", text);
-            }
-            ConnectError::Tls(text) => match classify_tls_failure(text) {
-                Some(TlsFailure::Version) => self.series_security_event("InvalidTLSVersion", text),
-                Some(TlsFailure::CipherSuite) => {
-                    self.series_security_event("InvalidTLSCipherSuite", text);
-                }
-                None => {}
-            },
-            _ => {}
+        if let Some((event, tech_info)) = failure_event(error) {
+            self.series_security_event(event.ocpp16_name(), tech_info);
         }
         self.count_profile_failure(error)
     }
@@ -800,12 +647,12 @@ impl StationActor {
     /// installed Central System roots counts: with none installed (only `--tls-ca` or the
     /// fallback in the trust set) the fallback stays.
     pub(super) fn on_tls_connected(&mut self) {
-        let via_new_root = !self.use_fallback_root
-            && !self
+        let via_new_root = self.rotation.on_tls_connected(
+            !self
                 .certs
                 .root_pems(CertificateUse::CentralSystemRootCertificate)
-                .is_empty();
-        self.use_fallback_root = false;
+                .is_empty(),
+        );
         if via_new_root && self.certs.has_fallback() && self.certs.drop_fallback() {
             self.certs_dirty = true;
             self.flush_now();
@@ -880,71 +727,5 @@ impl StationActor {
             return;
         }
         self.schedule_reconnect_after_reply();
-    }
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests {
-    use rustls::{AlertDescription, Error, PeerIncompatible};
-
-    use super::*;
-
-    /// The text `ws::Connection::connect` builds for a handshake error.
-    fn shown(error: Error) -> String {
-        format!("TLS handshake failed: {}", std::io::Error::other(error))
-    }
-
-    #[test]
-    fn tls_failures_are_classified_conservatively() {
-        use TlsFailure::{CipherSuite, Version};
-        let alert = |a| shown(Error::AlertReceived(a));
-        assert_eq!(
-            classify_tls_failure(&alert(AlertDescription::ProtocolVersion)),
-            Some(Version)
-        );
-        assert_eq!(
-            classify_tls_failure(&shown(Error::PeerIncompatible(
-                PeerIncompatible::ServerDoesNotSupportTls12Or13
-            ))),
-            Some(Version)
-        );
-        for a in [
-            AlertDescription::HandshakeFailure,
-            AlertDescription::InsufficientSecurity,
-        ] {
-            assert_eq!(classify_tls_failure(&alert(a)), Some(CipherSuite));
-        }
-        assert_eq!(
-            classify_tls_failure(&shown(Error::PeerIncompatible(
-                PeerIncompatible::NoCipherSuitesInCommon
-            ))),
-            Some(CipherSuite)
-        );
-        // Everything else is not a version or cipher suite problem.
-        for other in [
-            alert(AlertDescription::BadCertificate),
-            alert(AlertDescription::InternalError),
-            shown(Error::InvalidCertificate(rustls::CertificateError::Expired)),
-            "TLS handshake failed: unexpected end of file".to_owned(),
-        ] {
-            assert_eq!(classify_tls_failure(&other), None, "{other}");
-        }
-    }
-
-    #[test]
-    fn client_certificate_refusals_are_recognised() {
-        let refusal = |a| {
-            is_client_certificate_refusal(&ConnectError::Handshake(format!(
-                "cannot read the upgrade response: {}",
-                std::io::Error::other(Error::AlertReceived(a))
-            )))
-        };
-        assert!(refusal(AlertDescription::UnknownCA));
-        assert!(refusal(AlertDescription::BadCertificate));
-        assert!(!refusal(AlertDescription::HandshakeFailure));
-        assert!(!is_client_certificate_refusal(&ConnectError::Timeout));
-        assert!(!is_client_certificate_refusal(&ConnectError::Network(
-            "connection refused".to_owned()
-        )));
     }
 }

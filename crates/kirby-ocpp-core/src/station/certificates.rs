@@ -4,50 +4,51 @@
 //!   entries (PEM, at most `CertificateStoreMaxLength` in total) and the station's own
 //!   `ChargePointCertificate` chain (public PEM only; the private key lives in the secrets
 //!   file, see `store.rs`).
-//! * `CertificateHashData` follows the OCSP `CertID` rules: the hash of the DER encoding of the
-//!   issuer name, the hash of the issuer's public key (the contents of the `subjectPublicKey`
-//!   BIT STRING) and the serial number (lowercase hex, no leading zeros).
-//! * Normally only self-signed (root) certificates can be installed: for others the issuer key
-//!   hash would need the issuer certificate. Signatures are not verified, with one exception:
-//!   with `AdditionalRootCertificateCheck` a new `CentralSystemRootCertificate` must be signed
-//!   by the installed one (it may be cross-signed, not self-signed) and the old root stays as a
-//!   fallback until the station connected with the new one (`M05.FR.08` to `M05.FR.13`). The
-//!   hash data of such a root names the certificate itself as its issuer.
+//! * The roots are a [`RootStore`] of [`CertificateUse`]; parsing, `CertificateHashData` (the
+//!   OCSP `CertID` rules), the `AdditionalRootCertificateCheck` rotation (`M05.FR.08` to
+//!   `M05.FR.13`), CSR generation and the `CertificateSigned` chain check are the shared
+//!   [`crate::pki`] code. This module maps their results to the 1.6 message types.
 
-#[cfg(not(target_arch = "wasm32"))]
-mod native;
-
-#[cfg(not(target_arch = "wasm32"))]
-pub use native::{generate_csr, parse_pem_chain, validate_signed_chain};
+use std::ops::{Deref, DerefMut};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::ocpp::messages::{CertificateHashData, CertificateUse};
-#[cfg(target_arch = "wasm32")]
-use crate::ocpp::messages::{DeleteCertificateStatus, InstallCertificateStatus};
+use crate::ocpp::messages::{
+    CertificateHashData, CertificateUse, DeleteCertificateStatus, InstallCertificateStatus,
+    MAX_CERTIFICATE_LEN,
+};
+use crate::pki::root_store::{RootDelete, RootInstall, RootKind, RootStore};
+use crate::pki::x509::CsrSubject;
+#[cfg(not(target_arch = "wasm32"))]
+pub use crate::pki::x509::parse_pem_chain;
+pub use crate::pki::x509::{CertificateSummary, ChainRejected, ParsedCert, validate_signed_chain};
 
 /// Default `CertificateStoreMaxLength`.
 pub const DEFAULT_STORE_MAX_LENGTH: u32 = 8;
 /// Default `CertificateSignedMaxChainSize` (bytes of `certificateChain`).
 pub const DEFAULT_MAX_CHAIN_SIZE: u32 = 10_000;
 
-/// One installed root certificate.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StoredRoot {
-    pub kind: CertificateUse,
-    pub pem: String,
-    /// The superseded Central System root kept until the station connected with its successor
-    /// (`AdditionalRootCertificateCheck`; added in format version 5).
-    #[serde(default)]
-    pub fallback: bool,
+/// One installed root certificate. `fallback` marks the superseded Central System root kept
+/// until the station connected with its successor (`AdditionalRootCertificateCheck`; added in
+/// format version 5).
+pub type StoredRoot = crate::pki::root_store::StoredRoot<CertificateUse>;
+
+impl RootKind for CertificateUse {
+    fn label(self) -> &'static str {
+        self.as_str()
+    }
 }
 
-/// Everything about certificates that is safe to keep in the main state file.
+/// Everything about certificates that is safe to keep in the main state file: the installed
+/// roots (`roots`, reachable through `Deref`) and the station's own chain. The JSON shape is
+/// `{"roots", "charge_point_chain", "previous_charge_point_chain"}`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CertificateStore {
-    pub roots: Vec<StoredRoot>,
+    /// The installed roots, serialized as the `roots` member of this struct.
+    #[serde(flatten)]
+    pub store: RootStore<CertificateUse>,
     /// The station's certificate chain, leaf first (public data only).
     pub charge_point_chain: Option<String>,
     /// The chain that `charge_point_chain` replaced, kept (with its key in the secrets file)
@@ -56,122 +57,113 @@ pub struct CertificateStore {
     pub previous_charge_point_chain: Option<String>,
 }
 
-/// A certificate as shown to UIs.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CertificateSummary {
-    /// `CentralSystemRootCertificate`, `ManufacturerRootCertificate` or `ChargePointCertificate`.
-    pub kind: String,
-    pub subject: String,
-    pub serial_number: String,
-    pub not_after: DateTime<Utc>,
-    /// SHA-256 hash data.
-    pub hash: CertificateHashData,
+impl Deref for CertificateStore {
+    type Target = RootStore<CertificateUse>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.store
+    }
 }
 
-/// A parsed certificate (owned copies of what we need).
-#[derive(Debug, Clone)]
-#[cfg(not(target_arch = "wasm32"))]
-pub struct ParsedCert {
-    pub der: Vec<u8>,
-    pub subject: String,
-    pub serial: String,
-    pub not_before: i64,
-    pub not_after: i64,
-    subject_raw: Vec<u8>,
-    issuer_raw: Vec<u8>,
-    key_bits: Vec<u8>,
-    spki_der: Vec<u8>,
-    self_signed: bool,
+impl DerefMut for CertificateStore {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.store
+    }
 }
 
 impl CertificateStore {
     /// Number of installed root certificates.
     pub fn root_count(&self) -> usize {
-        self.roots.len()
-    }
-
-    /// Whether a superseded Central System root is kept as a fallback.
-    pub fn has_fallback(&self) -> bool {
-        self.roots.iter().any(|r| r.fallback)
-    }
-
-    /// Forgets the fallback root (`M05.FR.12`). `true` when there was one.
-    pub fn drop_fallback(&mut self) -> bool {
-        let before = self.roots.len();
-        self.roots.retain(|r| !r.fallback);
-        self.roots.len() != before
+        self.store.count()
     }
 
     /// Trust anchors as PEM text, for the TLS layer (without the fallback root).
     pub fn root_pems(&self, kind: CertificateUse) -> Vec<String> {
-        self.roots
-            .iter()
-            .filter(|r| r.kind == kind && !r.fallback)
-            .map(|r| r.pem.clone())
-            .collect()
+        self.store.pems(kind)
     }
 
-    /// The fallback Central System root as PEM text (`M05.FR.13`).
-    pub fn fallback_pems(&self) -> Vec<String> {
-        self.roots
-            .iter()
-            .filter(|r| r.fallback)
-            .map(|r| r.pem.clone())
-            .collect()
-    }
-}
-
-/// Why a `CertificateSigned` chain was refused.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChainRejected(pub String);
-
-#[cfg(target_arch = "wasm32")]
-impl CertificateStore {
-    /// Certificate installation is unsupported on this target.
+    /// `InstallCertificate`. Re-installing a certificate that is present is `Accepted` and does
+    /// not use more space; a full store answers `Rejected` (as OCPP 2.0.1 does).
+    ///
+    /// With `additional_check` (`AdditionalRootCertificateCheck`) and an installed Central System
+    /// root, a new `CentralSystemRootCertificate` must be signed by that root (else `Rejected`);
+    /// it then replaces it, the old root stays as the fallback and an older fallback goes. It
+    /// need not be self-signed in that case. `Failed` where certificates cannot be parsed.
     pub fn install(
         &mut self,
-        _kind: CertificateUse,
-        _pem: &str,
-        _now: DateTime<Utc>,
-        _max_len: usize,
-        _additional_check: bool,
+        kind: CertificateUse,
+        pem: &str,
+        now: DateTime<Utc>,
+        max_len: usize,
+        additional_check: bool,
     ) -> InstallCertificateStatus {
-        InstallCertificateStatus::Failed
+        let arcc = additional_check.then_some(CertificateUse::CentralSystemRootCertificate);
+        match self
+            .store
+            .install(kind, pem, now, max_len, MAX_CERTIFICATE_LEN, arcc)
+        {
+            RootInstall::Installed | RootInstall::AlreadyInstalled => {
+                InstallCertificateStatus::Accepted
+            }
+            RootInstall::Rejected(_) => InstallCertificateStatus::Rejected,
+            RootInstall::Unsupported => InstallCertificateStatus::Failed,
+        }
     }
 
-    /// Certificate deletion by hash is unsupported on this target.
+    /// `DeleteCertificate`. With `keep_last_central_root` the last Central System root cannot go
+    /// (answer `Failed`).
     pub fn delete(
         &mut self,
-        _wanted: &CertificateHashData,
-        _keep_last_central_root: bool,
+        wanted: &CertificateHashData,
+        keep_last_central_root: bool,
     ) -> DeleteCertificateStatus {
-        DeleteCertificateStatus::Failed
+        let keep_last =
+            keep_last_central_root.then_some(CertificateUse::CentralSystemRootCertificate);
+        match self.store.delete(wanted, keep_last) {
+            RootDelete::Deleted(_) => DeleteCertificateStatus::Accepted,
+            RootDelete::NotFound => DeleteCertificateStatus::NotFound,
+            RootDelete::KeptLast | RootDelete::Unsupported => DeleteCertificateStatus::Failed,
+        }
     }
 
-    /// No parsed certificate identifiers are available on this target.
-    pub fn ids(&self, _kind: CertificateUse) -> Vec<CertificateHashData> {
-        Vec::new()
-    }
-
-    /// No parsed certificate summaries are available on this target.
+    /// Summaries of every certificate (roots first, then the station's own leaf, hashed with
+    /// the next certificate of its chain as the issuer when there is one).
     pub fn summaries(&self) -> Vec<CertificateSummary> {
-        Vec::new()
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut out = self.store.summaries();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(chain) = self
+            .charge_point_chain
+            .as_deref()
+            .and_then(|pem| parse_pem_chain(pem).ok())
+            && let Some(leaf) = chain.first()
+        {
+            let hash = crate::pki::x509::hash_data(
+                leaf,
+                chain.get(1),
+                crate::ocpp::messages::HashAlgorithm::Sha256,
+            );
+            out.push(leaf.summary_with("ChargePointCertificate", hash));
+        }
+        out
+    }
+
+    /// Whether some certificate of `chain` is an installed manufacturer root or was issued by one
+    /// (issuer name equals the root's subject; the signature is not verified). `None` when no
+    /// manufacturer root is installed.
+    pub fn chains_to_manufacturer_root(&self, chain: &[ParsedCert]) -> Option<bool> {
+        self.store
+            .chains_to_root(CertificateUse::ManufacturerRootCertificate, chain)
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-pub fn generate_csr(_common_name: &str, _organization: &str) -> Result<(String, String), String> {
-    Err(crate::UNSUPPORTED_IN_BROWSER.to_owned())
-}
-
-#[cfg(target_arch = "wasm32")]
-pub fn validate_signed_chain(
-    _chain_pem: &str,
-    _key_pem: &str,
-    _now: DateTime<Utc>,
-    _max_size: usize,
-) -> Result<(), ChainRejected> {
-    Err(ChainRejected(crate::UNSUPPORTED_IN_BROWSER.to_owned()))
+/// A fresh key pair and a PKCS#10 request for `common_name` / `organization`: `(csr_pem, key_pem)`.
+pub fn generate_csr(common_name: &str, organization: &str) -> Result<(String, String), String> {
+    crate::pki::x509::generate_csr(&CsrSubject {
+        common_name,
+        organization,
+        country: None,
+    })
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -180,9 +172,9 @@ mod tests {
     use ring::digest;
     use x509_parser::prelude::{FromDer, X509Certificate};
 
-    use super::native::{hex, serial_hex};
     use super::*;
     use crate::ocpp::messages::{DeleteCertificateStatus, HashAlgorithm, InstallCertificateStatus};
+    use crate::pki::x509::{hex, serial_hex};
 
     fn root(name: &str, days: i64) -> (String, KeyPair, rcgen::Certificate) {
         let key = KeyPair::generate().unwrap();
@@ -309,41 +301,6 @@ mod tests {
         assert_eq!(
             store.install(kind, &huge, now, 5, false),
             InstallCertificateStatus::Rejected
-        );
-    }
-
-    #[test]
-    fn signed_chain_must_match_the_pending_key() {
-        let (csr_pem, key_pem) = generate_csr("CP-1", "Org").unwrap();
-        let csr = rcgen::CertificateSigningRequestParams::from_pem(&csr_pem).unwrap();
-        let (_, ca_key, ca_cert) = root("CA", 30);
-        let issuer = rcgen::Issuer::new(
-            {
-                let mut p = CertificateParams::new(Vec::<String>::new()).unwrap();
-                let mut dn = DistinguishedName::new();
-                dn.push(DnType::CommonName, "CA");
-                p.distinguished_name = dn;
-                p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-                p
-            },
-            ca_key,
-        );
-        let leaf = csr.signed_by(&issuer).unwrap();
-        let chain = format!("{}\n{}", leaf.pem(), ca_cert.pem());
-        let now = Utc::now();
-        assert_eq!(validate_signed_chain(&chain, &key_pem, now, 10_000), Ok(()));
-        let (_, other_key) = generate_csr("CP-1", "Org").unwrap();
-        assert!(validate_signed_chain(&chain, &other_key, now, 10_000).is_err());
-        assert!(validate_signed_chain(&chain, &key_pem, now, 10).is_err());
-        assert!(validate_signed_chain("junk", &key_pem, now, 10_000).is_err());
-        // The next certificate did not sign the leaf.
-        let (_, _, other_ca) = root("Other CA", 30);
-        let broken = format!("{}\n{}", leaf.pem(), other_ca.pem());
-        assert!(validate_signed_chain(&broken, &key_pem, now, 10_000).is_err());
-        // A single-certificate chain has no link to check.
-        assert_eq!(
-            validate_signed_chain(leaf.pem().as_str(), &key_pem, now, 10_000),
-            Ok(())
         );
     }
 
@@ -516,9 +473,74 @@ mod tests {
     }
 
     #[test]
+    fn the_station_certificate_summary_hashes_by_its_issuer() {
+        let (ca_params, ca_key, ca_cert) = ca("Issuing CA");
+        let (leaf_params, leaf_key, _) = ca("CP-1");
+        let issuer = rcgen::Issuer::new(ca_params, &ca_key);
+        let leaf = leaf_params.signed_by(&leaf_key, &issuer).unwrap();
+        let leaf_summary = |chain: String| {
+            let store = CertificateStore {
+                charge_point_chain: Some(chain),
+                ..CertificateStore::default()
+            };
+            store.summaries().pop().unwrap()
+        };
+        let (_, leaf_x509) = X509Certificate::from_der(leaf.der()).unwrap();
+        let (_, ca_x509) = X509Certificate::from_der(ca_cert.der()).unwrap();
+        let key_hash = |x509: &X509Certificate<'_>| {
+            hex(
+                digest::digest(&digest::SHA256, &x509.public_key().subject_public_key.data)
+                    .as_ref(),
+            )
+        };
+
+        // With the issuing CA in the chain: the OCSP `CertID` of the leaf.
+        let summary = leaf_summary(format!("{}\n{}", leaf.pem(), ca_cert.pem()));
+        assert_eq!(summary.kind, "ChargePointCertificate");
+        assert_eq!(
+            summary.hash.issuer_name_hash,
+            hex(digest::digest(&digest::SHA256, leaf_x509.issuer().as_raw()).as_ref())
+        );
+        assert_eq!(summary.hash.issuer_key_hash, key_hash(&ca_x509));
+        assert_eq!(
+            summary.hash.serial_number,
+            serial_hex(leaf_x509.raw_serial())
+        );
+
+        // The leaf alone counts as self-issued.
+        let summary = leaf_summary(leaf.pem());
+        assert_eq!(
+            summary.hash.issuer_name_hash,
+            hex(digest::digest(&digest::SHA256, leaf_x509.subject().as_raw()).as_ref())
+        );
+        assert_eq!(summary.hash.issuer_key_hash, key_hash(&leaf_x509));
+    }
+
+    #[test]
     fn stores_without_the_fallback_flag_still_load() {
         let json = r#"{"roots":[{"kind":"CentralSystemRootCertificate","pem":"x"}]}"#;
         let store: CertificateStore = serde_json::from_str(json).unwrap();
         assert!(!store.has_fallback());
+    }
+
+    #[test]
+    fn the_state_file_shape_is_unchanged() {
+        let mut store = CertificateStore {
+            charge_point_chain: Some("leaf".to_owned()),
+            ..CertificateStore::default()
+        };
+        store.roots.push(StoredRoot {
+            kind: CS,
+            pem: "root".to_owned(),
+            fallback: true,
+        });
+        let json = r#"{"roots":[{"kind":"CentralSystemRootCertificate","pem":"root","fallback":true}],"charge_point_chain":"leaf","previous_charge_point_chain":null}"#;
+        assert_eq!(serde_json::to_string(&store).unwrap(), json);
+        let back: CertificateStore = serde_json::from_str(json).unwrap();
+        assert_eq!(back, store);
+        assert_eq!(
+            serde_json::from_str::<CertificateStore>("{}").unwrap(),
+            CertificateStore::default()
+        );
     }
 }
