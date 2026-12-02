@@ -337,6 +337,8 @@ pub struct Blocks {
     /// Key paths (`security.default_auth_key_file`) whose value came from the file, not from
     /// a flag or variable; errors name them instead of the flag.
     pub file_keys: Vec<String>,
+    /// The top-level `protocol` of the file, if it declares one (an assertion only).
+    pub protocol: Option<String>,
 }
 
 impl Blocks {
@@ -382,6 +384,7 @@ impl Blocks {
             rules,
             commands,
             file_keys: Vec::new(),
+            protocol: settings.protocol().map(str::to_owned),
         })
     }
 
@@ -715,8 +718,9 @@ impl Cli {
                     .to_owned(),
             );
         }
-        config_file::render_with_blocks(
+        config_file::render_blocks_with_protocol(
             &SCHEMA,
+            self.blocks.protocol.as_deref(),
             &self.effective_values(),
             &self.blocks.render_values(),
             &comments,
@@ -725,8 +729,9 @@ impl Cli {
 
     /// The effective settings as JSON (`--print-config`).
     pub fn config_json(&self) -> Json {
-        config_file::render_json(
+        config_file::render_json_with_protocol(
             &SCHEMA,
+            self.blocks.protocol.as_deref(),
             &self.effective_values(),
             &self.blocks.render_values(),
         )

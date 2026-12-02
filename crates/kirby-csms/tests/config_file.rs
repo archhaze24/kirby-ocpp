@@ -365,6 +365,30 @@ times = 2
 }
 
 #[test]
+fn print_config_writes_the_declared_protocol_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let undeclared = print(&[], &[]);
+    assert!(undeclared.starts_with("# "), "{undeclared}");
+    assert!(!undeclared.contains("\nprotocol"), "{undeclared}");
+    let file = write(
+        dir.path(),
+        "csms.toml",
+        "protocol = \"ocpp2.1\"\n[behavior]\nhistory_cap = 5\n",
+    );
+    let printed = print(&["--config", &file], &[]);
+    assert!(
+        printed.contains("\nschema = 1\nprotocol = \"ocpp2.1\"\n"),
+        "{printed}"
+    );
+    let again = write(dir.path(), "again.toml", &printed);
+    assert_eq!(print(&["--config", &again], &[]), printed);
+    let output = run(&["--config", &file, "--print-config"], &[]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let value: Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(value["protocol"], "ocpp2.1");
+}
+
+#[test]
 fn a_subprotocol_list_round_trips_through_print_config() {
     let dir = tempfile::tempdir().unwrap();
     let printed = print(&["--subprotocol", "require:ocpp1.6,ocpp2.0.1"], &[]);
@@ -434,7 +458,9 @@ fn print_config_json_is_the_default_format() {
         assert!(output.status.success(), "{}", stderr(&output));
         let value: Value = serde_json::from_str(&stdout(&output)).unwrap();
         assert_eq!(value["behavior"]["history_cap"], 5);
-        assert_eq!(value["protocol"], "ocpp1.6");
+        // The file declares no protocol: the key is present and null.
+        assert_eq!(value["protocol"], Value::Null);
+        assert!(value.as_object().unwrap().contains_key("protocol"));
         assert_eq!(value["rule"][0]["behavior"], "silence");
         assert_eq!(value["rule"][0]["times"], 1);
     }
