@@ -1,0 +1,12 @@
+name = "TC_G_20_CSMS"
+ocpp_version = "2.1"
+description = "Connector status Notification - Lock Failure"
+tags = ["csms-check", "ocpp2.1"]
+
+# The connector cannot lock the cable: the station reports the Problem variable of the
+# ConnectorPlugRetentionLock component.
+[[steps]]
+name = "the CSMS answers NotifyEvent ConnectorPlugRetentionLock Problem true"
+action = "send_raw"
+call = "NotifyEvent"
+payload = { generatedAt = "2026-01-01T00:00:00Z", seqNo = 0, tbc = false, eventData = [{ eventId = 1, timestamp = "2026-01-01T00:00:00Z", trigger = "Delta", actualValue = "true", eventNotificationType = "HardWiredNotification", component = { name = "ConnectorPlugRetentionLock", evse = { id = 1, connectorId = 1 } }, variable = { name = "Problem" } }] }

@@ -1,0 +1,59 @@
+name = "TC_E_53_CSMS"
+ocpp_version = "2.0.1"
+description = "Reset Sequence Number - CSMS accepting seqNo = 0 at start of transaction"
+tags = ["csms-check", "ocpp2.0.1"]
+
+# valid_token must be an ISO14443 token the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+# Two transactions one after the other: each starts again at seqNo 0.
+[[steps]]
+name = "transaction"
+action = "repeat"
+count = 2
+
+[[steps.steps]]
+name = "plug in the cable"
+action = "plug"
+evse = 1
+
+[[steps.steps]]
+name = "present the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps.steps]]
+name = "TransactionEvent Started with seqNo 0 was sent"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Started", seqNo = 0 }
+
+[[steps.steps]]
+name = "the CSMS answers TransactionEvent Started"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Started", seqNo = 0 }
+
+[[steps.steps]]
+name = "energy transfer starts"
+action = "wait_for"
+condition = { kind = "charging_state", evse = 1, state = "Charging" }
+
+[[steps.steps]]
+name = "unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps.steps]]
+name = "the CSMS answers TransactionEvent Ended"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Ended" }
+
+[[steps.steps]]
+name = "the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }
