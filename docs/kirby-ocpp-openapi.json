@@ -136,9 +136,12 @@
                       "type": ["string", "null"],
                       "enum": ["started", "withdrawn", null],
                       "description": "What became of the station command the step sent: started when the station ran it, withdrawn when the step ended (timeout or closed connection) before its turn came, null when the step sends no command."
+                    },
+                    "answer": {
+                      "description": "What a passed step answered, the value `capture` reads (for example {\"url\"} of web_payment_url); null when the step failed or has no answer."
                     }
                   },
-                  "required": ["ok", "step", "command"],
+                  "required": ["ok", "step", "command", "answer"],
                   "additionalProperties": false
                 }
               }
@@ -422,7 +425,9 @@
                         "enum": ["text", "integer", "choice", "json", "object", "boolean"]
                       },
                       "choices": { "type": "array", "items": { "type": "string" } },
-                      "default": { "type": ["string", "null"] },
+                      "default": {
+                        "description": "The initial value as JSON of the field's type: a number for integer, a boolean for boolean, a JSON value for json and object, a string otherwise; null when there is none"
+                      },
                       "required": { "type": "boolean" },
                       "hint": { "type": "string" }
                     },

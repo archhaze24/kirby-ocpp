@@ -267,7 +267,7 @@ For a fleet run `--report out.json` writes one file per station (`out.CP-1.json`
 
 ## Read a failure
 
-Start with the console: a failed scenario prints `FAIL name: first failing step - reason`, then the suite summary names every failed scenario. For the evidence use the JSON report. The fields below are the ones to read (the full list is in the [report fields table](scenarios.md#json---report)):
+Start with the console: a failed scenario prints `FAIL name: step N step-name: reason` (N counts the steps from 1), then the suite summary names every failed scenario. For the evidence use the JSON report. The fields below are the ones to read (the full list is in the [report fields table](scenarios.md#json---report)):
 
 * `status` of the run, scenario or step: `passed`, `failed`, `error` (the station never booted, or the run was cut short; the entry has an `error` text instead of `report`) or `skipped`.
 * `steps[].reason`: the failure message, for example `authorize: expected status Blocked, got Accepted`.

@@ -21,7 +21,7 @@ Contents: [Precedence and booleans](#precedence-and-booleans) · [kirby-ocpp](#k
 | --- | --- | --- | --- |
 | `-u, --url <URL>` | `OCPP_URL` | none (required) | Central System WebSocket URL, `ws://` or `wss://`, e.g. `ws://localhost:9000/ocpp`. The station id is appended as the last path segment, unless the URL already ends with it |
 | `-i, --id <ID>` | `OCPP_CHARGE_POINT_ID` | `CP-001` | Charge point id (non-empty, not `.` or `..`, no control or invisible characters such as newlines, zero-width spaces or bidirectional marks; otherwise exit 2); with `--count` above 1 it is the id template unless `--id-template` is given |
-| `--protocol <PROTOCOL>` | `OCPP_PROTOCOL` | `ocpp1.6` | OCPP version the station speaks: `ocpp1.6`, `ocpp2.0.1` or `ocpp2.1`. Also the top-level `protocol` key of the [configuration file](#configuration-file). Decides the default of `--ws-subprotocol`, the limits below and which flags apply, see [Emulator](emulator.md#ocpp-201). `ocpp2.1` runs the 2.0.1 station on OCPP 2.1 with the same limits, flags and state files, see [Emulator](emulator.md#ocpp-21) |
+| `--protocol <PROTOCOL>` | `OCPP_PROTOCOL` | `ocpp1.6` | OCPP version the station speaks: `ocpp1.6`, `ocpp2.0.1` or `ocpp2.1` (`1.6`, `2.0.1` and `2.1`, the spelling of a scenario's `ocpp_version`, are accepted too). When neither the flag, the variable nor the configuration file sets it, `run` with a scenario file that declares `ocpp_version` speaks that version. A 1.6-only flag with a file that declares 2.0.1 or 2.1 exits 2 with an error that names the flag. Also the top-level `protocol` key of the [configuration file](#configuration-file). Decides the default of `--ws-subprotocol`, the limits below and which flags apply, see [Emulator](emulator.md#ocpp-201). `ocpp2.1` runs the 2.0.1 station on OCPP 2.1 with the same limits, flags and state files, see [Emulator](emulator.md#ocpp-21) |
 | `--vendor <VENDOR>` | `OCPP_VENDOR` | `archhaze24` | BootNotification vendor (non-empty, at most 20 characters, 50 with `ocpp2.0.1` and `ocpp2.1`; longer exits 2) |
 | `--model <MODEL>` | `OCPP_MODEL` | `kirby-ocpp` | BootNotification model (non-empty, at most 20 characters; longer exits 2) |
 | `--serial <SERIAL>` | `OCPP_SERIAL` | none | Serial number in BootNotification, BootNotification schema limit: 25 characters (longer exits 2) |
@@ -49,7 +49,7 @@ Contents: [Precedence and booleans](#precedence-and-booleans) · [kirby-ocpp](#k
 
 | Flag | Env | Default | Meaning |
 | --- | --- | --- | --- |
-| `--reconnect <BOOL>` | `OCPP_RECONNECT` | `true` | Reconnect automatically after an unexpected disconnect |
+| `--reconnect <BOOL>` | `OCPP_RECONNECT` | `true` | Reconnect automatically after an unexpected disconnect. A BOOL is `true`/`false`, `yes`/`no`, `on`/`off` or `1`/`0` (any case; `t`, `f`, `y`, `n` too) |
 | `--no-reconnect` | | | Turn reconnect off; wins over `--reconnect` and `OCPP_RECONNECT` |
 | `--reconnect-initial-ms <MILLISECONDS>` | `OCPP_RECONNECT_INITIAL_MS` | `1000` | Initial backoff. Exit 2 when reconnect is on, attempts are unlimited and the smaller of this and `--reconnect-max-ms` is `0` |
 | `--reconnect-max-ms <MILLISECONDS>` | `OCPP_RECONNECT_MAX_MS` | `30000` | Maximum backoff (see `--reconnect-initial-ms` for the `0` rule) |
@@ -111,7 +111,7 @@ The local HTTP control API of the emulator, off by default: [Emulator HTTP API](
 
 | Flag | Env | Default | Meaning |
 | --- | --- | --- | --- |
-| `--api-listen <ADDR>` | `OCPP_API_LISTEN` | off | Address of the API; port `0` picks a free port. Bound before the station starts: a busy address exits 1 naming `--api-listen`. Prints `api listening on URL` (with `--json` the event `{"type":"api_listening","url":"..."}`). A non-loopback address needs a token and `--api-tls-cert` (exit 2 otherwise) |
+| `--api-listen <ADDR>` | `OCPP_API_LISTEN` | off | Address of the API as `HOST:PORT` with an IP address (`127.0.0.1:9200`, `[::1]:9200`); port `0` picks a free port. Bound before the station starts: a busy address exits 1 naming `--api-listen`. Prints `api listening on URL` (with `--json` the event `{"type":"api_listening","url":"..."}`). A non-loopback address needs a token and `--api-tls-cert` (exit 2 otherwise) |
 | `--web` | `OCPP_WEB` | off | Serve the web UI on the API listener (key `web` in `[api]`). Without `--api-listen` the API listens on `127.0.0.1:9200`; a busy address is a startup error (exit 1) that names `--api-listen`. Prints `web UI on URL` after the `api listening` line (with `--json` the event `{"type":"web_ui","url":"..."}`). See [emulator-api.md](emulator-api.md#web-ui) |
 | `--api-token <TOKEN>` | `OCPP_API_TOKEN` | none | Bearer token the API requires (visible in `ps`: prefer the environment variable or `--api-token-file`); needs `--api-listen` or `--web`, excludes `--api-token-file`; visible ASCII without spaces |
 | `--api-token-file <FILE>` | `OCPP_API_TOKEN_FILE` | none | File holding the token (read once, trailing newline dropped, must not be empty, valid UTF-8, at most 64 KiB; a warning on unix when group/world readable); needs `--api-listen` or `--web` |
@@ -144,7 +144,7 @@ Plain headless mode (no subcommand) prints every event at any level. `--log-file
 
 ## kirby-ocpp subcommands
 
-`kirby-ocpp run --scenario <FILE|NAME>` connects, waits for an accepted BootNotification (any answer for a scenario with `wait_boot = "answered"`), runs the scenario and prints the report. A scenario must be written for the version of the station: with `--protocol ocpp2.0.1` or `ocpp2.1` a 1.6 file exits 2 with `scenario NAME is for OCPP 1.6; this station speaks ocpp2.0.1` (or `ocpp2.1`), and so does a file of the other 2.x version. `replay` exits 2 with the token of the version too. A `run` is ephemeral: it neither reads nor writes a state file, so a scenario starts from a clean station every time (`--state-dir` has no effect without `--persist`; `run` prints a note when one is given). It accepts every option above plus:
+`kirby-ocpp run --scenario <FILE|NAME>` connects, waits for an accepted BootNotification (any answer for a scenario with `wait_boot = "answered"`), runs the scenario and prints the report. A scenario must be written for the version of the station: with `--protocol ocpp2.0.1` or `ocpp2.1` a 1.6 file exits 2 with `scenario NAME is for OCPP 1.6; this station speaks ocpp2.0.1 (start it with --protocol ocpp1.6)` (or `ocpp2.1`), and so does a file of the other 2.x version. Without a chosen protocol, `run` takes the version from the file's `ocpp_version` (see `--protocol`). `replay` exits 2 with the token of the version too. A `run` is ephemeral: it neither reads nor writes a state file, so a scenario starts from a clean station every time (`--state-dir` has no effect without `--persist`; `run` prints a note when the flag is typed, not for `KIRBY_OCPP_STATE_DIR` or a configuration file). It accepts every option above plus:
 
 | Flag | Env | Default | Meaning |
 | --- | --- | --- | --- |
@@ -647,7 +647,7 @@ without request payloads or answers.
 
 ### ctl options
 
-The options apply to every `ctl` command and may stand before or after it.
+The options apply to every `ctl` command and may stand before or after it. The `--help` of a command lists them under `Connection options`, after the command's own options.
 
 | Flag | Env | Default | Meaning |
 | --- | --- | --- | --- |
@@ -706,7 +706,7 @@ The options apply to every `ctl` command and may stand before or after it.
 
 ### kirby-ocpp ctl options
 
-The options apply to every command and may stand before or after it.
+The options apply to every command and may stand before or after it; the `--help` of a command lists them under `Connection options`.
 
 | Flag | Env | Default | Meaning |
 | --- | --- | --- | --- |
@@ -731,11 +731,12 @@ The options apply to every command and may stand before or after it.
 | `step <ID> [STEP]` | the step as a JSON argument, or `--step-file <FILE>` (`-` is stdin), exactly one of them; `--timeout-ms <MS>` (1 to 86400000, default 30000) | `POST /v1/stations/{id}/steps` |
 | `log <ID>` | `--limit <COUNT>` (1 to 1000), `--since <ID>` (an event id) | `GET /v1/stations/{id}/log` |
 | `steps <PROTOCOL>` | `PROTOCOL` is `ocpp1.6`, `ocpp2.0.1` or `ocpp2.1` | `GET /v1/steps` |
-| `events` | `--station <ID>`, `--last-event-id <ID>`, `--count <COUNT>`, `--once`, `--with-id` | `GET /v1/events` |
+| `events` | `--station <ID>`, `--last-event-id <ID>`, `--count <COUNT>`, `--once`, `--with-id`, `--type <TYPE>` (repeatable: `frame`, `log`, `state_changed`, `note`) | `GET /v1/events` |
 | `mcp` | | Model Context Protocol server on stdin/stdout, see [emulator-api.md](emulator-api.md#mcp-server) |
 
 - `step` checks that the step is a JSON object of at most 1 MiB before sending it; the API checks the rest. The step argument is visible in `ps`; pass a step that holds a secret through `--step-file`.
-- `events` behaves exactly as in `kirby-csms ctl` (resume with the last printed id, five failed reconnects, `--count`, `--once`, a note on stderr when it reconnects without an id).
+- `log` without `--since` prints the newest `--limit` entries (default 100), oldest first: it reads the pages of the API up to the newest entry there was when it started and keeps the last ones. The answer has the shape of the API's page, with `next_cursor` the id of the last entry printed. With `--since` it prints the first `--limit` entries after that id, as the API does.
+- `events` behaves exactly as in `kirby-csms ctl` (resume with the last printed id, five failed reconnects, `--count`, `--once`, a note on stderr when it reconnects without an id). `--type` prints only the events of the given types, for example `--type frame --type log` to leave out `state_changed`; `--count` then counts only the events of those types, and the resume id still follows every event. A `resync` or `note` event says that events were missed and is printed whatever the filter.
 - The output follows [ctl output](#ctl-output); answers are limited to 64 MiB.
 
 ## Exit codes

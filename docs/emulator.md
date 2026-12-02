@@ -173,7 +173,7 @@ On the Scenarios tab the details pane shows the selected scenario's name and its
 ## Headless mode and exit codes
 
 Without a TTY, or with `--no-tui` or `--json`, the emulator connects and prints events until SIGINT or SIGTERM (SIGHUP and a closed console window on Windows count as SIGTERM), then closes the WebSocket cleanly and exits 0. Human lines look like `12:00:01.234 -> [2,"...","Heartbeat",{}]` (`->` sent, `<-` received) and `12:00:01.300 [Info] text`.
-- With `--json` each line is one JSON object with a `type` of `frame` (carries a `payload` field next to the raw `frame`), `log` or `state_changed`. If the stdout reader is too slow, events are dropped and a `note` line says how many.
+- With `--json` each line is one JSON object with a `type` of `frame` (carries a `payload` field next to the raw `frame`: the payload of a CALL, CALLRESULT or OCPP 2.1 SEND, `null` for an error), `log` or `state_changed` (with `ts`, the time the change reached the output; lines are printed in `ts` order). If the stdout reader is too slow, events are dropped and a `note` line says how many.
 - Text that comes from the CSMS is sanitized (control characters replaced or escaped) before it is printed.
 
 If the station gives up reconnecting (`--no-reconnect`, or `--reconnect-max-attempts` used up), the headless process no longer idles: it closes cleanly, prints `error: reconnect stopped (REASON); last error: ...` to stderr and exits 1. The give-up is read from the station snapshot field `reconnect_stopped` (the reason text, `null` otherwise; cleared by the next connect), so a lost event stream cannot hide it. A fleet exits 1 when every station has given up. The terminal UI keeps running (it shows the state itself).
@@ -278,7 +278,7 @@ Every scenario runs on its own new station (same URL, id and station options as 
 
 ```text
 PASS charge-session (1.2 s)
-FAIL blocked-tag: authorize - authorize: expected status Blocked, got Accepted
+FAIL blocked-tag: step 2 authorize: expected status Blocked, got Accepted
 SKIP last-one
 suite: 1/3 scenarios passed, FAILED: blocked-tag, SKIPPED: last-one
 ```
@@ -342,12 +342,13 @@ Recordings of OCPP 2.0.1 and 2.1 stations convert too, into a scenario with the 
 | `authorize` | `authorize`; a rejected token becomes `expect = { status = "..." }` |
 | `stop_transaction` | `stop_session` with `evse` and `reason` |
 | `advance_meter`, `set_charging_state` | `meter`, `charging_state` |
+| `sample_meter` | none when it follows an `advance_meter` of the same EVSE (the `meter` step takes that sample itself), otherwise `meter` with `wh_delta = 0` |
 | `fault`, `clear_fault`, `status_notification` | the same name |
 | `send_security_event`, `data_transfer`, `send_raw` | `security_event`, `data_transfer`, `send_raw` |
 | `set_variable` | `set_variable`; skipped when the value was redacted or the component names a connector |
 | `der_alarm`, `open_event_stream`, `close_event_stream` (2.1 recordings) | the same name |
 
-The other 2.x commands (external and transaction limits, priority charging, a single meter sample, cancelled CALLs, scripted replies) have no step and are skipped with a warning. Only emulator recordings convert.
+The other 2.x commands (external and transaction limits, priority charging, cancelled CALLs, scripted replies) have no step and are skipped with a warning. Only emulator recordings convert.
 
 ### Replaying a recording
 
@@ -529,7 +530,7 @@ Certificates (blocks A and M): the station answers `TriggerMessage` for the cert
 * Periodic event streams (N11.FR.03, N12-N15): the library command and scenario step `open_event_stream` (terminal UI: `o` on the Data tab, `O` closes) creates a hardwired monitor of one device-model variable and opens a stream for it with `OpenPeriodicEventStream`; its values go out as the SEND message `NotifyPeriodicEventStream`, buffered while the station is offline (1000 per stream at most). `close_event_stream` flushes and closes it (`ClosePeriodicEventStream`); the CSMS can list (`GetPeriodicEventStream`) and adjust (`AdjustPeriodicEventStream`) open streams. Streams are not kept in the state file. The snapshot lists them in `event_streams`. Details: [OCPP 2.1 conformance](OCPP_2.1_CONFORMANCE.md#station).
 * Payment (C17-C25), off by default (`PaymentCtrlr.Enabled`, `WebPaymentsCtrlr.Enabled`): a simulated payment terminal (`pay_by_card`: a `DirectPayment` token with card details, `maxCost` from `AuthorizationAmount`, incremental authorization, `NotifySettlement` at the end of the transaction or when the card is canceled), `validate_vat_number` (`VatNumberValidation`), and the URL of the dynamic QR code with a TOTP (`web_payment_url`). `NotifyWebPaymentStarted` holds an EVSE for local starts until its timeout or a remote start; a remote start with a `DirectPayment` token keeps its card details and takes the limits of the QR code URL. The three are scenario and API steps and terminal UI actions (`y`, `V`, `u` on the Transaction tab); the snapshot shows card payments, web payments, settlements waiting and the last receipt URL. Details: [OCPP 2.1 conformance](OCPP_2.1_CONFORMANCE.md#payment).
 * V2X (Q01-Q05, Q07, Q10): operation modes with setpoints, `Idle`, discharging of a bidirectional EV with an export register, `OperationModeChanged`, `NotifyAllowedEnergyTransfer` and `AFRRSignal` (answered `NoSignalWattCurve`). See [V2X](#v2x).
-* Battery swap (S01-S04), off by default (`BatterySwapCtrlr.Enabled`, which `set_variable` or the CSMS turns on): each EVSE is a battery slot, `TxStartPoint` and `TxStopPoint` are fixed to `EVConnected`, and `plug`/`unplug` give way to the steps `battery_in` and `battery_out` (the operator stocks a slot) and `battery_swap` (in the terminal UI `i`, `o` and `s` on the EVSE tab) (a driver authorizes with `Authorize`, or the CSMS with `RequestBatterySwap`, returns batteries and takes charged ones: `BatterySwap` `BatteryIn`, `BatteryOut`, `BatteryOutTimeout`, `NotifyEvent` `AvailabilityState`). Each battery charges in a transaction of its own (token `BatterySwapCtrlr.IdToken`, SoC meter values, suspended at `MaxSoc`), with its serial number, SoC, SoH and capacity kept in the state file; after a restart each slot with a battery starts a new transaction. The snapshot shows the batteries and the swap in progress. Details: [OCPP 2.1 conformance](OCPP_2.1_CONFORMANCE.md#battery-swap).
+* Battery swap (S01-S04), off by default (`BatterySwapCtrlr.Enabled`, which `set_variable` or the CSMS turns on, refused while a cable EV is plugged in or a transaction runs): each EVSE is a battery slot, `TxStartPoint` and `TxStopPoint` are fixed to `EVConnected`, and `plug`/`unplug` give way to the steps `battery_in` and `battery_out` (the operator stocks a slot) and `battery_swap` (in the terminal UI `i`, `o` and `s` on the EVSE tab) (a driver authorizes with `Authorize`, or the CSMS with `RequestBatterySwap`, returns batteries and takes charged ones: `BatterySwap` `BatteryIn`, `BatteryOut`, `BatteryOutTimeout`, `NotifyEvent` `AvailabilityState`). Each battery charges in a transaction of its own (token `BatterySwapCtrlr.IdToken`, SoC meter values, suspended at `MaxSoc`), with its serial number, SoC, SoH and capacity kept in the state file; after a restart each slot with a battery starts a new transaction. The snapshot shows the batteries and the swap in progress. Details: [OCPP 2.1 conformance](OCPP_2.1_CONFORMANCE.md#battery-swap).
 * Every command that only 2.1 defines is handled. A CALL of a 2.1 action the station sends itself (for example `NotifySettlement`) is answered with the CALLERROR `NotSupported`; 2.0.1 answers `NotImplemented`, because it does not define the action. A name no version defines is `NotImplemented` in both.
 * Values that only 2.1 has get an answer, never a CALLERROR:
 
@@ -592,7 +593,7 @@ Files are `0600` on Unix, versioned, and written atomically (temp file plus rena
 * device-model values that differ from their defaults (the `BasicAuthPassword` and, on 2.1, the `WebPaymentsCtrlr.SharedSecret` go to the secrets file only);
 * the network profiles the CSMS set (URLs without credentials; their passwords go to the secrets file only);
 * on 2.1, card payments not settled yet, `NotifySettlement` requests not delivered yet and accepted VAT numbers;
-* on 2.1, the batteries in the slots of a battery swap station, a swap whose batteries were offered and not taken, and `BatterySwap` requests not delivered yet;
+* on 2.1, the batteries in the slots of a battery swap station, a swap whose batteries were offered and not taken, and `BatterySwap` requests the CSMS has not answered yet;
 * the authorization cache (expired entries are dropped at start);
 * the charging profiles, as received (not the `TxProfile`s);
 * the default tariffs of each EVSE (2.1), as received;

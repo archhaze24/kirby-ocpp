@@ -66,7 +66,7 @@ Against your own CSMS, configure it to block `BAD-TAG` and run:
 kirby-ocpp --url ws://127.0.0.1:9000/ocpp run --scenario blocked-tag.toml
 ```
 
-To try it against `kirby-csms`, make it answer `Blocked` with a script (it exits when the script ends, so the last step waits for the session attempt):
+A plain `kirby-csms` already answers `Blocked` to `Authorize` for the idTag `BADTAG` and to `StartTransaction` for `BLOCKSTART` (see [CSMS defaults](csms.md)), so the `authorize` step passes against it with `id_tag = "BADTAG"`. To block one tag in both steps, make it answer `Blocked` with a script (it exits when the script ends, so the last step waits for the session attempt):
 
 ```toml
 # block-every-tag.toml

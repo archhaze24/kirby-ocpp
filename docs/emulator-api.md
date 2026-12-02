@@ -68,7 +68,8 @@ curl -s -X POST 'localhost:9200/v1/stations/CP-1/steps?timeout_ms=60000' -d '{"a
 ```
 
 - The step runs on the live station. Its connection, transactions and state stay as they are, exactly as if the next step of a scenario ran.
-- The answer is `200` with `{"ok":<bool>,"step":{...},"command":...}`. `step` is the step entry of a [run report](scenarios.md#reports): name, action, status, duration, message and failure evidence. `ok` is `true` when the step passed.
+- The answer is `200` with `{"ok":<bool>,"step":{...},"command":...,"answer":...}`. `step` is the step entry of a [run report](scenarios.md#reports): name, action, status, duration, message and failure evidence. `ok` is `true` when the step passed.
+- `answer` is what a passed step answered, the value a [`capture`](scenarios.md) reads: `{"url"}` of `web_payment_url`, `{"status","transaction_id","evse"}` of the token steps, `psp_ref` and `transaction_id` of `pay_by_card`, `request_id` of `battery_swap`, the stream `id` of `open_event_stream`, the CALLRESULT payload of `send_raw` and `data_transfer`. It is `null` for a step without an answer (`plug`, `sleep`, `wait_for`, ...) and for a failed step.
 - `command` tells what became of the station command the step sent: `"started"` when the station ran it (also when the step failed, or timed out after the command went out), `"withdrawn"` when the step ended before the command's turn came, so the station never ran it, and `null` for steps that send no command (`sleep`, `wait_for`, or a step refused before it sent anything).
 - A step that fails on the protocol level is still `200`, with `ok:false`. Examples: a rejected token, a CALLERROR, an expectation that does not hold.
 - `timeout_ms` (1 to 86400000, default 30000) bounds the whole step. A step still running then fails with `step timed out after N ms`, followed by what happened to its command:
@@ -85,7 +86,7 @@ curl -s -X POST 'localhost:9200/v1/stations/CP-1/steps?timeout_ms=60000' -d '{"a
 `GET /v1/steps?protocol=P` lists the steps of one protocol that `POST /v1/stations/{id}/steps` accepts, in menu order, with the keys of each and a minimal valid step. `protocol` is required and takes `ocpp1.6`, `ocpp2.0.1` or `ocpp2.1`; it must be given once, no other parameter is accepted, and a missing, repeated or unknown value is `400` `bad_request`. `expect_call`, `expect_reply` and `repeat` are not listed (they need a scenario).
 
 ```json
-{"protocol":"ocpp2.0.1","steps":[{"name":"plug","title":"Plug in","summary":"The EV plugs in","group":"Charging","fields":[{"name":"evse","label":"EVSE","type":"integer","choices":[],"default":"1","required":true,"hint":""}],"template":{"action":"plug","evse":1}}]}
+{"protocol":"ocpp2.0.1","steps":[{"name":"plug","title":"Plug in","summary":"The EV plugs in","group":"Charging","fields":[{"name":"evse","label":"EVSE","type":"integer","choices":[],"default":1,"required":true,"hint":""}],"template":{"action":"plug","evse":1}}]}
 ```
 
 | Step key | Value |
@@ -102,14 +103,14 @@ curl -s -X POST 'localhost:9200/v1/stations/CP-1/steps?timeout_ms=60000' -d '{"a
 | `label`, `hint` | The form label and a short note (`""` when none) |
 | `type` | `text`, `integer`, `choice`, `json` (any JSON value), `object` or `boolean` |
 | `choices` | The allowed values of a `choice` field, `[]` otherwise |
-| `default` | The initial value as a string, `null` when there is none |
+| `default` | The initial value in the field's type (a number for `integer`, `true`/`false` for `boolean`, a JSON value for `json` and `object`, a string otherwise), `null` when there is none |
 | `required` | Whether the step is invalid without the key |
 
 Every key is always present. New step keys and field types may be added within `/v1`. The keys and their rules are those of the [scenario reference](scenarios.md#actions); the catalog is a guide, the step parser has the last word.
 
 ## Log and events
 
-Every event of every station goes into one memory ring (1024 events, 8 MiB of text). Each entry has an id and holds the object that `--json` prints for the event, plus `station`: `frame` (with `payload`), `log`, `state_changed`, and `note` when events were dropped.
+Every event of every station goes into one memory ring (1024 events, 8 MiB of text). Each entry has an id and holds the object that `--json` prints for the event, plus `station`: `frame` (with `payload`: of a CALL, a CALLRESULT or an OCPP 2.1 SEND), `log`, `state_changed` (with `ts`, the time it was recorded), and `note` when events were dropped.
 
 `GET /v1/stations/{id}/log?limit=&since=` reads the ring for one station:
 
@@ -156,7 +157,7 @@ $ kirby-ocpp ctl stations
 {"stations":[{"active_transactions":0,"connected":true,"evse_count":1,"id":"CP-1","protocol":"ocpp1.6","registration":"Accepted","url":"ws://127.0.0.1:9000/ocpp"}]}
 
 $ kirby-ocpp ctl step CP-1 '{"action":"plug","connector":1}'
-{"ok":true,"step":{"action":"plug","actual":null,"duration_ms":0,"expected":null,"index":0,"label":"plug c1","name":"plug","params":null,"reason":null,"status":"passed"}}
+{"answer":null,"command":"started","ok":true,"step":{"action":"plug","actual":null,"duration_ms":0,"expected":null,"index":0,"label":"plug c1","name":"plug","params":null,"reason":null,"status":"passed"}}
 
 $ kirby-ocpp ctl step CP-1 '{"action":"authorize","id_tag":"BLOCKED"}' >/dev/null; echo "exit $?"
 exit 4
@@ -171,6 +172,7 @@ $ kirby-ocpp ctl events --station CP-1 --with-id --count 2
 Commands: `health`, `index`, `stations`, `station`, `step`, `log`, `steps`, `events` and `mcp` (see [MCP server](#mcp-server)); each other command is one request of the [endpoint table](#endpoints).
 
 - **Exit codes.** `0` success, `1` the API answered with an error status (`404` `unknown_station`, `409` `station_busy`, `400` `unsupported_step`, ...; the error body is on stderr), `2` usage error, `3` the API could not be reached or its answer is unusable, `4` the step ran but did not pass (`"ok":false`; the report is on stdout). A script can tell a refused step from a failed one from a missing emulator.
+- **The log.** `log CP-1 --limit 20` prints the 20 newest entries, oldest first; `--since ID` prints the entries after an id instead (see [configuration](configuration.md#kirby-ocpp-ctl-commands)). `events --type frame --type log` leaves out `state_changed`; a `resync` or `note` (events were missed) is still printed.
 - **The step.** One JSON object, as the argument or from `--step-file` (`-` reads stdin). The argument is visible in `ps`; use the file for a step that holds a secret. Without `--timeout-ms` the API's 30 s apply, and the request may take that long plus 10 s whatever `--timeout` says.
 - **Token, TLS, output and events** work as for [`kirby-csms ctl`](api.md#command-line-client): the token comes from `KIRBY_OCPP_API_TOKEN` or a token file and is never printed; `--ca-file` and `--client-cert`/`--client-key` reach an API with a private CA or mutual TLS; text from stations and the CSMS is escaped so it cannot drive a terminal; `events` resumes with `Last-Event-ID` after a lost connection (pass `latest` of `log` as `--last-event-id` to start from now).
 
@@ -215,7 +217,7 @@ The page drives the station through the endpoints above, nothing else:
 - **Station header.** Connection and registration, the CSMS URL, and one-click actions: Connect or Disconnect (one button that follows the connection), Reconnect, Boot and Heartbeat.
 - **Connector or EVSE cards.** Status and cable. While a transaction runs, its id and token, its charging state when the status does not say it (a 2.x EVSE is `Occupied`), the energy and the battery lead the card, and Stop transaction is the emphasized action; without the EV battery model (`--ev-battery-wh`) the energy rises only with meter samples, and the card says so. Meter (while it differs from the transaction energy), offered power (2.x) or error code (1.6) and reservation follow in a smaller line, with quick actions grouped by task: Plug in or Unplug (one button that follows the cable), a token with Present token, Stop transaction, Meter sample with the energy to add, and under "Status and faults" a status, a fault and Clear fault. A 2.x transaction also shows its power while it draws or gives back energy (a 2.1 transaction always, with its operation mode): negative, with `Discharging to the grid`, while a V2X EV gives energy back. When the station reports them, the line of facts adds the operation mode of the transaction (2.1), the exported energy, the answer to the EV's ISO 15118 charging needs, the battery in a battery swap slot, a card payment (PSP reference and reserved amount) and a web payment hold; the QR code URL of a web payment has a line of its own with a copy button. Every action is one scenario step; a button that cannot work now is off and its tooltip says why. The result of each action shows in a toast that can be dismissed, unless the Results list is on screen; a passed one goes away by itself.
 - **Station details.** Under the cards of a 2.x station, only for what it reports: the network profiles when the CSMS wrote one (slot in use, priority, URL, security profile and identity of each slot; never a password), the installed certificates with the pending certificate requests and the security events waiting for the CSMS, the DER controls with the alarm in force, the open event streams, the payments (open card payments, web payments, settlements waiting, the last receipt URL) and the battery swap state (batteries in the slots, the swap in progress). A 1.6 station and a 2.x station without any of these show no such section.
-- **Step runner.** Every step of the station's protocol ([1.6](scenarios.md#actions), [2.x](scenarios.md#ocpp-201-scenarios)) from a form, or as raw JSON. The search box filters the list; the arrow keys pick a step and Enter moves to its form (on narrow screens one select replaces the list). A new form starts on the first free connector or EVSE. The report of each step (status, message, duration, evidence of a failure) shows beside the form, newest first; `Details` shows the step as sent and the whole API answer. `expect_call`, `expect_reply`, `manual_action` and `repeat` are not offered: they need a scenario.
+- **Step runner.** Every step of the station's protocol ([1.6](scenarios.md#actions), [2.x](scenarios.md#ocpp-201-scenarios)) from a form, or as raw JSON. The search box filters the list; the arrow keys pick a step and Enter moves to its form (on narrow screens one select replaces the list). A new form starts on the first free connector or EVSE. The report of each step (status, message, duration, evidence of a failure, what a passed step answered, such as the URL of `web_payment_url`) shows beside the form, newest first; `Details` shows the step as sent and the whole API answer. `expect_call`, `expect_reply`, `manual_action` and `repeat` are not offered: they need a scenario.
 - **Log.** Frames and log lines live, with `In`/`Out` direction tags, a CALL beside its answer, filters (text, kind, direction), pause and a copy button; log lines and notes share one quiet style. The page resumes from the last event id when the stream drops and reads the log again after a `resync`.
 - **State.** The `state` object as a tree that folds, with a copy button.
 
