@@ -39,8 +39,9 @@ const DEFAULT_URL: &str = "http://127.0.0.1:9100";
 
 /// Command-line client for the HTTP control API of a running `kirby-csms`.
 ///
-/// Prints the JSON the API returns (indented on a terminal or with --pretty). The token is
-/// read from KIRBY_CSMS_API_TOKEN or --token-file, never from a flag.
+/// Prints the JSON the API returns, indented on a terminal or with --pretty. The token comes
+/// from KIRBY_CSMS_API_TOKEN or --token-file, never from a flag. Server flags and the
+/// configuration file do not apply here.
 #[derive(Debug, Parser)]
 #[command(
     name = "ctl",
@@ -66,23 +67,25 @@ pub struct CtlCli {
 #[derive(Debug, Args)]
 #[command(next_help_heading = "Connection options")]
 struct Global {
-    /// Base URL of the API (http:// or https://, no credentials)
+    /// Base URL of the API: http:// or https://, no credentials
     #[arg(
         long, global = true, env = "KIRBY_CSMS_API_URL", value_name = "URL",
         default_value = DEFAULT_URL
     )]
     url: String,
 
-    /// File holding the API bearer token (a trailing newline is dropped). The environment
-    /// variable KIRBY_CSMS_API_TOKEN is the alternative; both together are a usage error
+    /// File holding the API bearer token (trailing newline dropped)
+    ///
+    /// The alternative is the environment variable KIRBY_CSMS_API_TOKEN; both together are a
+    /// usage error.
     #[arg(
         long, global = true, env = "KIRBY_CSMS_API_TOKEN_FILE", value_name = "FILE",
         value_parser = non_empty_path
     )]
     token_file: Option<PathBuf>,
 
-    /// PEM file with the CA certificate(s) that sign the API certificate (default: the
-    /// system roots); ignored for http://
+    /// CA certificate(s) (PEM) that sign the API certificate; ignored for http:// [default:
+    /// the system roots]
     #[arg(
         long, global = true, env = "KIRBY_CSMS_API_CA_FILE", value_name = "FILE",
         value_parser = non_empty_path
@@ -96,22 +99,24 @@ struct Global {
     )]
     client_cert: Option<PathBuf>,
 
-    /// Private key (PEM) of the client certificate; needs --client-cert
+    /// Private key (PEM) of --client-cert
     #[arg(
         long, global = true, env = "KIRBY_CSMS_API_CLIENT_KEY", value_name = "FILE",
         value_parser = non_empty_path, requires = "client_cert"
     )]
     client_key: Option<PathBuf>,
 
-    /// Seconds a request may take, connect included (for `call` and `bulk` at least the
-    /// call timeout plus 10 s); for `events` only the connect and the answer head
+    /// How long a request may take, connect included, 1 to 86400
+    ///
+    /// For `call` and `bulk` the limit is at least --timeout-ms plus 10 s. For `events` it
+    /// covers the connect and the answer head only.
     #[arg(
         long, global = true, env = "KIRBY_CSMS_API_TIMEOUT", value_name = "SECONDS",
         default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=86_400)
     )]
     timeout: u64,
 
-    /// Indent the JSON output (automatic on a terminal)
+    /// Indent the JSON output (always on a terminal)
     #[arg(long, global = true)]
     pretty: bool,
 }
@@ -134,31 +139,33 @@ enum Cmd {
         /// Station id
         id: String,
     },
-    /// Send one CALL to a station and print the outcome
+    /// Send one CALL to a station and print the outcome; exit code 4 if it fails
     Call {
         /// Station id
         id: String,
-        /// OCPP action, for example Reset
+        /// OCPP action, such as Reset
         action: String,
         #[command(flatten)]
         payload: PayloadArgs,
-        /// How long the call may wait for the answer, milliseconds (default: the server's
-        /// --call-timeout)
+        /// How long the call may wait for the answer, 1 to 86400000 [default: the server's
+        /// --call-timeout]
         #[arg(long, value_name = "MS", value_parser = parse_millis)]
         timeout_ms: Option<u32>,
     },
-    /// Send one CALL to every known station that matches a glob (at most 64)
+    /// Send one CALL to every known station that matches a glob (at most 64); exit code 4 if one
+    /// fails or none matches
     Bulk {
         /// Station id pattern: `*` matches any characters, `?` one character
         pattern: String,
-        /// OCPP action, for example Reset
+        /// OCPP action, such as Reset
         action: String,
         #[command(flatten)]
         payload: PayloadArgs,
-        /// Only stations that negotiated this subprotocol, for example ocpp1.6
+        /// Only stations that negotiated this subprotocol, such as ocpp1.6
         #[arg(long, value_name = "NAME")]
         only_protocol: Option<String>,
-        /// How long each call may wait for its answer, milliseconds
+        /// How long each call may wait for its answer, 1 to 86400000 [default: the server's
+        /// --call-timeout]
         #[arg(long, value_name = "MS", value_parser = parse_millis)]
         timeout_ms: Option<u32>,
     },
@@ -184,7 +191,7 @@ enum Cmd {
     Metrics,
     /// Follow the event stream: one JSON line per event, with automatic resume
     Events(EventsArgs),
-    /// Serve the API as Model Context Protocol tools on stdin/stdout (for LLM agents)
+    /// Serve the API as Model Context Protocol tools on stdin/stdout, for LLM clients
     Mcp,
     /// Write a history or a transaction list as CSV or NDJSON
     #[command(subcommand)]
@@ -209,12 +216,12 @@ enum RulesCmd {
     },
     /// Set the fixed CALLRESULT payload for an action
     Set {
-        /// Action of the rule, for example Heartbeat
+        /// Action of the rule, such as Heartbeat
         action: String,
-        /// Apply the rule to this station only (default: every station)
+        /// Apply the rule to this station only [default: every station]
         #[arg(long, value_name = "ID")]
         station: Option<String>,
-        /// Apply the rule to stations that negotiated this subprotocol only
+        /// Apply the rule only to stations that negotiated this subprotocol
         #[arg(long, value_name = "NAME")]
         only_protocol: Option<String>,
         #[command(flatten)]
@@ -224,7 +231,7 @@ enum RulesCmd {
     Clear {
         /// Action of the rule
         action: String,
-        /// Remove the rule of this station (default: the global rule)
+        /// Remove the rule of this station [default: the global rule]
         #[arg(long, value_name = "ID")]
         station: Option<String>,
         /// Remove the global rule limited to this subprotocol
@@ -237,18 +244,17 @@ enum RulesCmd {
 enum FaultsCmd {
     /// List the stored faults
     List,
-    /// Inject a fault: a station's next CALLs of an action get a wrong answer
+    /// Inject a fault: the next CALLs of an action get a wrong answer
     Add {
         /// Action to disturb
         action: String,
-        /// What happens: call_error, silence, close, invalid_payload, or result (a regular
-        /// answer, such as a boot answered Pending once)
+        /// What happens; result sends a regular answer, such as a boot answered Pending once
         #[arg(long, value_name = "KIND", value_parser = ["call_error", "silence", "close", "invalid_payload", "result"])]
         kind: String,
-        /// Number of CALLs to disturb (default 1)
+        /// Number of CALLs to disturb, 1 to 1000000 [default: 1]
         #[arg(long, value_name = "COUNT", value_parser = clap::value_parser!(u32).range(1..=1_000_000))]
         times: Option<u32>,
-        /// Limit the fault to this station (default: every station)
+        /// Limit the fault to this station [default: every station]
         #[arg(long, value_name = "ID")]
         station: Option<String>,
         /// Limit the fault to stations that negotiated this subprotocol
@@ -278,7 +284,7 @@ enum ExportCmd {
         /// Output format
         #[arg(long = "as", value_name = "FORMAT", default_value = "ndjson", value_parser = ["ndjson", "csv"])]
         format: String,
-        /// Write to this file instead of standard output (mode 0600 on unix)
+        /// Write to this file instead of stdout (mode 0600 on unix)
         #[arg(long, value_name = "FILE")]
         output: Option<PathBuf>,
     },
@@ -289,7 +295,7 @@ enum ExportCmd {
         /// Output format
         #[arg(long = "as", value_name = "FORMAT", default_value = "csv", value_parser = ["csv", "json"])]
         format: String,
-        /// Write to this file instead of standard output (mode 0600 on unix)
+        /// Write to this file instead of stdout (mode 0600 on unix)
         #[arg(long, value_name = "FILE")]
         output: Option<PathBuf>,
     },
@@ -309,7 +315,7 @@ struct EventsArgs {
     /// Do not reconnect: stop when the stream ends or breaks
     #[arg(long)]
     once: bool,
-    /// Print `{"id":"...","event":"...","data":{...}}` instead of the bare event object
+    /// Print {"id":"...","event":"...","data":{...}} instead of the bare event object
     #[arg(long)]
     with_id: bool,
 }

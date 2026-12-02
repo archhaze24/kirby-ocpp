@@ -33,10 +33,10 @@ fn non_empty(text: &str) -> Result<String, String> {
 /// Filters of the history routes.
 #[derive(Debug, Args)]
 pub struct HistoryFilter {
-    /// Number of frames (the newest ones, or the first ones after `--since`)
+    /// Number of frames: the newest ones, or the first ones after --since
     #[arg(long, value_name = "COUNT")]
     pub limit: Option<u32>,
-    /// Only frames after this cursor (the `next_cursor` of an earlier answer)
+    /// Only frames after this cursor (`next_cursor` of an earlier answer)
     #[arg(long, value_name = "CURSOR", value_parser = parse_cursor)]
     pub since: Option<String>,
     /// Only frames of CALLs of this action and the replies to them
@@ -45,7 +45,7 @@ pub struct HistoryFilter {
     /// Only frames of this kind
     #[arg(long, value_name = "KIND", value_parser = ["call", "result", "error"])]
     pub kind: Option<String>,
-    /// Only frames in this direction: `in` from the station, `out` to it
+    /// Only frames in this direction: in from the station, out to it
     #[arg(long, value_name = "DIRECTION", value_parser = ["in", "out"])]
     pub direction: Option<String>,
 }
@@ -70,10 +70,10 @@ pub struct TransactionFilter {
 /// A request payload: inline JSON or a file.
 #[derive(Debug, Args)]
 pub struct PayloadArgs {
-    /// JSON payload (visible in `ps`: use --payload-file for secrets)
+    /// JSON payload (visible in ps: use --payload-file for secrets)
     #[arg(long, value_name = "JSON", conflicts_with = "payload_file")]
     pub payload: Option<String>,
-    /// File holding the JSON payload; `-` reads standard input
+    /// File holding the JSON payload; `-` reads stdin
     #[arg(long, value_name = "FILE", conflicts_with = "payload")]
     pub payload_file: Option<std::path::PathBuf>,
 }

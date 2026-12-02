@@ -13,11 +13,13 @@ use kirby_csms_core::{CsmsConfig, SecurityProfile, SigningCa, SubprotocolPolicy,
 /// Terminal OCPP 1.6J, 2.0.1 and 2.1 central system (CSMS) for charge point firmware
 /// development and load tests.
 ///
-/// Accepts any number of charge points on `ws(s)://HOST:PORT/<any prefix>/<station id>`, prints
-/// what happens and takes commands as JSON lines on stdin. With --script it runs a TOML script
-/// against the stations that connect and exits with its verdict.
-/// Precedence: command-line flag, then environment variable, then the configuration file
-/// (--config), then default.
+/// Accepts any number of stations on ws(s)://HOST:PORT/<any prefix>/<station id>. It opens the
+/// terminal UI on a terminal; headless, it prints events and reads JSON-line commands on stdin.
+/// With --script it runs a TOML script against the stations that connect and exits with its
+/// verdict.
+///
+/// Settings come from flags, then environment variables, then the --config file, then
+/// defaults.
 #[derive(Debug, Parser)]
 #[command(
     name = "kirby-csms",
@@ -37,7 +39,7 @@ use kirby_csms_core::{CsmsConfig, SecurityProfile, SigningCa, SubprotocolPolicy,
   kirby-csms --replay session.jsonl --timeout 300\n  \
   echo '{\"station\":\"CP-1\",\"action\":\"Reset\",\"payload\":{\"type\":\"Soft\"}}' | kirby-csms\n  \
   kirby-csms ctl stations   (control a running server through its HTTP API)\n\n\
-Exit codes: 0 success or clean shutdown, 1 script or replay failed or timed out (or runtime error), 2 usage or configuration error, 130 script or replay interrupted by SIGINT."
+Exit codes: 0 success or clean shutdown, 1 failure (a failed or timed-out script or replay, a runtime error), 2 usage or configuration error, 130 script or replay interrupted by SIGINT."
 )]
 #[allow(
     clippy::struct_excessive_bools,
@@ -53,27 +55,29 @@ pub struct Cli {
     )]
     pub listen: SocketAddr,
 
-    /// Address of the local HTTP control API (off by default); port 0 picks a free port. A
-    /// non-loopback address needs a token (--api-token or --api-token-file) and --api-tls-cert
+    /// Serve the local HTTP control API on this address; port 0 picks a free port
+    ///
+    /// Off by default. A non-loopback address needs a token (--api-token or --api-token-file)
+    /// and --api-tls-cert.
     #[arg(long, env = "KIRBY_CSMS_API_LISTEN", value_name = "ADDR")]
     pub api_listen: Option<SocketAddr>,
 
-    /// Serve the web UI on the API listener (127.0.0.1:9100 unless --api-listen is given)
+    /// Serve the web UI on the API listener (127.0.0.1:9100 without --api-listen)
     #[arg(
         long, env = "KIRBY_CSMS_WEB", action = ArgAction::SetTrue,
         value_parser = BoolishValueParser::new()
     )]
     pub web: bool,
 
-    /// Bearer token the API requires (visible in `ps`: prefer the environment variable or
-    /// --api-token-file); needs --api-listen or --web
+    /// Bearer token the API requires (visible in ps: prefer --api-token-file or the
+    /// environment variable); needs --api-listen or --web
     #[arg(
         long, env = "KIRBY_CSMS_API_TOKEN", value_name = "TOKEN", hide_env_values = true,
         value_parser = non_empty_secret, requires = "api_on", conflicts_with = "api_token_file"
     )]
     pub api_token: Option<String>,
 
-    /// File holding the API bearer token (read once; a trailing newline is dropped); needs
+    /// File holding the API bearer token (read once, trailing newline dropped); needs
     /// --api-listen or --web
     #[arg(
         long, env = "KIRBY_CSMS_API_TOKEN_FILE", value_name = "FILE", value_parser = non_empty_path,
@@ -81,23 +85,24 @@ pub struct Cli {
     )]
     pub api_token_file: Option<PathBuf>,
 
-    /// Server certificate chain (PEM) that makes the API serve HTTPS; needs --api-tls-key and
-    /// --api-listen or --web. A non-loopback --api-listen needs it
+    /// Server certificate chain (PEM) that makes the API serve HTTPS; needs --api-tls-key
+    ///
+    /// Also needs --api-listen or --web. A non-loopback --api-listen needs it.
     #[arg(
         long, env = "KIRBY_CSMS_API_TLS_CERT", value_name = "FILE", value_parser = non_empty_path,
         requires = "api_tls_key", requires = "api_on"
     )]
     pub api_tls_cert: Option<PathBuf>,
 
-    /// Server private key (PEM) of the API certificate; needs --api-tls-cert
+    /// Private key (PEM) of --api-tls-cert
     #[arg(
         long, env = "KIRBY_CSMS_API_TLS_KEY", value_name = "FILE", value_parser = non_empty_path,
         requires = "api_tls_cert"
     )]
     pub api_tls_key: Option<PathBuf>,
 
-    /// Trusted CA certificate(s) (PEM) for API clients; every client must present a certificate
-    /// signed by them (mutual TLS); needs --api-tls-cert
+    /// CA certificate(s) (PEM) that every API client certificate must chain to (mutual TLS);
+    /// needs --api-tls-cert
     #[arg(
         long, env = "KIRBY_CSMS_API_TLS_CLIENT_CA", value_name = "FILE",
         value_parser = non_empty_path, requires = "api_tls_cert"
@@ -108,17 +113,19 @@ pub struct Cli {
     #[arg(long, env = "KIRBY_CSMS_TLS_CERT", value_name = "FILE", value_parser = non_empty_path, requires = "tls_key")]
     pub tls_cert: Option<PathBuf>,
 
-    /// Server private key (PEM) for wss://; needs --tls-cert
+    /// Private key (PEM) of --tls-cert
     #[arg(long, env = "KIRBY_CSMS_TLS_KEY", value_name = "FILE", value_parser = non_empty_path, requires = "tls_cert")]
     pub tls_key: Option<PathBuf>,
 
-    /// Trusted CA certificate(s) (PEM) for client certificates; with --tls-cert, every client must
-    /// present a certificate signed by them (mutual TLS)
+    /// CA certificate(s) (PEM) that every station client certificate must chain to (mutual
+    /// TLS); needs --tls-cert
     #[arg(long, env = "KIRBY_CSMS_TLS_CLIENT_CA", value_name = "FILE", value_parser = non_empty_path, requires = "tls_cert")]
     pub tls_client_ca: Option<PathBuf>,
 
-    /// Relay every station to this CSMS (ws:// or wss://, the station id is appended as the last
-    /// path segment); response rules, faults and own commands still apply. Not with --replay
+    /// Relay every station to this CSMS (ws:// or wss://); not with --replay
+    ///
+    /// The station id is appended as the last path segment unless the URL already ends with
+    /// it. Response rules, faults and own commands still apply.
     // Parsed by `parse_upstream` rather than by clap, so that a rejected value (which may hold a
     // password) is never echoed in an error message.
     #[arg(
@@ -135,7 +142,7 @@ pub struct Cli {
     #[arg(skip)]
     pub upstream: Option<url::Url>,
 
-    /// Trusted CA certificate(s) (PEM) for a wss:// upstream; replaces the system roots
+    /// CA certificate(s) (PEM) for a wss:// upstream; replaces the system roots
     #[arg(
         long, env = "KIRBY_CSMS_UPSTREAM_CA", value_name = "FILE", value_parser = non_empty_path,
         requires = "upstream"
@@ -156,33 +163,22 @@ pub struct Cli {
     )]
     pub upstream_key: Option<PathBuf>,
 
-    /// Security Whitepaper profile: 0 none, 1 Basic Auth, 2 Basic Auth + TLS, 3 TLS with client
-    /// certificates (the certificate's CN must equal the station id)
+    /// Security profile: 0 none, 1 Basic Auth, 2 Basic Auth and TLS, 3 TLS with client
+    /// certificates
+    ///
+    /// With profile 3 the CN of the client certificate must equal the station id.
     #[arg(
         long, env = "KIRBY_CSMS_SECURITY_PROFILE", value_name = "0..3",
         default_value_t = 0, value_parser = clap::value_parser!(u8).range(0..=3)
     )]
     pub security_profile: u8,
 
-    /// CA certificate (PEM) that signs station CSRs: every SignCertificate answered Accepted
-    /// gets a CertificateSigned with the leaf and this certificate; needs --signing-ca-key
-    #[arg(
-        long, env = "KIRBY_CSMS_SIGNING_CA_CERT", value_name = "FILE",
-        value_parser = non_empty_path, requires = "signing_ca_key"
-    )]
-    pub signing_ca_cert: Option<PathBuf>,
-
-    /// Private key (PEM) of --signing-ca-cert. Keep it private: a warning is printed when it is
-    /// readable by group or others (Unix)
-    #[arg(
-        long, env = "KIRBY_CSMS_SIGNING_CA_KEY", value_name = "FILE",
-        value_parser = non_empty_path, requires = "signing_ca_cert"
-    )]
-    pub signing_ca_key: Option<PathBuf>,
-
-    /// Basic Auth key of one station as ID=KEY (repeatable). The station sends the key as the
-    /// password and its id as the user name. Environment KIRBY_CSMS_AUTH_KEY holds several
-    /// entries separated by `;` (used only when no --auth-key is given)
+    /// Basic Auth key of one station as ID=KEY; repeatable
+    ///
+    /// The station sends its id as the user name and the key as the password. The variable
+    /// KIRBY_CSMS_AUTH_KEY holds several entries separated by `;` and is used only when no
+    /// --auth-key is given. A flag value is visible in ps: prefer the variable or
+    /// --auth-keys-file.
     // Parsed by `apply_env_auth_keys` rather than by clap, so that a rejected value is never
     // echoed in an error message.
     #[arg(long = "auth-key", value_name = "ID=KEY", hide_env_values = true)]
@@ -192,8 +188,9 @@ pub struct Cli {
     #[arg(skip)]
     pub auth_keys: Vec<(String, String)>,
 
-    /// File with Basic Auth keys: lines `ID=KEY` (blank lines and `#` comments are skipped). Keep
-    /// it private: a warning is printed when it is readable by group or others (Unix)
+    /// File of Basic Auth keys, one ID=KEY per line; blank lines and # comments are skipped
+    ///
+    /// A warning is printed when the file is readable by group or others (unix).
     #[arg(long, env = "KIRBY_CSMS_AUTH_KEYS_FILE", value_name = "FILE", value_parser = non_empty_path)]
     pub auth_keys_file: Option<PathBuf>,
 
@@ -205,36 +202,60 @@ pub struct Cli {
     )]
     pub default_auth_key: Option<String>,
 
-    /// File holding the default Basic Auth key (read once; a trailing newline is dropped). Keep
-    /// it private: a warning is printed when it is readable by group or others (Unix)
+    /// File holding the default Basic Auth key (read once, trailing newline dropped)
+    ///
+    /// A warning is printed when the file is readable by group or others (unix).
     #[arg(long, env = "KIRBY_CSMS_DEFAULT_AUTH_KEY_FILE", value_name = "FILE", value_parser = non_empty_path)]
     pub default_auth_key_file: Option<PathBuf>,
 
-    /// WebSocket subprotocol policy: require:NAME (refuse clients that do not offer it), require:A,B
-    /// (select the first offered name that is listed, refuse if none), select:NAME (always select
-    /// it), omit (select nothing), reject (refuse every upgrade). The default serves OCPP 1.6,
-    /// 2.0.1 and 2.1; a client that offers several gets the one it lists first
+    /// CA certificate (PEM) that signs station CSRs; needs --signing-ca-key
+    ///
+    /// Every SignCertificate answered Accepted gets a CertificateSigned with the leaf and this
+    /// certificate.
+    #[arg(
+        long, env = "KIRBY_CSMS_SIGNING_CA_CERT", value_name = "FILE",
+        value_parser = non_empty_path, requires = "signing_ca_key"
+    )]
+    pub signing_ca_cert: Option<PathBuf>,
+
+    /// Private key (PEM) of --signing-ca-cert
+    ///
+    /// Unencrypted PKCS#8 (BEGIN PRIVATE KEY). A warning is printed when the file is readable
+    /// by group or others (unix).
+    #[arg(
+        long, env = "KIRBY_CSMS_SIGNING_CA_KEY", value_name = "FILE",
+        value_parser = non_empty_path, requires = "signing_ca_cert"
+    )]
+    pub signing_ca_key: Option<PathBuf>,
+
+    /// WebSocket subprotocol policy: require:NAME, require:A,B, select:NAME, omit or reject
+    ///
+    /// require:NAME refuses clients that do not offer NAME. require:A,B selects the first name
+    /// the client offers that is on the list and refuses the client if it offers none.
+    /// select:NAME always selects NAME, omit selects nothing, reject refuses every upgrade. The
+    /// default serves OCPP 1.6, 2.0.1 and 2.1; a client that offers several gets the one it
+    /// lists first.
     #[arg(
         long, env = "KIRBY_CSMS_SUBPROTOCOL", value_name = "POLICY",
         default_value = "require:ocpp1.6,ocpp2.0.1,ocpp2.1", value_parser = parse_policy
     )]
     pub subprotocol: SubprotocolPolicy,
 
-    /// StartTransaction ids: fixed:ID (every transaction gets ID) or incrementing:FIRST
+    /// OCPP 1.6 StartTransaction ids: fixed:ID (every transaction gets ID) or incrementing:FIRST
     #[arg(
         long, env = "KIRBY_CSMS_TRANSACTION_IDS", value_name = "POLICY",
         default_value = "fixed:123", value_parser = parse_transaction_ids
     )]
     pub transaction_ids: TransactionIds,
 
-    /// `interval` in the BootNotification answer, in seconds
+    /// Heartbeat interval sent in the BootNotification answer
     #[arg(
         long, env = "KIRBY_CSMS_HEARTBEAT_INTERVAL", value_name = "SECONDS",
         default_value_t = 300, value_parser = clap::value_parser!(u32).range(1..)
     )]
     pub heartbeat_interval: u32,
 
-    /// Frames kept per station (0 keeps none)
+    /// Frames kept per station; 0 keeps none
     #[arg(
         long,
         env = "KIRBY_CSMS_HISTORY_CAP",
@@ -243,22 +264,25 @@ pub struct Cli {
     )]
     pub history_cap: usize,
 
-    /// Show AuthorizationKey values in frame logs and history (by default they are replaced by ***)
+    /// Show AuthorizationKey values in frame logs and history instead of ***
     #[arg(
         long, env = "KIRBY_CSMS_SHOW_SECRETS", action = ArgAction::SetTrue,
         value_parser = BoolishValueParser::new()
     )]
     pub show_secrets: bool,
 
-    /// Validate inbound CALL payloads against the schemas of the session's protocol and answer
-    /// invalid ones with a CALLERROR (true/false)
+    /// Validate inbound CALLs against the schemas of the session's protocol; an invalid one
+    /// gets a CALLERROR
+    ///
+    /// A scripted fault on the same action still wins; unknown actions are not checked. On
+    /// OCPP 2.1 sessions it also validates station SENDs and CALLRESULTs to CSMS calls.
     #[arg(
         long, env = "KIRBY_CSMS_VALIDATE_INBOUND", value_name = "BOOL", default_value_t = true,
         action = ArgAction::Set, value_parser = BoolishValueParser::new()
     )]
     pub validate_inbound: bool,
 
-    /// Send a WebSocket ping to every station this often, in seconds (0 disables the watchdog)
+    /// WebSocket ping interval per station; 0 disables the watchdog
     #[arg(
         long,
         env = "KIRBY_CSMS_PING_INTERVAL",
@@ -267,14 +291,16 @@ pub struct Cli {
     )]
     pub ping_interval: u32,
 
-    /// Drop a station that sends nothing this long after a ping, in seconds
+    /// Drop a station that sends nothing this long after a ping
+    ///
+    /// A non-zero --ping-interval below this value is a usage error.
     #[arg(
         long, env = "KIRBY_CSMS_PONG_TIMEOUT", value_name = "SECONDS",
         default_value_t = 10, value_parser = clap::value_parser!(u32).range(1..)
     )]
     pub pong_timeout: u32,
 
-    /// Stopped transactions kept per station (0 keeps none)
+    /// Stopped transactions kept per station; 0 keeps none
     #[arg(
         long,
         env = "KIRBY_CSMS_TRANSACTION_HISTORY_CAP",
@@ -283,14 +309,14 @@ pub struct Cli {
     )]
     pub transaction_history_cap: usize,
 
-    /// How long a command to a station may wait for its answer, in seconds
+    /// How long a command to a station may wait for its answer, 1 to 86400
     #[arg(
         long, env = "KIRBY_CSMS_CALL_TIMEOUT", value_name = "SECONDS",
         default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..=86_400)
     )]
     pub call_timeout: u64,
 
-    /// Machine-readable output: one JSON object per line
+    /// One JSON object per line
     #[arg(
         long, env = "KIRBY_CSMS_JSON", action = ArgAction::SetTrue,
         value_parser = BoolishValueParser::new()
@@ -301,31 +327,36 @@ pub struct Cli {
     #[arg(long, env = "KIRBY_CSMS_LOG_FILE", value_name = "PATH", value_parser = non_empty_path)]
     pub log_file: Option<PathBuf>,
 
-    /// Record station frames to a JSONL file
+    /// Record all station frames to this JSON-lines file, secrets redacted
+    ///
+    /// An existing file is an error without --record-overwrite.
     #[arg(long, value_name = "PATH", value_parser = non_empty_path)]
     pub record: Option<PathBuf>,
 
-    /// Replace an existing recording
+    /// Replace the --record file when it exists
     #[arg(long, requires = "record")]
     pub record_overwrite: bool,
 
-    /// Read JSON-line commands from stdin even on a terminal (automatic when stdin is not a
-    /// terminal and there is no --script or --replay)
+    /// Read JSON-line commands from stdin, also on a terminal
+    ///
+    /// Automatic when stdin is not a terminal and there is no --script or --replay.
     #[arg(
         long, env = "KIRBY_CSMS_STDIN", action = ArgAction::SetTrue,
         value_parser = BoolishValueParser::new()
     )]
     pub stdin: bool,
 
-    /// Never start the terminal UI; print events to stdout instead (automatic when stdout or
-    /// stdin is not a terminal, and with --json, --script, --replay or --stdin)
+    /// Never start the terminal UI; print events to stdout
+    ///
+    /// Automatic when stdout or stdin is not a terminal, and with --json, --script, --replay
+    /// or --stdin.
     #[arg(
         long, env = "KIRBY_CSMS_NO_TUI", action = ArgAction::SetTrue,
         value_parser = BoolishValueParser::new()
     )]
     pub no_tui: bool,
 
-    /// Color of the terminal UI: auto (color unless NO_COLOR is set), always or never; the UI then marks states with text instead
+    /// Color of the terminal UI; without color it marks states with text
     #[arg(
         long,
         env = "KIRBY_CSMS_COLOR",
@@ -335,7 +366,8 @@ pub struct Cli {
     )]
     pub color: ColorChoice,
 
-    /// Clock in front of event lines of the terminal UI and of human output: utc, local (this machine's time zone) or none; --json keeps its own timestamps
+    /// Clock in front of event lines in the terminal UI and human output; --json keeps its own
+    /// timestamps
     #[arg(
         long,
         env = "KIRBY_CSMS_TIME",
@@ -349,54 +381,55 @@ pub struct Cli {
     #[arg(long, env = "KIRBY_CSMS_SCRIPT", value_name = "FILE", value_parser = non_empty_path)]
     pub script: Option<PathBuf>,
 
-    /// Send the CSMS CALLs of this recording (written by --record) to the connecting stations
-    /// in recorded order, then exit; excludes --script
+    /// Send the CSMS CALLs of a --record recording to the connecting stations, then exit;
+    /// excludes --script
     #[arg(long, value_name = "FILE", value_parser = non_empty_path)]
     pub replay: Option<PathBuf>,
 
-    /// Write the script report as JSON to this file
+    /// Write the script report as JSON to this file; needs --script
     #[arg(long, value_name = "PATH", value_parser = non_empty_path, requires = "script")]
     pub report: Option<PathBuf>,
 
-    /// Write a JUnit XML report of the script to this file
+    /// Write the script report as JUnit XML to this file; needs --script
     #[arg(long, value_name = "PATH", value_parser = non_empty_path, requires = "script")]
     pub junit: Option<PathBuf>,
 
-    /// Set a script variable (repeatable): `${NAME}` in the script becomes VALUE. Overrides
-    /// `[vars]`; `true`/`false`/numbers keep their type
+    /// Set a script variable: ${NAME} becomes VALUE; repeatable, needs --script
+    ///
+    /// Overrides [vars]; true, false and numbers keep their type.
     #[arg(long = "var", value_name = "NAME=VALUE", value_parser = script_var, requires = "script")]
     pub vars: Vec<(String, serde_json::Value)>,
 
-    /// Give up (and fail) the script or replay after this many seconds
+    /// Fail the script or the replay after this long, 1 to 86400
     #[arg(
         long, value_name = "SECONDS", default_value_t = 60,
         value_parser = clap::value_parser!(u64).range(1..=86_400), requires = "run_input"
     )]
     pub timeout: u64,
 
-    /// Print the third-party license notices and exit
+    /// Print third-party license notices and exit
     #[arg(long)]
     pub licenses: bool,
 
-    /// Read settings from this TOML configuration file; flags and environment variables win
+    /// Read settings from this TOML file; flags and environment variables win over it
     #[arg(
         long, env = "KIRBY_CSMS_CONFIG", value_name = "FILE", value_parser = non_empty_path
     )]
     pub config: Option<PathBuf>,
 
-    /// Use the `[profile.NAME]` tables of the configuration file on top of its other values
+    /// Apply the [profile.NAME] tables of the configuration file; needs --config
     #[arg(long, env = "KIRBY_CSMS_PROFILE", value_name = "NAME", value_parser = non_empty_text)]
     pub profile: Option<String>,
 
-    /// Print the effective configuration and exit: JSON, or with `=toml` a configuration file for --config
+    /// Print the effective configuration and exit: JSON, or with =toml a file for --config
     #[arg(
         long, value_name = "FORMAT", value_enum, num_args = 0..=1, require_equals = true,
         default_missing_value = "json", conflicts_with = "check_config"
     )]
     pub print_config: Option<PrintFormat>,
 
-    /// Validate the configuration file, the profile and every flag, print the verdict and exit
-    /// (0 valid, 2 invalid); never binds a port
+    /// Validate the configuration file, the profile and every flag, then exit (0 valid, 2
+    /// invalid); never binds a port
     #[arg(long)]
     pub check_config: bool,
 
@@ -548,7 +581,7 @@ const HEADINGS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "Script",
+        "Script and replay",
         &["script", "replay", "report", "junit", "vars", "timeout"],
     ),
     (

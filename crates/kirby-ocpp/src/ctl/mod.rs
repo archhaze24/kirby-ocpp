@@ -42,8 +42,8 @@ const PROTOCOLS: [&str; 3] = ["ocpp1.6", "ocpp2.0.1", "ocpp2.1"];
 
 /// Command-line client for the HTTP control API of a running `kirby-ocpp`.
 ///
-/// Prints the JSON the API returns (indented on a terminal or with --pretty). The token is
-/// read from KIRBY_OCPP_API_TOKEN or --token-file, never from a flag. Station flags and the
+/// Prints the JSON the API returns, indented on a terminal or with --pretty. The token comes
+/// from KIRBY_OCPP_API_TOKEN or --token-file, never from a flag. Station flags and the
 /// configuration file do not apply here.
 #[derive(Debug, Parser)]
 #[command(
@@ -70,23 +70,25 @@ pub struct CtlCli {
 #[derive(Debug, Args)]
 #[command(next_help_heading = "Connection options")]
 struct Global {
-    /// Base URL of the API (http:// or https://, no credentials)
+    /// Base URL of the API: http:// or https://, no credentials
     #[arg(
         long, global = true, env = "KIRBY_OCPP_API_URL", value_name = "URL",
         default_value = DEFAULT_URL
     )]
     url: String,
 
-    /// File holding the API bearer token (a trailing newline is dropped). The environment
-    /// variable KIRBY_OCPP_API_TOKEN is the alternative; both together are a usage error
+    /// File holding the API bearer token (trailing newline dropped)
+    ///
+    /// The alternative is the environment variable KIRBY_OCPP_API_TOKEN; both together are a
+    /// usage error.
     #[arg(
         long, global = true, env = "KIRBY_OCPP_API_TOKEN_FILE", value_name = "FILE",
         value_parser = non_empty_path
     )]
     token_file: Option<PathBuf>,
 
-    /// PEM file with the CA certificate(s) that sign the API certificate (default: the
-    /// system roots); ignored for http://
+    /// CA certificate(s) (PEM) that sign the API certificate; ignored for http:// [default:
+    /// the system roots]
     #[arg(
         long, global = true, env = "KIRBY_OCPP_API_CA_FILE", value_name = "FILE",
         value_parser = non_empty_path
@@ -100,22 +102,24 @@ struct Global {
     )]
     client_cert: Option<PathBuf>,
 
-    /// Private key (PEM) of the client certificate; needs --client-cert
+    /// Private key (PEM) of --client-cert
     #[arg(
         long, global = true, env = "KIRBY_OCPP_API_CLIENT_KEY", value_name = "FILE",
         value_parser = non_empty_path, requires = "client_cert"
     )]
     client_key: Option<PathBuf>,
 
-    /// Seconds a request may take, connect included (for `step` at least the step timeout
-    /// plus 10 s); for `events` only the connect and the answer head
+    /// How long a request may take, connect included, 1 to 86400
+    ///
+    /// For `step` the limit is at least the step timeout plus 10 s. For `events` it covers
+    /// the connect and the answer head only.
     #[arg(
         long, global = true, env = "KIRBY_OCPP_API_TIMEOUT", value_name = "SECONDS",
         default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=86_400)
     )]
     timeout: u64,
 
-    /// Indent the JSON output (automatic on a terminal)
+    /// Indent the JSON output (always on a terminal)
     #[arg(long, global = true)]
     pretty: bool,
 }
@@ -133,33 +137,32 @@ enum Cmd {
         /// Station id
         id: String,
     },
-    /// Run one scenario step on a station and print its report
+    /// Run one scenario step on a station and print its report; exit code 4 if it fails
     Step {
         /// Station id
         id: String,
-        /// The step as a JSON object, for example '{"action":"plug","connector":1}'
+        /// The step as a JSON object, such as '{"action":"plug","connector":1}'
         #[arg(
             value_name = "STEP",
             conflicts_with = "step_file",
             required_unless_present = "step_file"
         )]
         step: Option<String>,
-        /// File holding the step as JSON; `-` reads standard input
+        /// File holding the step as JSON; `-` reads stdin
         #[arg(long, value_name = "FILE", value_parser = non_empty_path)]
         step_file: Option<PathBuf>,
-        /// How long the step may take, milliseconds (default 30000)
+        /// How long the step may take, 1 to 86400000 [default: 30000]
         #[arg(long, value_name = "MS", value_parser = parse_millis)]
         timeout_ms: Option<u32>,
     },
-    /// Show the newest events of a station, oldest first (with --since: the events after it)
+    /// Show the newest log entries of a station, oldest first, or the entries after --since
     Log {
         /// Station id
         id: String,
-        /// Number of events, 1 to 1000 (default 100): the newest ones, or the first ones after
-        /// --since
+        /// Number of entries, 1 to 1000 [default: 100]
         #[arg(long, value_name = "COUNT", value_parser = clap::value_parser!(u32).range(1..=1000))]
         limit: Option<u32>,
-        /// Only events after this event id (the `next_cursor` or `latest` of an earlier answer)
+        /// Only entries after this event id (`next_cursor` or `latest` of an earlier answer)
         #[arg(long, value_name = "ID")]
         since: Option<u64>,
     },
@@ -189,11 +192,12 @@ struct EventsArgs {
     /// Do not reconnect: stop when the stream ends or breaks
     #[arg(long)]
     once: bool,
-    /// Print `{"id":"...","event":"...","data":{...}}` instead of the bare event object
+    /// Print {"id":"...","event":"...","data":{...}} instead of the bare event object
     #[arg(long)]
     with_id: bool,
-    /// Print only events of this type (repeatable): frame, log, state_changed or note;
-    /// --count counts only those. A resync or note (events were missed) is always printed
+    /// Print only events of this type; repeatable, --count counts only those
+    ///
+    /// A resync or note event says that events were missed and is always printed.
     #[arg(long = "type", value_name = "TYPE", value_parser = EVENT_TYPES)]
     types: Vec<String>,
 }

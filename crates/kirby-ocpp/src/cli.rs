@@ -23,10 +23,12 @@ use kirby_ocpp_core::{AuthorizationKeyEncoding, StationConfig};
 
 /// Terminal OCPP 1.6J, 2.0.1 and 2.1 charge point emulator for CSMS testing.
 ///
-/// Without a subcommand it opens an interactive terminal UI (or, when stdout is not a
-/// terminal or with --no-tui, connects and logs events to stdout until interrupted).
-/// The OCPP version is chosen with --protocol (default ocpp1.6).
-/// Precedence: command-line flag, then environment variable, then configuration file (--config), then default.
+/// Without a subcommand it opens the terminal UI. With --no-tui or --json, or when stdout is
+/// not a terminal, it connects and logs events to stdout until interrupted. --protocol picks
+/// the OCPP version.
+///
+/// Settings come from flags, then environment variables, then the --config file, then
+/// defaults.
 #[derive(Debug, Parser)]
 #[command(
     name = "kirby-ocpp",
@@ -41,14 +43,17 @@ use kirby_ocpp_core::{AuthorizationKeyEncoding, StationConfig};
   kirby-ocpp --url ws://localhost:9000/ocpp --record session.jsonl\n  \
   kirby-ocpp --url ws://localhost:9000/ocpp replay session.jsonl --no-delay\n  \
   kirby-ocpp scenarios list\n\n\
-Exit codes: 0 success, 1 failure (scenario step failed, runtime error), 2 usage or configuration error, 130 `run` or `suite` interrupted by SIGINT."
+Exit codes: 0 success, 1 failure (a failed step, a lost connection, a runtime error), 2 usage or configuration error, 130 `run`, `replay` or `suite` interrupted by SIGINT."
 )]
 #[allow(
     clippy::struct_excessive_bools,
     reason = "a CLI struct mirrors its flags one to one"
 )]
 pub struct Cli {
-    /// Central System WebSocket URL, e.g. ws://localhost:9000/ocpp
+    /// CSMS WebSocket URL, such as ws://localhost:9000/ocpp
+    ///
+    /// ws:// or wss://. The station id is appended as the last path segment unless the URL
+    /// already ends with it.
     #[arg(
         help_heading = "Connection",
         global = true,
@@ -60,65 +65,34 @@ pub struct Cli {
     )]
     pub url: Option<String>,
 
-    /// Charge point id
+    /// Station id
+    ///
+    /// With --count above 1 it is the id template unless --id-template is given.
     #[arg(help_heading = "Identity", global = true,
         short, long, env = "OCPP_CHARGE_POINT_ID", value_name = "ID",
         default_value = defaults::CHARGE_POINT_ID, value_parser = non_empty
     )]
     pub id: String,
 
-    /// Number of stations to run (fleet mode, 1-1000); the id needs an index placeholder such as CP-{n:03}
-    #[arg(help_heading = "Fleet", global = true,
-        long, env = "OCPP_COUNT", value_name = "COUNT", default_value_t = 1,
-        value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_COUNT))
-    )]
-    pub count: u32,
-
-    /// Charge point id template, e.g. CP-{n:03} (default: the --id value)
-    #[arg(help_heading = "Fleet", global = true, long, env = "OCPP_ID_TEMPLATE", value_name = "TEMPLATE", value_parser = non_empty)]
-    pub id_template: Option<String>,
-
-    /// Index of the first station of a fleet (the value its id placeholder gets)
-    #[arg(
-        help_heading = "Fleet",
-        global = true,
-        long,
-        env = "OCPP_FIRST_INDEX",
-        value_name = "INDEX",
-        default_value_t = 1
-    )]
-    pub first_index: u32,
-
-    /// Delay between starting two stations of a fleet in milliseconds
-    #[arg(
-        help_heading = "Fleet",
-        global = true,
-        long,
-        env = "OCPP_STAGGER_MS",
-        value_name = "MILLISECONDS",
-        default_value_t = 0
-    )]
-    pub stagger_ms: u64,
-
-    /// Charge point vendor
+    /// BootNotification vendor (at most 20 characters, 50 with OCPP 2.x)
     #[arg(help_heading = "Identity", global = true,
         long, env = "OCPP_VENDOR", value_name = "VENDOR",
         default_value = defaults::VENDOR, value_parser = non_empty
     )]
     pub vendor: String,
 
-    /// Charge point model
+    /// BootNotification model (at most 20 characters)
     #[arg(help_heading = "Identity", global = true,
         long, env = "OCPP_MODEL", value_name = "MODEL",
         default_value = defaults::MODEL, value_parser = non_empty
     )]
     pub model: String,
 
-    /// Charge point serial number reported in BootNotification (at most 25 characters)
+    /// BootNotification serial number (at most 25 characters)
     #[arg(help_heading = "Identity", global = true, long, env = "OCPP_SERIAL", value_name = "SERIAL", value_parser = non_empty)]
     pub serial: Option<String>,
 
-    /// Firmware version reported in BootNotification (at most 50 characters)
+    /// BootNotification firmware version (at most 50 characters)
     #[arg(help_heading = "Identity", global = true,
         long = "firmware-version", env = "OCPP_FIRMWARE_VERSION", value_name = "VERSION",
         value_parser = non_empty
@@ -132,69 +106,74 @@ pub struct Cli {
     )]
     pub connector: u32,
 
-    /// Number of station connectors (raised to --connector if smaller)
+    /// Number of connectors; raised to --connector if smaller
+    ///
+    /// With OCPP 2.x it is the number of EVSEs, each with one connector, at most 64.
     #[arg(help_heading = "Station", global = true,
         long, value_name = "COUNT", default_value_t = 1,
         value_parser = clap::value_parser!(u32).range(1..)
     )]
     pub connectors: u32,
 
-    /// Fallback heartbeat interval in seconds
+    /// Fallback heartbeat interval; the interval of the BootNotification answer wins
     #[arg(help_heading = "Station", global = true,
         long, value_name = "SECONDS", default_value_t = defaults::HEARTBEAT_INTERVAL_SECS,
         value_parser = clap::value_parser!(u32).range(1..)
     )]
     pub heartbeat: u32,
 
-    /// Nominal charging power of each connector in watts
+    /// Nominal charging power per connector; charging profiles can only lower it
     #[arg(help_heading = "Station", global = true,
         long, value_name = "WATTS", default_value_t = defaults::NOMINAL_POWER_W,
         value_parser = clap::value_parser!(u32).range(1..)
     )]
     pub nominal_power_w: u32,
 
-    /// Supply voltage per phase in volts
+    /// Voltage per phase
     #[arg(help_heading = "Station", global = true,
         long, value_name = "VOLTS", default_value_t = defaults::VOLTAGE_V,
         value_parser = clap::value_parser!(u32).range(1..)
     )]
     pub voltage_v: u32,
 
-    /// Number of charging phases (1-3)
+    /// Number of phases, 1 to 3
     #[arg(help_heading = "Station", global = true,
         long, value_name = "COUNT", default_value_t = defaults::PHASES,
         value_parser = clap::value_parser!(u8).range(1..=3)
     )]
     pub phases: u8,
 
-    /// Simulate an EV battery of this capacity on every connector (at least 1000): SoC follows
-    /// the delivered energy, power tapers above 80% and charging suspends at --ev-target-soc
+    /// Simulate an EV battery of this capacity on every connector (at least 1000); the other
+    /// --ev-* flags need it
+    ///
+    /// SoC follows the delivered energy, power tapers above 80% and charging suspends at
+    /// --ev-target-soc.
     #[arg(help_heading = "EV", global = true,
         long, value_name = "WH", value_parser = clap::value_parser!(u32).range(1000..)
     )]
     pub ev_battery_wh: Option<u32>,
 
-    /// SoC in percent at the start of each transaction [default: 20]; needs --ev-battery-wh
+    /// SoC at the start of each transaction, 0 to 100 [default: 20]
     #[arg(help_heading = "EV", global = true,
         long, value_name = "PERCENT", value_parser = clap::value_parser!(u8).range(0..=100),
     )]
     pub ev_soc: Option<u8>,
 
-    /// SoC in percent at which the EV stops charging, above --ev-soc [default: 100]; needs
-    /// --ev-battery-wh
+    /// SoC at which the EV stops charging, above --ev-soc [default: 100]
     #[arg(help_heading = "EV", global = true,
         long, value_name = "PERCENT", value_parser = clap::value_parser!(u8).range(1..=100),
     )]
     pub ev_target_soc: Option<u8>,
 
-    /// Most power the EV accepts in watts [default: --nominal-power-w]; needs --ev-battery-wh
+    /// Most power the EV accepts [default: --nominal-power-w]
     #[arg(help_heading = "EV", global = true,
         long, value_name = "WATTS", value_parser = clap::value_parser!(u32).range(1..),
     )]
     pub ev_max_power_w: Option<u32>,
 
-    /// ISO 15118 version of the EV on OCPP 2.x: with 2 or 20 it sends its charging needs while
-    /// ISO15118Ctrlr.Enabled is true [default: none]; needs --ev-battery-wh
+    /// ISO 15118 version of the EV on OCPP 2.x [default: none]
+    ///
+    /// With 2 or 20 the EV sends its charging needs while ISO15118Ctrlr.Enabled is true.
     #[arg(
         help_heading = "EV",
         global = true,
@@ -204,8 +183,7 @@ pub struct Cli {
     )]
     pub ev_iso15118: Option<EvIsoChoice>,
 
-    /// ISO 15118-20 control mode the EV asks for (OCPP 2.1) [default: scheduled]; needs
-    /// --ev-battery-wh
+    /// ISO 15118-20 control mode the EV asks for (OCPP 2.1) [default: scheduled]
     #[arg(
         help_heading = "EV",
         global = true,
@@ -215,40 +193,73 @@ pub struct Cli {
     )]
     pub ev_control_mode: Option<EvControlChoice>,
 
-    /// Seconds from the charging needs to the departure the ISO 15118 EV announces; needs
-    /// --ev-battery-wh
+    /// Seconds from the charging needs to the departure the ISO 15118 EV announces
     #[arg(help_heading = "EV", global = true,
         long, value_name = "SECONDS", value_parser = clap::value_parser!(u32).range(1..),
     )]
     pub ev_departure_s: Option<u32>,
 
-    /// Most power in watts the EV can give back: makes the ISO 15118-20 EV bidirectional;
-    /// needs --ev-battery-wh
+    /// Most power the EV can give back; makes the ISO 15118-20 EV bidirectional
     #[arg(help_heading = "EV", global = true,
         long, value_name = "WATTS", value_parser = clap::value_parser!(u32).range(1..),
     )]
     pub ev_max_discharge_w: Option<u32>,
 
-    /// Lowest SoC in percent the EV accepts, at most --ev-soc [default: 0]; needs
-    /// --ev-battery-wh
+    /// Lowest SoC the EV accepts, at most --ev-soc [default: 0]
     #[arg(help_heading = "EV", global = true,
         long, value_name = "PERCENT", value_parser = clap::value_parser!(u8).range(0..=100),
     )]
     pub ev_min_soc: Option<u8>,
 
-    /// Do not save station state such as local auth list and charging profiles
+    /// Number of stations in one process, 1 to 1000; above 1 the id needs a placeholder such
+    /// as CP-{n:03}
+    #[arg(help_heading = "Fleet", global = true,
+        long, env = "OCPP_COUNT", value_name = "COUNT", default_value_t = 1,
+        value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_COUNT))
+    )]
+    pub count: u32,
+
+    /// Station id template, such as CP-{n:03} [default: the --id value]
+    #[arg(help_heading = "Fleet", global = true, long, env = "OCPP_ID_TEMPLATE", value_name = "TEMPLATE", value_parser = non_empty)]
+    pub id_template: Option<String>,
+
+    /// Index of the first station: the number its id placeholder gets
+    #[arg(
+        help_heading = "Fleet",
+        global = true,
+        long,
+        env = "OCPP_FIRST_INDEX",
+        value_name = "INDEX",
+        default_value_t = 1
+    )]
+    pub first_index: u32,
+
+    /// Delay between starting two stations
+    #[arg(
+        help_heading = "Fleet",
+        global = true,
+        long,
+        env = "OCPP_STAGGER_MS",
+        value_name = "MILLISECONDS",
+        default_value_t = 0
+    )]
+    pub stagger_ms: u64,
+
+    /// Do not load or save station state
     #[arg(help_heading = "Station", global = true,
         long, env = "KIRBY_OCPP_NO_PERSIST", action = ArgAction::SetTrue,
         value_parser = BoolishValueParser::new()
     )]
     pub no_persist: bool,
 
-    /// Directory for persisted station state
+    /// Directory for persisted station state [default: ~/.kirby-ocpp/stations]
     #[arg(help_heading = "Station", global = true, long, env = "KIRBY_OCPP_STATE_DIR", value_name = "PATH", value_parser = non_empty_path)]
     pub state_dir: Option<PathBuf>,
 
-    /// OCPP version the station speaks: ocpp1.6, ocpp2.0.1 or ocpp2.1 (also 1.6, 2.0.1, 2.1);
-    /// unless set, `run` takes it from the scenario file's ocpp_version
+    /// OCPP version the station speaks (also 1.6, 2.0.1, 2.1)
+    ///
+    /// When neither this flag, OCPP_PROTOCOL nor the configuration file sets it, `run` takes
+    /// the version from the scenario file's ocpp_version.
     #[arg(
         help_heading = "Connection",
         global = true,
@@ -260,45 +271,48 @@ pub struct Cli {
     )]
     pub protocol: ProtocolChoice,
 
-    /// WebSocket subprotocol to request (default: the token of --protocol)
+    /// WebSocket subprotocol to offer [default: the token of --protocol]
+    ///
+    /// Another value is offered as given and prints a note on stderr; the messages still
+    /// follow --protocol.
     #[arg(help_heading = "Connection", global = true,
         long, env = "OCPP_WS_SUBPROTOCOL", value_name = "PROTOCOL", value_parser = non_empty
     )]
     pub ws_subprotocol: Option<String>,
 
-    /// WebSocket ping interval in seconds, 0 disables pings
+    /// WebSocket ping interval; 0 disables pings
     #[arg(help_heading = "Connection", global = true,
         long, env = "OCPP_WS_PING_INTERVAL", value_name = "SECONDS",
         default_value_t = defaults::WS_PING_INTERVAL_SECS
     )]
     pub ws_ping: u32,
 
-    /// Enable or disable automatic reconnect after an unexpected disconnect
+    /// Reconnect automatically after an unexpected disconnect
     #[arg(help_heading = "Reconnect", global = true,
         long, env = "OCPP_RECONNECT", value_name = "BOOL", default_value_t = true,
         action = ArgAction::Set, value_parser = bool_word(), ignore_case = true
     )]
     pub reconnect: bool,
 
-    /// Do not automatically reconnect (wins over --reconnect and OCPP_RECONNECT)
+    /// Turn reconnect off; wins over --reconnect and OCPP_RECONNECT
     #[arg(help_heading = "Reconnect", global = true, long)]
     pub no_reconnect: bool,
 
-    /// Initial automatic reconnect delay in milliseconds
+    /// Initial reconnect backoff
     #[arg(help_heading = "Reconnect", global = true,
         long, env = "OCPP_RECONNECT_INITIAL_MS", value_name = "MILLISECONDS",
         default_value_t = defaults::RECONNECT_INITIAL_MS
     )]
     pub reconnect_initial_ms: u64,
 
-    /// Maximum automatic reconnect delay in milliseconds
+    /// Maximum reconnect backoff
     #[arg(help_heading = "Reconnect", global = true,
         long, env = "OCPP_RECONNECT_MAX_MS", value_name = "MILLISECONDS",
         default_value_t = defaults::RECONNECT_MAX_MS
     )]
     pub reconnect_max_ms: u64,
 
-    /// Maximum automatic reconnect attempts, 0 means unlimited
+    /// Maximum reconnect attempts; 0 is unlimited
     #[arg(
         help_heading = "Reconnect",
         global = true,
@@ -309,7 +323,7 @@ pub struct Cli {
     )]
     pub reconnect_max_attempts: u32,
 
-    /// OCPP CALL response timeout in milliseconds
+    /// CALL response timeout, 1 to 86400000
     #[arg(help_heading = "Connection", global = true,
         long, env = "OCPP_CALL_TIMEOUT_MS", value_name = "MILLISECONDS",
         default_value_t = defaults::CALL_TIMEOUT_MS,
@@ -317,51 +331,54 @@ pub struct Cli {
     )]
     pub call_timeout_ms: u64,
 
-    /// CA certificate bundle for wss:// connections
+    /// CA bundle (PEM) for wss:// [default: the system roots]
     #[arg(help_heading = "TLS", global = true, long, env = "OCPP_TLS_CA_FILE", value_name = "PATH", value_parser = non_empty_path)]
     pub tls_ca: Option<PathBuf>,
 
-    /// Client certificate for wss:// mutual TLS
+    /// Client certificate for mutual TLS; needs --tls-key
     #[arg(help_heading = "TLS", global = true, long, env = "OCPP_TLS_CERT_FILE", value_name = "PATH", value_parser = non_empty_path)]
     pub tls_cert: Option<PathBuf>,
 
-    /// Client private key for wss:// mutual TLS
+    /// Client private key for mutual TLS; needs --tls-cert
     #[arg(help_heading = "TLS", global = true, long, env = "OCPP_TLS_KEY_FILE", value_name = "PATH", value_parser = non_empty_path)]
     pub tls_key: Option<PathBuf>,
 
-    /// TLS server name override for wss:// connections
+    /// Server name for SNI and certificate verification [default: the URL host]
     #[arg(help_heading = "TLS", global = true, long, env = "OCPP_TLS_SERVER_NAME", value_name = "NAME", value_parser = non_empty)]
     pub tls_server_name: Option<String>,
 
-    /// Disable TLS certificate verification for local/self-signed wss:// testing
+    /// Disable certificate verification (local or self-signed testing only)
     #[arg(help_heading = "TLS", global = true,
         long, env = "OCPP_TLS_SKIP_VERIFY", action = ArgAction::SetTrue,
         value_parser = BoolishValueParser::new()
     )]
     pub tls_skip_verify: bool,
 
-    /// Show AuthorizationKey values in frame logs (by default they are replaced by ***)
-    #[arg(help_heading = "Output", global = true,
-        long, env = "OCPP_SHOW_SECRETS", action = ArgAction::SetTrue,
-        value_parser = BoolishValueParser::new()
-    )]
-    pub show_secrets: bool,
-
-    /// Set the read-only AdditionalRootCertificateCheck key (1.6) or SecurityCtrlr variable (2.x): a new Central System (CSMS) root must be signed by the installed one
+    /// Turn on AdditionalRootCertificateCheck (read-only 1.6 key, 2.x SecurityCtrlr variable):
+    /// a new CSMS root must be signed by the installed one
     #[arg(help_heading = "TLS", global = true,
         long, env = "OCPP_ADDITIONAL_ROOT_CERTIFICATE_CHECK", action = ArgAction::SetTrue,
         value_parser = BoolishValueParser::new()
     )]
     pub additional_root_certificate_check: bool,
 
-    /// Go back to the previous SecurityProfile when the Central System cannot be reached with a newly set one
+    /// OCPP 1.6 only: go back to the previous SecurityProfile when a newly set one cannot
+    /// connect
+    ///
+    /// The fallback happens after 3 connection failures that the profile causes (HTTP 401 or
+    /// 403, or a TLS alert that rejects the client certificate) before the new profile ever
+    /// connected.
     #[arg(help_heading = "TLS", global = true,
         long, env = "OCPP_SECURITY_PROFILE_FALLBACK", value_name = "BOOL", default_value_t = true,
         action = ArgAction::Set, value_parser = bool_word(), ignore_case = true
     )]
     pub security_profile_fallback: bool,
 
-    /// How the AuthorizationKey becomes the Basic Auth password (OCPP 1.6J): literal (the text as written) or hex (the bytes the hexadecimal key encodes, as OCPP-J 1.6 section 6.2.2 specifies)
+    /// OCPP 1.6 only: how the AuthorizationKey becomes the Basic Auth password
+    ///
+    /// literal sends the key text. hex sends the bytes of the hexadecimal key, as OCPP-J 1.6
+    /// section 6.2.2 defines, and makes the key accept only hex digits. It never applies to a
+    /// password in the URL.
     #[arg(
         help_heading = "TLS",
         global = true,
@@ -373,7 +390,39 @@ pub struct Cli {
     )]
     pub authorization_key_encoding: KeyEncodingChoice,
 
-    /// Address of the local HTTP control API (off by default); port 0 picks a free port. A non-loopback address needs a token (--api-token or --api-token-file) and --api-tls-cert
+    /// OCPP 1.6 only: answer a CSMS command wrongly on purpose, ACTION=BEHAVIOR[*COUNT];
+    /// repeatable
+    #[arg(
+        help_heading = "Faults",
+        global = true,
+        long = "rule",
+        env = "KIRBY_OCPP_RULES",
+        value_name = "ACTION=BEHAVIOR",
+        value_delimiter = ';',
+        value_parser = parse_rule,
+        long_help = "OCPP 1.6 only: answer a CSMS command wrongly on purpose, to test the CSMS \
+against a misbehaving charge point. Form: ACTION=BEHAVIOR[*COUNT]; *COUNT limits the rule to \
+that many CALLs.\n\n\
+BEHAVIOR is one of: reject (the action's own rejection status, else CALLERROR NotSupported), \
+delay:MS (handle normally, reply MS ms later), error:CODE[:TEXT] (CALLERROR with an OCPP-J \
+error code), drop (close the connection without replying), ignore (never reply).\n\n\
+Repeat the flag or separate rules with `;` (also in KIRBY_OCPP_RULES); a rule must not contain \
+`;`. Example: --rule Reset=reject --rule GetConfiguration=delay:5000 \
+--rule ChangeConfiguration=error:InternalError*3"
+    )]
+    pub rule: Vec<ResponseRule>,
+
+    /// Show AuthorizationKey values in frame logs instead of ***
+    #[arg(help_heading = "Output", global = true,
+        long, env = "OCPP_SHOW_SECRETS", action = ArgAction::SetTrue,
+        value_parser = BoolishValueParser::new()
+    )]
+    pub show_secrets: bool,
+
+    /// Serve the local HTTP control API on this address; port 0 picks a free port
+    ///
+    /// Off by default. A non-loopback address needs a token (--api-token or --api-token-file)
+    /// and --api-tls-cert.
     #[arg(
         help_heading = "API",
         long,
@@ -383,7 +432,7 @@ pub struct Cli {
     )]
     pub api_listen: Option<SocketAddr>,
 
-    /// Serve the web UI on the API listener (127.0.0.1:9200 unless --api-listen is given)
+    /// Serve the web UI on the API listener (127.0.0.1:9200 without --api-listen)
     #[arg(
         help_heading = "API",
         long,
@@ -393,45 +442,30 @@ pub struct Cli {
     )]
     pub web: bool,
 
-    /// Bearer token the API requires (visible in ps: prefer the environment variable or --api-token-file); needs --api-listen or --web
+    /// Bearer token the API requires (visible in ps: prefer --api-token-file or the
+    /// environment variable); needs --api-listen or --web
     #[arg(help_heading = "API", long, env = "OCPP_API_TOKEN", value_name = "TOKEN", hide_env_values = true, value_parser = non_empty)]
     pub api_token: Option<String>,
 
-    /// File holding the API bearer token (read once; a trailing newline is dropped); needs --api-listen or --web
+    /// File holding the API bearer token (read once, trailing newline dropped); needs
+    /// --api-listen or --web
     #[arg(help_heading = "API", long, env = "OCPP_API_TOKEN_FILE", value_name = "FILE", value_parser = non_empty_path)]
     pub api_token_file: Option<PathBuf>,
 
-    /// Server certificate chain (PEM) that makes the API serve HTTPS; needs --api-tls-key and --api-listen or --web. A non-loopback --api-listen needs it
+    /// Server certificate chain (PEM) that makes the API serve HTTPS; needs --api-tls-key
+    ///
+    /// Also needs --api-listen or --web. A non-loopback --api-listen needs it.
     #[arg(help_heading = "API", long, env = "OCPP_API_TLS_CERT", value_name = "FILE", value_parser = non_empty_path)]
     pub api_tls_cert: Option<PathBuf>,
 
-    /// Server private key (PEM) of the API certificate; needs --api-tls-cert
+    /// Private key (PEM) of --api-tls-cert
     #[arg(help_heading = "API", long, env = "OCPP_API_TLS_KEY", value_name = "FILE", value_parser = non_empty_path)]
     pub api_tls_key: Option<PathBuf>,
 
-    /// Trusted CA certificate(s) (PEM) for API clients; every client must present a certificate signed by them (mutual TLS); needs --api-tls-cert
+    /// CA certificate(s) (PEM) that every API client certificate must chain to (mutual TLS);
+    /// needs --api-tls-cert
     #[arg(help_heading = "API", long, env = "OCPP_API_TLS_CLIENT_CA", value_name = "FILE", value_parser = non_empty_path)]
     pub api_tls_client_ca: Option<PathBuf>,
-
-    /// Misbehave on purpose when the CSMS sends a command: ACTION=BEHAVIOR[*COUNT]. Repeatable
-    #[arg(
-        help_heading = "Faults",
-        global = true,
-        long = "rule",
-        env = "KIRBY_OCPP_RULES",
-        value_name = "ACTION=BEHAVIOR",
-        value_delimiter = ';',
-        value_parser = parse_rule,
-        long_help = "Overrides how the station answers one CSMS command, to test the CSMS against a \
-misbehaving charge point. Form: ACTION=BEHAVIOR[*COUNT]. BEHAVIOR is one of: reject (the \
-action's own rejection status, else CALLERROR NotSupported), delay:MS (handle normally, reply \
-MS ms later), error:CODE[:TEXT] (CALLERROR with an OCPP-J error code), drop (close the \
-connection without replying), ignore (never reply). *COUNT limits the rule to that many \
-CALLs. Repeat the flag or separate several rules with `;` (also in KIRBY_OCPP_RULES); a rule \
-must not contain `;`. Examples: --rule Reset=reject --rule GetConfiguration=delay:5000 \
---rule ChangeConfiguration=error:InternalError*3"
-    )]
-    pub rule: Vec<ResponseRule>,
 
     /// Read settings from this TOML file; flags and environment variables win over it
     #[arg(
@@ -444,7 +478,7 @@ must not contain `;`. Examples: --rule Reset=reject --rule GetConfiguration=dela
     )]
     pub config: Option<PathBuf>,
 
-    /// Use the `[profile.NAME]` tables of the configuration file on top of its other values
+    /// Apply the [profile.NAME] tables of the configuration file; needs --config
     #[arg(
         help_heading = "Configuration",
         global = true,
@@ -455,7 +489,7 @@ must not contain `;`. Examples: --rule Reset=reject --rule GetConfiguration=dela
     )]
     pub profile: Option<String>,
 
-    /// Print the effective configuration and exit: JSON, or with `=toml` a configuration file for --config
+    /// Print the effective configuration and exit: JSON, or with =toml a file for --config
     #[arg(
         help_heading = "Output",
         global = true,
@@ -468,27 +502,30 @@ must not contain `;`. Examples: --rule Reset=reject --rule GetConfiguration=dela
     )]
     pub print_config: Option<PrintFormat>,
 
-    /// Never start the terminal UI; log to stdout instead (automatic when stdout is not a terminal)
+    /// Never start the terminal UI; log to stdout (automatic when stdout is not a terminal)
     #[arg(help_heading = "Output", global = true, long)]
     pub no_tui: bool,
 
-    /// Machine-readable output: one JSON object per line (events, and the report of `run`); never opens the terminal UI
+    /// One JSON object per line (events and the `run` report); never opens the terminal UI
     #[arg(help_heading = "Output", global = true, long)]
     pub json: bool,
 
-    /// Also append the event log to this file (with the terminal UI too)
+    /// Also append the event log to this file, also with the terminal UI
     #[arg(help_heading = "Output", global = true, long, value_name = "PATH", value_parser = non_empty_path)]
     pub log_file: Option<PathBuf>,
 
-    /// Record the session (every frame and every command, secrets redacted) to this JSON-lines file; works with the terminal UI, headless mode, `run` and `replay`, not with `suite`, `check` or a fleet
+    /// Record every frame and command to this JSON-lines file, secrets redacted
+    ///
+    /// Works with the terminal UI, headless mode, `run` and `replay`; not with `suite`, `check`
+    /// or a fleet. An existing file is an error without --record-overwrite.
     #[arg(help_heading = "Output", global = true, long, value_name = "PATH", value_parser = non_empty_path)]
     pub record: Option<PathBuf>,
 
-    /// Replace the --record file when it already exists (otherwise an existing file is an error)
+    /// Replace the --record file when it exists
     #[arg(help_heading = "Output", global = true, long, requires = "record")]
     pub record_overwrite: bool,
 
-    /// Show the event and frame lines of `run` and `suite` too (plain headless mode always prints them)
+    /// `run` and `suite`: also print the event and frame lines
     #[arg(
         help_heading = "Output",
         global = true,
@@ -498,11 +535,11 @@ must not contain `;`. Examples: --rule Reset=reject --rule GetConfiguration=dela
     )]
     pub verbose: bool,
 
-    /// Print only errors and the final verdict line in `run` and `suite`
+    /// `run` and `suite`: print only errors and the final verdict line
     #[arg(help_heading = "Output", global = true, short, long)]
     pub quiet: bool,
 
-    /// Colorize PASS, FAIL and warnings in human output: auto (only on a terminal and without NO_COLOR), always or never
+    /// Color PASS, FAIL and warnings in human output and the terminal UI
     #[arg(
         help_heading = "Output",
         global = true,
@@ -513,7 +550,8 @@ must not contain `;`. Examples: --rule Reset=reject --rule GetConfiguration=dela
     )]
     pub color: ColorChoice,
 
-    /// Clock in front of event and frame lines of the terminal UI and of human output: utc, local (this machine's time zone) or none; --json keeps its own timestamps
+    /// Clock in front of event and frame lines in the terminal UI and human output; --json
+    /// keeps its own timestamps
     #[arg(
         help_heading = "Output",
         global = true,
@@ -525,7 +563,7 @@ must not contain `;`. Examples: --rule Reset=reject --rule GetConfiguration=dela
     )]
     pub time: TimeChoice,
 
-    /// Print the third-party license notices and exit
+    /// Print third-party license notices and exit
     #[arg(help_heading = "Output", long)]
     pub licenses: bool,
 
@@ -712,26 +750,26 @@ pub enum ColorChoice {
 /// Subcommands. Without one, the UI (or the headless logger) runs.
 #[derive(Debug, Subcommand)]
 pub enum Cmd {
-    /// Connect, run a scenario, print the report; exit code 1 if any step fails
+    /// Connect, run one scenario and print the report; exit code 1 if a step fails
     Run(RunArgs),
-    /// Send the CALLs of a recorded session to the Central System again; exit code 1 if one fails
+    /// Send the CALLs of a recording to the CSMS again; exit code 1 if one fails
     Replay(ReplayArgs),
-    /// Run several scenarios one after another, each on a fresh station; exit code 1 if any fails
+    /// Run several scenarios, each on a fresh station; exit code 1 if one fails
     Suite(SuiteArgs),
-    /// Check the way to the Central System step by step (URL, DNS, TCP, TLS, WebSocket upgrade,
-    /// BootNotification); exit code 1 if a step fails
+    /// Check the way to the CSMS step by step (DNS, TCP, TLS, WebSocket, BootNotification);
+    /// exit code 1 if a step fails
     Check(CheckArgs),
-    /// Show, locate or delete the persisted state of a station
+    /// Locate, show or delete the persisted state of a station
     State {
         #[command(subcommand)]
         action: StateCmd,
     },
-    /// Built-in scenarios, and checking scenario files
+    /// List, show, validate and convert scenarios
     Scenarios {
         #[command(subcommand)]
         action: ScenariosCmd,
     },
-    /// Print the version, git commit, build date, target and supported protocols (with --json as a JSON object)
+    /// Print the version, git commit, build date, target and supported protocols
     Version,
     /// Print a shell completion script to stdout
     Completions {
@@ -744,7 +782,7 @@ pub enum Cmd {
 /// Arguments of `check`; the connection flags are the global ones.
 #[derive(Debug, Args)]
 pub struct CheckArgs {
-    /// Give up after this many seconds in total (one connection step is also limited to 10)
+    /// Give up after this long in total, 1 to 3600; one connection step gets at most 10 s
     #[arg(
         help_heading = "Check",
         long, value_name = "SECONDS", default_value_t = 30,
@@ -756,11 +794,11 @@ pub struct CheckArgs {
 /// What `state` does. The station is the global `--id`; the directory is `--state-dir`.
 #[derive(Debug, Subcommand)]
 pub enum StateCmd {
-    /// Print the state directory, or with --id the state file of that station; creates nothing
+    /// Print the state directory, or with --id the state file of that station
     Path,
-    /// Print what the state of the station --id holds; secrets are not read or printed
+    /// Print what the state of station --id holds; secrets are never read or printed
     Show,
-    /// Delete the persisted state of the station --id (state file, secrets file, backups)
+    /// Delete the state file, secrets file and backups of station --id
     Reset {
         /// Delete without asking (required when stdin is not a terminal)
         #[arg(help_heading = "State", short = 'y', long)]
@@ -778,15 +816,15 @@ pub struct RunArgs {
     #[arg(help_heading = "Scenarios", long, value_name = "PATH", value_parser = non_empty_path)]
     pub report: Option<PathBuf>,
 
-    /// Write a JUnit XML report to this file (one file; one test suite per station in a fleet)
+    /// Write a JUnit XML report to this file (a fleet: one test suite per station)
     #[arg(help_heading = "Scenarios", long, value_name = "PATH", value_parser = non_empty_path)]
     pub junit: Option<PathBuf>,
 
-    /// Keep station state between runs: read and write the state file (a `run` is ephemeral by default)
+    /// Read and write the station state file; a `run` is ephemeral by default
     #[arg(help_heading = "Scenarios", long, conflicts_with = "no_persist")]
     pub persist: bool,
 
-    /// Give up (and fail) after this many seconds, connecting included
+    /// Fail after this long, connecting included, 1 to 86400
     #[arg(
         help_heading = "Scenarios",
         long, value_name = "SECONDS", default_value_t = 60,
@@ -794,13 +832,14 @@ pub struct RunArgs {
     )]
     pub timeout: u64,
 
-    /// Replace the idTag of the scenario's authorize / start_tx / stop_tx steps
+    /// Replace the idTag of the scenario's authorize, start_tx and stop_tx steps
     #[arg(help_heading = "Scenarios", long, value_name = "IDTAG", value_parser = non_empty)]
     pub id_tag: Option<String>,
 
-    /// Set a scenario variable (repeatable): `${NAME}` in the scenario becomes VALUE.
-    /// Overrides `[vars]`; `true`/`false`/numbers keep their type. `station_id` and `index`
-    /// are built in and cannot be set.
+    /// Set a scenario variable: ${NAME} becomes VALUE; repeatable
+    ///
+    /// Overrides [vars]; true, false and numbers keep their type. station_id and index are
+    /// built in and cannot be set.
     #[arg(help_heading = "Scenarios", long = "var", value_name = "NAME=VALUE", value_parser = scenario_var)]
     pub vars: Vec<ScenarioVar>,
 }
@@ -811,18 +850,18 @@ pub type ScenarioVar = (String, serde_json::Value, String);
 /// Arguments of `replay`; the connection flags are the global ones.
 #[derive(Debug, Args)]
 pub struct ReplayArgs {
-    /// Recording written by `--record` (an emulator recording)
+    /// Emulator recording written by --record
     #[arg(required = true, value_name = "FILE", value_hint = clap::ValueHint::FilePath)]
     pub recording: PathBuf,
 
-    /// Time scale of the recorded pauses between CALLs: 2 replays twice as fast, 0.5 half as fast (0.01 to 1000)
+    /// Time scale of the recorded pauses, 0.01 to 1000: 2 is twice as fast, 0.5 half as fast
     #[arg(
         help_heading = "Replay", long, value_name = "FACTOR", default_value = "1",
         value_parser = speed_factor, conflicts_with = "no_delay"
     )]
     pub speed: f64,
 
-    /// Send the CALLs back to back instead of keeping the recorded pauses
+    /// Send the CALLs back to back, without the recorded pauses
     #[arg(help_heading = "Replay", long)]
     pub no_delay: bool,
 
@@ -834,7 +873,7 @@ pub struct ReplayArgs {
     #[arg(help_heading = "Replay", long, value_name = "PATH", value_parser = non_empty_path)]
     pub junit: Option<PathBuf>,
 
-    /// Give up (and fail) after this many seconds, connecting and the recorded pauses included
+    /// Fail after this long, connecting and the recorded pauses included, 1 to 86400
     #[arg(
         help_heading = "Replay",
         long, value_name = "SECONDS", default_value_t = 600,
@@ -857,12 +896,13 @@ fn speed_factor(text: &str) -> Result<f64, String> {
 
 #[derive(Debug, Args)]
 pub struct SuiteArgs {
-    /// Scenario sources: a TOML file, a directory (every `*.toml` directly inside, sorted by
-    /// name) or a built-in name (see `scenarios list`)
+    /// Scenario file, directory (every `*.toml` directly inside, sorted by name) or built-in
+    /// name (see `scenarios list`)
     #[arg(value_name = "SOURCE")]
     pub sources: Vec<String>,
 
-    /// Also run every built-in scenario except `finish-session`, which needs a transaction left by an earlier run
+    /// Also run every built-in scenario except `finish-session`, which needs a transaction left
+    /// by an earlier run
     #[arg(help_heading = "Scenarios", long)]
     pub all_builtins: bool,
 
@@ -870,11 +910,11 @@ pub struct SuiteArgs {
     #[arg(help_heading = "Scenarios", long, value_name = "PATH", value_parser = non_empty_path)]
     pub report: Option<PathBuf>,
 
-    /// Write one JUnit XML report to this file (one test suite per scenario)
+    /// Write a JUnit XML report to this file (one test suite per scenario)
     #[arg(help_heading = "Scenarios", long, value_name = "PATH", value_parser = non_empty_path)]
     pub junit: Option<PathBuf>,
 
-    /// Give up on a scenario (and fail it) after this many seconds, connecting included
+    /// Fail a scenario after this long, connecting included, 1 to 86400
     #[arg(
         help_heading = "Scenarios",
         long, value_name = "SECONDS", default_value_t = 60,
@@ -882,32 +922,33 @@ pub struct SuiteArgs {
     )]
     pub timeout: u64,
 
-    /// Stop after the first scenario that fails; the rest are reported as SKIP
+    /// Stop after the first failed scenario; the rest are reported as SKIP
     #[arg(help_heading = "Scenarios", long)]
     pub fail_fast: bool,
 
-    /// Set a scenario variable for every scenario (repeatable), see `run --var`
+    /// Set a scenario variable for every scenario, as `run --var`; repeatable
     #[arg(help_heading = "Scenarios", long = "var", value_name = "NAME=VALUE", value_parser = scenario_var)]
     pub vars: Vec<ScenarioVar>,
 
-    /// Run only scenarios whose name matches this glob (`*` and `?`; repeatable, any match selects)
+    /// Run only scenarios whose name matches this glob (`*`, `?`); repeatable, any match selects
     #[arg(help_heading = "Selection", long, value_name = "GLOB", value_parser = non_empty)]
     pub filter: Vec<String>,
 
-    /// Leave out scenarios whose name matches this glob (repeatable), applied after `--filter`
+    /// Leave out scenarios whose name matches this glob, after --filter; repeatable
     #[arg(help_heading = "Selection", long, value_name = "GLOB", value_parser = non_empty)]
     pub skip: Vec<String>,
 
-    /// Run only scenarios that carry this tag (repeatable: a scenario needs every given tag)
+    /// Run only scenarios that carry this tag; repeatable, a scenario needs every given tag
     #[arg(help_heading = "Selection", long, value_name = "TAG", value_parser = non_empty)]
     pub tag: Vec<String>,
 
-    /// Leave out scenarios that carry this tag (repeatable: any given tag leaves a scenario out)
+    /// Leave out scenarios that carry this tag; repeatable, any given tag leaves one out
     #[arg(help_heading = "Selection", long, value_name = "TAG", value_parser = non_empty)]
     pub skip_tag: Vec<String>,
 
-    /// Run a failed scenario again up to this many times on a fresh station; a scenario that passes
-    /// after a failure is reported as flaky and counts as passed
+    /// Run a failed scenario again up to N times, 0 to 10, each on a fresh station
+    ///
+    /// A scenario that passes after a failure is reported as flaky and counts as passed.
     #[arg(
         help_heading = "Scenarios",
         long, value_name = "N", default_value_t = 0,
@@ -915,8 +956,10 @@ pub struct SuiteArgs {
     )]
     pub retries: u32,
 
-    /// Run up to this many scenarios at the same time; slot 2 and up use the station id with
-    /// `-2`, `-3`, ... appended. Reports keep the order of the selection
+    /// Run up to N scenarios at the same time, 1 to 16
+    ///
+    /// Slot 2 and up append -2, -3, ... to the station id. Reports keep the order of the
+    /// selection.
     #[arg(
         help_heading = "Scenarios",
         long, value_name = "N", default_value_t = 1,
@@ -924,13 +967,15 @@ pub struct SuiteArgs {
     )]
     pub jobs: u32,
 
-    /// Print a GitHub Actions `::error` or `::warning` workflow command for every failed or
-    /// flaky scenario (not with `--json`)
+    /// Print a GitHub Actions ::error or ::warning command for every failed or flaky scenario
+    /// (not with --json)
     #[arg(help_heading = "CI output", long)]
     pub github_annotations: bool,
 
-    /// Write a Markdown summary table to this file; the summary is also appended to the file
-    /// named by `$GITHUB_STEP_SUMMARY` when that variable is set
+    /// Write a Markdown summary table to this file
+    ///
+    /// The table is also appended to the file named by $GITHUB_STEP_SUMMARY when that variable
+    /// is set, with or without this flag.
     #[arg(help_heading = "CI output", long, value_name = "PATH", value_parser = non_empty_path)]
     pub summary_md: Option<PathBuf>,
 }
@@ -972,30 +1017,32 @@ pub enum ScenariosCmd {
     /// List the built-in scenarios
     List,
     /// Print a built-in scenario as TOML
-    Show { name: String },
-    /// Check scenario files, directories or built-in names without connecting; exit 2 if any is invalid
+    Show {
+        /// Built-in scenario name
+        name: String,
+    },
+    /// Check scenarios without connecting; exit code 2 if one is invalid
     Validate {
-        /// Scenario file, directory (`*.toml` directly inside) or built-in name
+        /// Scenario file, directory (every `*.toml` directly inside) or built-in name
         #[arg(required = true, value_name = "FILE|DIR|NAME", value_hint = clap::ValueHint::AnyPath)]
         paths: Vec<String>,
     },
-    /// Convert a recording made with `--record` into a scenario file; what has no scenario step is left out and listed
+    /// Convert a --record recording into a scenario file; what has no step is listed as a warning
     FromRecording {
-        /// Recording written by `--record` (an emulator recording)
+        /// Emulator recording written by --record
         #[arg(value_name = "FILE", value_hint = clap::ValueHint::FilePath)]
         recording: PathBuf,
-        /// Write the scenario to this file instead of stdout (an existing file is an error without --overwrite)
+        /// Write the scenario to this file instead of stdout; an existing file needs --overwrite
         #[arg(short, long, value_name = "PATH", value_parser = non_empty_path)]
         output: Option<PathBuf>,
-        /// Replace the --output file when it already exists
+        /// Replace the --output file when it exists
         #[arg(long, requires = "output")]
         overwrite: bool,
     },
 }
 
-/// Shown at the end of `run --help` and `suite --help`.
-const STATION_FLAGS_NOTE: &str =
-    "Connection, station, TLS and output flags are listed in `kirby-ocpp --help`.";
+/// Shown at the end of the help of `run`, `replay`, `suite` and `check`.
+const STATION_FLAGS_NOTE: &str = "Station flags may also stand before the subcommand. The API flags of `kirby-ocpp --help` do not apply here.";
 
 /// Subcommands that never connect: their help hides the global station flags.
 /// The flags still parse there, so existing command lines keep working.
@@ -1072,7 +1119,7 @@ pub fn command() -> clap::Command {
     }
     // The same for `state`: its flags `--id` and `--json` mean something else there.
     let on_state = [(
-        "Charge point id of the station (needed by show and reset)",
+        "Station id (required by show and reset)",
         "Print the result as one JSON object",
     )];
     for (id_help, json_help) in on_state {
@@ -1105,17 +1152,17 @@ pub fn command() -> clap::Command {
 const STATE_HELP: &[(&str, &str, &str)] = &[
     (
         "path",
-        "Charge point id: print the state file of this station instead of the directory",
+        "Station id: print the state file of this station instead of the directory",
         "Print the paths as one JSON object",
     ),
     (
         "show",
-        "Charge point id of the station (required)",
+        "Station id (required)",
         "Print the state as one JSON object",
     ),
     (
         "reset",
-        "Charge point id of the station (required)",
+        "Station id (required)",
         "Print the outcome as one JSON object",
     ),
 ];
