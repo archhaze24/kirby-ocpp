@@ -1,0 +1,20 @@
+name = "TC_K_15_CSMS"
+ocpp_version = "2.0.1"
+description = "Set Charging Profile - Not Supported"
+tags = ["csms-check", "ocpp2.0.1", "manual"]
+
+# The station does not support smart charging: it answers SetChargingProfile with a
+# CALLERROR NotSupported.
+[[steps]]
+name = "answer the next SetChargingProfile with NotSupported"
+action = "reply"
+call = "SetChargingProfile"
+error = { code = "NotSupported", description = "smart charging is not supported" }
+
+[[steps]]
+name = "the CSMS sets a TxDefaultProfile on EVSE 1"
+action = "manual_action"
+text = "At the CSMS, set an absolute TxDefaultProfile on EVSE 1 of station ${station_id}: starting now, one period from 0 s with a limit of 6 A (or 6000 W). The station refuses it with NotSupported."
+call = "SetChargingProfile"
+match = { evseId = 1, chargingProfile = { stackLevel = { "$type" = "integer" }, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Absolute", chargingSchedule = { "$every" = { startSchedule = { "$datetime" = true }, chargingRateUnit = { "$in" = ["A", "W"] }, chargingSchedulePeriod = { "$contains" = [{ startPeriod = 0, limit = { "$in" = [6, 6.0, 6000, 6000.0] } }] } } } } }
+example = { evseId = 1, chargingProfile = { id = 315, stackLevel = 0, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Absolute", chargingSchedule = [{ id = 1, startSchedule = "2026-01-01T00:00:00Z", duration = 86400, chargingRateUnit = "A", chargingSchedulePeriod = [{ startPeriod = 0, limit = 6.0 }] }] } }

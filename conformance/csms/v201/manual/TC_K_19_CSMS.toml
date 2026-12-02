@@ -1,0 +1,12 @@
+name = "TC_K_19_CSMS"
+ocpp_version = "2.0.1"
+description = "Set Charging Profile - ChargingProfileKind is Recurring"
+tags = ["csms-check", "ocpp2.0.1", "manual"]
+
+[[steps]]
+name = "the CSMS sets a recurring TxDefaultProfile on EVSE 1"
+action = "manual_action"
+text = "At the CSMS, set a recurring (daily or weekly) TxDefaultProfile on EVSE 1 of station ${station_id}: one period from 0 s with a limit of 6 A (or 6000 W)."
+call = "SetChargingProfile"
+match = { evseId = 1, chargingProfile = { stackLevel = { "$type" = "integer" }, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Recurring", recurrencyKind = { "$in" = ["Daily", "Weekly"] }, chargingSchedule = { "$every" = { chargingSchedulePeriod = { "$contains" = [{ startPeriod = 0 }] } } } } }
+example = { evseId = 1, chargingProfile = { id = 319, stackLevel = 0, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Recurring", recurrencyKind = "Daily", chargingSchedule = [{ id = 1, startSchedule = "2026-01-01T00:00:00Z", duration = 86400, chargingRateUnit = "A", chargingSchedulePeriod = [{ startPeriod = 0, limit = 6.0 }] }] } }

@@ -1,0 +1,21 @@
+name = "TC_K_04_CSMS"
+ocpp_version = "2.1"
+description = "Replace charging profile - With chargingProfileId"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the CSMS sets a profile with a limit of 8 A"
+action = "manual_action"
+text = "At the CSMS, set a TxDefaultProfile (or a ChargingStationMaxProfile) on station ${station_id} with a start schedule and one period from 0 s with a limit of 8 A (or 8000 W)."
+call = "SetChargingProfile"
+match = { chargingProfile = { id = { "$type" = "integer" }, stackLevel = { "$type" = "integer" }, chargingProfilePurpose = { "$in" = ["TxDefaultProfile", "ChargingStationMaxProfile"] }, chargingSchedule = { "$every" = { startSchedule = { "$datetime" = true }, chargingSchedulePeriod = [{ startPeriod = 0, limit = { "$in" = [8, 8.0, 8000, 8000.0] } }] } } } }
+example = { evseId = 0, chargingProfile = { id = 304, stackLevel = 0, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Absolute", chargingSchedule = [{ id = 1, startSchedule = "2026-01-01T00:00:00Z", chargingRateUnit = "A", chargingSchedulePeriod = [{ startPeriod = 0, limit = 8.0 }] }] } }
+capture = { profile_id = "/chargingProfile/id", purpose = "/chargingProfile/chargingProfilePurpose", kind = "/chargingProfile/chargingProfileKind", stack_level = "/chargingProfile/stackLevel" }
+
+[[steps]]
+name = "the CSMS replaces it with a limit of 6 A, with the same id"
+action = "manual_action"
+text = "At the CSMS, replace that profile: the same profile id ${profile_id}, purpose, kind and stack level, with one period from 0 s with a limit of 6 A (or 6000 W)."
+call = "SetChargingProfile"
+match = { chargingProfile = { id = "${profile_id}", stackLevel = "${stack_level}", chargingProfilePurpose = "${purpose}", chargingProfileKind = "${kind}", chargingSchedule = { "$every" = { startSchedule = { "$datetime" = true }, chargingSchedulePeriod = [{ startPeriod = 0, limit = { "$in" = [6, 6.0, 6000, 6000.0] } }] } } } }
+example = { evseId = 0, chargingProfile = { id = 304, stackLevel = 0, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Absolute", chargingSchedule = [{ id = 1, startSchedule = "2026-01-01T00:00:00Z", chargingRateUnit = "A", chargingSchedulePeriod = [{ startPeriod = 0, limit = 6.0 }] }] } }
