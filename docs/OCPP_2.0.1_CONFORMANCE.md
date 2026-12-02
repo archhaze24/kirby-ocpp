@@ -327,7 +327,7 @@ The scenarios in `conformance/csms/v201/` (with `manual/` for the cases that nee
 | manual cases | Each operator step waits for the command the operator triggers; what the central system shows the operator is not checked. The EVSE is 1 and the connector 1 |
 | all | Answers to messages the test case does not validate are checked only for being a CALLRESULT valid against the response schema. Scenarios that start a transaction end it again |
 
-Not in the set yet:
+Not in the set yet (every case with its status: [CSMS check coverage](csms-coverage.md)):
 
 - `TC_B_58_CSMS` (subprotocol negotiation): a scenario cannot offer several subprotocols. `kirby-ocpp check --protocol ocpp2.0.1 --ws-subprotocol ocpp0.1` covers the refused offer.
 - `TC_B_08_CSMS`: the station holds `DeviceDataCtrlr.ItemsPerMessage` read-only at 100, so the limit of 4 the test case needs cannot be set.

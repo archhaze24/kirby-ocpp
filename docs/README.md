@@ -22,6 +22,7 @@ Contents: [By task](#by-task) · [By reader](#by-reader) · [Pages](#pages)
 | Drive a running tool from a program, a script or an LLM client | [CSMS HTTP API](api.md), [Emulator HTTP API](emulator-api.md) |
 | Look up a flag, environment variable, configuration key or exit code | [Configuration](configuration.md) |
 | Check what the tools implement of the spec | [1.6J](OCPP_1.6J_CONFORMANCE.md), [2.0.1](OCPP_2.0.1_CONFORMANCE.md), [2.1](OCPP_2.1_CONFORMANCE.md) conformance |
+| See which Part 6 CSMS test cases the CSMS checks follow | [CSMS check coverage](csms-coverage.md) |
 | Change the code | [Architecture](architecture.md), [Development](development.md), [Testing](testing.md) |
 
 ## By reader
@@ -59,6 +60,7 @@ Contents: [By task](#by-task) · [By reader](#by-reader) · [Pages](#pages)
 | [OCPP_1.6J_CONFORMANCE.md](OCPP_1.6J_CONFORMANCE.md) | OCPP 1.6J coverage and intentional deviations |
 | [OCPP_2.0.1_CONFORMANCE.md](OCPP_2.0.1_CONFORMANCE.md) | OCPP 2.0.1 coverage of the station and the CSMS, device model, known deviations |
 | [OCPP_2.1_CONFORMANCE.md](OCPP_2.1_CONFORMANCE.md) | What OCPP 2.1 changes over 2.0.1: catalog, message types 5 and 6, station and CSMS behavior |
+| [csms-coverage.md](csms-coverage.md) | Every CSMS test case of OCPP Part 6 (2.0.1 and 2.1) with its requirement ids and the CSMS check that follows it, or why there is none |
 
 **Development**
 

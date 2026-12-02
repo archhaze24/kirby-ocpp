@@ -13,6 +13,7 @@ Contents: [Quick commands](#quick-commands) · [Layout](#layout) · [Mock CSMS](
 | One crate | `cargo test -p kirby-ocpp-core` |
 | One test binary file | `cargo test -p kirby-ocpp-core --test it station_transactions` |
 | Loop a new async test | repeat the run 10 times, for example `for i in $(seq 10); do cargo test -p kirby-ocpp-core --test it <name> || break; done` |
+| Regenerate `docs/csms-coverage.md` after adding a CSMS check or editing `conformance/csms/coverage.toml` | `CSMS_COVERAGE_UPDATE=1 cargo test -p kirby-csms --test csms_checks coverage` |
 
 ## Layout
 

@@ -991,7 +991,7 @@ Variables (the defaults are the tokens [`kirby-csms`](csms.md#connecting-station
 | `csms-authorize-blocked` | Authorize with `blocked_tag` | `Blocked` or `Invalid` |
 | `csms-data-transfer-unknown-vendor` | As `TC_P_02_CSMS` | As `TC_P_02_CSMS` |
 
-"Every message" means a CALLRESULT that is valid against the response schema; a CALLERROR fails the step. A failing check names the step and the answer the central system gave (`FAIL TC_C_06_CSMS: the CSMS answers Authorize with Blocked or Invalid - send_raw: response {"idTokenInfo":{"status":"Accepted"}} does not contain ...`). How the 2.0.1 set follows the test cases, and what it leaves out, is listed in [OCPP 2.0.1 conformance notes](OCPP_2.0.1_CONFORMANCE.md#csms-checks). A test in the `kirby-csms` crate (`tests/csms_checks.rs`) runs every set against the real `kirby-csms` binary, the operator steps included.
+"Every message" means a CALLRESULT that is valid against the response schema; a CALLERROR fails the step. A failing check names the step and the answer the central system gave (`FAIL TC_C_06_CSMS: the CSMS answers Authorize with Blocked or Invalid - send_raw: response {"idTokenInfo":{"status":"Accepted"}} does not contain ...`). How the 2.0.1 set follows the test cases, and what it leaves out, is listed in [OCPP 2.0.1 conformance notes](OCPP_2.0.1_CONFORMANCE.md#csms-checks); every Part 6 CSMS test case with its requirement ids and its check, or why it has none, is in [CSMS check coverage](csms-coverage.md). A test in the `kirby-csms` crate (`tests/csms_checks.rs`) runs every set against the real `kirby-csms` binary, the operator steps included.
 
 #### Checks with an operator
 
