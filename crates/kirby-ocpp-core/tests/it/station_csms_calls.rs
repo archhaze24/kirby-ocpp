@@ -200,6 +200,13 @@ async fn trigger_message_matrix() {
         .wait_for_call_after(mark, "BootNotification", |_| true, STEP)
         .await
         .unwrap();
+    // The accepted boot re-sends the status of the station and every connector; wait for all
+    // of them, or a late one is taken for the answer to a StatusNotification trigger below.
+    let connectors = rig.station.snapshot().connectors.len();
+    rig.csms
+        .wait_for_call_count_after(mark, "StatusNotification", connectors + 1, |_| true, STEP)
+        .await
+        .unwrap();
     rig.csms
         .expect_status(
             "TriggerMessage",
