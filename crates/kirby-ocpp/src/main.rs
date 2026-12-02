@@ -342,6 +342,9 @@ async fn real_main() -> ExitCode {
     // `--json` is for machines: it never opens the terminal UI.
     let tui = !no_tui && !json && std::io::stdout().is_terminal();
     match command {
+        Some(Cmd::Run(args)) if is_fleet && args.on_manual_action.is_some() => usage_error(
+            "--on-manual-action acts for one station: it is not supported with a fleet (--count > 1)",
+        ),
         Some(Cmd::Run(args)) if is_fleet => {
             fleet::run(config, spec, &args, connector, json, log_file.as_deref()).await
         }
@@ -1124,6 +1127,7 @@ async fn run(
         junit: args.junit.as_deref(),
         timeout: args.timeout,
         vars: &args.vars,
+        on_manual_action: args.on_manual_action.as_deref(),
     };
     execute_scenario(config, scenario, &outputs, json, log_file, record).await
 }
@@ -1134,6 +1138,8 @@ pub(crate) struct RunOutputs<'a> {
     pub(crate) junit: Option<&'a Path>,
     pub(crate) timeout: u64,
     pub(crate) vars: &'a [ScenarioVar],
+    /// The `--on-manual-action` command.
+    pub(crate) on_manual_action: Option<&'a str>,
 }
 
 /// Runs a loaded scenario on a fresh station and writes its report; the exit code of `run`.
@@ -1198,6 +1204,7 @@ async fn execute_recorded(
             scenario: scenario.name.clone(),
             station: station_id,
             json,
+            hook: outputs.on_manual_action.map(str::to_owned),
         },
     );
 

@@ -255,3 +255,168 @@ match = { status = "Pending" }
     );
     csms.shutdown().await;
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn on_manual_action_gets_the_prompt_on_stdin_and_in_its_environment() {
+    let csms = v201_csms().await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = write(dir.path(), "manual.toml", &manual("hooked", 20_000));
+    let input = dir.path().join("in.json");
+    let env = dir.path().join("env.txt");
+    // The environment file is written last: once it exists, the input is complete.
+    let hook = format!(
+        "cat > '{}' && env | grep '^KIRBY_OCPP_ACTION_' | sort > '{}.tmp' && mv '{}.tmp' '{}'",
+        input.display(),
+        env.display(),
+        env.display(),
+        env.display()
+    );
+    let (child, _lines) = spawn_lines(command(
+        csms.url(),
+        &["suite", &file, "--on-manual-action", &hook],
+    ));
+    timeout(DEADLINE, async {
+        while !env.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the hook runs");
+    // The hook only reports; the test plays the central system it would drive.
+    csms.send_call("ClearCache", json!({})).await.unwrap();
+    let out = finish(child).await;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdin: Value = serde_json::from_str(&std::fs::read_to_string(&input).unwrap()).unwrap();
+    assert_eq!(
+        stdin,
+        json!({
+            "type": "manual_action",
+            "schema": 1,
+            "scenario": "hooked",
+            "station": "CP-M",
+            "step": 1,
+            "text": "At the CSMS, clear the authorization cache of CP-M.",
+            "call": "ClearCache",
+            "example": {},
+            "timeout_ms": 20000,
+        })
+    );
+    assert_eq!(
+        std::fs::read_to_string(&env).unwrap(),
+        "KIRBY_OCPP_ACTION_CALL=ClearCache\n\
+         KIRBY_OCPP_ACTION_EXAMPLE={}\n\
+         KIRBY_OCPP_ACTION_SCENARIO=hooked\n\
+         KIRBY_OCPP_ACTION_STATION=CP-M\n\
+         KIRBY_OCPP_ACTION_STEP=1\n\
+         KIRBY_OCPP_ACTION_TEXT=At the CSMS, clear the authorization cache of CP-M.\n"
+    );
+    csms.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failing_on_manual_action_fails_the_step_at_once_and_drops_the_jobs_warning() {
+    let csms = v201_csms().await;
+    let dir = tempfile::tempdir().unwrap();
+    let one = write(dir.path(), "one.toml", &manual("one", 60_000));
+    let two = write(dir.path(), "two.toml", &manual("two", 60_000));
+    let url = csms.url().to_owned();
+    let started = std::time::Instant::now();
+    let out = tokio::task::spawn_blocking(move || {
+        output(command(
+            &url,
+            &[
+                "suite",
+                &one,
+                &two,
+                "--jobs",
+                "2",
+                "--timeout",
+                "120",
+                "--on-manual-action",
+                "echo hook output && exit 3",
+            ],
+        ))
+    })
+    .await
+    .unwrap();
+    // Far below the step's own 60 s timeout.
+    assert!(started.elapsed() < Duration::from_secs(30));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stdout}{stderr}");
+    assert_eq!(
+        stdout
+            .matches("--on-manual-action command exited with status 3 (its output is on stderr)")
+            .count(),
+        2,
+        "{stdout}"
+    );
+    // The hook's own output goes to stderr, never into the report on stdout.
+    assert!(stderr.contains("hook output"), "{stderr}");
+    assert!(!stdout.contains("hook output"), "{stdout}");
+    assert!(!stderr.contains("wait for an operator"), "{stderr}");
+    csms.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_on_manual_action_the_timeout_keeps_running_and_a_fleet_is_refused() {
+    let csms = v201_csms().await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = write(dir.path(), "manual.toml", &manual("unanswered", 60_000));
+    let url = csms.url().to_owned();
+    let run = file.clone();
+    let started = std::time::Instant::now();
+    let out = tokio::task::spawn_blocking(move || {
+        output(command(
+            &url,
+            &[
+                "run",
+                "--scenario",
+                &run,
+                "--timeout",
+                "3",
+                "--on-manual-action",
+                "exit 0",
+            ],
+        ))
+    })
+    .await
+    .unwrap();
+    // No operator, so no pause: the 3 s `--timeout` ends the run, not the step's 60 s.
+    assert!(started.elapsed() < Duration::from_secs(30));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success(), "{stdout}");
+    assert!(stdout.contains("cancelled"), "{stdout}");
+
+    let url = csms.url().to_owned();
+    let out = tokio::task::spawn_blocking(move || {
+        output(command(
+            &url,
+            &[
+                "--count",
+                "2",
+                "--id-template",
+                "CP-{n}",
+                "run",
+                "--scenario",
+                &file,
+                "--on-manual-action",
+                "exit 0",
+            ],
+        ))
+    })
+    .await
+    .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains(
+            "error: --on-manual-action acts for one station: it is not supported with a fleet (--count > 1)"
+        )
+    );
+    csms.shutdown().await;
+}

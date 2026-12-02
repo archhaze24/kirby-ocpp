@@ -91,6 +91,7 @@ pub async fn run(
         junit: args.junit.as_deref(),
         timeout: args.timeout,
         vars: &[],
+        on_manual_action: None,
     };
     execute_scenario(config, plan.scenario, &outputs, json, log_file, record).await
 }

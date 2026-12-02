@@ -842,6 +842,14 @@ pub struct RunArgs {
     /// built in and cannot be set.
     #[arg(help_heading = "Scenarios", long = "var", value_name = "NAME=VALUE", value_parser = scenario_var)]
     pub vars: Vec<ScenarioVar>,
+
+    /// Run this shell command for every manual_action step instead of waiting for an operator
+    ///
+    /// The command gets the step's manual_action JSON line on stdin and KIRBY_OCPP_ACTION_*
+    /// variables; it makes the central system send the command. Exiting non-zero fails the
+    /// step. A single station only.
+    #[arg(help_heading = "Scenarios", long, value_name = "COMMAND", value_parser = non_empty)]
+    pub on_manual_action: Option<String>,
 }
 
 /// A parsed `--var`: name, typed value and the value as written.
@@ -930,6 +938,11 @@ pub struct SuiteArgs {
     #[arg(help_heading = "Scenarios", long = "var", value_name = "NAME=VALUE", value_parser = scenario_var)]
     pub vars: Vec<ScenarioVar>,
 
+    /// Run this shell command for every manual_action step instead of waiting for an operator,
+    /// as `run --on-manual-action`
+    #[arg(help_heading = "Scenarios", long, value_name = "COMMAND", value_parser = non_empty)]
+    pub on_manual_action: Option<String>,
+
     /// Run only scenarios whose name matches this glob (`*`, `?`); repeatable, any match selects
     #[arg(help_heading = "Selection", long, value_name = "GLOB", value_parser = non_empty)]
     pub filter: Vec<String>,
@@ -991,6 +1004,7 @@ impl SuiteArgs {
             timeout: 60,
             fail_fast: false,
             vars: Vec::new(),
+            on_manual_action: None,
             filter: Vec::new(),
             skip: Vec::new(),
             tag: Vec::new(),

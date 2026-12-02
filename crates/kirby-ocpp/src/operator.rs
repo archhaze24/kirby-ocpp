@@ -1,12 +1,15 @@
-//! Operator prompts of `manual_action` steps for `run` and `suite`, and the per-scenario
-//! `--timeout` timer, which pauses while such a step waits so operator time is not counted.
+//! Operator prompts of `manual_action` steps for `run` and `suite`, the `--on-manual-action`
+//! command that acts in the operator's place, and the per-scenario `--timeout` timer, which
+//! pauses while such a step waits for an operator so operator time is not counted.
 
+use std::process::Stdio;
 use std::time::Duration;
 
 use kirby_ocpp_core::scenario::{CancelToken, SCHEMA_VERSION, ScenarioProgress};
 use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt as _;
 use tokio::sync::mpsc;
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
 
 use crate::headless::stdout_line;
@@ -16,9 +19,34 @@ pub(crate) struct Prompt {
     pub(crate) scenario: String,
     pub(crate) station: String,
     pub(crate) json: bool,
+    /// The `--on-manual-action` command: it runs for every `manual_action` instead of
+    /// waiting for an operator.
+    pub(crate) hook: Option<String>,
 }
 
 impl Prompt {
+    /// The `manual_action` JSON object: the `--json` prompt line and the hook's stdin.
+    fn object(
+        &self,
+        index: usize,
+        text: &str,
+        call: &str,
+        example: Option<&Value>,
+        ms: u64,
+    ) -> Value {
+        json!({
+            "type": "manual_action",
+            "schema": SCHEMA_VERSION,
+            "scenario": self.scenario,
+            "station": self.station,
+            "step": index.saturating_add(1),
+            "text": text,
+            "call": call,
+            "example": example,
+            "timeout_ms": ms,
+        })
+    }
+
     /// The prompt line: printed on stdout in every verbosity, because the run waits for it.
     fn line(
         &self,
@@ -29,18 +57,7 @@ impl Prompt {
         ms: u64,
     ) -> String {
         if self.json {
-            return json!({
-                "type": "manual_action",
-                "schema": SCHEMA_VERSION,
-                "scenario": self.scenario,
-                "station": self.station,
-                "step": index.saturating_add(1),
-                "text": text,
-                "call": call,
-                "example": example,
-                "timeout_ms": ms,
-            })
-            .to_string();
+            return self.object(index, text, call, example, ms).to_string();
         }
         format!(
             "ACTION {} [{}]: {text} Waiting up to {} for {call}.",
@@ -132,27 +149,122 @@ async fn drive(
     prompt: Prompt,
 ) {
     let mut open = true;
+    // Running hook commands; dropping the set (the run is over) kills them.
+    let mut hooks: JoinSet<(usize, Result<(), String>)> = JoinSet::new();
+    // The `manual_action` step whose hook command is running.
+    let mut waiting: Option<usize> = None;
     loop {
         let deadline = budget.deadline();
-        if !open && deadline.is_none() {
+        if !open && deadline.is_none() && hooks.is_empty() {
             return;
         }
         tokio::select! {
             event = rx.recv(), if open => match event {
                 Some(ScenarioProgress::ManualAction { index, text, call, example, timeout_ms, .. }) => {
-                    budget.pause(Instant::now());
                     let line = prompt.line(index, &text, &call, example.as_ref(), timeout_ms);
                     stdout_line(&line, prompt.json);
+                    if let Some(command) = &prompt.hook {
+                        // No operator: the `--timeout` keeps running.
+                        let object = prompt.object(index, &text, &call, example.as_ref(), timeout_ms);
+                        hooks.spawn(run_hook(command.clone(), object, index));
+                        waiting = Some(index);
+                    } else {
+                        budget.pause(Instant::now());
+                    }
+                }
+                Some(ScenarioProgress::StepFinished(report)) => {
+                    if waiting == Some(report.index) {
+                        waiting = None;
+                    }
+                    budget.resume(Instant::now());
                 }
                 Some(_) => budget.resume(Instant::now()),
                 None => open = false,
             },
+            Some(done) = hooks.join_next(), if !hooks.is_empty() => {
+                if let Ok((index, Err(reason))) = done {
+                    if waiting == Some(index) {
+                        // The step still waits for its command: it fails now, not at its timeout.
+                        cancel.fail(reason);
+                    } else {
+                        eprintln!("warning: step {}: {reason}", index.saturating_add(1));
+                    }
+                }
+            }
             () = sleep_until(deadline) => {
                 cancel.cancel();
                 return;
             }
         }
     }
+}
+
+/// Environment variables the hook command gets: name -> value.
+fn hook_env(object: &Value) -> Vec<(&'static str, String)> {
+    let text = |key: &str| object[key].as_str().unwrap_or_default().to_owned();
+    vec![
+        ("KIRBY_OCPP_ACTION_SCENARIO", text("scenario")),
+        ("KIRBY_OCPP_ACTION_STATION", text("station")),
+        ("KIRBY_OCPP_ACTION_STEP", object["step"].to_string()),
+        ("KIRBY_OCPP_ACTION_CALL", text("call")),
+        (
+            "KIRBY_OCPP_ACTION_EXAMPLE",
+            match &object["example"] {
+                Value::Null => String::new(),
+                example => example.to_string(),
+            },
+        ),
+        ("KIRBY_OCPP_ACTION_TEXT", text("text")),
+    ]
+}
+
+/// Runs the `--on-manual-action` command for the step `index` through the system shell:
+/// `object` as one JSON line on its stdin, the [`hook_env`] variables, its output on stderr.
+/// `Err` when it cannot start or does not exit with status 0.
+async fn run_hook(command: String, object: Value, index: usize) -> (usize, Result<(), String>) {
+    let mut process = if cfg!(windows) {
+        let mut process = tokio::process::Command::new("cmd");
+        process.arg("/C").arg(&command);
+        process
+    } else {
+        let mut process = tokio::process::Command::new("sh");
+        process.arg("-c").arg(&command);
+        process
+    };
+    process
+        .envs(hook_env(&object))
+        .stdin(Stdio::piped())
+        // Stdout of this process carries the report (and JSON lines): the hook's own output
+        // goes to stderr.
+        .stdout(Stdio::from(std::io::stderr()))
+        .stderr(Stdio::inherit())
+        .kill_on_drop(true);
+    let mut child = match process.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            return (
+                index,
+                Err(format!(
+                    "--on-manual-action command could not start: {error}"
+                )),
+            );
+        }
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        // A command that does not read its input may already be gone: not an error.
+        let _ = stdin.write_all(format!("{object}\n").as_bytes()).await;
+    }
+    let result = match child.wait().await {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(match status.code() {
+            Some(code) => format!(
+                "--on-manual-action command exited with status {code} (its output is on stderr)"
+            ),
+            None => "--on-manual-action command was stopped by a signal".to_owned(),
+        }),
+        Err(error) => Err(format!("--on-manual-action command failed: {error}")),
+    };
+    (index, result)
 }
 
 async fn sleep_until(deadline: Option<Instant>) {
@@ -185,6 +297,7 @@ mod tests {
             scenario: "TC_B_20_CSMS".to_owned(),
             station: "CP-CHECK".to_owned(),
             json,
+            hook: None,
         }
     }
 

@@ -385,6 +385,7 @@ async fn run_one(
             scenario: entry.scenario.name.clone(),
             station: config.charge_point_id.clone(),
             json: ctx.json,
+            hook: ctx.args.on_manual_action.clone(),
         },
     );
     let result = tokio::select! {
@@ -582,9 +583,10 @@ pub async fn run(
     let jobs = u32::try_from(entries.len())
         .unwrap_or(u32::MAX)
         .min(args.jobs.max(1));
+    // With --on-manual-action nobody waits at the prompts.
     let waiting = entries
         .iter()
-        .filter(|entry| entry.scenario.waits_for_operator())
+        .filter(|entry| args.on_manual_action.is_none() && entry.scenario.waits_for_operator())
         .count();
     if let Some(warning) = jobs_warning(jobs, waiting) {
         eprintln!("{warning}");
