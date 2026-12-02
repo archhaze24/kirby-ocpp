@@ -1,0 +1,68 @@
+name = "TC_E_02_CSMS"
+ocpp_version = "2.1"
+description = "Start transaction options - EnergyTransfer"
+tags = ["csms-check", "ocpp2.1"]
+
+# valid_token must be an ISO14443 token the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+# The transaction starts with the energy transfer: its first event is already Charging.
+[[steps]]
+name = "start transactions when energy flows"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStartPoint"
+value = "EnergyTransfer"
+
+[[steps]]
+name = "present the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "the CSMS accepts the token in AuthorizeResponse"
+action = "expect_reply"
+call = "Authorize"
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "plug in the cable"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "the CSMS answers StatusNotification Occupied"
+action = "expect_reply"
+call = "StatusNotification"
+request = { connectorStatus = "Occupied" }
+
+[[steps]]
+name = "TransactionEvent Started (Charging) with the token was sent"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Started", idToken = { idToken = "${valid_token}" }, evse = { id = 1 }, transactionInfo = { chargingState = "Charging" } }
+
+[[steps]]
+name = "the CSMS accepts the token in TransactionEventResponse"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Started" }
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "clean up: unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "clean up: the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "clean up: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

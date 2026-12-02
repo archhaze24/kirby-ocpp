@@ -1,0 +1,73 @@
+name = "TC_E_17_CSMS"
+ocpp_version = "2.0.1"
+description = "Stop transaction options - Deauthorized - EV side disconnect"
+tags = ["csms-check", "ocpp2.0.1"]
+
+# valid_token must be an ISO14443 token the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+# Reusable state EnergyTransferSuspended, cable first, with the default stop points.
+[[steps]]
+name = "plug in the cable"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "the CSMS answers StatusNotification Occupied"
+action = "expect_reply"
+call = "StatusNotification"
+request = { connectorStatus = "Occupied" }
+
+[[steps]]
+name = "present the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "the CSMS accepts the token in AuthorizeResponse"
+action = "expect_reply"
+call = "Authorize"
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "energy transfer starts"
+action = "wait_for"
+condition = { kind = "charging_state", evse = 1, state = "Charging" }
+
+[[steps]]
+name = "the EV suspends charging"
+action = "charging_state"
+evse = 1
+state = "SuspendedEV"
+
+[[steps]]
+name = "the CSMS answers TransactionEvent Updated (SuspendedEV)"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { triggerReason = "ChargingStateChanged", transactionInfo = { chargingState = "SuspendedEV" } }
+
+# Main: the EV is disconnected.
+[[steps]]
+name = "unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "TransactionEvent Ended (EVCommunicationLost, Idle, EVDisconnected) was sent"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Ended", triggerReason = "EVCommunicationLost", transactionInfo = { chargingState = "Idle", stoppedReason = "EVDisconnected" } }
+
+[[steps]]
+name = "the CSMS answers TransactionEvent Ended"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Ended" }
+
+[[steps]]
+name = "clean up: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

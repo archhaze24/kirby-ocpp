@@ -1,0 +1,58 @@
+name = "TC_E_10_CSMS"
+ocpp_version = "2.0.1"
+description = "Start transaction options - Authorized - Local"
+tags = ["csms-check", "ocpp2.0.1"]
+
+# valid_token must be an ISO14443 token the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+# The transaction starts when the driver is authorized at the station, before any cable.
+[[steps]]
+name = "start transactions on authorization"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStartPoint"
+value = "Authorized"
+
+[[steps]]
+name = "present the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "the CSMS accepts the token in AuthorizeResponse"
+action = "expect_reply"
+call = "Authorize"
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "TransactionEvent Started (Authorized) with the token was sent"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Started", triggerReason = "Authorized", idToken = { idToken = "${valid_token}" } }
+
+[[steps]]
+name = "the CSMS accepts the token in TransactionEventResponse"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Started" }
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "clean up: present the token again"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "clean up: the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "clean up: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }
