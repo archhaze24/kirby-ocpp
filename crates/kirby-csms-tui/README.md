@@ -1,22 +1,22 @@
 # kirby-csms-tui
 
-Terminal UI for the [`kirby-csms`](https://crates.io/crates/kirby-csms) central system, built on ratatui and crossterm: station list, station details, merged or per-station frame log, command forms, response rules and security forms.
+The terminal UI of the [`kirby-csms`](https://crates.io/crates/kirby-csms) central system, built on ratatui and crossterm: station list, station details, merged or per-station frame log, command forms, response rule and security forms. It is mainly an internal part of the tool.
 
-**Most users want the binary**, not this library:
+To use the central system, install the binary:
 
-```
+```bash
 cargo install kirby-csms    # or: npm install -g kirby-csms
 ```
 
-## What it is
+## What it contains
 
 - The CSMS UI. The model is a pure `update(&mut App, Msg) -> Vec<Effect>`; commands run as background tasks, so a slow station never blocks the screen.
-- It reaches the engine only through `kirby_csms_core::CsmsHandle`.
-- It reuses terminal pieces from `kirby-ocpp-tui` (terminal guard, log view, clipboard).
+- Access to the engine only through `kirby_csms_core::CsmsHandle`.
+- Terminal pieces reused from `kirby-ocpp-tui`: terminal guard, log view, clipboard.
 
-It is not the server (that is `kirby-csms-core`) and not a CLI (that is the `kirby-csms` binary).
+The server is `kirby-csms-core`; the CLI is the `kirby-csms` binary.
 
-## Entry points
+## Usage
 
 `run(CsmsHandle, TuiOptions)` enters the terminal and runs until the user quits. It does not shut the server down; the caller does.
 
@@ -32,14 +32,13 @@ csms.shutdown().await;
 # }
 ```
 
-## Stability
-
-Pre-1.0 and mainly an internal part of the tool: the API may change between minor versions.
+Pre-1.0: the API may change between minor versions.
 
 ## Docs
 
 - [Architecture](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/architecture.md)
-- [CSMS guide](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/csms.md) (keys, forms), [HTTP control API](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/api.md)
+- [CSMS guide](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/csms.md): keys and forms
+- [HTTP control API](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/api.md)
 - API reference: <https://docs.rs/kirby-csms-tui>
 
 ## License

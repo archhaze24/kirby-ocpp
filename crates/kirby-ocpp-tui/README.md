@@ -1,22 +1,22 @@
 # kirby-ocpp-tui
 
-Terminal UI for the [`kirby-ocpp`](https://crates.io/crates/kirby-ocpp) charge point emulator, built on ratatui and crossterm.
+The terminal UI of the [`kirby-ocpp`](https://crates.io/crates/kirby-ocpp) charge point emulator, built on ratatui and crossterm. It is mainly an internal part of the tool; `kirby-csms-tui` reuses its generic pieces.
 
-**Most users want the binary**, not this library:
+To use the emulator, install the binary:
 
-```
+```bash
 cargo install kirby-ocpp    # or: npm install -g kirby-ocpp
 ```
 
-## What it is
+## What it contains
 
 - The emulator UI. The model is a pure `update(&mut App, Msg) -> Vec<Effect>`; the run loop executes the effects. The terminal is restored on every exit path.
-- The UI reaches the station only through `kirby_ocpp_core::StationHandle`; it never touches internals.
+- Access to the station only through `kirby_ocpp_core::StationHandle`, never its internals.
 - Generic pieces reused by `kirby-csms-tui`: terminal guard, `logview`, `text`, `clipboard`, `palette`.
 
-It is not a station implementation (that is `kirby-ocpp-core`) and not a CLI (that is the `kirby-ocpp` binary).
+The station is `kirby-ocpp-core`; the CLI is the `kirby-ocpp` binary.
 
-## Entry points
+## Usage
 
 `run(handle, TuiOptions)` runs the UI for one station, `run_fleet(&[handle], TuiOptions)` for several. Neither shuts the station down; the caller does.
 
@@ -36,14 +36,12 @@ join.await?;
 # }
 ```
 
-## Stability
-
-Pre-1.0 and mainly an internal part of the tool: the API may change between minor versions.
+Pre-1.0: the API may change between minor versions.
 
 ## Docs
 
 - [Architecture](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/architecture.md)
-- [Emulator guide](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/emulator.md) (keys, actions)
+- [Emulator guide](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/emulator.md): keys and actions
 - API reference: <https://docs.rs/kirby-ocpp-tui>
 
 ## License
