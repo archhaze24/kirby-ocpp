@@ -18,7 +18,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [H Reservation](#h-reservation) | 9 | 8 | 9 | 8 |
 | [I Tariff and cost](#i-tariff-and-cost) | 2 | 0 | 12 | 0 |
 | [J Meter values](#j-meter-values) | 9 | 3 | 9 | 3 |
-| [K Smart charging](#k-smart-charging) | 32 | 17 | 45 | 17 |
+| [K Smart charging](#k-smart-charging) | 32 | 22 | 45 | 22 |
 | [L Firmware management](#l-firmware-management) | 19 | 0 | 19 | 0 |
 | [M ISO 15118 certificate management](#m-iso-15118-certificate-management) | 18 | 0 | 20 | 0 |
 | [N Diagnostics](#n-diagnostics) | 30 | 0 | 36 | 0 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 13 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 2 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 2 | 0 |
-| All | 251 | 96 | 329 | 96 |
+| All | 251 | 101 | 329 | 101 |
 
 ## A Security
 
@@ -253,13 +253,13 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_K_01_CSMS` | Set Charging Profile - TxDefaultProfile - Specific EVSE | K01.FR.31 | [2.0.1](../conformance/csms/v201/manual/TC_K_01_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_01_CSMS.toml) |
 | `TC_K_02_CSMS` | Set Charging Profile - TxProfile without ongoing transaction on the specified EVSE | use case K01 | [2.0.1](../conformance/csms/v201/manual/TC_K_02_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_02_CSMS.toml) |
 | `TC_K_03_CSMS` | Set Charging Profile - ChargingStationMaxProfile | K01.FR.31, K01.FR.38 | [2.0.1](../conformance/csms/v201/manual/TC_K_03_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_03_CSMS.toml) |
-| `TC_K_04_CSMS` | Replace charging profile - With chargingProfileId | none named | Not checked yet |
+| `TC_K_04_CSMS` | Replace charging profile - With chargingProfileId | none named | [2.0.1](../conformance/csms/v201/manual/TC_K_04_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_04_CSMS.toml) |
 | `TC_K_05_CSMS` | Clear Charging Profile - With chargingProfileId | K10.FR.02 | [2.0.1](../conformance/csms/v201/manual/TC_K_05_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_05_CSMS.toml) |
-| `TC_K_06_CSMS` | Clear Charging Profile - With stackLevel/purpose combination for one profile | K10.FR.02 | Not checked yet |
+| `TC_K_06_CSMS` | Clear Charging Profile - With stackLevel/purpose combination for one profile | K10.FR.02 | [2.0.1](../conformance/csms/v201/manual/TC_K_06_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_06_CSMS.toml) |
 | `TC_K_08_CSMS` | Clear Charging Profile - Without previous charging profile | use case K10 | [2.0.1](../conformance/csms/v201/manual/TC_K_08_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_08_CSMS.toml) |
 | `TC_K_10_CSMS` | Set Charging Profile - TxDefaultProfile - All EVSE | K01.FR.31 | [2.0.1](../conformance/csms/v201/manual/TC_K_10_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_10_CSMS.toml) |
-| `TC_K_15_CSMS` | Set Charging Profile - Not Supported | use case K01 | Not checked yet |
-| `TC_K_19_CSMS` | Set Charging Profile - ChargingProfileKind is Recurring | use case K01 | Not checked yet |
+| `TC_K_15_CSMS` | Set Charging Profile - Not Supported | use case K01 | [2.0.1](../conformance/csms/v201/manual/TC_K_15_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_15_CSMS.toml) |
+| `TC_K_19_CSMS` | Set Charging Profile - ChargingProfileKind is Recurring | use case K01 | [2.0.1](../conformance/csms/v201/manual/TC_K_19_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_19_CSMS.toml) |
 | `TC_K_29_CSMS` | Get Charging Profile - EvseId 0 | K09.FR.03 | [2.0.1](../conformance/csms/v201/manual/TC_K_29_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_29_CSMS.toml) |
 | `TC_K_30_CSMS` | Get Charging Profile - EvseId > 0 | K09.FR.03 | [2.0.1](../conformance/csms/v201/manual/TC_K_30_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_30_CSMS.toml) |
 | `TC_K_31_CSMS` | Get Charging Profile - No EvseId | K09.FR.03 | [2.0.1](../conformance/csms/v201/manual/TC_K_31_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_31_CSMS.toml) |
@@ -270,7 +270,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_K_36_CSMS` | Get Charging Profile - EvseId > 0 + chargingProfilePurpose + stackLevel | K09.FR.03 | [2.0.1](../conformance/csms/v201/manual/TC_K_36_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_36_CSMS.toml) |
 | `TC_K_37_CSMS` | Remote start transaction with charging profile - Success | K05.FR.02, F01.FR.08, F01.FR.09, F01.FR.11 | [2.0.1](../conformance/csms/v201/manual/TC_K_37_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_37_CSMS.toml) |
 | `TC_K_43_CSMS` | Get Composite Schedule - Specific EVSE | K08.FR.01 | [2.0.1](../conformance/csms/v201/manual/TC_K_43_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_43_CSMS.toml) |
-| `TC_K_44_CSMS` | Get Composite Schedule - Charging Station | K08.FR.01 | Not checked yet |
+| `TC_K_44_CSMS` | Get Composite Schedule - Charging Station | K08.FR.01 | [2.0.1](../conformance/csms/v201/manual/TC_K_44_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_44_CSMS.toml) |
 | `TC_K_48_CSMS` | EMS Control - Set / Update External Charging Limit (not on a transaction) | use case K12 | Not checked yet |
 | `TC_K_50_CSMS` | EMS Control - Reset / release external charging limit - Without ongoing transaction | use case K13 | Not checked yet |
 | `TC_K_51_CSMS` | EMS Control - Reset / release external charging limit - With ongoing transaction | use case K13 | Not checked yet |
