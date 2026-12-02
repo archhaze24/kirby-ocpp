@@ -15,6 +15,7 @@ tag as the GitHub release notes.
 ### Changed
 
 - The `unknown_station` error of the `kirby-csms` HTTP API names the station (`unknown station CP-9`).
+- `kirby-csms --listen` and `--api-listen` answer a port alone (`--listen 9000`) or a host name (`localhost:9000`) with an example address instead of "invalid socket address syntax".
 - `kirby-ocpp-core`: `config_file::render_blocks_with_protocol` and `render_json_with_protocol` take `Option<&str>`; `None` leaves the top-level `protocol` out (`null` in JSON).
 
 ### Fixed
