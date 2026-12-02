@@ -7,6 +7,10 @@ tag as the GitHub release notes.
 
 ## [Unreleased]
 
+### Added
+
+- `run` and `suite` take `--on-manual-action COMMAND`: the command runs for every `manual_action` step instead of waiting for an operator, gets the step's JSON line on stdin and `KIRBY_OCPP_ACTION_*` variables, and makes the central system send the call. A command that fails fails its step at once. The `manual/` CSMS checks now run unattended in CI; against `kirby-csms`, `ctl call` drives all three sets.
+
 ## [0.9.0] - 2026-12-02
 
 **The automation release: the emulator gains an HTTP API, a web UI, a `ctl` client and an MCP server, and `kirby-csms` gains a web UI, an MCP server, relay mode and a signing CA. OCPP 2.x adds certificate management, network profiles and ISO 15118 charging needs; OCPP 2.1 adds payment, DER control, event streams, V2X and battery swap stations. CSMS checks test a central system with ready-made scenario sets, the EV battery model drives realistic sessions, and the user documentation and `--help` texts were reworked.**
