@@ -352,7 +352,7 @@ pub(super) async fn history(
         query.since
     };
     let Some(page) = state.handle.history_since(&id, after) else {
-        return unknown_station();
+        return unknown_station(&id);
     };
     if query.since.is_some_and(|since| since > page.newest) {
         return bad_request("`since` is newer than any frame of this run");

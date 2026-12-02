@@ -563,7 +563,7 @@ $ kirby-csms ctl bulk 'CP-*' Reset --payload '{"type":"Soft"}'
 {"action":"Reset","results":[{"code":null,"details":null,"error":null,"ok":true,"outcome":"result","protocol":"ocpp1.6","result":{"status":"Accepted"},"station":"CP-1"}]}
 
 $ kirby-csms ctl station nobody; echo "exit $?"
-{"error":{"code":"unknown_station","message":"unknown station"}}
+{"error":{"code":"unknown_station","message":"unknown station nobody"}}
 exit 1
 
 $ kirby-csms ctl export history CP-1 --as csv --kind call --output history.csv

@@ -30,7 +30,7 @@ pub(super) async fn get_station(
         Err(response) => return *response,
     };
     let Some(info) = state.handle.station(&id) else {
-        return unknown_station();
+        return unknown_station(&id);
     };
     let station_state = state.handle.state(&id);
     let mut value = station_summary(&info, station_state.as_ref());
@@ -55,7 +55,7 @@ pub(super) async fn forget_station(
         Err(response) => return *response,
     };
     match state.handle.forget_if_disconnected(&id) {
-        None => unknown_station(),
+        None => unknown_station(&id),
         Some(false) => error(
             StatusCode::CONFLICT,
             "conflict",

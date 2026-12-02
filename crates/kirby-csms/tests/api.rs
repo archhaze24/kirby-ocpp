@@ -463,12 +463,13 @@ async fn station_calls_history_and_forget() {
     let (status, body) = csms.post_call("GHOST", &json!({"action": "Reset"})).await;
     assert_eq!(status, 404);
     assert_eq!(body["error"]["code"], "unknown_station");
-    assert!(
-        body["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("unknown station")
-    );
+    assert_eq!(body["error"]["message"], "unknown station GHOST");
+    // The other station routes name the station too.
+    for path in ["/v1/stations/GHOST", "/v1/stations/GHOST/history"] {
+        let (status, body) = csms.get(path).await;
+        assert_eq!(status, 404, "{path}");
+        assert_eq!(body["error"]["message"], "unknown station GHOST", "{path}");
+    }
 
     // History: oldest first, `limit` keeps the newest.
     let (status, body) = csms.get("/v1/stations/CP-1/history").await;

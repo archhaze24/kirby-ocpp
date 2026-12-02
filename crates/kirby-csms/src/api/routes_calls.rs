@@ -136,7 +136,7 @@ pub(super) async fn sign_certificate(
 /// The error answer of a call that ended without a protocol outcome.
 fn failed_call(outcome: Outcome) -> Response {
     match outcome {
-        Outcome::Failed(CsmsError::UnknownStation { .. }) => unknown_station(),
+        Outcome::Failed(CsmsError::UnknownStation { station }) => unknown_station(&station),
         Outcome::Failed(
             error @ (CsmsError::NotConnected { .. } | CsmsError::ConnectionClosed { .. }),
         ) => self::error(
