@@ -15,10 +15,12 @@ tag as the GitHub release notes.
 ### Changed
 
 - The `unknown_station` error of the `kirby-csms` HTTP API names the station (`unknown station CP-9`).
+- `kirby-ocpp-core`: `config_file::render_blocks_with_protocol` and `render_json_with_protocol` take `Option<&str>`; `None` leaves the top-level `protocol` out (`null` in JSON).
 
 ### Fixed
 
 - The step runner of the emulator web UI offers the OCPP 2.1 token types (`DirectPayment`, `EVCCID`, `NEVI`, `VIN` and the rest) on a 2.1 station; it offered the 2.0.1 list.
+- `kirby-csms --print-config` prints the top-level `protocol` the configuration file declares and leaves it out without one (`null` in JSON); it always printed `ocpp1.6`, although `kirby-csms` serves every protocol its `subprotocol` policy allows.
 
 ## [0.9.0] - 2026-12-02
 
