@@ -470,7 +470,7 @@ kirby_csms_calls_received_total{action="StatusNotification"} 4
 kirby_csms_calls_sent_total{action="RemoteStartTransaction"} 1
 kirby_csms_api_requests_total{class="2xx"} 12
 kirby_csms_api_requests_total{class="4xx"} 1
-kirby_csms_build_info{version="0.9.0-dev"} 1
+kirby_csms_build_info{version="0.9.0"} 1
 ```
 
 ## Rules and faults

@@ -7,6 +7,23 @@ tag as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-02
+
+**The automation release: the emulator gains an HTTP API, a web UI, a `ctl` client and an MCP server, and `kirby-csms` gains a web UI, an MCP server, relay mode and a signing CA. OCPP 2.x adds certificate management, network profiles and ISO 15118 charging needs; OCPP 2.1 adds payment, DER control, event streams, V2X and battery swap stations. CSMS checks test a central system with ready-made scenario sets, the EV battery model drives realistic sessions, and the user documentation and `--help` texts were reworked.**
+
+### 0.9.0 in numbers
+
+| Metric | Since 0.8.0 |
+| --- | --- |
+| 🧾 Commits | **182** (22 November to 2 December 2026) |
+| ✏️ Lines of code | **+118.9k / −10.1k** across 645 files; Rust grew from 194.4k to **284.6k** lines |
+| 🧪 Tests | **+818** tests in the `nextest` gate: 2,910 → **3,728** |
+| 📦 Crates | 7 → **8** (new: `kirby-ocpp-http`) |
+| 🔎 Reviews | A technical review of every area and a product review of both tools with the real binaries; each fix reviewed again |
+| ✨ New features | **56** |
+| 🔧 Changes | **35** |
+| 🐛 Fixes and hardening | **30** |
+
 ### ✨ Added
 
 - `kirby-ocpp --web` (env `OCPP_WEB`, `[api] web = true`): a web UI on the emulator's API listener (`http://127.0.0.1:9200/` unless `--api-listen` says otherwise) for one station or a fleet, OCPP 1.6, 2.0.1 and 2.1. Connector and EVSE cards show status, transaction, token, energy and meter, with quick actions that run scenario steps: plug in, unplug, present a token, stop, meter sample, status and faults. Every step of the protocol can be run from a generated form or as raw JSON, with the step report inline. The live log pairs each CALL with its answer and resumes after a dropped stream; the state shows as a folding tree. Light and dark theme, works down to phone width; auth is the same as for the `kirby-csms` UI. Release binaries include it; a build from source includes it after `trunk build --release` in `crates/kirby-ocpp-web`, otherwise `/` shows how to build it. See [Emulator HTTP API](docs/emulator-api.md#web-ui).
@@ -647,7 +664,8 @@ New binary `kirby-csms` (default listen `0.0.0.0:9000`) and the new crates `kirb
 - SIGTERM during `kirby-csms --script` still writes the JUnit report.
 - A scenario `lagged` failure no longer sticks for the rest of the run.
 
-[Unreleased]: https://github.com/archhaze24/kirby-ocpp/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/archhaze24/kirby-ocpp/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/archhaze24/kirby-ocpp/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/archhaze24/kirby-ocpp/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/archhaze24/kirby-ocpp/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/archhaze24/kirby-ocpp/compare/v0.5.0...v0.6.0
