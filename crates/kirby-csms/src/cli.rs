@@ -51,7 +51,8 @@ pub struct Cli {
         long,
         env = "KIRBY_CSMS_LISTEN",
         value_name = "ADDR",
-        default_value = "0.0.0.0:9000"
+        default_value = "0.0.0.0:9000",
+        value_parser = listen_addr
     )]
     pub listen: SocketAddr,
 
@@ -59,7 +60,12 @@ pub struct Cli {
     ///
     /// Off by default. A non-loopback address needs a token (--api-token or --api-token-file)
     /// and --api-tls-cert.
-    #[arg(long, env = "KIRBY_CSMS_API_LISTEN", value_name = "ADDR")]
+    #[arg(
+        long,
+        env = "KIRBY_CSMS_API_LISTEN",
+        value_name = "ADDR",
+        value_parser = api_listen_addr
+    )]
     pub api_listen: Option<SocketAddr>,
 
     /// Serve the web UI on the API listener (127.0.0.1:9100 without --api-listen)
@@ -1037,6 +1043,32 @@ pub fn upstream_example(url: &url::Url) -> String {
     format!("{}/<station id>{rest}", base.trim_end_matches('/'))
 }
 
+/// `--listen`: `HOST:PORT`; a port alone or a host name gets an example.
+fn listen_addr(value: &str) -> Result<SocketAddr, String> {
+    socket_addr(value, "0.0.0.0", 9000)
+}
+
+/// `--api-listen`: as [`listen_addr`], with a loopback example.
+fn api_listen_addr(value: &str) -> Result<SocketAddr, String> {
+    socket_addr(value, "127.0.0.1", 9100)
+}
+
+fn socket_addr(value: &str, host: &str, default_port: u16) -> Result<SocketAddr, String> {
+    value.parse().map_err(|_| {
+        if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
+            format!("give HOST:PORT, for example {host}:{value}")
+        } else {
+            let port = value
+                .rsplit_once(':')
+                .and_then(|(_, port)| port.parse::<u16>().ok())
+                .unwrap_or(default_port);
+            format!(
+                "give HOST:PORT with an IP address, for example 127.0.0.1:{port} or [::1]:{port}"
+            )
+        }
+    })
+}
+
 fn non_empty_path(value: &str) -> Result<PathBuf, String> {
     if value.is_empty() {
         Err("must not be empty".to_owned())
@@ -1099,6 +1131,37 @@ mod tests {
         assert!(parse(&["--script", "s.toml", "--timeout", "86401"]).is_err());
         assert!(parse(&["--script", "s.toml", "--timeout", "86400"]).is_ok());
         assert!(parse(&["--call-timeout", huge]).is_err());
+    }
+
+    #[test]
+    fn listen_slips_get_an_example() {
+        let error = |args: &[&str]| {
+            Cli::try_parse_from(std::iter::once("kirby-csms").chain(args.iter().copied()))
+                .map(|_| ())
+                .unwrap_err()
+                .to_string()
+        };
+        let port = error(&["--listen", "9000"]);
+        assert!(
+            port.contains("give HOST:PORT, for example 0.0.0.0:9000"),
+            "{port}"
+        );
+        let api = error(&["--api-listen", "9341"]);
+        assert!(
+            api.contains("give HOST:PORT, for example 127.0.0.1:9341"),
+            "{api}"
+        );
+        let name = error(&["--listen", "localhost:9000"]);
+        assert!(
+            name.contains("with an IP address, for example 127.0.0.1:9000 or [::1]:9000"),
+            "{name}"
+        );
+        let api_name = error(&["--api-listen", "localhost"]);
+        assert!(
+            api_name.contains("127.0.0.1:9100 or [::1]:9100"),
+            "{api_name}"
+        );
+        assert_eq!(listen_addr("[::1]:9000"), Ok("[::1]:9000".parse().unwrap()));
     }
 
     #[test]

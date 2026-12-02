@@ -510,7 +510,7 @@ The sections follow the help headings of `kirby-csms --help`. Listener, API, TLS
 
 | Flag | Env | Default | Meaning |
 | --- | --- | --- | --- |
-| `--listen <ADDR>` | `KIRBY_CSMS_LISTEN` | `0.0.0.0:9000` | Address to listen on; port `0` picks a free port (the real address is printed first) |
+| `--listen <ADDR>` | `KIRBY_CSMS_LISTEN` | `0.0.0.0:9000` | Address to listen on as `HOST:PORT` with an IP address (`0.0.0.0:9000`, `[::]:9000`); port `0` picks a free port (the real address is printed first). A port alone or a host name such as `localhost` exits 2 with an example |
 | `--subprotocol <POLICY>` | `KIRBY_CSMS_SUBPROTOCOL` | `require:ocpp1.6,ocpp2.0.1,ocpp2.1` | WebSocket subprotocol policy, see below |
 
 Subprotocol policies:
@@ -531,7 +531,7 @@ The local HTTP control API and web UI: [api.md](api.md), [TLS](api.md#tls), [web
 
 | Flag | Env | Default | Meaning |
 | --- | --- | --- | --- |
-| `--api-listen <ADDR>` | `KIRBY_CSMS_API_LISTEN` | off | API address; port `0` picks a free port. A non-loopback address needs a token and `--api-tls-cert` (exit 2 otherwise) |
+| `--api-listen <ADDR>` | `KIRBY_CSMS_API_LISTEN` | off | API address as `HOST:PORT` with an IP address (`127.0.0.1:9100`, `[::1]:9100`); port `0` picks a free port. A non-loopback address needs a token and `--api-tls-cert` (exit 2 otherwise) |
 | `--web` | `KIRBY_CSMS_WEB` | off | Serve the web UI on the API listener (key `web` in `[api]`). Without `--api-listen` the API listens on `127.0.0.1:9100`; a busy address is a startup error (exit 1) that names `--api-listen`. Prints `web UI on URL` after the `api listening` line |
 | `--api-token <TOKEN>` | `KIRBY_CSMS_API_TOKEN` | none | Bearer token the API requires: visible ASCII without spaces. The flag value is visible in `ps`; prefer the variable or `--api-token-file`. Needs `--api-listen` or `--web`; excludes `--api-token-file` |
 | `--api-token-file <FILE>` | `KIRBY_CSMS_API_TOKEN_FILE` | none | File holding the token: read once, trailing newline dropped, not empty, valid UTF-8, at most 64 KiB; a warning on unix when group or world readable. Needs `--api-listen` or `--web`; excludes `KIRBY_CSMS_API_TOKEN` |
