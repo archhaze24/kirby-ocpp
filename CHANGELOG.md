@@ -18,8 +18,6 @@ tag as the GitHub release notes.
 | 🧾 Commits | **182** (22 November to 2 December 2026) |
 | ✏️ Lines of code | **+118.9k / −10.1k** across 645 files; Rust grew from 194.4k to **284.6k** lines |
 | 🧪 Tests | **+818** tests in the `nextest` gate: 2,910 → **3,728** |
-| 📦 Crates | 7 → **8** (new: `kirby-ocpp-http`) |
-| 🔎 Reviews | A technical review of every area and a product review of both tools with the real binaries; each fix reviewed again |
 | ✨ New features | **56** |
 | 🔧 Changes | **35** |
 | 🐛 Fixes and hardening | **30** |
@@ -228,8 +226,6 @@ tag as the GitHub release notes.
 | 🧾 Commits | **56** in six days (14 to 19 November 2026) |
 | ✏️ Lines of code | **+65.5k / −1.8k** across 388 files; Rust grew from 118.7k to **165.8k** lines |
 | 🧪 Tests | **+731** tests in the `nextest` gate: 1,732 → **2,463** |
-| 📦 Crates | 7 → **7** (no new dependencies) |
-| 🔎 Reviews | An OCPP 2.0.1 specification review and a whole-project review, focused reviews of every fix, both terminal UIs exercised with the real binaries |
 | ✨ New features | **10** |
 | 🔧 Changes | **7** |
 | 🐛 Fixes and hardening | **25** |
@@ -296,8 +292,6 @@ tag as the GitHub release notes.
 | 🧾 Commits | **55** in eight days (7 to 14 November 2026) |
 | ✏️ Lines of code | **+37.6k / −2.6k** across 195 files; Rust grew from 86.9k to **118.7k** lines |
 | 🧪 Tests | **+402** new test functions: 1,330 → **1,732** (all run in the `nextest` gate) |
-| 📦 Crates | 7 → **7** (new dependency: `clap_mangen`) |
-| 🔎 Reviews | Whole-branch correctness, security, documentation and product reviews that ran the real binaries and both terminal UIs |
 | ✨ New features | **35** |
 | 🔧 Changes | **9** |
 | 🐛 Fixes and hardening | **10** |
@@ -376,8 +370,6 @@ tag as the GitHub release notes.
 | 🧾 Commits | **91** in three days (5 to 7 November 2026) |
 | ✏️ Lines of code | **+21.6k / −1.6k** across 144 files; Rust grew from 70.6k to **86.9k** lines |
 | 🧪 Tests | **+283** new test functions: 1,047 → **1,330** (all run in the `nextest` gate) |
-| 📦 Crates | 7 → **7** (new dependencies: `axum`, `hyper`, `hyper-util`, `clap_complete`) |
-| 🔎 Reviews | **11** review rounds, including product reviews that played the real binaries and both terminal UIs |
 | ✨ New features | **39** |
 | 🔧 Changes | **25** |
 | 🐛 Fixes and hardening | **35** |
@@ -522,8 +514,6 @@ Whitepaper on both sides, and a much harder, faster, better tested code base.**
 | 🧾 Commits | **39** in four days (2 to 5 November 2026) |
 | ✏️ Lines of code | **+29,821 / −851** across 197 files; Rust grew from 43.0k to **70.6k** lines |
 | 🧪 Tests | **+324** new test functions: 723 → **1,047** (1,049 tests in the full gate) |
-| 📦 Crates | 4 → **7** (`kirby-csms`, `kirby-csms-core`, `kirby-csms-tui` are new) |
-| 🔎 Reviews | 2 deep adversarial reviews and 4 focused ones: **over 60 verified findings fixed** |
 | ✨ New features | **24** |
 | 🔧 Changes | **9** |
 | 🐛 Fixes and hardening | **30** |
