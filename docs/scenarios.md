@@ -850,6 +850,27 @@ With `--json` the prompt is one line (`step` counts from 1; `example` is `null` 
 - Like `expect_call`, it needs a scenario: the emulator's HTTP API refuses it as a single step (`unsupported_step`).
 - Put a `reply` step that shapes the station's answer before the `manual_action`, and the steps that check what follows (`expect_call`, `expect_reply`) after it.
 
+#### Unattended manual actions
+
+`run` and `suite` take `--on-manual-action COMMAND`: instead of waiting for an operator, they run `COMMAND` for every `manual_action` step, and the command makes the central system send the call, usually through its API. The scenarios that need an operator then run in CI.
+
+- The command runs through the system shell (`sh -c`, on Windows `cmd /C`) when the step starts to wait, once per step. The prompt is still printed.
+- Its stdin is the step's `manual_action` JSON line (the one `--json` prints, see above), followed by a newline. Its environment adds `KIRBY_OCPP_ACTION_SCENARIO`, `KIRBY_OCPP_ACTION_STATION`, `KIRBY_OCPP_ACTION_STEP` (from 1), `KIRBY_OCPP_ACTION_CALL`, `KIRBY_OCPP_ACTION_EXAMPLE` (the `example` as JSON, empty when the step has none) and `KIRBY_OCPP_ACTION_TEXT`, all with variables substituted.
+- Its stdout and stderr go to the stderr of `kirby-ocpp`, so the report and the `--json` lines on stdout stay clean.
+- While the step waits, a command that cannot start or exits with a status other than 0 fails the step at once: `--on-manual-action command exited with status 3 (its output is on stderr)`. Exiting 0 changes nothing: the step still passes only when the CALL arrives and matches, within `timeout_ms`. A command that fails after its step has ended prints a `warning:` line; one still running when the scenario ends is stopped.
+- No operator is involved, so the `--timeout` timer is not paused.
+- Not with a fleet (`--count` above 1 exits 2). With `suite --jobs`, each slot's station id is in `KIRBY_OCPP_ACTION_STATION`.
+
+Against `kirby-csms`, its [`ctl call`](api.md#command-line-client) sends the example (start `kirby-csms` with `--api-listen 127.0.0.1:9100`):
+
+```bash
+kirby-ocpp --url ws://127.0.0.1:9000/ocpp --id CP-CHECK --protocol ocpp2.0.1 --no-tui \
+  suite conformance/csms/v201/manual --on-manual-action \
+  'kirby-csms ctl call "$KIRBY_OCPP_ACTION_STATION" "$KIRBY_OCPP_ACTION_CALL" --payload "$KIRBY_OCPP_ACTION_EXAMPLE"'
+```
+
+For another central system, write a small script that reads the JSON line or the variables and calls the central system's own API for each `call` it supports. When it does not support a call, exit with an error so the step fails at once.
+
 ### reply
 
 `reply` scripts the station's answer to a command the CSMS sends. Where [`set_rule`](emulator.md#response-rules) makes the station misbehave in a fixed way, `reply` gives the exact CALLRESULT payload or CALLERROR, so a scenario can test how the CSMS handles a refusal, an odd status or an error it did not expect.
@@ -974,7 +995,7 @@ Variables (the defaults are the tokens [`kirby-csms`](csms.md#connecting-station
 
 #### Checks with an operator
 
-The scenarios in `manual/` wait for commands of the central system with [`manual_action`](#manual_action): each prints what to do (`ACTION TC_B_20_CSMS [CP-CHECK]: At the CSMS, reset station CP-CHECK with type OnIdle ...`), waits up to five minutes for the command and checks it. Run them one at a time, with someone at the central system:
+The scenarios in `manual/` wait for commands of the central system with [`manual_action`](#manual_action): each prints what to do (`ACTION TC_B_20_CSMS [CP-CHECK]: At the CSMS, reset station CP-CHECK with type OnIdle ...`), waits up to five minutes for the command and checks it. Run them one at a time, with someone at the central system, or unattended with [`--on-manual-action`](#unattended-manual-actions):
 
 ```bash
 kirby-ocpp --url wss://csms.example.com/ocpp --id CP-CHECK --protocol ocpp2.0.1 --no-tui \
@@ -982,7 +1003,7 @@ kirby-ocpp --url wss://csms.example.com/ocpp --id CP-CHECK --protocol ocpp2.0.1 
 ```
 
 - The per-scenario `--timeout` does not count the time the operator takes, so the default 60 s still bounds the automatic part.
-- Every operator step has an `example`: the command a central system that follows the text sends. A central system with an API can be driven from it instead of by hand: read the `manual_action` lines of `--json` and send `call` with `example` (the `kirby-csms` self-test does that through the [stdin commands](csms.md#commands-on-stdin)).
+- Every operator step has an `example`: the command a central system that follows the text sends. A central system with an API can be driven from it instead of by hand: `--on-manual-action` runs a command that sends `call` with `example` (see [Unattended manual actions](#unattended-manual-actions); against `kirby-csms` all three `manual/` sets pass this way). The `kirby-csms` self-test does the same through the [stdin commands](csms.md#commands-on-stdin).
 - Some scenarios make the station answer in a given way first with a [`reply`](#reply) step (`TC_C_38_CSMS` refuses to clear its cache, `TC_H_22_CSMS` rejects the reservation), or set a device-model variable (`TC_F_02_CSMS` turns `AuthorizeRemoteStart` on).
 
 | Scenarios | The operator makes the central system send | The check |
@@ -1409,7 +1430,7 @@ These are public contracts and follow Semantic Versioning:
 - The JSON report. Fields are added in minor releases and never renamed or removed within one `schema`. Consumers must ignore fields they do not know. A breaking change increments `schema`.
 - The JUnit layout (suite and case names, properties) is part of the report contract. Test case names are stable labels so that CI history can follow a test across runs.
 - The `reply` step: its keys (`call`, `result`, `error`, `times`, `delay_ms`, `must_fire`) and the rules in [reply](#reply). Version-neutral by design: an OCPP 2.x build keeps the keys and takes the action names and payloads of its protocol.
-- The `manual_action` step: its keys (`text`, `call`, `match`, `example`, `timeout_ms`), its place in the `expect_call` order and the `manual_action` JSON line (`type`, `schema`, `scenario`, `station`, `step`, `text`, `call`, `example`, `timeout_ms`; fields are added, never renamed or removed). Version-neutral like `reply`.
+- The `manual_action` step: its keys (`text`, `call`, `match`, `example`, `timeout_ms`), its place in the `expect_call` order and the `manual_action` JSON line (`type`, `schema`, `scenario`, `station`, `step`, `text`, `call`, `example`, `timeout_ms`; fields are added, never renamed or removed), which is also the stdin of `--on-manual-action`, and that command's `KIRBY_OCPP_ACTION_*` variables (added, never renamed or removed). Version-neutral like `reply`.
 - The `wait_boot` header key of emulator scenarios and its values `accepted` and `answered`.
 - The CSMS checks: scenario names (the Part 6 test case ids, `csms-<topic>` for 1.6), the tags `csms-check`, `manual` and `registration`, and the layout of `conformance/csms/` (one directory per protocol with `manual/` and `registration/` inside).
 - The conformance family: scenario names (`conformance-<topic>`), the tag `conformance`, the `kirby-ocpp.conformance` handshake and the station id `CP-CONF`. Scenarios and script sections are added in minor releases; a scenario is not renamed within a major version.

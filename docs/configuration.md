@@ -217,9 +217,10 @@ None of the subcommand flags below is a configuration file key. The exit codes o
 | `--report <PATH>` | none | Write the report as JSON. A fleet writes one file per station: `out.CP-001.json` (characters of the id other than letters, digits, `-`, `_` become `_`). See [Report files](#report-files) |
 | `--junit <PATH>` | none | Write a JUnit XML report; one file, one test suite per station in a fleet |
 | `--persist` | off | Read and write the station state file like a plain station; excludes `--no-persist` (exit 2) |
-| `--timeout <SECONDS>` | `60` | Fail after this long, connecting included; 1 to 86400. Paused while a `manual_action` step waits for the operator (a single station). A fleet: covers the whole fleet, stagger included |
+| `--timeout <SECONDS>` | `60` | Fail after this long, connecting included; 1 to 86400. Paused while a `manual_action` step waits for the operator (a single station, no `--on-manual-action`). A fleet: covers the whole fleet, stagger included |
 | `--id-tag <IDTAG>` | none | Replace the `idTag` of the scenario's `authorize`, `start_tx` and `stop_tx` steps (non-empty) |
 | `--var <NAME=VALUE>` | none | Set a scenario variable, repeatable; overrides `[vars]`; `true`/`false`/numbers keep their type; `station_id` and `index` are built in and cannot be set. See [Scenarios](scenarios.md#variables) |
+| `--on-manual-action <COMMAND>` | none | Run this shell command (`sh -c`, on Windows `cmd /C`) for every `manual_action` step instead of waiting for an operator; it should make the central system send the command. A single station only (a fleet exits 2). See [Scenarios](scenarios.md#unattended-manual-actions) |
 
 ### replay
 
@@ -253,9 +254,10 @@ Details: [Emulator](emulator.md#recording-and-replay).
 | `--all-builtins` | off | Also run every built-in scenario except `finish-session` (it needs a transaction left by an earlier run) |
 | `--report <PATH>` | none | Write the suite summary as JSON (`"type": "suite_report"`) |
 | `--junit <PATH>` | none | Write one JUnit XML file with one test suite per scenario |
-| `--timeout <SECONDS>` | `60` | Per scenario, connecting included; 1 to 86400. Paused while a `manual_action` step waits for the operator |
+| `--timeout <SECONDS>` | `60` | Per scenario, connecting included; 1 to 86400. Paused while a `manual_action` step waits for the operator (not with `--on-manual-action`) |
 | `--fail-fast` | off | Stop after the first failed scenario; the rest are reported as SKIP |
 | `--var <NAME=VALUE>` | none | Scenario variable for every scenario, repeatable, as for `run` |
+| `--on-manual-action <COMMAND>` | none | Run this shell command for every `manual_action` step instead of waiting for an operator, as for `run`; the `--jobs` operator warning is then not printed |
 | `--filter <GLOB>` | none | Run only scenarios whose name matches the glob (`*` any run of characters, `?` one character); repeatable, any match selects |
 | `--skip <GLOB>` | none | Leave out scenarios whose name matches the glob, repeatable; applied after `--filter` |
 | `--tag <TAG>` | none | Run only scenarios that carry the tag; repeatable, a scenario needs every given tag |

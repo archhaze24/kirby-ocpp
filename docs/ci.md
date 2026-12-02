@@ -128,7 +128,13 @@ kirby-ocpp --url "$CSMS_URL" --id CP-CHECK --protocol ocpp2.0.1 --no-tui \
 ```
 
 - The command runs only the files directly in `conformance/csms/v201`. Use `v21` for an OCPP 2.1 station and `v16` for OCPP 1.6; the variables of each set are in [CSMS checks](scenarios.md#csms-checks).
-- `manual/` waits for an operator at the central system and is not for unattended CI, unless the job drives the central system itself from the `manual_action` lines of `--json` (each carries the command to send).
+- `manual/` waits for an operator at the central system. In CI, pass `--on-manual-action` with a command that makes the central system send each call through its API (it gets the call and an example payload); see [Unattended manual actions](scenarios.md#unattended-manual-actions):
+
+```bash
+kirby-ocpp --url "$CSMS_URL" --id CP-CHECK --protocol ocpp2.0.1 --no-tui \
+  suite conformance/csms/v201/manual --var valid_token="$VALID_TOKEN" \
+  --on-manual-action ./ci/send-to-csms.sh --junit csms-manual.xml --github-annotations
+```
 - `registration/` needs a central system set up to answer the first boot of the station `Pending`; run it in its own step with its own `--id`.
 
 ## Conformance job
