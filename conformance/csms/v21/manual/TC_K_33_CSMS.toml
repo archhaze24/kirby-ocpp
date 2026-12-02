@@ -1,0 +1,12 @@
+name = "TC_K_33_CSMS"
+ocpp_version = "2.1"
+description = "Get Charging Profile - EvseId > 0 + stackLevel"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the CSMS asks for the profiles of EVSE 1 by stack level"
+action = "manual_action"
+text = "At the CSMS, request the charging profiles of station ${station_id} for EVSE 1 with one stack level (no purpose, limit source or profile id)."
+call = "GetChargingProfiles"
+match = { requestId = { "$type" = "integer" }, evseId = 1, chargingProfile = { stackLevel = { "$type" = "integer" }, chargingProfilePurpose = { "$exists" = false }, chargingLimitSource = { "$exists" = false }, chargingProfileId = { "$exists" = false } } }
+example = { requestId = 333, evseId = 1, chargingProfile = { stackLevel = 0 } }
