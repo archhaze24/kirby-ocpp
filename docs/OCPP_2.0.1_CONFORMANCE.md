@@ -330,6 +330,7 @@ The scenarios in `conformance/csms/v201/` (with `manual/` for the cases that nee
 | `TC_F_23_CSMS`, `TC_F_24_CSMS` | No `NotifyEvent` next to the StatusNotification |
 | `TC_G_04_CSMS`, `TC_G_06_CSMS`, `TC_G_08_CSMS`, `TC_K_05_CSMS` | The starting state (inoperative, a profile on the station) is set by the operator in a first `manual_action` |
 | `TC_H_08_CSMS` | No StatusNotification `Reserved` is checked for a reservation without an EVSE |
+| `TC_H_14_CSMS`, `TC_H_15_CSMS`, `TC_H_19_CSMS` | Connector states are reported with `StatusNotification` only (no `NotifyEvent`). The station has one EVSE, so `TC_H_14_CSMS` makes one reservation; the group id of `TC_H_19_CSMS` is checked for its type only |
 | `TC_K_01_CSMS` to `TC_K_60_CSMS` | Configured values (stack level, rate unit, durations) are checked for their type only, `validFrom` and `startSchedule` for being a date-time, not for being now; `TC_K_29_CSMS` to `TC_K_36_CSMS` check the request only (the station has no profile to report); `TC_K_32_CSMS` asks for profile id 101 |
 | manual cases | Each operator step waits for the command the operator triggers; what the central system shows the operator is not checked. The EVSE is 1 and the connector 1 |
 | all | Answers to messages the test case does not validate are checked only for being a CALLRESULT valid against the response schema. Scenarios that start a transaction end it again |

@@ -15,7 +15,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [E Transactions](#e-transactions) | 27 | 17 | 36 | 17 |
 | [F Remote control](#f-remote-control) | 15 | 15 | 16 | 15 |
 | [G Availability](#g-availability) | 10 | 10 | 10 | 10 |
-| [H Reservation](#h-reservation) | 9 | 5 | 9 | 5 |
+| [H Reservation](#h-reservation) | 9 | 8 | 9 | 8 |
 | [I Tariff and cost](#i-tariff-and-cost) | 2 | 0 | 12 | 0 |
 | [J Meter values](#j-meter-values) | 9 | 3 | 9 | 3 |
 | [K Smart charging](#k-smart-charging) | 32 | 17 | 45 | 17 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 13 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 2 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 2 | 0 |
-| All | 251 | 93 | 329 | 93 |
+| All | 251 | 96 | 329 | 96 |
 
 ## A Security
 
@@ -208,10 +208,10 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_H_01_CSMS` | Reserve a specific EVSE - Accepted - Valid idToken | use case H01, H03 | [2.0.1](../conformance/csms/v201/manual/TC_H_01_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_H_01_CSMS.toml) |
 | `TC_H_07_CSMS` | Reserve a specific EVSE - Reservation Ended / not used | use case H01, H04 | Not checked yet |
 | `TC_H_08_CSMS` | Reserve an unspecified EVSE - Accepted | use case H01, H03 | [2.0.1](../conformance/csms/v201/manual/TC_H_08_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_H_08_CSMS.toml) |
-| `TC_H_14_CSMS` | Reserve an unspecified EVSE - Amount of EVSEs available equals the amount of reservations | use case H01 | Not checked yet |
-| `TC_H_15_CSMS` | Reserve a connector with a specific type - Success | use case H01, H03 | Not checked yet |
+| `TC_H_14_CSMS` | Reserve an unspecified EVSE - Amount of EVSEs available equals the amount of reservations | use case H01 | [2.0.1](../conformance/csms/v201/manual/TC_H_14_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_H_14_CSMS.toml) |
+| `TC_H_15_CSMS` | Reserve a connector with a specific type - Success | use case H01, H03 | [2.0.1](../conformance/csms/v201/manual/TC_H_15_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_H_15_CSMS.toml) |
 | `TC_H_17_CSMS` | Cancel reservation of an EVSE - Success | use case H02 | [2.0.1](../conformance/csms/v201/manual/TC_H_17_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_H_17_CSMS.toml) |
-| `TC_H_19_CSMS` | Reserve a specific EVSE - Use a reserved EVSE with GroupId | use case H01, H03 | Not checked yet |
+| `TC_H_19_CSMS` | Reserve a specific EVSE - Use a reserved EVSE with GroupId | use case H01, H03 | [2.0.1](../conformance/csms/v201/manual/TC_H_19_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_H_19_CSMS.toml) |
 | `TC_H_20_CSMS` | Charging Station cancels reservation when Faulted | use case H01 | [2.0.1](../conformance/csms/v201/manual/TC_H_20_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_H_20_CSMS.toml) |
 | `TC_H_22_CSMS` | Reserve a specific EVSE - Configured to Reject | use case H01 | [2.0.1](../conformance/csms/v201/manual/TC_H_22_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_H_22_CSMS.toml) |
 
