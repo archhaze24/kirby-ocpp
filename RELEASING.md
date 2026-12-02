@@ -35,9 +35,10 @@ If a build fails, fix it, delete the tag (`git push origin :refs/tags/vX.Y.Z && 
 
 ## 3. crates.io
 
-Build both web UIs first: the `kirby-csms` crate embeds `crates/kirby-csms/web/dist/` and the `kirby-ocpp` crate `crates/kirby-ocpp/web/dist/`, and each packages its directory only when it exists, so a crate published without it serves a "Web UI not built" page. Use the same build as the release (`trunk` and the `wasm32-unknown-unknown` target installed), then check that the files are in the packages:
+Build both web UIs first: the `kirby-csms` crate embeds `crates/kirby-csms/web/dist/` and the `kirby-ocpp` crate `crates/kirby-ocpp/web/dist/`, and each packages its directory only when it exists, so a crate published without it serves a "Web UI not built" page. Use the same build as the release (`trunk` and the `wasm32-unknown-unknown` target installed; the web crates need Rust 1.100 or newer, their `rust-version`), then check that the files are in the packages:
 
 ```
+rustup update stable
 (cd crates/kirby-csms-web && trunk build --release --locked)
 (cd crates/kirby-ocpp-web && trunk build --release --locked)
 cargo package --list -p kirby-csms --allow-dirty | grep web/dist
@@ -54,9 +55,10 @@ cargo publish -p kirby-ocpp-http
 cargo publish -p kirby-csms-core
 # wait for the index again, then:
 cargo publish -p kirby-csms-tui
-cargo publish -p kirby-ocpp
-cargo publish -p kirby-csms
+cargo publish -p kirby-ocpp --allow-dirty
+cargo publish -p kirby-csms --allow-dirty
 ```
+`kirby-ocpp` and `kirby-csms` need `--allow-dirty`: their `web/dist/` is git-ignored but packaged, and Cargo counts it as an uncommitted change. Run `git status` first: it must be clean, so that the flag lets through only the built web UI.
 Order follows the dependencies: `kirby-ocpp-core` -> (`kirby-ocpp-tui`, `kirby-ocpp-http`, `kirby-csms-core`) -> `kirby-csms-tui` (needs both) -> (`kirby-ocpp`, `kirby-csms`). Wait for the index before each crate whose dependency was just published.
 `kirby-ocpp-testkit` is dev-only and is not published (`publish = false`; no published crate lists it as a normal dependency, and its path-only dev-dependency entries are dropped by `cargo publish`). A published version cannot be overwritten; use `cargo yank --version X.Y.Z <crate>` if something is badly wrong.
 
