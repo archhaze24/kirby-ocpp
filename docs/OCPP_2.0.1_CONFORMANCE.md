@@ -316,6 +316,8 @@ The scenarios in `conformance/csms/v201/` (with `manual/` for the cases that nee
 | `TC_E_22_CSMS` | The station sets `TxStopPoint` `EnergyTransfer`; the `Ended` event reports `chargingState` `EVConnected` instead of `SuspendedEV` (the station reports the state after the transaction, see [Transactions](#transactions)) |
 | `TC_E_09_CSMS`, `TC_E_10_CSMS`, `TC_E_14_CSMS` | The station sets the start or stop point the case needs (`EVConnected`, `Authorized`) and builds the reusable state with a cable and a token |
 | `TC_E_17_CSMS`, `TC_E_20_CSMS` | The reusable state `EnergyTransferSuspended` is reached with `SuspendedEV` (`TC_E_17_CSMS`) or `SuspendedEVSE` (`TC_E_20_CSMS`); the EV-side disconnect is an unplugged cable |
+| `TC_E_53_CSMS` | The second transaction is authorized from the authorization cache, so only the first one sends `Authorize` |
+| `TC_G_20_CSMS` | The NotifyEvent is sent as a raw message with fixed timestamps; the station's own cable lock is not involved |
 | `TC_J_09_CSMS` | The three samples are sent one after another, not at the sampled-data interval; their timestamps are not compared |
 | `TC_J_10_CSMS` | One periodic sample before the cable is unplugged; the intervals between timestamps are not compared |
 | `TC_B_02_CSMS`, `TC_B_30_CSMS`, `TC_B_31_CSMS` | The central system is set up beforehand to answer the first boot `Pending` (`registration/`). The checked boot is the first one, with the reason the station boots with |

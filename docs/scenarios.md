@@ -985,6 +985,8 @@ Variables (the defaults are the tokens [`kirby-csms`](csms.md#connecting-station
 | `TC_E_08_CSMS`, `TC_E_22_CSMS` | `TxStopPoint` `EnergyTransfer`: the end of the energy transfer ends the transaction, after a second token (`Ended`, reason `Local`) or when the EV suspends charging (`Ended`, trigger `ChargingStateChanged`, reason `StoppedByEV`) | Every TransactionEvent, the `Ended` event included |
 | `TC_E_14_CSMS` | `TxStopPoint` `EVConnected`: a second token stops the energy transfer, the transaction goes on until the cable is unplugged (`Ended`, trigger `EVCommunicationLost`, reason `EVDisconnected`) | The StatusNotifications and every TransactionEvent |
 | `TC_E_17_CSMS`, `TC_E_20_CSMS` | The cable is unplugged while charging is suspended (`SuspendedEV` or `SuspendedEVSE`): `Ended` with trigger `EVCommunicationLost` and reason `EVDisconnected` | The same |
+| `TC_E_53_CSMS` | Two transactions one after the other, each starting again at `seqNo` 0 | Both `Started` events and every other TransactionEvent |
+| `TC_G_20_CSMS` | NotifyEvent: `Problem` of `ConnectorPlugRetentionLock` is `true` (the cable lock failed) | The NotifyEvent |
 | `TC_J_07_CSMS` | The cable starts the transaction; the `Started` event carries a `Transaction.Begin` sample | The TransactionEvent |
 | `TC_J_09_CSMS` | Three periodic samples during charging (`Updated`, trigger `MeterValuePeriodic`) | Each of them |
 | `TC_J_10_CSMS` | The cable is unplugged during charging: `Ended` with trigger `EVCommunicationLost`, reason `EVDisconnected` and the meter values | The `Ended` event |

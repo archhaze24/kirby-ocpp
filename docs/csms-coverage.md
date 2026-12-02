@@ -12,9 +12,9 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [B Provisioning](#b-provisioning) | 22 | 14 | 27 | 14 |
 | [C Authorization](#c-authorization) | 16 | 5 | 29 | 5 |
 | [D Local authorization list management](#d-local-authorization-list-management) | 6 | 6 | 6 | 6 |
-| [E Transactions](#e-transactions) | 27 | 16 | 36 | 16 |
+| [E Transactions](#e-transactions) | 27 | 17 | 36 | 17 |
 | [F Remote control](#f-remote-control) | 15 | 15 | 16 | 15 |
-| [G Availability](#g-availability) | 10 | 9 | 10 | 9 |
+| [G Availability](#g-availability) | 10 | 10 | 10 | 10 |
 | [H Reservation](#h-reservation) | 9 | 5 | 9 | 5 |
 | [I Tariff and cost](#i-tariff-and-cost) | 2 | 0 | 12 | 0 |
 | [J Meter values](#j-meter-values) | 9 | 3 | 9 | 3 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 13 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 2 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 2 | 0 |
-| All | 251 | 84 | 329 | 84 |
+| All | 251 | 86 | 329 | 86 |
 
 ## A Security
 
@@ -154,7 +154,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_E_34_CSMS` | Check Transaction status - Without transactionId - without message in queue | E14.FR.06, E14.FR.08 | [2.0.1](../conformance/csms/v201/manual/TC_E_34_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_E_34_CSMS.toml) |
 | `TC_E_38_CSMS` | Local start transaction - EV not ready | use case E03 | Not checked yet |
 | `TC_E_39_CSMS` | Stop transaction options - Deauthorized - timeout | E03.FR.04, E03.FR.05, E06.FR.04 | Not checked yet |
-| `TC_E_53_CSMS` | Reset Sequence Number - CSMS accepting seqNo = 0 at start of transaction | E01.FR.07 | Not checked yet |
+| `TC_E_53_CSMS` | Reset Sequence Number - CSMS accepting seqNo = 0 at start of transaction | E01.FR.07 | [2.0.1](../conformance/csms/v201/TC_E_53_CSMS.toml), [2.1](../conformance/csms/v21/TC_E_53_CSMS.toml) |
 | `TC_E_102_CSMS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS and CS both specify limits | E16.FR.01, E16.FR.02, E16.FR.03 | Not checked yet |
 | `TC_E_106_CSMS` (2.1 only) | Transactions with fixed cost, energy or time - CS specifies energy limit | use case E16 | Not checked yet |
 | `TC_E_107_CSMS` (2.1 only) | Transactions with fixed cost, energy or time - CS specifies time limit | use case E16 | Not checked yet |
@@ -199,7 +199,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_G_11_CSMS` | Change Availability EVSE - With ongoing transaction | use case G03 | [2.0.1](../conformance/csms/v201/manual/TC_G_11_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_G_11_CSMS.toml) |
 | `TC_G_14_CSMS` | Change Availability Charging Station - With ongoing transaction | use case G04 | [2.0.1](../conformance/csms/v201/manual/TC_G_14_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_G_14_CSMS.toml) |
 | `TC_G_17_CSMS` | Change Availability Connector - With ongoing transaction | use case G03 | [2.0.1](../conformance/csms/v201/manual/TC_G_17_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_G_17_CSMS.toml) |
-| `TC_G_20_CSMS` | Connector status Notification - Lock Failure | G05.FR.03 | Not checked yet |
+| `TC_G_20_CSMS` | Connector status Notification - Lock Failure | G05.FR.03 | [2.0.1](../conformance/csms/v201/TC_G_20_CSMS.toml), [2.1](../conformance/csms/v21/TC_G_20_CSMS.toml) |
 
 ## H Reservation
 
