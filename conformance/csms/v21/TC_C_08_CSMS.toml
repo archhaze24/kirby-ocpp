@@ -1,0 +1,98 @@
+name = "TC_C_08_CSMS"
+ocpp_version = "2.1"
+description = "Authorization through authorization cache - Accepted"
+tags = ["csms-check", "ocpp2.1"]
+
+# valid_token must be an ISO14443 token the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+# The transaction starts when the cable is plugged in, so the token authorizes a running
+# transaction (an Updated event).
+[[steps]]
+name = "start transactions when the EV connects"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStartPoint"
+value = "EVConnected"
+
+# Memory state: the token is in the authorization cache, from an earlier session.
+[[steps]]
+name = "before: plug in the cable"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "before: present the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "before: the CSMS accepts the token"
+action = "expect_reply"
+call = "Authorize"
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "before: unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "before: the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "before: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }
+
+# Reusable state EVConnectedPreSession.
+[[steps]]
+name = "plug in the cable"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "the CSMS answers TransactionEvent Started (CablePluggedIn)"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Started", triggerReason = "CablePluggedIn" }
+
+# Main: the token is authorized from the cache, without an Authorize.
+[[steps]]
+name = "present the token again"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "TransactionEvent Updated (Authorized) with the token was sent"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Updated", triggerReason = "Authorized", idToken = { idToken = "${valid_token}" } }
+
+[[steps]]
+name = "the CSMS accepts the token in TransactionEventResponse"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Updated", triggerReason = "Authorized" }
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "clean up: unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "clean up: the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "clean up: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }
