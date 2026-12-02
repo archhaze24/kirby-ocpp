@@ -10,6 +10,7 @@ tag as the GitHub release notes.
 ### Added
 
 - `run` and `suite` take `--on-manual-action COMMAND`: the command runs for every `manual_action` step instead of waiting for an operator, gets the step's JSON line on stdin and `KIRBY_OCPP_ACTION_*` variables, and makes the central system send the call. A command that fails fails its step at once. The `manual/` CSMS checks now run unattended in CI; against `kirby-csms`, `ctl call` drives all three sets.
+- [CSMS check coverage](docs/csms-coverage.md): every CSMS test case of OCPP Part 6 (251 for 2.0.1, 329 for 2.1) with its requirement ids and the CSMS check that follows it, or why there is none. The page is generated from `conformance/csms/test-cases.toml` and `conformance/csms/coverage.toml`, and a test keeps it in step with the checks.
 
 ## [0.9.0] - 2026-12-02
 
