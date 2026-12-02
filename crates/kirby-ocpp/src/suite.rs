@@ -89,7 +89,14 @@ fn failure_reason(outcome: &Outcome) -> Option<String> {
                 .steps
                 .iter()
                 .find_map(|step| match &step.status {
-                    StepStatus::Failed(reason) => Some(format!("{} - {reason}", step.name)),
+                    StepStatus::Failed(reason) => {
+                        // A reason that starts with the step's own name says it once.
+                        let rest = reason
+                            .strip_prefix(step.name.as_str())
+                            .and_then(|rest| rest.strip_prefix(": "))
+                            .unwrap_or(reason);
+                        Some(format!("step {} {}: {rest}", step.index + 1, step.name))
+                    }
                     _ => None,
                 })
                 .unwrap_or_else(|| {
@@ -103,6 +110,29 @@ fn failure_reason(outcome: &Outcome) -> Option<String> {
         Outcome::Error(error) => Some(error.clone()),
         _ => None,
     }
+}
+
+/// The line of the scenario file where the first failed step starts, when the file can be
+/// read and its `[[steps]]` headers match the steps of the report one to one.
+fn failed_step_line(file: &str, outcome: &Outcome) -> Option<usize> {
+    use std::io::Read as _;
+    let Outcome::Done(report) = outcome else {
+        return None;
+    };
+    let index = report
+        .steps
+        .iter()
+        .position(|step| matches!(step.status, StepStatus::Failed(_)))?;
+    let mut text = String::new();
+    std::fs::File::open(file)
+        .ok()?
+        .take(suite_ci::MAX_SCAN_BYTES)
+        .read_to_string(&mut text)
+        .ok()?;
+    let lines = suite_ci::step_header_lines(&text);
+    (lines.len() == report.steps.len())
+        .then(|| lines.get(index).copied())
+        .flatten()
 }
 
 impl Row {
@@ -141,14 +171,20 @@ impl Row {
             .filter(|source| !source.starts_with("builtin:"))
             .map(str::to_owned);
         // A flaky pass explains its first failure; a failure explains itself.
-        let message = failure_reason(&self.outcome).or_else(|| {
-            self.earlier
-                .first()
-                .and_then(|earlier| failure_reason(&earlier.outcome))
-        });
+        let explained = if failure_reason(&self.outcome).is_some() {
+            Some(&self.outcome)
+        } else {
+            self.earlier.first().map(|earlier| &earlier.outcome)
+        };
+        let message = explained.and_then(failure_reason);
+        let line = file
+            .as_deref()
+            .zip(explained)
+            .and_then(|(file, outcome)| failed_step_line(file, outcome));
         CiRow {
             name: self.name.clone(),
             file,
+            line,
             status: self.status(),
             duration_ms: self.duration_ms,
             attempts: self.attempts(),

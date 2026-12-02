@@ -376,9 +376,9 @@ async fn scenarios_validate_accepts_both_versions_and_names_only_2_0_1() {
     let output = run_emulator(strings(&["scenarios", "validate", &old, &new])).await;
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let text = stdout(&output);
-    assert!(text.contains(&format!("ok {old} (1 steps)")), "{text}");
+    assert!(text.contains(&format!("ok {old} (1 step)")), "{text}");
     assert!(
-        text.contains(&format!("ok {new} (1 steps, OCPP 2.0.1)")),
+        text.contains(&format!("ok {new} (1 step, OCPP 2.0.1)")),
         "{text}"
     );
 }

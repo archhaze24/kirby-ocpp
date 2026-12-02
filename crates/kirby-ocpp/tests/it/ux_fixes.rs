@@ -88,6 +88,21 @@ fn run_notes_an_ignored_state_dir() {
     ]));
     let err = String::from_utf8_lossy(&output.stderr);
     assert!(err.contains("--state-dir is ignored by `run`"), "{err}");
+    // The environment default (common in CI) earns no note on every run.
+    let mut quiet = command(&[
+        "--url",
+        "ws://127.0.0.1:1/x",
+        "--no-reconnect",
+        "run",
+        "--scenario",
+        "charge-session",
+        "--timeout",
+        "5",
+    ]);
+    quiet.env("KIRBY_OCPP_STATE_DIR", state);
+    let output = crate::support::output(quiet);
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(!err.contains("--state-dir"), "{err}");
 }
 
 #[test]

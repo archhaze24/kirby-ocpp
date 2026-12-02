@@ -212,6 +212,21 @@ async fn run_scenario_on_every_station_human_output() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn quiet_fleet_run_prints_only_the_aggregate_line() {
+    let csms = MockCsms::start(CsmsOptions::default()).await.unwrap();
+    let output = run(fleet_args(
+        &csms,
+        "2",
+        &["-q", "run", "--scenario", "heartbeat-and-status"],
+    ))
+    .await;
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert_eq!(text, "fleet: 2/2 stations PASSED\n", "{text}");
+    csms.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn run_scenario_json_tags_every_line_and_aggregates() {
     let csms = MockCsms::start(CsmsOptions::default()).await.unwrap();
     let output = run(fleet_args(

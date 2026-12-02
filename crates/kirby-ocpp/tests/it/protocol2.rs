@@ -619,12 +619,68 @@ fn run_refuses_a_scenario_for_another_version() {
         &[],
     );
     assert!(
-        text.contains("scenario plain is for OCPP 1.6; this station speaks ocpp2.0.1"),
+        text.contains(
+            "scenario plain is for OCPP 1.6; this station speaks ocpp2.0.1 (start it with --protocol ocpp1.6)"
+        ),
         "{text}"
     );
-    let text = rejected(&["--url", URL, "run", "--scenario", &v201], &[]);
+    // A chosen protocol wins over the file: the error says how to fix it.
+    for chosen in [&["--protocol", "1.6"][..], &["--protocol", "ocpp1.6"][..]] {
+        let mut args = vec!["--url", URL];
+        args.extend_from_slice(chosen);
+        args.extend_from_slice(&["run", "--scenario", &v201]);
+        let text = rejected(&args, &[]);
+        assert!(
+            text.contains(
+                "scenario plain is for OCPP 2.0.1; this station speaks ocpp1.6 (start it with --protocol ocpp2.0.1)"
+            ),
+            "{text}"
+        );
+    }
+    let text = rejected(
+        &["--url", URL, "run", "--scenario", &v201],
+        &[("OCPP_PROTOCOL", "ocpp1.6")],
+    );
+    assert!(text.contains("this station speaks ocpp1.6"), "{text}");
+    // A 1.6-only flag is what keeps the station on 1.6: the error names it, so one fix is
+    // enough.
+    let args = [
+        "--url",
+        URL,
+        "--rule",
+        "reset=reject",
+        "run",
+        "--scenario",
+        &v201,
+    ];
+    let text = rejected(&args, &[]);
     assert!(
-        text.contains("scenario plain is for OCPP 2.0.1; this station speaks ocpp1.6"),
+        text.contains(
+            "scenario plain is for OCPP 2.0.1, but --rule only exists for ocpp1.6 \
+             (drop --rule and the run speaks ocpp2.0.1 as the file declares)"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("start it with"), "{text}");
+    let args = [
+        "--url",
+        URL,
+        "--protocol",
+        "1.6",
+        "--rule",
+        "reset=reject",
+        "--authorization-key-encoding",
+        "hex",
+        "run",
+        "--scenario",
+        &v201,
+    ];
+    let text = rejected(&args, &[]);
+    assert!(
+        text.contains(
+            "but --rule, --authorization-key-encoding only exist for ocpp1.6 \
+             (drop --rule, --authorization-key-encoding and start it with --protocol ocpp2.0.1)"
+        ),
         "{text}"
     );
 }

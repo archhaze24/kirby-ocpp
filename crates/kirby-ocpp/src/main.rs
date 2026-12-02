@@ -17,6 +17,7 @@ mod fleet;
 mod headless;
 mod operator;
 mod record;
+mod reorder;
 mod replay;
 mod settings;
 mod state;
@@ -158,6 +159,19 @@ async fn real_main() -> ExitCode {
     {
         return usage_error(&error);
     }
+    // A `run` of a scenario file that declares its OCPP version speaks that version unless the
+    // protocol was chosen (flag, variable, configuration file); a 1.6-only flag cannot run a
+    // 2.x file, and the error names it.
+    if let Some(Cmd::Run(args)) = &command
+        && let Some((name, declared)) = declared_protocol(&args.scenario)
+    {
+        if let Some(error) = v16_only_conflict(&name, declared, &cli) {
+            return usage_error(&error);
+        }
+        if !cli.protocol_explicit {
+            cli.protocol = cli::ProtocolChoice::of(declared);
+        }
+    }
     let protocol = cli.protocol.protocol();
     if !protocol.is_station_implemented() {
         return usage_error(&format!(
@@ -223,7 +237,8 @@ async fn real_main() -> ExitCode {
     } else {
         None
     };
-    let state_dir_given = cli.state_dir.is_some();
+    // An environment or file default is common in CI: only the typed flag earns the note.
+    let state_dir_given = cli.state_dir_flag;
     let connector = ConnectorId::new(cli.connector);
     let mut config = match cli.into_config() {
         Ok(config) => config,
@@ -415,9 +430,7 @@ fn station_id_note(config: &StationConfig) -> Option<String> {
 fn scenarios(action: &ScenariosCmd, protocol: Protocol) -> ExitCode {
     match action {
         ScenariosCmd::List => {
-            for scenario in builtin::all_for(protocol) {
-                print_lossy(&format!("{:<16} {}\n", scenario.name, scenario.description));
-            }
+            print_lossy(&scenario_list(&builtin::all_for(protocol)));
             ExitCode::SUCCESS
         }
         ScenariosCmd::Show { name } => match builtin::source_text(name, protocol) {
@@ -441,6 +454,25 @@ fn scenarios(action: &ScenariosCmd, protocol: Protocol) -> ExitCode {
             overwrite,
         } => replay::from_recording(recording, output.as_deref(), *overwrite),
     }
+}
+
+/// The lines of `scenarios list`: the names in a column as wide as the longest one.
+fn scenario_list(scenarios: &[Scenario]) -> String {
+    let width = scenarios
+        .iter()
+        .map(|scenario| scenario.name.chars().count())
+        .max()
+        .unwrap_or(0);
+    let mut text = String::new();
+    for scenario in scenarios {
+        let _ = writeln!(
+            text,
+            "{:<width$}  {}",
+            scenario.name,
+            scenario.description.trim()
+        );
+    }
+    text
 }
 
 /// `scenarios validate`: parses every scenario without connecting. Files of any OCPP version
@@ -493,12 +525,10 @@ fn validate_scenarios(paths: &[String], protocol: Protocol) -> ExitCode {
                             Protocol::V16 => String::new(),
                             other => format!(", OCPP {}", other.ocpp_version()),
                         };
+                        let steps = entry.scenario.expanded_len();
+                        let noun = if steps == 1 { "step" } else { "steps" };
                         headless::stdout_line(
-                            &format!(
-                                "ok {} ({} steps{version})",
-                                entry.source,
-                                entry.scenario.expanded_len()
-                            ),
+                            &format!("ok {} ({steps} {noun}{version})", entry.source),
                             false,
                         );
                         if let Some(first) =
@@ -659,14 +689,49 @@ fn load_scenario(
     Ok(scenario)
 }
 
+/// The name of a scenario file and the `ocpp_version` it declares; `None` for a built-in name,
+/// a file without one or a file that does not load (the run reports that error).
+fn declared_protocol(spec: &str) -> Option<(String, Protocol)> {
+    if !names_a_path(spec) {
+        return None;
+    }
+    let scenario = Scenario::load(Path::new(spec)).ok()?;
+    Some((scenario.name, scenario.ocpp_version?))
+}
+
+/// The error for 1.6-only flags given with a scenario file that declares OCPP 2.x: it names
+/// the flags, so following it is the only fix needed.
+fn v16_only_conflict(name: &str, declared: Protocol, cli: &Cli) -> Option<String> {
+    if declared == Protocol::V16 || cli.v16_only_given.is_empty() {
+        return None;
+    }
+    let flags = cli.v16_only_given.join(", ");
+    let verb = if cli.v16_only_given.len() == 1 {
+        "exists"
+    } else {
+        "exist"
+    };
+    let fix = if cli.protocol_explicit && cli.protocol.protocol() != declared {
+        format!("start it with --protocol {}", declared.token())
+    } else {
+        format!("the run speaks {} as the file declares", declared.token())
+    };
+    Some(format!(
+        "scenario {} is for OCPP {}, but {flags} only {verb} for ocpp1.6 (drop {flags} and {fix})",
+        kirby_ocpp_tui::text::sanitize(name),
+        declared.ocpp_version(),
+    ))
+}
+
 /// The error for a scenario written for another OCPP version than the station speaks.
 pub(crate) fn protocol_mismatch(scenario: &Scenario, station: Protocol) -> Option<String> {
     (scenario.protocol() != station).then(|| {
         format!(
-            "scenario {} is for OCPP {}; this station speaks {}",
+            "scenario {} is for OCPP {}; this station speaks {} (start it with --protocol {})",
             kirby_ocpp_tui::text::sanitize(&scenario.name),
             scenario.protocol().ocpp_version(),
-            station.token()
+            station.token(),
+            scenario.protocol().token()
         )
     })
 }
@@ -1506,6 +1571,23 @@ mod tests {
     use super::*;
 
     const LIMIT: Duration = Duration::from_secs(20);
+
+    #[test]
+    fn scenario_list_aligns_every_description() {
+        for protocol in Protocol::ALL {
+            let text = scenario_list(&builtin::all_for(protocol));
+            let columns: Vec<usize> = text
+                .lines()
+                .map(|line| {
+                    let name = line.split_whitespace().next().unwrap();
+                    assert!(line[name.len()..].starts_with("  "), "{line}");
+                    line[name.len()..].find(|c: char| c != ' ').unwrap() + name.len()
+                })
+                .collect();
+            assert!(columns.windows(2).all(|w| w[0] == w[1]), "{text}");
+            assert!(text.contains("heartbeat-and-status  "), "{text}");
+        }
+    }
 
     fn config_for(url: &str, protocol: Protocol, reconnect: bool) -> StationConfig {
         let mut config = StationConfig::new(url)

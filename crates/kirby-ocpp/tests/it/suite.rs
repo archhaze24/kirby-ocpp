@@ -881,14 +881,18 @@ async fn annotations_and_summary_describe_a_failing_suite() {
         .lines()
         .find(|l| l.starts_with("::error "))
         .unwrap_or_else(|| panic!("no annotation: {text}"));
+    // The failed step is the first `[[steps]]` of the file, on line 2.
     assert!(
         annotation.starts_with(&format!(
-            "::error file={},title=bad%2Cname::",
+            "::error file={},line=2,title=bad%2Cname::step 1 authorize: expected status Accepted, got ",
             b_escaped(&bad)
         )),
         "{annotation}"
     );
-    assert!(annotation.contains("authorize"), "{annotation}");
+    assert!(
+        text.contains("FAIL bad,name: step 1 authorize: expected status Accepted, got "),
+        "{text}"
+    );
     assert_eq!(text.lines().filter(|l| l.starts_with("::")).count(), 1);
     let table = std::fs::read_to_string(&md).unwrap();
     assert!(table.contains("| good | passed |"), "{table}");

@@ -609,7 +609,8 @@ fn print_aggregate(
             false,
         );
     }
-    if !json {
+    // `-q` keeps the verdict alone; `--json` carries the load in the report.
+    if !json && crate::headless::level() != crate::headless::Level::Quiet {
         stdout_line(&load_line(load), false);
     }
 }

@@ -546,6 +546,32 @@ async fn run_rejects_a_token_beyond_255_characters_for_2_1() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn run_speaks_the_version_a_scenario_file_declares() {
+    let csms = v21_csms().await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = write(dir.path(), "v21.toml", V21_FILE);
+    // No protocol chosen: the file's `ocpp_version` decides.
+    let base = ["--url", csms.url(), "--no-persist", "--json"];
+    let mut args = strings(&base);
+    args.extend(strings(&["run", "--scenario", &file]));
+    let output = run_emulator(args).await;
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let text = stdout(&output);
+    let report: serde_json::Value = text
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|value| value["type"] == "report")
+        .unwrap_or_else(|| panic!("no report in {text}"));
+    assert_eq!(report["ocpp_version"], "2.1", "{report}");
+    // The spelling of `ocpp_version` is accepted by --protocol.
+    let mut args = strings(&base);
+    args.extend(strings(&["--protocol", "2.1", "run", "--scenario", &file]));
+    let output = run_emulator(args).await;
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    csms.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_scenario_for_another_version_is_a_symmetric_usage_error() {
     let url = unused_url();
     let dir = tempfile::tempdir().unwrap();

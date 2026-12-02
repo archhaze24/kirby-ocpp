@@ -161,7 +161,12 @@ struct Synthesized {
 /// Parses the command line, with the configuration file applied when `--config` is given.
 /// Exits like clap on `--help`, `--version` and usage errors; a configuration error exits 2.
 pub fn parse_matches(args: Vec<OsString>) -> ArgMatches {
-    let first = cli::command().get_matches_from(args.clone());
+    let first = cli::command()
+        .try_get_matches_from(args.clone())
+        .unwrap_or_else(|mut error| {
+            add_tips(&mut error, &args);
+            error.exit()
+        });
     let offline = matches!(
         first.subcommand_name(),
         Some("scenarios" | "version" | "completions")
@@ -188,10 +193,11 @@ pub fn parse_matches(args: Vec<OsString>) -> ArgMatches {
         .position(|arg| arg == "--")
         .unwrap_or(merged.len());
     merged.splice(at..at, extra);
-    match cli::command().try_get_matches_from(merged) {
+    match cli::command().try_get_matches_from(merged.clone()) {
         Ok(matches) => matches,
-        Err(error) => {
+        Err(mut error) => {
             use clap::error::ContextKind;
+            add_tips(&mut error, &merged);
             let code = error.exit_code();
             let _ = error.print();
             let blamed = error
@@ -215,6 +221,31 @@ pub fn parse_matches(args: Vec<OsString>) -> ArgMatches {
             std::process::exit(code);
         }
     }
+}
+
+/// Adds a tip for a common slip to a usage error: a scenario given to `run` without
+/// `--scenario` (`suite` takes it positionally).
+fn add_tips(error: &mut clap::Error, args: &[OsString]) {
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+    if error.kind() != ErrorKind::UnknownArgument {
+        return;
+    }
+    let Some(ContextValue::String(arg)) = error.get(ContextKind::InvalidArg) else {
+        return;
+    };
+    if arg.starts_with('-') || !args.iter().skip(1).any(|word| word == "run") {
+        return;
+    }
+    let tip = format!(
+        "`run` takes the scenario as an option: run --scenario {}",
+        kirby_ocpp_tui::text::sanitize(arg)
+    );
+    let mut tips = match error.get(ContextKind::Suggested) {
+        Some(ContextValue::StyledStrs(tips)) => tips.clone(),
+        _ => Vec::new(),
+    };
+    tips.push(tip.into());
+    error.insert(ContextKind::Suggested, ContextValue::StyledStrs(tips));
 }
 
 fn fail(message: &str) -> ! {

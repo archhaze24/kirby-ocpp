@@ -4,9 +4,10 @@ use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use kirby_ocpp_core::control::event_json;
+use chrono::{DateTime, Utc};
+use kirby_ocpp_core::control::event_json_at;
 use kirby_ocpp_core::fleet::{FleetEvents, FleetItem};
 use kirby_ocpp_core::link_view::{LinkSnapshot, StationLike};
 use kirby_ocpp_core::station::{Direction, Event};
@@ -16,6 +17,8 @@ use kirby_ocpp_tui::text::{escape_json_unsafe, sanitize};
 use serde_json::json;
 use tokio::sync::{broadcast, oneshot, watch};
 use tokio::task::JoinHandle;
+
+use crate::reorder::Reorder;
 
 /// How long the process waits at exit for queued stdout lines to be written.
 const STDOUT_FLUSH: Duration = Duration::from_secs(2);
@@ -451,10 +454,16 @@ pub fn event_human(event: &Event) -> Option<String> {
 }
 
 /// One line for `event`; with `station` (fleet mode) the line says which station it is from:
-/// `[id] ` in front of the human form, a `"station"` field in the JSON form.
-fn format_event(event: &Event, json: bool, station: Option<&str>) -> Option<String> {
+/// `[id] ` in front of the human form, a `"station"` field in the JSON form. `received` is the
+/// `ts` of a `state_changed` event.
+fn format_event(
+    event: &Event,
+    json: bool,
+    station: Option<&str>,
+    received: DateTime<Utc>,
+) -> Option<String> {
     if json {
-        let mut value = event_json(event);
+        let mut value = event_json_at(event, received);
         if let (Some(station), Some(object)) = (station, value.as_object_mut()) {
             object.insert("station".to_owned(), station.into());
         }
@@ -503,21 +512,36 @@ impl Sink {
                 file,
                 stdout: flag,
             };
+            let mut held = Reorder::default();
             loop {
+                let due = held.next_due();
                 tokio::select! {
                     event = rx.recv() => match event {
-                        Ok(event) => out.write(&event, None),
-                        Err(broadcast::error::RecvError::Lagged(missed)) => {
-                            out.write_note(&format!("{missed} events were dropped"), None);
+                        Ok(event) => {
+                            let (ts, line) = held_event(event, Utc::now());
+                            held.push(ts, line, Instant::now());
                         }
+                        Err(broadcast::error::RecvError::Lagged(missed)) => held.push(
+                            None,
+                            Line::Note(format!("{missed} events were dropped")),
+                            Instant::now(),
+                        ),
                         Err(broadcast::error::RecvError::Closed) => break,
                     },
+                    () = sleep_until(due), if due.is_some() => {}
                     _ = &mut stopped => break,
+                }
+                for line in held.ready(Instant::now()) {
+                    out.write_line(&line);
                 }
             }
             // Whatever is still queued (the closing frames of a shutdown).
             while let Ok(event) = rx.try_recv() {
-                out.write(&event, None);
+                let (ts, line) = held_event(event, Utc::now());
+                held.push(ts, line, Instant::now());
+            }
+            for line in held.drain() {
+                out.write_line(&line);
             }
             out.finish_file().await;
         });
@@ -548,19 +572,32 @@ impl Sink {
                 file,
                 stdout: flag,
             };
+            let mut held = Reorder::default();
             loop {
+                let due = held.next_due();
                 tokio::select! {
                     item = events.recv() => match item {
-                        Some(item) => out.write_item(&item),
+                        Some(item) => {
+                            let received = Utc::now();
+                            held.push(item_ts(&item, received), (item, received), Instant::now());
+                        }
                         None => break,
                     },
+                    () = sleep_until(due), if due.is_some() => {}
                     _ = &mut stopped => break,
+                }
+                for (item, received) in held.ready(Instant::now()) {
+                    out.write_item(&item, received);
                 }
             }
             // Whatever is still queued (the closing frames of a shutdown).
             events.stop();
             while let Some(item) = events.recv().await {
-                out.write_item(&item);
+                let received = Utc::now();
+                held.push(item_ts(&item, received), (item, received), Instant::now());
+            }
+            for (item, received) in held.drain() {
+                out.write_item(&item, received);
             }
             out.finish_file().await;
         });
@@ -583,6 +620,47 @@ impl Sink {
     }
 }
 
+/// One line of a single station's output, held for [`Reorder`]: an event with the time the
+/// sink received it.
+enum Line {
+    Event(Event, DateTime<Utc>),
+    Note(String),
+}
+
+/// The line of an event received at `received`, with the stamp it is ordered by: its own,
+/// or for `state_changed` (which has none) the time it was received, which is also the `ts`
+/// it is printed with.
+fn held_event(event: Event, received: DateTime<Utc>) -> (Option<DateTime<Utc>>, Line) {
+    (
+        Some(event_ts(&event, received)),
+        Line::Event(event, received),
+    )
+}
+
+/// The time stamp of an event; `received` for `state_changed`, which has none.
+fn event_ts(event: &Event, received: DateTime<Utc>) -> DateTime<Utc> {
+    match event {
+        Event::Frame(record) => record.ts,
+        Event::Log(record) => record.ts,
+        Event::StateChanged => received,
+    }
+}
+
+fn item_ts(item: &FleetItem, received: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    match item {
+        FleetItem::Event(event) => Some(event_ts(&event.event, received)),
+        FleetItem::Lagged { .. } => None,
+    }
+}
+
+/// Sleeps until `due`, forever without one (the branch is disabled then).
+async fn sleep_until(due: Option<Instant>) {
+    match due {
+        Some(due) => tokio::time::sleep_until(due.into()).await,
+        None => std::future::pending().await,
+    }
+}
+
 struct Output {
     json: bool,
     /// Written by a helper thread: a stalled file cannot block the runtime.
@@ -598,15 +676,22 @@ impl Output {
         }
     }
 
-    fn write(&mut self, event: &Event, station: Option<&str>) {
-        if let Some(line) = format_event(event, self.json, station) {
+    fn write(&mut self, event: &Event, station: Option<&str>, received: DateTime<Utc>) {
+        if let Some(line) = format_event(event, self.json, station, received) {
             self.line(&line);
         }
     }
 
-    fn write_item(&mut self, item: &FleetItem) {
+    fn write_line(&mut self, line: &Line) {
+        match line {
+            Line::Event(event, received) => self.write(event, None, *received),
+            Line::Note(text) => self.write_note(text, None),
+        }
+    }
+
+    fn write_item(&mut self, item: &FleetItem, received: DateTime<Utc>) {
         match item {
-            FleetItem::Event(event) => self.write(&event.event, Some(&event.station_id)),
+            FleetItem::Event(event) => self.write(&event.event, Some(&event.station_id), received),
             FleetItem::Lagged { station_id, missed } => {
                 self.write_note(&format!("{missed} events were dropped"), Some(station_id));
             }
@@ -687,6 +772,49 @@ mod tests {
         ] {
             assert_eq!(colorize(plain), plain);
         }
+    }
+
+    #[test]
+    fn a_held_state_change_keeps_the_time_it_was_received() {
+        use kirby_ocpp_core::station::{FrameRecord, LogLevel, LogRecord};
+        let base = DateTime::from_timestamp_millis(1_800_000_000_000).unwrap();
+        let ms = chrono::Duration::milliseconds;
+        let frame = Event::Frame(FrameRecord {
+            ts: base,
+            direction: Direction::In,
+            msg_id: Some("1".to_owned()),
+            action: None,
+            frame: json!([3, "1", {}]),
+        });
+        let log = Event::Log(LogRecord {
+            ts: base + ms(5),
+            level: LogLevel::Info,
+            text: "accepted".to_owned(),
+        });
+        // The frame arrives late, after the state change that the station published.
+        let now = Instant::now();
+        let mut held = Reorder::default();
+        for (event, received) in [
+            (Event::StateChanged, base + ms(1)),
+            (frame, base + ms(2)),
+            (log, base + ms(6)),
+        ] {
+            let (ts, line) = held_event(event, received);
+            held.push(ts, line, now);
+        }
+        let stamps: Vec<DateTime<Utc>> = held
+            .drain()
+            .iter()
+            .map(|line| {
+                let Line::Event(event, received) = line else {
+                    panic!("an event");
+                };
+                let text = format_event(event, true, None, *received).unwrap();
+                let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+                value["ts"].as_str().unwrap().parse().unwrap()
+            })
+            .collect();
+        assert_eq!(stamps, [base, base + ms(1), base + ms(5)]);
     }
 
     #[test]

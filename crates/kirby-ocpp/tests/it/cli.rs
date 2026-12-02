@@ -219,8 +219,11 @@ fn garbage_booleans_are_rejected() {
         let output = run(&args, &[(var, value)]);
         assert!(!output.status.success(), "{var}={value} should fail");
         let text = stderr(&output);
+        // A BOOL flag lists the words it accepts; a switch says the value is not a boolean.
         assert!(
-            text.contains("not a boolean") && text.contains(flag),
+            (text.contains("not a boolean")
+                || text.contains("[possible values: true, false, yes, no, on, off, 1, 0]"))
+                && text.contains(flag),
             "{var}: {text}"
         );
     }
@@ -528,6 +531,23 @@ fn authorization_key_encoding_is_literal_by_default_and_parsed_strictly() {
     assert!(
         String::from_utf8_lossy(&help.stdout).contains("--authorization-key-encoding <ENCODING>")
     );
+}
+
+#[test]
+fn common_slips_get_a_tip() {
+    let tip = "tip: `run` takes the scenario as an option: run --scenario charge-session";
+    for (args, wanted, present) in [
+        (&["run", "charge-session"][..], tip, true),
+        // `suite` takes names positionally: no tip there.
+        (&["suite", "x", "--nope"], "takes the scenario", false),
+        (&["--reconnect", "maybe"], "yes, no, on, off", true),
+        (&["--api-listen", "9341"], "127.0.0.1:9341", true),
+    ] {
+        let output = run(&with_url(args), &[]);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        let text = stderr(&output);
+        assert_eq!(text.contains(wanted), present, "{args:?}: {text}");
+    }
 }
 
 #[test]

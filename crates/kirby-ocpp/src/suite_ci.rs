@@ -73,6 +73,8 @@ pub(crate) struct CiRow {
     pub(crate) name: String,
     /// File path of the scenario; `None` for built-ins and rows without a file.
     pub(crate) file: Option<String>,
+    /// The line of `file` where the failed step starts, when it is known.
+    pub(crate) line: Option<usize>,
     /// `passed`, `failed`, `error` or `skipped`.
     pub(crate) status: &'static str,
     pub(crate) duration_ms: u64,
@@ -80,6 +82,22 @@ pub(crate) struct CiRow {
     pub(crate) flaky: bool,
     /// Why the scenario failed, or why an earlier attempt of a flaky one failed.
     pub(crate) message: Option<String>,
+}
+
+/// Most bytes of a scenario file read to find the lines of its steps.
+pub(crate) const MAX_SCAN_BYTES: u64 = 4 * 1024 * 1024;
+
+/// The 1-based line numbers of the top-level `[[steps]]` headers of a scenario file, in order.
+pub(crate) fn step_header_lines(text: &str) -> Vec<usize> {
+    text.lines()
+        .enumerate()
+        .filter(|(_, line)| {
+            line.trim().strip_prefix("[[steps]]").is_some_and(|rest| {
+                rest.trim_start().is_empty() || rest.trim_start().starts_with('#')
+            })
+        })
+        .map(|(index, _)| index + 1)
+        .collect()
 }
 
 /// Escapes the message of a workflow command (`%`, CR and LF).
@@ -99,12 +117,16 @@ fn escape_property(text: &str) -> String {
 pub(crate) fn workflow_command(
     level: &str,
     file: Option<&str>,
+    at: Option<usize>,
     title: &str,
     message: &str,
 ) -> String {
     let mut line = format!("::{level} ");
     if let Some(file) = file {
         let _ = write!(line, "file={},", escape_property(&escape_unsafe(file)));
+        if let Some(at) = at {
+            let _ = write!(line, "line={at},");
+        }
     }
     let _ = write!(
         line,
@@ -125,12 +147,14 @@ pub(crate) fn annotations(rows: &[CiRow]) -> Vec<String> {
                 "failed" | "error" => Some(workflow_command(
                     "error",
                     file,
+                    row.line,
                     &row.name,
                     row.message.as_deref().unwrap_or("failed"),
                 )),
                 "passed" if row.flaky => Some(workflow_command(
                     "warning",
                     file,
+                    row.line,
                     &row.name,
                     &format!(
                         "flaky: passed on attempt {} after a failure ({})",
@@ -323,6 +347,7 @@ mod tests {
         let line = workflow_command(
             "error",
             Some("dir/a,b:c.toml"),
+            None,
             "100% a,b:c",
             "line one\nline two\r100%",
         );
@@ -341,12 +366,38 @@ mod tests {
         CiRow {
             name: name.to_owned(),
             file: Some(format!("{name}.toml")),
+            line: None,
             status,
             duration_ms: 1234,
             attempts: if flaky { 2 } else { 1 },
             flaky,
             message: message.map(str::to_owned),
         }
+    }
+
+    #[test]
+    fn step_headers_are_found_by_line() {
+        let text = "name = \"x\"\n\n[[steps]]\naction = \"plug\"\n  [[steps]]  # second\n\
+                    action = \"authorize\"\n[[steps.steps]]\n# [[steps]]\nnote = \"[[steps]]\"\n";
+        assert_eq!(step_header_lines(text), [3, 5]);
+        let inline = step_header_lines("steps = [{action = \"plug\"}]\n");
+        assert_eq!(inline, Vec::<usize>::new());
+    }
+
+    #[test]
+    fn an_annotation_names_the_line_of_the_failed_step() {
+        let message = "step 2 authorize: expected Accepted";
+        let mut row = ci("bad", "failed", false, Some(message));
+        row.line = Some(8);
+        assert_eq!(
+            annotations(&[row])[0],
+            "::error file=bad.toml,line=8,title=bad::step 2 authorize: expected Accepted"
+        );
+        // Without a file there is no line either.
+        let mut row = ci("builtin", "failed", false, Some("x"));
+        row.file = None;
+        row.line = Some(3);
+        assert_eq!(annotations(&[row])[0], "::error title=builtin::x");
     }
 
     #[test]

@@ -177,7 +177,6 @@ pub struct Cli {
     /// SoC in percent at the start of each transaction [default: 20]; needs --ev-battery-wh
     #[arg(help_heading = "EV", global = true,
         long, value_name = "PERCENT", value_parser = clap::value_parser!(u8).range(0..=100),
-        requires = "ev_battery_wh"
     )]
     pub ev_soc: Option<u8>,
 
@@ -185,14 +184,12 @@ pub struct Cli {
     /// --ev-battery-wh
     #[arg(help_heading = "EV", global = true,
         long, value_name = "PERCENT", value_parser = clap::value_parser!(u8).range(1..=100),
-        requires = "ev_battery_wh"
     )]
     pub ev_target_soc: Option<u8>,
 
     /// Most power the EV accepts in watts [default: --nominal-power-w]; needs --ev-battery-wh
     #[arg(help_heading = "EV", global = true,
         long, value_name = "WATTS", value_parser = clap::value_parser!(u32).range(1..),
-        requires = "ev_battery_wh"
     )]
     pub ev_max_power_w: Option<u32>,
 
@@ -203,8 +200,7 @@ pub struct Cli {
         global = true,
         long,
         value_name = "VERSION",
-        value_enum,
-        requires = "ev_battery_wh"
+        value_enum
     )]
     pub ev_iso15118: Option<EvIsoChoice>,
 
@@ -215,8 +211,7 @@ pub struct Cli {
         global = true,
         long,
         value_name = "MODE",
-        value_enum,
-        requires = "ev_battery_wh"
+        value_enum
     )]
     pub ev_control_mode: Option<EvControlChoice>,
 
@@ -224,7 +219,6 @@ pub struct Cli {
     /// --ev-battery-wh
     #[arg(help_heading = "EV", global = true,
         long, value_name = "SECONDS", value_parser = clap::value_parser!(u32).range(1..),
-        requires = "ev_battery_wh"
     )]
     pub ev_departure_s: Option<u32>,
 
@@ -232,7 +226,6 @@ pub struct Cli {
     /// needs --ev-battery-wh
     #[arg(help_heading = "EV", global = true,
         long, value_name = "WATTS", value_parser = clap::value_parser!(u32).range(1..),
-        requires = "ev_battery_wh"
     )]
     pub ev_max_discharge_w: Option<u32>,
 
@@ -240,7 +233,6 @@ pub struct Cli {
     /// --ev-battery-wh
     #[arg(help_heading = "EV", global = true,
         long, value_name = "PERCENT", value_parser = clap::value_parser!(u8).range(0..=100),
-        requires = "ev_battery_wh"
     )]
     pub ev_min_soc: Option<u8>,
 
@@ -255,7 +247,8 @@ pub struct Cli {
     #[arg(help_heading = "Station", global = true, long, env = "KIRBY_OCPP_STATE_DIR", value_name = "PATH", value_parser = non_empty_path)]
     pub state_dir: Option<PathBuf>,
 
-    /// OCPP version the station speaks: ocpp1.6, ocpp2.0.1 or ocpp2.1
+    /// OCPP version the station speaks: ocpp1.6, ocpp2.0.1 or ocpp2.1 (also 1.6, 2.0.1, 2.1);
+    /// unless set, `run` takes it from the scenario file's ocpp_version
     #[arg(
         help_heading = "Connection",
         global = true,
@@ -283,7 +276,7 @@ pub struct Cli {
     /// Enable or disable automatic reconnect after an unexpected disconnect
     #[arg(help_heading = "Reconnect", global = true,
         long, env = "OCPP_RECONNECT", value_name = "BOOL", default_value_t = true,
-        action = ArgAction::Set, value_parser = BoolishValueParser::new()
+        action = ArgAction::Set, value_parser = bool_word(), ignore_case = true
     )]
     pub reconnect: bool,
 
@@ -364,7 +357,7 @@ pub struct Cli {
     /// Go back to the previous SecurityProfile when the Central System cannot be reached with a newly set one
     #[arg(help_heading = "TLS", global = true,
         long, env = "OCPP_SECURITY_PROFILE_FALLBACK", value_name = "BOOL", default_value_t = true,
-        action = ArgAction::Set, value_parser = BoolishValueParser::new()
+        action = ArgAction::Set, value_parser = bool_word(), ignore_case = true
     )]
     pub security_profile_fallback: bool,
 
@@ -385,7 +378,8 @@ pub struct Cli {
         help_heading = "API",
         long,
         env = "OCPP_API_LISTEN",
-        value_name = "ADDR"
+        value_name = "ADDR",
+        value_parser = listen_addr
     )]
     pub api_listen: Option<SocketAddr>,
 
@@ -547,6 +541,16 @@ must not contain `;`. Examples: --rule Reset=reject --rule GetConfiguration=dela
     /// a configuration file (they are refused with OCPP 2.x).
     #[arg(skip)]
     pub v16_only_given: Vec<&'static str>,
+
+    /// Whether the protocol came from `--protocol`, `OCPP_PROTOCOL` or a configuration file
+    /// rather than the default (`run` then takes it from the scenario file).
+    #[arg(skip)]
+    pub protocol_explicit: bool,
+
+    /// Whether `--state-dir` itself was typed on the command line (not only
+    /// `KIRBY_OCPP_STATE_DIR` or a configuration file).
+    #[arg(skip)]
+    pub state_dir_flag: bool,
 }
 
 /// Flags that exist for OCPP 1.6 only, with their argument ids.
@@ -564,13 +568,13 @@ const V16_ONLY_FLAGS: &[(&str, &str)] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum ProtocolChoice {
     /// OCPP 1.6J (the default).
-    #[value(name = "ocpp1.6")]
+    #[value(name = "ocpp1.6", alias = "1.6")]
     V16,
     /// OCPP 2.0.1.
-    #[value(name = "ocpp2.0.1")]
+    #[value(name = "ocpp2.0.1", alias = "2.0.1")]
     V201,
     /// OCPP 2.1.
-    #[value(name = "ocpp2.1")]
+    #[value(name = "ocpp2.1", alias = "2.1")]
     V21,
 }
 
@@ -582,6 +586,16 @@ impl ProtocolChoice {
             Self::V16 => Protocol::V16,
             Self::V201 => Protocol::V201,
             Self::V21 => Protocol::V21,
+        }
+    }
+
+    /// The choice for a core protocol.
+    #[must_use]
+    pub fn of(protocol: Protocol) -> Self {
+        match protocol {
+            Protocol::V201 => Self::V201,
+            Protocol::V21 => Self::V21,
+            _ => Self::V16,
         }
     }
 }
@@ -1148,7 +1162,9 @@ impl Cli {
     /// `--version` and usage errors like `Parser::parse`.
     pub fn parse_args() -> Self {
         use clap::FromArgMatches;
-        let mut matches = crate::settings::parse_matches(std::env::args_os().collect());
+        let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+        let state_dir_flag = names_flag(&args, "--state-dir");
+        let mut matches = crate::settings::parse_matches(args);
         if matches.subcommand_name() == Some("ctl") {
             eprintln!(
                 "error: `ctl` must be the first argument (kirby-ocpp ctl ...); station flags do not apply to it"
@@ -1172,9 +1188,15 @@ impl Cli {
             })
             .map(|(_, flag)| *flag)
             .collect();
+        let protocol_explicit = matches!(
+            matches.value_source("protocol"),
+            Some(clap::parser::ValueSource::CommandLine | clap::parser::ValueSource::EnvVariable)
+        );
         let mut cli = Self::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
         cli.id_explicit = id_explicit;
         cli.v16_only_given = v16_only_given;
+        cli.protocol_explicit = protocol_explicit;
+        cli.state_dir_flag = state_dir_flag;
         cli
     }
 
@@ -1426,11 +1448,34 @@ impl Cli {
         }
     }
 
+    /// The EV flags given that only apply with `--ev-battery-wh`.
+    fn ev_companions(&self) -> Vec<&'static str> {
+        [
+            ("--ev-soc", self.ev_soc.is_some()),
+            ("--ev-target-soc", self.ev_target_soc.is_some()),
+            ("--ev-max-power-w", self.ev_max_power_w.is_some()),
+            ("--ev-iso15118", self.ev_iso15118.is_some()),
+            ("--ev-control-mode", self.ev_control_mode.is_some()),
+            ("--ev-departure-s", self.ev_departure_s.is_some()),
+            ("--ev-max-discharge-w", self.ev_max_discharge_w.is_some()),
+            ("--ev-min-soc", self.ev_min_soc.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(flag, given)| given.then_some(flag))
+        .collect()
+    }
+
     /// The EV model of `--ev-battery-wh` and its companions, with the SoC range checked here
     /// so that the error names the flags.
     fn ev_config(&self) -> Result<Option<EvConfig>, String> {
         let Some(battery_wh) = self.ev_battery_wh else {
-            return Ok(None);
+            return match self.ev_companions().first() {
+                Some(flag) => Err(format!(
+                    "{flag} needs --ev-battery-wh, the capacity of the simulated EV battery \
+                     (for example --ev-battery-wh 60000)"
+                )),
+                None => Ok(None),
+            };
         };
         let mut ev = EvConfig::new(battery_wh);
         ev.initial_soc = self.ev_soc.unwrap_or(ev.initial_soc);
@@ -1536,6 +1581,106 @@ fn non_empty(value: &str) -> Result<String, String> {
 
 fn non_empty_path(value: &str) -> Result<PathBuf, String> {
     non_empty(value).map(PathBuf::from)
+}
+
+/// The words of a BOOL flag: those `BoolishValueParser` accepts, listed in the help and in
+/// the error of a wrong value.
+fn bool_word() -> impl clap::builder::TypedValueParser<Value = bool> {
+    use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser as _};
+    PossibleValuesParser::new([
+        PossibleValue::new("true").alias("t"),
+        PossibleValue::new("false").alias("f"),
+        PossibleValue::new("yes").alias("y"),
+        PossibleValue::new("no").alias("n"),
+        PossibleValue::new("on"),
+        PossibleValue::new("off"),
+        PossibleValue::new("1"),
+        PossibleValue::new("0"),
+    ])
+    .map(|word| {
+        matches!(
+            word.to_ascii_lowercase().as_str(),
+            "true" | "t" | "yes" | "y" | "on" | "1"
+        )
+    })
+}
+
+/// A listen address `HOST:PORT`; a port alone or a bad address gets an example.
+fn listen_addr(value: &str) -> Result<SocketAddr, String> {
+    value.parse().map_err(|_| {
+        if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
+            format!("give HOST:PORT, for example 127.0.0.1:{value}")
+        } else {
+            "give HOST:PORT with an IP address, for example 127.0.0.1:9200 or [::1]:9200".to_owned()
+        }
+    })
+}
+
+/// Whether the command line names `flag` (`--flag VALUE` or `--flag=VALUE`) before `--`.
+fn names_flag(args: &[std::ffi::OsString], flag: &str) -> bool {
+    args.iter()
+        .skip(1)
+        .take_while(|arg| *arg != "--")
+        .filter_map(|arg| arg.to_str())
+        .any(|arg| {
+            arg.strip_prefix(flag)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
+        })
+}
+
+#[cfg(test)]
+mod flag_tests {
+    use super::*;
+
+    #[test]
+    fn names_flag_sees_both_spellings_before_the_separator() {
+        let args =
+            |list: &[&str]| -> Vec<std::ffi::OsString> { list.iter().map(Into::into).collect() };
+        let flag = "--state-dir";
+        assert!(names_flag(&args(&["k", flag, "d", "run"]), flag));
+        assert!(names_flag(&args(&["k", "--state-dir=d"]), flag));
+        assert!(!names_flag(&args(&["k", "--state-dirs", "d"]), flag));
+        assert!(!names_flag(&args(&["k", "--", flag]), flag));
+        assert!(!names_flag(&args(&["--state-dir"]), "--state-dir"));
+    }
+
+    #[test]
+    fn bool_words_and_listen_addresses() {
+        use clap::Parser as _;
+        let parse = |args: &[&str]| {
+            let mut all = vec!["kirby-ocpp", "--url", "ws://h/x"];
+            all.extend_from_slice(args);
+            Cli::try_parse_from(all)
+        };
+        for (word, on) in [("YES", true), ("off", false), ("t", true), ("0", false)] {
+            let cli = parse(&["--reconnect", word]).unwrap();
+            assert_eq!(cli.reconnect, on, "{word}");
+        }
+        let error = parse(&["--reconnect", "maybe"]).unwrap_err().to_string();
+        assert!(
+            error.contains("[possible values: true, false, yes, no, on, off, 1, 0]"),
+            "{error}"
+        );
+        let error = parse(&["--api-listen", "9341"]).unwrap_err().to_string();
+        assert!(error.contains("for example 127.0.0.1:9341"), "{error}");
+        let error = parse(&["--api-listen", "localhost:1"])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("HOST:PORT"), "{error}");
+        assert!(parse(&["--api-listen", "[::1]:0"]).is_ok());
+    }
+
+    #[test]
+    fn protocol_accepts_the_scenario_spelling() {
+        for (text, choice) in [
+            ("1.6", ProtocolChoice::V16),
+            ("2.0.1", ProtocolChoice::V201),
+            ("2.1", ProtocolChoice::V21),
+            ("ocpp2.1", ProtocolChoice::V21),
+        ] {
+            assert_eq!(ProtocolChoice::from_str(text, false), Ok(choice), "{text}");
+        }
+    }
 }
 
 #[cfg(test)]

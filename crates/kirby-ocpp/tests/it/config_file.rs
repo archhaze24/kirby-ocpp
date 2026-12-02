@@ -570,6 +570,21 @@ fn ev_iso15118_flags_are_validated_and_round_trip_through_the_ev_table() {
         let error = rejected(&all, &[]);
         assert!(error.contains(needle), "{args:?}: {error}");
     }
+    // The error names the flag and the fix, not a usage line of unrelated flags.
+    let args = [
+        "--url",
+        URL,
+        "--ev-iso15118",
+        "20",
+        "run",
+        "--scenario",
+        "x",
+    ];
+    let error = rejected(&args, &[]);
+    assert!(
+        error.contains("error: --ev-iso15118 needs --ev-battery-wh") && !error.contains("Usage:"),
+        "{error}"
+    );
     let text = print(
         &[
             "--url",
