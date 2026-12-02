@@ -1,0 +1,61 @@
+# Why a CSMS test case of test-cases.toml has no check in conformance/csms/. A case that is
+# neither checked nor listed here has no check yet. docs/csms-coverage.md is generated from
+# both files and the checks; a test keeps them in step.
+
+[[not_checked]]
+reason = "A scenario cannot offer several WebSocket subprotocols; `kirby-ocpp check --protocol ocpp2.0.1 --ws-subprotocol ocpp0.1` covers the refused offer"
+cases = ["TC_B_58_CSMS"]
+
+[[not_checked]]
+reason = "The station holds `DeviceDataCtrlr.ItemsPerMessage` read-only at 100, so the limit the case needs cannot be set"
+cases = ["TC_B_08_CSMS"]
+
+[[not_checked]]
+reason = "The station rejects a Reset of a single EVSE"
+cases = ["TC_B_25_CSMS", "TC_B_26_CSMS", "TC_B_27_CSMS"]
+
+[[not_checked]]
+reason = "The station cannot change its security profile (A05)"
+cases = ["TC_A_19_CSMS"]
+
+[[not_checked]]
+reason = "The station does not sign meter values"
+cases = ["TC_E_11_CSMS", "TC_J_04_CSMS", "TC_J_11_CSMS"]
+
+[[not_checked]]
+reason = "The station does not implement firmware management (UpdateFirmware, PublishFirmware, UnpublishFirmware)"
+cases = [
+    "TC_L_01_CSMS", "TC_L_02_CSMS", "TC_L_03_CSMS", "TC_L_04_CSMS", "TC_L_05_CSMS", "TC_L_06_CSMS",
+    "TC_L_07_CSMS", "TC_L_08_CSMS", "TC_L_09_CSMS", "TC_L_10_CSMS", "TC_L_11_CSMS", "TC_L_13_CSMS",
+    "TC_L_17_CSMS", "TC_L_19_CSMS", "TC_L_20_CSMS", "TC_L_21_CSMS", "TC_L_22_CSMS", "TC_L_23_CSMS",
+    "TC_L_24_CSMS",
+]
+
+[[not_checked]]
+reason = "The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring) or NotifyEvent"
+cases = [
+    "TC_N_01_CSMS", "TC_N_02_CSMS", "TC_N_03_CSMS", "TC_N_05_CSMS", "TC_N_08_CSMS", "TC_N_09_CSMS",
+    "TC_N_16_CSMS", "TC_N_17_CSMS", "TC_N_18_CSMS", "TC_N_21_CSMS", "TC_N_24_CSMS", "TC_N_44_CSMS",
+    "TC_N_47_CSMS", "TC_N_48_CSMS", "TC_N_49_CSMS", "TC_N_50_CSMS", "TC_N_60_CSMS", "TC_N_104_CSMS",
+    "TC_N_105_CSMS", "TC_N_107_CSMS",
+]
+
+[[not_checked]]
+reason = "The station does not implement GetLog"
+cases = ["TC_N_25_CSMS", "TC_N_34_CSMS", "TC_N_35_CSMS", "TC_N_36_CSMS", "TC_N_100_CSMS", "TC_N_102_CSMS", "TC_N_103_CSMS"]
+
+[[not_checked]]
+reason = "The station does not implement CustomerInformation"
+cases = [
+    "TC_N_27_CSMS", "TC_N_28_CSMS", "TC_N_29_CSMS", "TC_N_30_CSMS", "TC_N_31_CSMS", "TC_N_32_CSMS",
+    "TC_N_46_CSMS", "TC_N_62_CSMS", "TC_N_63_CSMS",
+]
+
+[[not_checked]]
+reason = "The station does not implement display messages (SetDisplayMessage, GetDisplayMessages, ClearDisplayMessage)"
+cases = [
+    "TC_O_01_CSMS", "TC_O_02_CSMS", "TC_O_03_CSMS", "TC_O_04_CSMS", "TC_O_05_CSMS", "TC_O_06_CSMS",
+    "TC_O_07_CSMS", "TC_O_08_CSMS", "TC_O_09_CSMS", "TC_O_10_CSMS", "TC_O_11_CSMS", "TC_O_12_CSMS",
+    "TC_O_13_CSMS", "TC_O_14_CSMS", "TC_O_17_CSMS", "TC_O_18_CSMS", "TC_O_19_CSMS", "TC_O_25_CSMS",
+    "TC_O_26_CSMS", "TC_O_27_CSMS", "TC_O_28_CSMS", "TC_O_100_CSMS", "TC_O_101_CSMS",
+]

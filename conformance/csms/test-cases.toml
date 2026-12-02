@@ -1,0 +1,334 @@
+# The CSMS test cases of OCPP Part 6: id, title, use cases and requirement ids, for
+# OCPP 2.0.1 Edition 4 and OCPP 2.1 Edition 2 (titles as in 2.1 Edition 2). `editions` names
+# the Part 6 editions that define the case. A test checks the CSMS checks in
+# conformance/csms/ and docs/csms-coverage.md against this list.
+
+TC_A_01_CSMS = { title = "Basic Authentication - Valid username/password combination", editions = ["2.0.1", "2.1"], use_cases = ["A00", "B01"], requirements = ["A00.FR.204", "B01.FR.02"] }
+TC_A_02_CSMS = { title = "Basic Authentication - Username does not equal ChargingStationId", editions = ["2.0.1", "2.1"], use_cases = ["A00"], requirements = ["A00.FR.204"] }
+TC_A_03_CSMS = { title = "Basic Authentication - Invalid password", editions = ["2.0.1", "2.1"], use_cases = ["A00"], requirements = ["A00.FR.204"] }
+TC_A_04_CSMS = { title = "TLS - server-side certificate - Valid certificate", editions = ["2.0.1", "2.1"], use_cases = ["A00"], requirements = ["A00.FR.306", "A00.FR.307", "A00.FR.312", "A00.FR.318", "A00.FR.321", "A00.FR.502", "A00.FR.503", "A00.FR.507", "A00.FR.508", "A00.FR.510"] }
+TC_A_06_CSMS = { title = "TLS - server-side certificate - TLS version too low", editions = ["2.0.1", "2.1"], use_cases = ["A00"], requirements = ["A00.FR.314", "A00.FR.315", "A00.FR.409", "A00.FR.416", "A00.FR.417", "A00.FR.418"] }
+TC_A_07_CSMS = { title = "TLS - Client-side certificate - valid certificate", editions = ["2.0.1", "2.1"], use_cases = ["A00"], requirements = ["A00.FR.409", "A00.FR.410", "A00.FR.415", "A00.FR.416", "A00.FR.421"] }
+TC_A_08_CSMS = { title = "TLS - Client-side certificate - Invalid certificate", editions = ["2.0.1", "2.1"], use_cases = ["A00"], requirements = ["A00.FR.405", "A00.FR.407", "A00.FR.409", "A00.FR.410"] }
+TC_A_09_CSMS = { title = "Update Charging Station Password for HTTP Basic Authentication - Accepted", editions = ["2.0.1", "2.1"], use_cases = ["A01"], requirements = ["A01.FR.02", "A01.FR.03"] }
+TC_A_10_CSMS = { title = "Update Charging Station Password for HTTP Basic Authentication - Rejected", editions = ["2.0.1", "2.1"], use_cases = ["A01"], requirements = ["A01.FR.02", "A01.FR.04", "A01.FR.05"] }
+TC_A_11_CSMS = { title = "Update Charging Station Certificate by request of CSMS - Success - Charging Station Certificate", editions = ["2.0.1", "2.1"], use_cases = ["A02", "F06"], requirements = ["A02.FR.11", "A02.FR.14", "F06.FR.01"] }
+TC_A_12_CSMS = { title = "Update Charging Station Certificate by request of CSMS - Success - V2G Certificate", editions = ["2.0.1", "2.1"], use_cases = ["A02", "F06"], requirements = ["A02.FR.11", "F06.FR.01"] }
+TC_A_14_CSMS = { title = "Update Charging Station Certificate by request of CSMS - Invalid certificate", editions = ["2.0.1", "2.1"], use_cases = ["A02"], requirements = [] }
+TC_A_19_CSMS = { title = "Upgrade Charging Station Security Profile - Accepted", editions = ["2.0.1", "2.1"], use_cases = ["A05"], requirements = ["A05.FR.04", "A05.FR.07"] }
+TC_B_01_CSMS = { title = "Cold Boot Charging Station - Accepted", editions = ["2.0.1", "2.1"], use_cases = ["B01"], requirements = ["B01.FR.02"] }
+TC_B_02_CSMS = { title = "Cold Boot Charging Station - Pending", editions = ["2.0.1", "2.1"], use_cases = ["B02"], requirements = ["B02.FR.01", "B02.FR.06"] }
+TC_B_06_CSMS = { title = "Get Variables - single value", editions = ["2.0.1", "2.1"], use_cases = ["B06"], requirements = ["B06.FR.01", "B06.FR.02", "B06.FR.03", "B06.FR.04", "B06.FR.10", "B06.FR.11"] }
+TC_B_07_CSMS = { title = "Get Variables - multiple values", editions = ["2.0.1", "2.1"], use_cases = ["B06"], requirements = ["B06.FR.01", "B06.FR.02", "B06.FR.03"] }
+TC_B_08_CSMS = { title = "Get Variables - limit to maximum number of values", editions = ["2.0.1", "2.1"], use_cases = ["B06"], requirements = ["B06.FR.05"] }
+TC_B_09_CSMS = { title = "Set Variables - single value", editions = ["2.0.1", "2.1"], use_cases = ["B05"], requirements = ["B05.FR.01", "B05.FR.02", "B05.FR.03", "B05.FR.10", "B05.FR.12"] }
+TC_B_10_CSMS = { title = "Set Variables - multiple values", editions = ["2.0.1", "2.1"], use_cases = ["B05"], requirements = ["B05.FR.01", "B05.FR.02", "B05.FR.03"] }
+TC_B_12_CSMS = { title = "Get Base Report - ConfigurationInventory", editions = ["2.0.1", "2.1"], use_cases = ["B07"], requirements = ["B07.FR.07"] }
+TC_B_13_CSMS = { title = "Get Base Report - FullInventory", editions = ["2.0.1", "2.1"], use_cases = ["B07"], requirements = ["B07.FR.08"] }
+TC_B_14_CSMS = { title = "Get Base Report - SummaryInventory", editions = ["2.0.1", "2.1"], use_cases = ["B07"], requirements = ["B07.FR.09"] }
+TC_B_18_CSMS = { title = "Get Custom Report - with componentCriteria and component/variables", editions = ["2.0.1", "2.1"], use_cases = ["B08"], requirements = ["B08.FR.01", "B08.FR.03"] }
+TC_B_20_CSMS = { title = "Reset Charging Station - Without ongoing transaction - OnIdle", editions = ["2.0.1", "2.1"], use_cases = ["B11"], requirements = ["B11.FR.04"] }
+TC_B_21_CSMS = { title = "Reset Charging Station - With Ongoing Transaction - OnIdle", editions = ["2.0.1", "2.1"], use_cases = ["B12"], requirements = ["B12.FR.01", "B12.FR.03", "E07.FR.03"] }
+TC_B_22_CSMS = { title = "Reset Charging Station - With Ongoing Transaction - Immediate", editions = ["2.0.1", "2.1"], use_cases = ["B12"], requirements = [] }
+TC_B_25_CSMS = { title = "Reset EVSE - Without ongoing transaction", editions = ["2.0.1", "2.1"], use_cases = ["B11"], requirements = ["B11.FR.04"] }
+TC_B_26_CSMS = { title = "Reset EVSE - With Ongoing Transaction - OnIdle", editions = ["2.0.1", "2.1"], use_cases = ["B12"], requirements = ["B12.FR.07"] }
+TC_B_27_CSMS = { title = "Reset EVSE - With Ongoing Transaction - Immediate", editions = ["2.0.1", "2.1"], use_cases = ["B12"], requirements = [] }
+TC_B_30_CSMS = { title = "Cold Boot Charging Station - Pending/Rejected - SecurityError", editions = ["2.0.1", "2.1"], use_cases = ["B02", "B03"], requirements = ["B02.FR.09", "B03.FR.07"] }
+TC_B_31_CSMS = { title = "Cold Boot Charging Station - Pending/Rejected - TriggerMessage", editions = ["2.0.1", "2.1"], use_cases = ["B02", "F06"], requirements = [] }
+TC_B_42_CSMS = { title = "Set new NetworkConnectionProfile - Accepted", editions = ["2.0.1", "2.1"], use_cases = ["B09"], requirements = ["B09.FR.01"] }
+TC_B_44_CSMS = { title = "Set new NetworkConnectionProfile - Failed", editions = ["2.0.1", "2.1"], use_cases = ["B09"], requirements = ["B09.FR.03"] }
+TC_B_58_CSMS = { title = "WebSocket Subprotocol validation", editions = ["2.0.1", "2.1"], use_cases = [], requirements = [] }
+TC_B_100_CSMS = { title = "Set new NetworkConnectionProfile - Identity and password", editions = ["2.1"], use_cases = ["B09"], requirements = ["B09.FR.01", "B09.FR.14"] }
+TC_B_103_CSMS = { title = "Reset ImmediateAndResume - With Ongoing Transaction - Resuming Energy Transfer", editions = ["2.1"], use_cases = ["B13"], requirements = ["B13.FR.31"] }
+TC_B_104_CSMS = { title = "Reset ImmediateAndResume - Without ongoing transaction", editions = ["2.1"], use_cases = ["B13"], requirements = [] }
+TC_B_105_CSMS = { title = "Set new NetworkConnectionProfile - Add new NetworkConfiguration using SetVariables", editions = ["2.1"], use_cases = ["B09"], requirements = ["B09.FR.29", "B09.FR.30"] }
+TC_B_116_CSMS = { title = "Reset ImmediateAndResume - With Ongoing Transaction and SmartCharging - resuming energytransfer", editions = ["2.1"], use_cases = ["B13"], requirements = ["B13.FR.31"] }
+TC_C_02_CSMS = { title = "Local start transaction - Authorization Invalid/Unknown", editions = ["2.0.1", "2.1"], use_cases = ["C01", "C04", "C06"], requirements = ["C01.FR.07", "C04.FR.01", "C06.FR.04"] }
+TC_C_06_CSMS = { title = "Local start transaction - Authorization Blocked", editions = ["2.0.1", "2.1"], use_cases = ["C01"], requirements = ["C01.FR.07"] }
+TC_C_07_CSMS = { title = "Local start transaction - Authorization Expired", editions = ["2.0.1", "2.1"], use_cases = ["C01"], requirements = ["C01.FR.07"] }
+TC_C_08_CSMS = { title = "Authorization through authorization cache - Accepted", editions = ["2.0.1", "2.1"], use_cases = ["C12"], requirements = [] }
+TC_C_20_CSMS = { title = "Authorization through authorization cache - Invalid", editions = ["2.0.1", "2.1"], use_cases = ["C12"], requirements = [] }
+TC_C_37_CSMS = { title = "Clear Authorization Data in Authorization Cache - Accepted", editions = ["2.0.1", "2.1"], use_cases = ["C11"], requirements = [] }
+TC_C_38_CSMS = { title = "Clear Authorization Data in Authorization Cache - Rejected", editions = ["2.0.1", "2.1"], use_cases = ["C11"], requirements = [] }
+TC_C_39_CSMS = { title = "Authorization by GroupId - Success", editions = ["2.0.1", "2.1"], use_cases = ["C09"], requirements = [] }
+TC_C_40_CSMS = { title = "Authorization by GroupId - Success with Local Authorization List", editions = ["2.0.1", "2.1"], use_cases = ["C09"], requirements = [] }
+TC_C_43_CSMS = { title = "Authorization by GroupId - Invalid status with Local Authorization List", editions = ["2.0.1", "2.1"], use_cases = ["C09"], requirements = [] }
+TC_C_47_CSMS = { title = "Stop Transaction with a Master Pass - With UI - All transactions", editions = ["2.0.1", "2.1"], use_cases = ["C16"], requirements = [] }
+TC_C_48_CSMS = { title = "Stop Transaction with a Master Pass - With UI - With UI - Specific transactions", editions = ["2.0.1", "2.1"], use_cases = ["C16"], requirements = [] }
+TC_C_49_CSMS = { title = "Stop Transaction with a Master Pass - Without UI", editions = ["2.0.1", "2.1"], use_cases = ["C16"], requirements = [] }
+TC_C_50_CSMS = { title = "Authorization using Contract Certificates 15118 - Online - Local contract certificate validation - Accepted", editions = ["2.0.1", "2.1"], use_cases = ["C07"], requirements = ["C07.FR.04"] }
+TC_C_51_CSMS = { title = "Authorization using Contract Certificates 15118 - Online - Local contract certificate validation - Rejected", editions = ["2.0.1", "2.1"], use_cases = ["C07"], requirements = ["C07.FR.16"] }
+TC_C_52_CSMS = { title = "Authorization using Contract Certificates 15118 - Online - Central contract certificate validation - Accepted", editions = ["2.0.1", "2.1"], use_cases = ["C07"], requirements = ["C07.FR.04", "C07.FR.05"] }
+TC_C_103_CSMS = { title = "Authorization with prepaid card - success", editions = ["2.1"], use_cases = ["C17"], requirements = ["C17.FR.01", "C17.FR.03"] }
+TC_C_104_CSMS = { title = "Authorization with prepaid card - no credit", editions = ["2.1"], use_cases = ["C17"], requirements = ["C17.FR.02"] }
+TC_C_108_CSMS = { title = "Integrated Payment Terminal - VAT number validation", editions = ["2.1"], use_cases = ["C18"], requirements = ["C18.FR.09", "C18.FR.10"] }
+TC_C_113_CSMS = { title = "Integrated Payment Terminal - Cancelation after start of transaction - stopped by EV driver", editions = ["2.1"], use_cases = ["C20"], requirements = ["C20.FR.05"] }
+TC_C_117_CSMS = { title = "Settlement at end of transaction - settled by CSMS, receipt by CSMS", editions = ["2.1"], use_cases = ["C21"], requirements = ["C21.FR.03", "C21.FR.05"] }
+TC_C_118_CSMS = { title = "Settlement at end of transaction - settled by CS, receipt by CSMS", editions = ["2.1"], use_cases = ["C21"], requirements = ["C21.FR.03"] }
+TC_C_119_CSMS = { title = "Settlement - is rejected or fails - Failed", editions = ["2.1"], use_cases = ["C22"], requirements = [] }
+TC_C_120_CSMS = { title = "Settlement - is rejected or fails - Rejected", editions = ["2.1"], use_cases = ["C22"], requirements = [] }
+TC_C_125_CSMS = { title = "Ad hoc payment via stand-alone payment terminal - central cost calculation", editions = ["2.1"], use_cases = ["C24"], requirements = ["C24.FR.01", "C24.FR.02", "C24.FR.10"] }
+TC_C_126_CSMS = { title = "Ad hoc payment via stand-alone payment terminal - local cost calculation", editions = ["2.1"], use_cases = ["C24"], requirements = ["C24.FR.01", "C24.FR.02", "C24.FR.10"] }
+TC_C_131_CSMS = { title = "Ad hoc payment via static or dynamic QR code - success", editions = ["2.1"], use_cases = ["C25"], requirements = ["C25.FR.07", "C25.FR.09", "C25.FR.20", "C25.FR.21", "C25.FR.23", "C25.FR.24", "C25.FR.40", "C25.FR.41"] }
+TC_C_132_CSMS = { title = "Ad hoc payment via static or dynamic QR code - invalid URL parameters", editions = ["2.1"], use_cases = ["C25"], requirements = ["C25.FR.09"] }
+TC_C_133_CSMS = { title = "Ad hoc payment via static or dynamic QR code - invalid totp", editions = ["2.1"], use_cases = ["C25"], requirements = ["C25.FR.07", "C25.FR.08"] }
+TC_D_01_CSMS = { title = "Send Local Authorization List - Full", editions = ["2.0.1", "2.1"], use_cases = ["D01"], requirements = [] }
+TC_D_02_CSMS = { title = "Send Local Authorization List - Differential Update", editions = ["2.0.1", "2.1"], use_cases = ["D01"], requirements = [] }
+TC_D_03_CSMS = { title = "Send Local Authorization List - Differential Remove", editions = ["2.0.1", "2.1"], use_cases = ["D01"], requirements = [] }
+TC_D_04_CSMS = { title = "Send Local Authorization List - Full with empty list", editions = ["2.0.1", "2.1"], use_cases = ["D01"], requirements = [] }
+TC_D_08_CSMS = { title = "Get Local List Version - Success", editions = ["2.0.1", "2.1"], use_cases = ["D02"], requirements = [] }
+TC_D_09_CSMS = { title = "Get Local List Version - No list available", editions = ["2.0.1", "2.1"], use_cases = ["D02"], requirements = [] }
+TC_E_01_CSMS = { title = "Start transaction options - PowerPathClosed", editions = ["2.0.1", "2.1"], use_cases = ["E01"], requirements = ["E01.FR.05"] }
+TC_E_02_CSMS = { title = "Start transaction options - EnergyTransfer", editions = ["2.0.1", "2.1"], use_cases = ["E01"], requirements = ["E01.FR.06"] }
+TC_E_03_CSMS = { title = "Local start transaction - Cable plugin first - Success", editions = ["2.0.1", "2.1"], use_cases = ["E02"], requirements = ["E02.FR.02"] }
+TC_E_04_CSMS = { title = "Local start transaction - Authorization first - Success", editions = ["2.0.1", "2.1"], use_cases = ["E03"], requirements = ["E03.FR.02"] }
+TC_E_07_CSMS = { title = "Stop transaction options - PowerPathClosed - Local stop", editions = ["2.0.1", "2.1"], use_cases = ["E06"], requirements = ["E06.FR.06"] }
+TC_E_08_CSMS = { title = "Stop transaction options - EnergyTransfer stopped - StopAuthorized", editions = ["2.0.1", "2.1"], use_cases = ["E06"], requirements = ["E06.FR.07"] }
+TC_E_09_CSMS = { title = "Start transaction options - EVConnected", editions = ["2.0.1", "2.1"], use_cases = ["E01"], requirements = ["E01.FR.02"] }
+TC_E_10_CSMS = { title = "Start transaction options - Authorized - Local", editions = ["2.0.1", "2.1"], use_cases = ["E01"], requirements = ["E01.FR.03"] }
+TC_E_11_CSMS = { title = "Start transaction options - DataSigned", editions = ["2.0.1", "2.1"], use_cases = ["E01"], requirements = ["E01.FR.04"] }
+TC_E_12_CSMS = { title = "Start transaction options - ParkingBayOccupied", editions = ["2.0.1", "2.1"], use_cases = ["E01"], requirements = ["E01.FR.01"] }
+TC_E_14_CSMS = { title = "Stop transaction options - EVDisconnected - Charging Station side", editions = ["2.0.1", "2.1"], use_cases = ["E06"], requirements = ["E06.FR.02"] }
+TC_E_15_CSMS = { title = "Stop transaction options - StopAuthorized - Local", editions = ["2.0.1", "2.1"], use_cases = ["E06"], requirements = ["E06.FR.03"] }
+TC_E_16_CSMS = { title = "Stop transaction options - Deauthorized - Invalid idToken", editions = ["2.0.1", "2.1"], use_cases = ["E06"], requirements = ["E06.FR.04", "E01.FR.11", "E01.FR.12"] }
+TC_E_17_CSMS = { title = "Stop transaction options - Deauthorized - EV side disconnect", editions = ["2.0.1", "2.1"], use_cases = ["E06"], requirements = ["E06.FR.04"] }
+TC_E_19_CSMS = { title = "Stop transaction options - ParkingBayUnoccupied", editions = ["2.0.1", "2.1"], use_cases = ["E06"], requirements = ["E06.FR.01"] }
+TC_E_20_CSMS = { title = "Stop transaction options - EVDisconnected - EV side (able to charge IEC 61851-1 EV)", editions = ["2.0.1", "2.1"], use_cases = ["E06", "E10"], requirements = ["E06.FR.02"] }
+TC_E_21_CSMS = { title = "Stop transaction options - StopAuthorized - Remote", editions = ["2.0.1", "2.1"], use_cases = ["E06", "F03"], requirements = ["E06.FR.03", "F03.FR.01", "F03.FR.09", "F03.FR.10"] }
+TC_E_22_CSMS = { title = "Stop transaction options - EnergyTransfer stopped - SuspendedEV", editions = ["2.0.1", "2.1"], use_cases = ["E06"], requirements = ["E06.FR.07"] }
+TC_E_26_CSMS = { title = "Disconnect cable on EV-side - Suspend transaction", editions = ["2.0.1", "2.1"], use_cases = ["E10"], requirements = ["E10.FR.01"] }
+TC_E_29_CSMS = { title = "Check Transaction status - Transaction with id ongoing - with message in queue", editions = ["2.0.1", "2.1"], use_cases = ["E14"], requirements = ["E14.FR.02", "E14.FR.04"] }
+TC_E_30_CSMS = { title = "Check Transaction status - Transaction with id ongoing - without message in queue", editions = ["2.0.1", "2.1"], use_cases = ["E14"], requirements = ["E14.FR.02", "E14.FR.05"] }
+TC_E_31_CSMS = { title = "Check Transaction status - Transaction with id ended - with message in queue", editions = ["2.0.1", "2.1"], use_cases = ["E14"], requirements = ["E14.FR.03", "E14.FR.04"] }
+TC_E_33_CSMS = { title = "Check Transaction status - Without transactionId - with message in queue", editions = ["2.0.1", "2.1"], use_cases = ["E14"], requirements = ["E14.FR.06", "E14.FR.07"] }
+TC_E_34_CSMS = { title = "Check Transaction status - Without transactionId - without message in queue", editions = ["2.0.1", "2.1"], use_cases = ["E14"], requirements = ["E14.FR.06", "E14.FR.08"] }
+TC_E_38_CSMS = { title = "Local start transaction - EV not ready", editions = ["2.0.1", "2.1"], use_cases = ["E03"], requirements = [] }
+TC_E_39_CSMS = { title = "Stop transaction options - Deauthorized - timeout", editions = ["2.0.1", "2.1"], use_cases = ["E03", "E06"], requirements = ["E03.FR.04", "E03.FR.05", "E06.FR.04"] }
+TC_E_53_CSMS = { title = "Reset Sequence Number - CSMS accepting seqNo = 0 at start of transaction", editions = ["2.0.1", "2.1"], use_cases = ["E01"], requirements = ["E01.FR.07"] }
+TC_E_102_CSMS = { title = "Transactions with fixed cost, energy or time - CSMS and CS both specify limits", editions = ["2.1"], use_cases = ["E16"], requirements = ["E16.FR.01", "E16.FR.02", "E16.FR.03"] }
+TC_E_106_CSMS = { title = "Transactions with fixed cost, energy or time - CS specifies energy limit", editions = ["2.1"], use_cases = ["E16"], requirements = [] }
+TC_E_107_CSMS = { title = "Transactions with fixed cost, energy or time - CS specifies time limit", editions = ["2.1"], use_cases = ["E16"], requirements = [] }
+TC_E_108_CSMS = { title = "Transactions with fixed cost, energy or time - CS calculates costs and specifies limit", editions = ["2.1"], use_cases = ["E16"], requirements = [] }
+TC_E_109_CSMS = { title = "Transactions with fixed cost, energy or time - CSMS calculates costs and specifies cost limit", editions = ["2.1"], use_cases = ["E16"], requirements = ["E16.FR.02", "E16.FR.11"] }
+TC_E_110_CSMS = { title = "Transactions with fixed cost, energy or time - CSMS specifies energy limit", editions = ["2.1"], use_cases = ["E16"], requirements = ["E16.FR.02"] }
+TC_E_111_CSMS = { title = "Transactions with fixed cost, energy or time - CSMS specifies time limit", editions = ["2.1"], use_cases = ["E16"], requirements = ["E16.FR.02"] }
+TC_E_113_CSMS = { title = "Resuming transaction after interruption - TxResumptionTimeout not expired - TxAllowEnergyTransferResumption is true", editions = ["2.1"], use_cases = ["E17"], requirements = ["E17.FR.15"] }
+TC_E_117_CSMS = { title = "Set Charging Profile - Resuming transaction after interruption - TxResumptionTimeout not expired - TxAllowEnergyTransferResumption is true", editions = ["2.1"], use_cases = ["E17"], requirements = ["E17.FR.15"] }
+TC_F_01_CSMS = { title = "Remote start transaction - Cable plugin first", editions = ["2.0.1", "2.1"], use_cases = ["F01"], requirements = [] }
+TC_F_02_CSMS = { title = "Remote start transaction - Remote start first - AuthorizeRemoteStart is true", editions = ["2.0.1", "2.1"], use_cases = ["F02"], requirements = ["F02.FR.01", "F01.FR.01"] }
+TC_F_03_CSMS = { title = "Remote start transaction - Remote start first - AuthorizeRemoteStart is false", editions = ["2.0.1", "2.1"], use_cases = ["F02"], requirements = ["F02.FR.01", "F01.FR.02"] }
+TC_F_04_CSMS = { title = "Remote start transaction - Remote start first - Cable plugin timeout", editions = ["2.0.1", "2.1"], use_cases = ["F02", "E03"], requirements = ["E03.FR.04", "E03.FR.05"] }
+TC_F_06_CSMS = { title = "Remote unlock Connector - Without ongoing transaction - Accepted", editions = ["2.0.1", "2.1"], use_cases = ["F05"], requirements = [] }
+TC_F_11_CSMS = { title = "Trigger message - MeterValues - Specific EVSE", editions = ["2.0.1", "2.1"], use_cases = ["F06"], requirements = ["F06.FR.01", "F06.FR.02"] }
+TC_F_12_CSMS = { title = "Trigger message - MeterValues - All EVSE", editions = ["2.0.1", "2.1"], use_cases = ["F06"], requirements = ["F06.FR.01"] }
+TC_F_13_CSMS = { title = "Trigger message - TransactionEvent - Specific EVSE", editions = ["2.0.1", "2.1"], use_cases = ["F06"], requirements = ["F06.FR.01", "F06.FR.02"] }
+TC_F_14_CSMS = { title = "Trigger message - TransactionEvent - All EVSE", editions = ["2.0.1", "2.1"], use_cases = ["F06"], requirements = ["F06.FR.01"] }
+TC_F_15_CSMS = { title = "Trigger message - LogStatusNotification - Idle", editions = ["2.0.1", "2.1"], use_cases = ["F06"], requirements = ["F06.FR.01"] }
+TC_F_18_CSMS = { title = "Trigger message - FirmwareStatusNotification - Idle", editions = ["2.0.1", "2.1"], use_cases = ["F06"], requirements = ["F06.FR.01"] }
+TC_F_20_CSMS = { title = "Trigger message - Heartbeat", editions = ["2.0.1", "2.1"], use_cases = ["F06"], requirements = ["F06.FR.01"] }
+TC_F_23_CSMS = { title = "Trigger message - StatusNotification - Specific EVSE - Available", editions = ["2.0.1", "2.1"], use_cases = ["F06"], requirements = ["F06.FR.01", "F06.FR.02", "F06.FR.13"] }
+TC_F_24_CSMS = { title = "Trigger message - StatusNotification - Specific EVSE - Occupied", editions = ["2.0.1", "2.1"], use_cases = ["F06"], requirements = ["F06.FR.01", "F06.FR.02", "F06.FR.13"] }
+TC_F_27_CSMS = { title = "Trigger message - NotImplemented", editions = ["2.0.1", "2.1"], use_cases = ["F06"], requirements = ["F06.FR.08"] }
+TC_F_100_CSMS = { title = "Trigger message - CustomTrigger", editions = ["2.1"], use_cases = ["F06"], requirements = [] }
+TC_G_03_CSMS = { title = "Change Availability EVSE - Operative to inoperative", editions = ["2.0.1", "2.1"], use_cases = ["G03"], requirements = [] }
+TC_G_04_CSMS = { title = "Change Availability EVSE - Inoperative to operative", editions = ["2.0.1", "2.1"], use_cases = ["G03"], requirements = [] }
+TC_G_05_CSMS = { title = "Change Availability Charging Station - Operative to inoperative", editions = ["2.0.1", "2.1"], use_cases = ["G04"], requirements = [] }
+TC_G_06_CSMS = { title = "Change Availability Charging Station - Inoperative to operative", editions = ["2.0.1", "2.1"], use_cases = ["G04"], requirements = [] }
+TC_G_07_CSMS = { title = "Change Availability Connector - Operative to inoperative", editions = ["2.0.1", "2.1"], use_cases = ["G03"], requirements = [] }
+TC_G_08_CSMS = { title = "Change Availability Connector - Inoperative to operative", editions = ["2.0.1", "2.1"], use_cases = ["G03"], requirements = [] }
+TC_G_11_CSMS = { title = "Change Availability EVSE - With ongoing transaction", editions = ["2.0.1", "2.1"], use_cases = ["G03"], requirements = [] }
+TC_G_14_CSMS = { title = "Change Availability Charging Station - With ongoing transaction", editions = ["2.0.1", "2.1"], use_cases = ["G04"], requirements = [] }
+TC_G_17_CSMS = { title = "Change Availability Connector - With ongoing transaction", editions = ["2.0.1", "2.1"], use_cases = ["G03"], requirements = [] }
+TC_G_20_CSMS = { title = "Connector status Notification - Lock Failure", editions = ["2.0.1", "2.1"], use_cases = ["G05"], requirements = ["G05.FR.03"] }
+TC_H_01_CSMS = { title = "Reserve a specific EVSE - Accepted - Valid idToken", editions = ["2.0.1", "2.1"], use_cases = ["H01", "H03"], requirements = [] }
+TC_H_07_CSMS = { title = "Reserve a specific EVSE - Reservation Ended / not used", editions = ["2.0.1", "2.1"], use_cases = ["H01", "H04"], requirements = [] }
+TC_H_08_CSMS = { title = "Reserve an unspecified EVSE - Accepted", editions = ["2.0.1", "2.1"], use_cases = ["H01", "H03"], requirements = [] }
+TC_H_14_CSMS = { title = "Reserve an unspecified EVSE - Amount of EVSEs available equals the amount of reservations", editions = ["2.0.1", "2.1"], use_cases = ["H01"], requirements = [] }
+TC_H_15_CSMS = { title = "Reserve a connector with a specific type - Success", editions = ["2.0.1", "2.1"], use_cases = ["H01", "H03"], requirements = [] }
+TC_H_17_CSMS = { title = "Cancel reservation of an EVSE - Success", editions = ["2.0.1", "2.1"], use_cases = ["H02"], requirements = [] }
+TC_H_19_CSMS = { title = "Reserve a specific EVSE - Use a reserved EVSE with GroupId", editions = ["2.0.1", "2.1"], use_cases = ["H01", "H03"], requirements = [] }
+TC_H_20_CSMS = { title = "Charging Station cancels reservation when Faulted", editions = ["2.0.1", "2.1"], use_cases = ["H01"], requirements = [] }
+TC_H_22_CSMS = { title = "Reserve a specific EVSE - Configured to Reject", editions = ["2.0.1", "2.1"], use_cases = ["H01"], requirements = [] }
+TC_I_01_CSMS = { title = "Show EV Driver running total cost during charging - costUpdatedRequest", editions = ["2.0.1", "2.1"], use_cases = ["I02"], requirements = ["I02.FR.01"] }
+TC_I_02_CSMS = { title = "Show EV Driver Final Total Cost After Charging", editions = ["2.0.1", "2.1"], use_cases = ["I03"], requirements = ["I03.FR.02"] }
+TC_I_101_CSMS = { title = "Set Default Tariff - startTimeOfDay, endTimeOfDay", editions = ["2.1"], use_cases = ["I07", "I12"], requirements = [] }
+TC_I_102_CSMS = { title = "Set Default Tariff - TariffMaxElements", editions = ["2.1"], use_cases = ["I07", "I11"], requirements = [] }
+TC_I_105_CSMS = { title = "Set Default Tariff - TariffConditionsSupported is false", editions = ["2.1"], use_cases = ["I07"], requirements = [] }
+TC_I_106_CSMS = { title = "Set Default Tariff - validations", editions = ["2.1"], use_cases = ["I07", "I09"], requirements = [] }
+TC_I_109_CSMS = { title = "Receive Driver Tariff - Goodflow", editions = ["2.1"], use_cases = ["I08"], requirements = ["I08.FR.01"] }
+TC_I_110_CSMS = { title = "Clear Tariffs - DefaultTariff", editions = ["2.1"], use_cases = ["I10"], requirements = [] }
+TC_I_113_CSMS = { title = "Local Cost Calculation - Change transaction tariff - TariffMaxElements", editions = ["2.1"], use_cases = ["I11"], requirements = [] }
+TC_I_114_CSMS = { title = "Local Cost Calculation - Change transaction tariff - TariffConditionsSupported is false", editions = ["2.1"], use_cases = ["I11"], requirements = [] }
+TC_I_115_CSMS = { title = "Local Cost Calculation - Change transaction tariff - TariffConditionsSupported is true", editions = ["2.1"], use_cases = ["I11"], requirements = [] }
+TC_I_122_CSMS = { title = "Local Cost Calculation - Cost Details of Transaction", editions = ["2.1"], use_cases = ["I12"], requirements = [] }
+TC_J_01_CSMS = { title = "Clock-aligned Meter Values - No transaction ongoing", editions = ["2.0.1", "2.1"], use_cases = ["J01"], requirements = ["J01.FR.18"] }
+TC_J_02_CSMS = { title = "Clock-aligned Meter Values - Transaction ongoing", editions = ["2.0.1", "2.1"], use_cases = ["J01"], requirements = ["J01.FR.18"] }
+TC_J_03_CSMS = { title = "Clock-aligned Meter Values - EventType Ended", editions = ["2.0.1", "2.1"], use_cases = ["J01"], requirements = ["J01.FR.18"] }
+TC_J_04_CSMS = { title = "Clock-aligned Meter Values - Signed", editions = ["2.0.1", "2.1"], use_cases = ["J01"], requirements = ["J01.FR.21"] }
+TC_J_07_CSMS = { title = "Sampled Meter Values - EventType Started - EVSE known", editions = ["2.0.1", "2.1"], use_cases = ["J02"], requirements = ["J02.FR.19"] }
+TC_J_08_CSMS = { title = "Sampled Meter Values - Context Transaction.Begin - EVSE not known", editions = ["2.0.1", "2.1"], use_cases = ["J02"], requirements = ["J02.FR.19"] }
+TC_J_09_CSMS = { title = "Sampled Meter Values - EventType Updated", editions = ["2.0.1", "2.1"], use_cases = ["J02"], requirements = ["J02.FR.19"] }
+TC_J_10_CSMS = { title = "Sampled Meter Values - EventType Ended", editions = ["2.0.1", "2.1"], use_cases = ["J02"], requirements = ["J02.FR.19"] }
+TC_J_11_CSMS = { title = "Sampled Meter Values - Signed", editions = ["2.0.1", "2.1"], use_cases = ["J02"], requirements = ["J02.FR.21"] }
+TC_K_01_CSMS = { title = "Set Charging Profile - TxDefaultProfile - Specific EVSE", editions = ["2.0.1", "2.1"], use_cases = ["K01"], requirements = ["K01.FR.31"] }
+TC_K_02_CSMS = { title = "Set Charging Profile - TxProfile without ongoing transaction on the specified EVSE", editions = ["2.0.1", "2.1"], use_cases = ["K01"], requirements = [] }
+TC_K_03_CSMS = { title = "Set Charging Profile - ChargingStationMaxProfile", editions = ["2.0.1", "2.1"], use_cases = ["K01"], requirements = ["K01.FR.31", "K01.FR.38"] }
+TC_K_04_CSMS = { title = "Replace charging profile - With chargingProfileId", editions = ["2.0.1", "2.1"], use_cases = [], requirements = [] }
+TC_K_05_CSMS = { title = "Clear Charging Profile - With chargingProfileId", editions = ["2.0.1", "2.1"], use_cases = ["K10"], requirements = ["K10.FR.02"] }
+TC_K_06_CSMS = { title = "Clear Charging Profile - With stackLevel/purpose combination for one profile", editions = ["2.0.1", "2.1"], use_cases = ["K10"], requirements = ["K10.FR.02"] }
+TC_K_08_CSMS = { title = "Clear Charging Profile - Without previous charging profile", editions = ["2.0.1", "2.1"], use_cases = ["K10"], requirements = [] }
+TC_K_10_CSMS = { title = "Set Charging Profile - TxDefaultProfile - All EVSE", editions = ["2.0.1", "2.1"], use_cases = ["K01"], requirements = ["K01.FR.31"] }
+TC_K_15_CSMS = { title = "Set Charging Profile - Not Supported", editions = ["2.0.1", "2.1"], use_cases = ["K01"], requirements = [] }
+TC_K_19_CSMS = { title = "Set Charging Profile - ChargingProfileKind is Recurring", editions = ["2.0.1", "2.1"], use_cases = ["K01"], requirements = [] }
+TC_K_29_CSMS = { title = "Get Charging Profile - EvseId 0", editions = ["2.0.1", "2.1"], use_cases = ["K09"], requirements = ["K09.FR.03"] }
+TC_K_30_CSMS = { title = "Get Charging Profile - EvseId > 0", editions = ["2.0.1", "2.1"], use_cases = ["K09"], requirements = ["K09.FR.03"] }
+TC_K_31_CSMS = { title = "Get Charging Profile - No EvseId", editions = ["2.0.1", "2.1"], use_cases = ["K09"], requirements = ["K09.FR.03"] }
+TC_K_32_CSMS = { title = "Get Charging Profile - chargingProfileId", editions = ["2.0.1", "2.1"], use_cases = ["K09"], requirements = ["K09.FR.03"] }
+TC_K_33_CSMS = { title = "Get Charging Profile - EvseId > 0 + stackLevel", editions = ["2.0.1", "2.1"], use_cases = ["K09"], requirements = ["K09.FR.03"] }
+TC_K_34_CSMS = { title = "Get Charging Profile - EvseId > 0 + chargingLimitSource", editions = ["2.0.1", "2.1"], use_cases = ["K09"], requirements = ["K09.FR.03"] }
+TC_K_35_CSMS = { title = "Get Charging Profile - EvseId > 0 + chargingProfilePurpose", editions = ["2.0.1", "2.1"], use_cases = ["K09"], requirements = ["K09.FR.03"] }
+TC_K_36_CSMS = { title = "Get Charging Profile - EvseId > 0 + chargingProfilePurpose + stackLevel", editions = ["2.0.1", "2.1"], use_cases = ["K09"], requirements = ["K09.FR.03"] }
+TC_K_37_CSMS = { title = "Remote start transaction with charging profile - Success", editions = ["2.0.1", "2.1"], use_cases = ["K05", "F01"], requirements = ["K05.FR.02", "F01.FR.08", "F01.FR.09", "F01.FR.11"] }
+TC_K_43_CSMS = { title = "Get Composite Schedule - Specific EVSE", editions = ["2.0.1", "2.1"], use_cases = ["K08"], requirements = ["K08.FR.01"] }
+TC_K_44_CSMS = { title = "Get Composite Schedule - Charging Station", editions = ["2.0.1", "2.1"], use_cases = ["K08"], requirements = ["K08.FR.01"] }
+TC_K_48_CSMS = { title = "EMS Control - Set / Update External Charging Limit (not on a transaction)", editions = ["2.0.1", "2.1"], use_cases = ["K12"], requirements = [] }
+TC_K_50_CSMS = { title = "EMS Control - Reset / release external charging limit - Without ongoing transaction", editions = ["2.0.1", "2.1"], use_cases = ["K13"], requirements = [] }
+TC_K_51_CSMS = { title = "EMS Control - Reset / release external charging limit - With ongoing transaction", editions = ["2.0.1", "2.1"], use_cases = ["K13"], requirements = [] }
+TC_K_52_CSMS = { title = "EMS Control - Set / Update External Charging Limit (not on a transaction) - ChargingStationExternalConstraints in report", editions = ["2.0.1", "2.1"], use_cases = ["K12"], requirements = [] }
+TC_K_53_CSMS = { title = "Charging with load leveling based on High Level Communication - Success", editions = ["2.0.1", "2.1"], use_cases = ["K15"], requirements = ["K15.FR.02", "K15.FR.03", "K15.FR.05", "K15.FR.07", "K15.FR.11"] }
+TC_K_55_CSMS = { title = "Charging with load leveling based on High Level Communication - EV charging profile exceeds limits", editions = ["2.0.1", "2.1"], use_cases = ["K15", "K16", "K17"], requirements = ["K15.FR.12", "K15.FR.13", "K16.FR.07", "K16.FR.08", "K17.FR.12", "K17.FR.13"] }
+TC_K_57_CSMS = { title = "Renegotiating a Charging Schedule ISO 15118-20 - Initiated by EV", editions = ["2.0.1", "2.1"], use_cases = ["K17"], requirements = ["K17.FR.02", "K17.FR.03", "K17.FR.05", "K17.FR.07", "K17.FR.11"] }
+TC_K_58_CSMS = { title = "Renegotiating a Charging Schedule ISO 15118-2 - Initiated by CSMS", editions = ["2.0.1", "2.1"], use_cases = ["K16"], requirements = ["K16.FR.06"] }
+TC_K_59_CSMS = { title = "Renegotiating a Charging Schedule ISO 15118-2 - Initiated by CSMS - Send NotifyEVChargingNeeds", editions = ["2.0.1", "2.1"], use_cases = ["K16"], requirements = ["K16.FR.12"] }
+TC_K_60_CSMS = { title = "Set Charging Profile - TxProfile with ongoing transaction on the specified EVSE", editions = ["2.0.1", "2.1"], use_cases = ["K01"], requirements = ["K01.FR.03", "K01.FR.31"] }
+TC_K_70_CSMS = { title = "Set Charging Profile - Multiple Profiles", editions = ["2.0.1", "2.1"], use_cases = [], requirements = [] }
+TC_K_100_CSMS = { title = "Set Charging Profile - maxOfflineDuration", editions = ["2.1"], use_cases = ["K01"], requirements = [] }
+TC_K_101_CSMS = { title = "Set Charging Profile - Change operation mode", editions = ["2.1"], use_cases = ["K01"], requirements = [] }
+TC_K_102_CSMS = { title = "Set Charging Profile - limitAtSoc", editions = ["2.1"], use_cases = ["K01"], requirements = ["K01.FR.104"] }
+TC_K_104_CSMS = { title = "Set Charging Profile - PriorityCharging", editions = ["2.1"], use_cases = ["K01"], requirements = ["K01.FR.72", "K01.FR.73"] }
+TC_K_106_CSMS = { title = "Set Charging Profile - randomizedDelay", editions = ["2.1"], use_cases = ["K01"], requirements = ["K01.FR.96"] }
+TC_K_109_CSMS = { title = "EMS Control - Set Charging Profile - MaxExternalConstraintsId", editions = ["2.1"], use_cases = ["K01"], requirements = ["K01.FR.80"] }
+TC_K_113_CSMS = { title = "Renegotiating a Charging Schedule ISO 15118-20 - Initiated by CSMS", editions = ["2.1"], use_cases = ["K16"], requirements = ["K16.FR.06"] }
+TC_K_114_CSMS = { title = "Renegotiating a Charging Schedule ISO 15118-20 - Initiated by EV", editions = ["2.1"], use_cases = ["K17"], requirements = ["K17.FR.02", "K17.FR.03", "K17.FR.05", "K17.FR.07", "K17.FR.08", "K17.FR.11"] }
+TC_K_115_CSMS = { title = "ISO 15118-20 Dynamic Control Mode - Success", editions = ["2.1"], use_cases = ["K17", "K19"], requirements = ["K17.FR.02", "K17.FR.03", "K17.FR.05", "K17.FR.07", "K17.FR.08", "K17.FR.11", "K17.FR.19", "K19.FR.02", "K19.FR.03", "K19.FR.05", "K19.FR.07", "K19.FR.08"] }
+TC_K_117_CSMS = { title = "ISO 15118-20 Dynamic Control Mode - Adjusting charging schedule", editions = ["2.1"], use_cases = ["K20"], requirements = ["K20.FR.03"] }
+TC_K_118_CSMS = { title = "Priority Charging - Requesting priority charging remotely", editions = ["2.1"], use_cases = ["K21"], requirements = ["K21.FR.09", "K21.FR.10"] }
+TC_K_121_CSMS = { title = "Dynamic charging profiles from CSMS - Pull", editions = ["2.1"], use_cases = ["K28"], requirements = ["K28.FR.01", "K28.FR.02", "K28.FR.07", "K28.FR.12"] }
+TC_K_126_CSMS = { title = "ISO 15118-20 Dynamic Control Mode - Sets no charging profile", editions = ["2.1"], use_cases = ["K19"], requirements = ["K19.FR.02", "K19.FR.04"] }
+TC_L_01_CSMS = { title = "Secure Firmware Update - Installation successful", editions = ["2.0.1", "2.1"], use_cases = ["L01"], requirements = ["L01.FR.01", "L01.FR.11", "L01.FR.15"] }
+TC_L_02_CSMS = { title = "Secure Firmware Update - InstallScheduled", editions = ["2.0.1", "2.1"], use_cases = ["L01"], requirements = ["L01.FR.01", "L01.FR.11", "L01.FR.15"] }
+TC_L_03_CSMS = { title = "Secure Firmware Update - DownloadScheduled", editions = ["2.0.1", "2.1"], use_cases = ["L01"], requirements = ["L01.FR.01", "L01.FR.11", "L01.FR.15"] }
+TC_L_04_CSMS = { title = "Secure Firmware Update - RevokedCertificate", editions = ["2.0.1", "2.1"], use_cases = ["L01"], requirements = ["L01.FR.01"] }
+TC_L_05_CSMS = { title = "Secure Firmware Update - InvalidCertificate", editions = ["2.0.1", "2.1"], use_cases = ["L01"], requirements = ["L01.FR.01"] }
+TC_L_06_CSMS = { title = "Secure Firmware Update - InvalidSignature", editions = ["2.0.1", "2.1"], use_cases = ["L01"], requirements = ["L01.FR.01", "L01.FR.11"] }
+TC_L_07_CSMS = { title = "Secure Firmware Update - DownloadFailed", editions = ["2.0.1", "2.1"], use_cases = ["L01"], requirements = ["L01.FR.01", "L01.FR.11"] }
+TC_L_08_CSMS = { title = "Secure Firmware Update - InstallVerificationFailed", editions = ["2.0.1", "2.1"], use_cases = ["L01"], requirements = ["L01.FR.01", "L01.FR.11"] }
+TC_L_09_CSMS = { title = "Secure Firmware Update - InstallationFailed", editions = ["2.0.1", "2.1"], use_cases = ["L01"], requirements = ["L01.FR.01", "L01.FR.11"] }
+TC_L_10_CSMS = { title = "Secure Firmware Update - AcceptedCanceled", editions = ["2.0.1", "2.1"], use_cases = ["L01"], requirements = ["L01.FR.01", "L01.FR.11", "L01.FR.24"] }
+TC_L_11_CSMS = { title = "Secure Firmware Update - Unable to cancel", editions = ["2.0.1", "2.1"], use_cases = ["L01"], requirements = ["L01.FR.01", "L01.FR.11", "L01.FR.27"] }
+TC_L_13_CSMS = { title = "Secure Firmware Update - Unable to download/install firmware with ongoing transaction - AllowNewSessionsPendingFirmwareUpdate is false", editions = ["2.0.1", "2.1"], use_cases = ["L01"], requirements = ["L01.FR.01", "L01.FR.11"] }
+TC_L_17_CSMS = { title = "Publish Firmware - Published", editions = ["2.0.1", "2.1"], use_cases = ["L03"], requirements = [] }
+TC_L_19_CSMS = { title = "Publish Firmware - Invalid Checksum", editions = ["2.0.1", "2.1"], use_cases = ["L03"], requirements = [] }
+TC_L_20_CSMS = { title = "Publish Firmware - PublishFailed", editions = ["2.0.1", "2.1"], use_cases = ["L03"], requirements = [] }
+TC_L_21_CSMS = { title = "Unpublish Firmware - Unpublished", editions = ["2.0.1", "2.1"], use_cases = ["L04"], requirements = [] }
+TC_L_22_CSMS = { title = "Unpublish Firmware - NoFirmware", editions = ["2.0.1", "2.1"], use_cases = ["L04"], requirements = [] }
+TC_L_23_CSMS = { title = "Unpublish Firmware - Download Ongoing", editions = ["2.0.1", "2.1"], use_cases = ["L04"], requirements = [] }
+TC_L_24_CSMS = { title = "Publish Firmware - Download failed", editions = ["2.0.1", "2.1"], use_cases = ["L03"], requirements = [] }
+TC_M_01_CSMS = { title = "Install CA certificate - CSMSRootCertificate", editions = ["2.0.1", "2.1"], use_cases = ["M05"], requirements = ["M05.FR.01"] }
+TC_M_02_CSMS = { title = "Install CA certificate - ManufacturerRootCertificate", editions = ["2.0.1", "2.1"], use_cases = ["M05"], requirements = ["M05.FR.01"] }
+TC_M_03_CSMS = { title = "Install CA certificate - V2GRootCertificate", editions = ["2.0.1", "2.1"], use_cases = ["M05"], requirements = ["M05.FR.01"] }
+TC_M_04_CSMS = { title = "Install CA certificate - MORootCertificate", editions = ["2.0.1", "2.1"], use_cases = ["M05"], requirements = ["M05.FR.01"] }
+TC_M_05_CSMS = { title = "Install CA certificate - Failed", editions = ["2.0.1", "2.1"], use_cases = ["M05"], requirements = ["M05.FR.01", "M05.FR.03"] }
+TC_M_12_CSMS = { title = "Retrieve certificates from Charging Station - CSMSRootCertificate", editions = ["2.0.1", "2.1"], use_cases = ["M03"], requirements = ["M03.FR.01"] }
+TC_M_13_CSMS = { title = "Retrieve certificates from Charging Station - ManufacturerRootCertificate", editions = ["2.0.1", "2.1"], use_cases = ["M03"], requirements = ["M03.FR.01"] }
+TC_M_14_CSMS = { title = "Retrieve certificates from Charging Station - V2GRootCertificate", editions = ["2.0.1", "2.1"], use_cases = ["M03"], requirements = ["M03.FR.01"] }
+TC_M_15_CSMS = { title = "Retrieve certificates from Charging Station - V2GCertificateChain", editions = ["2.0.1", "2.1"], use_cases = ["M03"], requirements = ["M03.FR.01", "M03.FR.05"] }
+TC_M_16_CSMS = { title = "Retrieve certificates from Charging Station - MORootCertificate", editions = ["2.0.1", "2.1"], use_cases = ["M03"], requirements = ["M03.FR.01"] }
+TC_M_17_CSMS = { title = "Retrieve certificates from Charging Station - CSMSRootCertificate & ManufacturerRootCertificate", editions = ["2.0.1", "2.1"], use_cases = ["M03"], requirements = ["M03.FR.01"] }
+TC_M_18_CSMS = { title = "Retrieve certificates from Charging Station - All certificateTypes", editions = ["2.0.1", "2.1"], use_cases = ["M03"], requirements = ["M03.FR.01"] }
+TC_M_19_CSMS = { title = "Retrieve certificates from Charging Station - No matching certificate found", editions = ["2.0.1", "2.1"], use_cases = ["M03"], requirements = ["M03.FR.01", "M03.FR.02"] }
+TC_M_20_CSMS = { title = "Delete a certificate from a Charging Station - Success", editions = ["2.0.1", "2.1"], use_cases = ["M04"], requirements = ["M04.FR.01", "M04.FR.07"] }
+TC_M_21_CSMS = { title = "Delete a certificate from a Charging Station - Failed", editions = ["2.0.1", "2.1"], use_cases = ["M04"], requirements = ["M04.FR.01", "M04.FR.07"] }
+TC_M_24_CSMS = { title = "Get Charging Station Certificate status - Success", editions = ["2.0.1", "2.1"], use_cases = ["M06"], requirements = ["M06.FR.01", "M06.FR.02", "M06.FR.03", "M06.FR.08", "M06.FR.09"] }
+TC_M_26_CSMS = { title = "Certificate Installation EV - Success", editions = ["2.0.1", "2.1"], use_cases = ["M01"], requirements = ["M01.FR.01"] }
+TC_M_28_CSMS = { title = "Certificate Update EV - Success", editions = ["2.0.1", "2.1"], use_cases = ["M02"], requirements = ["M02.FR.01"] }
+TC_M_100_CSMS = { title = "Certificate Installation EV - ISO 15118-20 - Success", editions = ["2.1"], use_cases = ["M01"], requirements = ["M01.FR.02", "M01.FR.05"] }
+TC_M_101_CSMS = { title = "Install CA certificate - OEMRootCertificate", editions = ["2.1"], use_cases = ["M05"], requirements = ["M05.FR.01"] }
+TC_N_01_CSMS = { title = "Get Monitoring Report - with monitoringCriteria", editions = ["2.0.1", "2.1"], use_cases = ["N02"], requirements = ["N02.FR.05", "N02.FR.10"] }
+TC_N_02_CSMS = { title = "Get Monitoring Report - with component/variable", editions = ["2.0.1", "2.1"], use_cases = ["N02"], requirements = ["N02.FR.05", "N02.FR.10"] }
+TC_N_03_CSMS = { title = "Get Monitoring Report - with component criteria and component/variable", editions = ["2.0.1", "2.1"], use_cases = ["N02"], requirements = ["N02.FR.05", "N02.FR.10"] }
+TC_N_05_CSMS = { title = "Set Monitoring Base - success", editions = ["2.0.1", "2.1"], use_cases = ["N03"], requirements = ["N03.FR.03", "N03.FR.04", "N03.FR.05"] }
+TC_N_08_CSMS = { title = "Set Variable Monitoring - One SetMonitoringData element", editions = ["2.0.1", "2.1"], use_cases = ["N04"], requirements = ["N04.FR.01", "N04.FR.02", "N04.FR.17"] }
+TC_N_09_CSMS = { title = "Set Variable Monitoring - Multiple elements on different component and variable", editions = ["2.0.1", "2.1"], use_cases = ["N04"], requirements = ["N04.FR.01", "N04.FR.02", "N04.FR.17"] }
+TC_N_16_CSMS = { title = "Set Monitoring Level - Success", editions = ["2.0.1", "2.1"], use_cases = ["N05"], requirements = ["N05.FR.01"] }
+TC_N_17_CSMS = { title = "Set Monitoring Level - Out of range", editions = ["2.0.1", "2.1"], use_cases = ["N05"], requirements = ["N05.FR.02"] }
+TC_N_18_CSMS = { title = "Clear Monitoring - Too many elements", editions = ["2.0.1", "2.1"], use_cases = ["N06"], requirements = ["N06.FR.04"] }
+TC_N_21_CSMS = { title = "Alert Event - HardWiredMonitor", editions = ["2.0.1", "2.1"], use_cases = ["N07"], requirements = ["N07.FR.03"] }
+TC_N_24_CSMS = { title = "Set Variable Monitoring - Periodic event", editions = ["2.0.1", "2.1"], use_cases = ["N08"], requirements = ["N08.FR.02"] }
+TC_N_25_CSMS = { title = "Retrieve Log Information - Diagnostics Log - Success", editions = ["2.0.1", "2.1"], use_cases = ["N01"], requirements = [] }
+TC_N_27_CSMS = { title = "Get Customer Information - Accepted + data", editions = ["2.0.1", "2.1"], use_cases = ["N09"], requirements = ["N09.FR.01", "N09.FR.04"] }
+TC_N_28_CSMS = { title = "Get Customer Information - Accepted + no data", editions = ["2.0.1", "2.1"], use_cases = ["N09"], requirements = ["N09.FR.01", "N09.FR.04"] }
+TC_N_29_CSMS = { title = "Get Customer Information - Not Accepted", editions = ["2.0.1", "2.1"], use_cases = ["N09"], requirements = ["N09.FR.01", "N09.FR.04"] }
+TC_N_30_CSMS = { title = "Clear Customer Information - Clear and report + data", editions = ["2.0.1", "2.1"], use_cases = ["N10"], requirements = ["N10.FR.08"] }
+TC_N_31_CSMS = { title = "Clear Customer Information - Clear and report + no data", editions = ["2.0.1", "2.1"], use_cases = ["N10"], requirements = ["N10.FR.08"] }
+TC_N_32_CSMS = { title = "Clear Customer Information - Clear and no report", editions = ["2.0.1", "2.1"], use_cases = ["N10"], requirements = ["N10.FR.08"] }
+TC_N_34_CSMS = { title = "Retrieve Log Information - Rejected", editions = ["2.0.1", "2.1"], use_cases = ["N01"], requirements = [] }
+TC_N_35_CSMS = { title = "Retrieve Log Information - Security Log - Success", editions = ["2.0.1", "2.1"], use_cases = ["N01"], requirements = [] }
+TC_N_36_CSMS = { title = "Retrieve Log Information - Second Request", editions = ["2.0.1", "2.1"], use_cases = ["N01"], requirements = [] }
+TC_N_44_CSMS = { title = "Clear Monitoring - Rejected", editions = ["2.0.1", "2.1"], use_cases = ["N06"], requirements = [] }
+TC_N_46_CSMS = { title = "Clear Customer Information - Update Local Authorization List", editions = ["2.0.1", "2.1"], use_cases = ["N10"], requirements = ["N10.FR.02", "N10.FR.08", "D01.FR.01", "D01.FR.06", "D01.FR.18"] }
+TC_N_47_CSMS = { title = "Get Monitoring report - Report all", editions = ["2.0.1", "2.1"], use_cases = ["N02"], requirements = [] }
+TC_N_48_CSMS = { title = "Alert Event - Variable monitoring on write only", editions = ["2.0.1", "2.1"], use_cases = ["N07"], requirements = [] }
+TC_N_49_CSMS = { title = "Alert Event - LowerThreshold/UpperThreshold cleared after reboot", editions = ["2.0.1", "2.1"], use_cases = ["N07"], requirements = [] }
+TC_N_50_CSMS = { title = "Alert Event - Periodic Triggered", editions = ["2.0.1", "2.1"], use_cases = ["N07"], requirements = [] }
+TC_N_60_CSMS = { title = "Get Monitoring Report - with component criteria and list of components/variables", editions = ["2.0.1", "2.1"], use_cases = ["N02"], requirements = ["N02.FR.05", "N02.FR.10"] }
+TC_N_62_CSMS = { title = "Clear Customer Information - Clear and report - customerIdentifier", editions = ["2.0.1", "2.1"], use_cases = ["N10"], requirements = ["N10.FR.08"] }
+TC_N_63_CSMS = { title = "Clear Customer Information - Clear and report - customerCertificate", editions = ["2.0.1", "2.1"], use_cases = ["N10"], requirements = ["N10.FR.08"] }
+TC_N_100_CSMS = { title = "Retrieve Log Information - DataCollectorLog - Success", editions = ["2.1"], use_cases = ["N01"], requirements = [] }
+TC_N_102_CSMS = { title = "Retrieve Log Information - Authentication - HTTP", editions = ["2.1"], use_cases = ["N01"], requirements = ["N01.FR.26", "N01.FR.27", "N01.FR.28"] }
+TC_N_103_CSMS = { title = "Retrieve Log Information - Authentication - HTTPS", editions = ["2.1"], use_cases = ["N01"], requirements = ["N01.FR.26", "N01.FR.27", "N01.FR.28"] }
+TC_N_104_CSMS = { title = "Get Monitoring report - TargetDeltaMonitoring", editions = ["2.1"], use_cases = ["N02"], requirements = [] }
+TC_N_105_CSMS = { title = "Set Variable Monitoring - Set Frequent Periodic Variable Monitoring - Periodic", editions = ["2.1"], use_cases = ["N11", "N14", "N15"], requirements = ["N11.FR.06", "N11.FR.08", "N14.FR.01", "N15.FR.02"] }
+TC_N_107_CSMS = { title = "Set Variable Monitoring - Get Periodic Event Streams - Goodflow", editions = ["2.1"], use_cases = ["N12"], requirements = ["N12.FR.01"] }
+TC_O_01_CSMS = { title = "Set Display Message - Success", editions = ["2.0.1", "2.1"], use_cases = ["O01"], requirements = [] }
+TC_O_02_CSMS = { title = "Get all Display Messages - Success", editions = ["2.0.1", "2.1"], use_cases = ["O03"], requirements = [] }
+TC_O_03_CSMS = { title = "Get all Display Messages - No DisplayMessages configured", editions = ["2.0.1", "2.1"], use_cases = ["O03"], requirements = [] }
+TC_O_04_CSMS = { title = "Clear Display Message - Success", editions = ["2.0.1", "2.1"], use_cases = ["O05"], requirements = [] }
+TC_O_05_CSMS = { title = "Clear Display Message - Unknown Key", editions = ["2.0.1", "2.1"], use_cases = ["O05"], requirements = [] }
+TC_O_06_CSMS = { title = "Set Display Message - Specific transaction - Success", editions = ["2.0.1", "2.1"], use_cases = ["O02"], requirements = [] }
+TC_O_07_CSMS = { title = "Get a Specific Display Message - Id", editions = ["2.0.1", "2.1"], use_cases = ["O04"], requirements = [] }
+TC_O_08_CSMS = { title = "Get a Specific Display Message - Priority", editions = ["2.0.1", "2.1"], use_cases = ["O04"], requirements = [] }
+TC_O_09_CSMS = { title = "Get a Specific Display Message - State", editions = ["2.0.1", "2.1"], use_cases = ["O04"], requirements = [] }
+TC_O_10_CSMS = { title = "Set Display Message - Specific transaction - UnknownTransaction", editions = ["2.0.1", "2.1"], use_cases = ["O02"], requirements = [] }
+TC_O_11_CSMS = { title = "Get a Specific Display Message - Unknown parameters", editions = ["2.0.1", "2.1"], use_cases = ["O04"], requirements = [] }
+TC_O_12_CSMS = { title = "Set Display Message - Replace DisplayMessage", editions = ["2.0.1", "2.1"], use_cases = ["O06"], requirements = [] }
+TC_O_13_CSMS = { title = "Set Display Message - Display message at StartTime", editions = ["2.0.1", "2.1"], use_cases = ["O01"], requirements = [] }
+TC_O_14_CSMS = { title = "Set Display Message - Remove message after EndTime", editions = ["2.0.1", "2.1"], use_cases = ["O01"], requirements = [] }
+TC_O_17_CSMS = { title = "Set Display Message - NotSupportedPriority", editions = ["2.0.1", "2.1"], use_cases = ["O01"], requirements = [] }
+TC_O_18_CSMS = { title = "Set Display Message - NotSupportedState", editions = ["2.0.1", "2.1"], use_cases = ["O01"], requirements = [] }
+TC_O_19_CSMS = { title = "Set Display Message - NotSupportedMessageFormat", editions = ["2.0.1", "2.1"], use_cases = ["O01"], requirements = [] }
+TC_O_25_CSMS = { title = "Set Display Message - Send Specific state", editions = ["2.0.1", "2.1"], use_cases = ["O01"], requirements = [] }
+TC_O_26_CSMS = { title = "Set Display Message - Rejected", editions = ["2.0.1", "2.1"], use_cases = ["O01"], requirements = [] }
+TC_O_27_CSMS = { title = "Set Display Message - Specific transaction - Display message at StartTime", editions = ["2.0.1", "2.1"], use_cases = ["O02"], requirements = [] }
+TC_O_28_CSMS = { title = "Set Display Message - Specific transaction - Remove message after EndTime", editions = ["2.0.1", "2.1"], use_cases = ["O02"], requirements = [] }
+TC_O_100_CSMS = { title = "Set Display Message - unsupported language", editions = ["2.1"], use_cases = ["O01"], requirements = [] }
+TC_O_101_CSMS = { title = "Set DisplayMessage - Language preference of the EV Driver", editions = ["2.1"], use_cases = ["O01"], requirements = [] }
+TC_P_02_CSMS = { title = "Data Transfer to the CSMS - Rejected / Unknown VendorId / Unknown MessageId", editions = ["2.0.1", "2.1"], use_cases = ["P02"], requirements = ["P02.FR.06", "P02.FR.07"] }
+TC_P_03_CSMS = { title = "CustomData - Receive custom data", editions = ["2.0.1", "2.1"], use_cases = [], requirements = [] }
+TC_Q_102_CSMS = { title = "V2X Authorisation - ISO15118-20 - Charging only (V2X control) before starting V2X - Allowed Energy Transfer modes omitted", editions = ["2.1"], use_cases = ["Q01"], requirements = ["Q01.FR.08"] }
+TC_Q_103_CSMS = { title = "V2X Authorisation - ISO15118-20 - Charging needs rejected", editions = ["2.1"], use_cases = ["Q01"], requirements = ["Q01.FR.04"] }
+TC_Q_107_CSMS = { title = "V2X Authorisation - ISO15118-20 - Charging only (V2X control) before starting V2X", editions = ["2.1"], use_cases = ["Q02"], requirements = ["Q02.FR.01", "Q02.FR.02", "Q02.FR.05"] }
+TC_Q_108_CSMS = { title = "V2X Authorisation - ISO15118-20 - Central V2X control with charging schedule", editions = ["2.1"], use_cases = ["Q03"], requirements = ["Q03.FR.01", "Q03.FR.02"] }
+TC_Q_109_CSMS = { title = "Central V2X control with dynamic CSMS setpoint - push", editions = ["2.1"], use_cases = ["Q04", "K28"], requirements = ["K28.FR.01", "K28.FR.02"] }
+TC_Q_110_CSMS = { title = "Central V2X control with dynamic CSMS setpoint - pull", editions = ["2.1"], use_cases = ["Q04", "K28"], requirements = ["K28.FR.01", "K28.FR.02", "K28.FR.07", "K28.FR.12"] }
+TC_Q_111_CSMS = { title = "External V2X control - with a charging profile from CSMS - setpoint", editions = ["2.1"], use_cases = ["Q05"], requirements = [] }
+TC_Q_112_CSMS = { title = "External V2X control - with a charging profile from CSMS - limit", editions = ["2.1"], use_cases = ["Q05"], requirements = [] }
+TC_Q_117_CSMS = { title = "Frequency Support - Central V2X control - push", editions = ["2.1"], use_cases = ["Q07", "Q04", "K28"], requirements = ["K28.FR.01", "K28.FR.02"] }
+TC_Q_120_CSMS = { title = "Frequency Support - Local V2X control - AFRR support", editions = ["2.1"], use_cases = ["Q08"], requirements = ["Q08.FR.01", "Q08.FR.02", "Q08.FR.05", "Q08.FR.12"] }
+TC_Q_121_CSMS = { title = "Frequency Support - Local V2X control", editions = ["2.1"], use_cases = ["Q08"], requirements = ["Q08.FR.01", "Q08.FR.02", "Q08.FR.05"] }
+TC_Q_124_CSMS = { title = "Local V2X control for load balancing - good flow", editions = ["2.1"], use_cases = ["Q09"], requirements = [] }
+TC_Q_125_CSMS = { title = "Idle operationMode - Idle, minimizing energy consumption - Idle with EvseSleep", editions = ["2.1"], use_cases = ["Q10"], requirements = ["Q10.FR.01"] }
+TC_R_107_CSMS = { title = "Configure DER control settings at CS", editions = ["2.1"], use_cases = ["R04"], requirements = ["R04.FR.12", "R04.FR.14"] }
+TC_R_108_CSMS = { title = "Charging station reporting a DER event", editions = ["2.1"], use_cases = ["R05"], requirements = [] }
+TC_S_102_CSMS = { title = "Battery Swap - Remote Start - not enough batteries", editions = ["2.1"], use_cases = ["S01"], requirements = [] }
+TC_S_103_CSMS = { title = "Battery Swap - Remote Start - enough batteries available", editions = ["2.1"], use_cases = ["S02", "S03", "S04"], requirements = [] }
