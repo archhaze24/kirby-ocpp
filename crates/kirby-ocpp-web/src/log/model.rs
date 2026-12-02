@@ -217,6 +217,16 @@ fn kind_of(frame: &Value) -> Kind {
     }
 }
 
+/// The payload of a CALL, SEND or CALLRESULT frame; null for the others.
+fn frame_payload(frame: &Value) -> Value {
+    let index = match frame.get(0).and_then(Value::as_u64) {
+        Some(2 | 6) => 3,
+        Some(3) => 2,
+        _ => return Value::Null,
+    };
+    frame.get(index).cloned().unwrap_or(Value::Null)
+}
+
 fn text_of(value: &Value) -> Option<String> {
     value.as_str().map(str::to_owned)
 }
@@ -244,7 +254,11 @@ pub fn from_event(event: &str, data: &Value, id: Option<&str>) -> Option<Entry> 
             };
             entry.msg_id = text_of(&data["msg_id"]);
             entry.action = text_of(&data["action"]);
-            entry.payload = data["payload"].clone();
+            entry.payload = match &data["payload"] {
+                // An older server leaves the payload of a SEND frame out.
+                Value::Null => frame_payload(&frame),
+                payload => payload.clone(),
+            };
             entry.frame = frame;
             entry
         }
@@ -563,6 +577,21 @@ mod tests {
         ] {
             assert_eq!(kind_of(&frame), kind, "{frame}");
         }
+    }
+
+    #[test]
+    fn a_send_frame_shows_its_payload() {
+        let stream = json!({"id": 1, "pending": 0, "data": [{"t": 0, "v": "7.2"}]});
+        let frame = json!([6, "5", "NotifyPeriodicEventStream", stream]);
+        let mut data = frame_event("out", &frame, Some("NotifyPeriodicEventStream"));
+        data["payload"] = stream.clone();
+        let send = from_event("frame", &data, Some("4")).unwrap();
+        assert_eq!(send.kind, Kind::Send);
+        assert_eq!(send.body(), stream);
+        // A server that leaves the payload out: it is read from the frame.
+        data["payload"] = Value::Null;
+        let older = from_event("frame", &data, Some("5")).unwrap();
+        assert_eq!(older.body(), stream);
     }
 
     #[test]

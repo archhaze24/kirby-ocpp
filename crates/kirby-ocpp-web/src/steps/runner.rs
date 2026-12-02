@@ -120,6 +120,11 @@ pub fn evidence(report: &StepReport) -> Vec<(&'static str, String)> {
     rows
 }
 
+/// What a passed step answered, as indented JSON; `None` when it has no answer.
+pub fn answer_text(answer: &StepAnswer) -> Option<String> {
+    (answer.ok && !answer.answer.is_null()).then(|| pretty(&answer.answer))
+}
+
 /// A reason as people read it: without the leading step key (`stop_tx: `, which Details
 /// shows), starting with a capital letter.
 fn reason_text(text: &str) -> String {
@@ -456,8 +461,15 @@ fn OutcomeItem(outcome: Outcome) -> impl IntoView {
                 (None, true) => None,
                 (None, false) => Some(format!("The step {}.", report.status)),
             };
+            let answered = answer_text(answer);
             view! {
                 {line.map(|line| view! { <p class="outcome-line">{line}</p> })}
+                {answered.map(|text| view! {
+                    <div class="evidence">
+                        <h5>"Answered"</h5>
+                        <pre class="json scroll">{clean_text(&text)}</pre>
+                    </div>
+                })}
                 {lines
                     .into_iter()
                     .map(|(name, text)| view! {
@@ -584,6 +596,28 @@ mod tests {
         );
         assert_eq!(message_text(""), "");
         assert_eq!(reason_text("plug: no EV."), "No EV.");
+    }
+
+    #[test]
+    fn a_passed_step_shows_its_answer() {
+        let mut answer: StepAnswer = serde_json::from_value(serde_json::json!({
+            "ok": true,
+            "step": {"status": "passed"},
+            "command": "started",
+            "answer": {"url": "https://pay.example.com/CP-1/1/123456/v1"},
+        }))
+        .unwrap();
+        let text = answer_text(&answer).unwrap();
+        assert!(
+            text.contains("\"url\": \"https://pay.example.com/CP-1/1/123456/v1\""),
+            "{text}"
+        );
+        answer.answer = Value::Null;
+        assert_eq!(answer_text(&answer), None);
+        // An older server sends no answer.
+        let old: StepAnswer =
+            serde_json::from_value(serde_json::json!({"ok": true, "step": {}})).unwrap();
+        assert_eq!(answer_text(&old), None);
     }
 
     #[test]

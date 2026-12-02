@@ -25,6 +25,20 @@ const TOKEN_KEY: &str = "kirby-ocpp-token";
 pub const LOG_CAP: usize = 2000;
 /// Entries read from the server's ring when a station opens.
 const HISTORY_LIMIT: usize = 1000;
+/// Most log pages read when a station opens (the server's ring holds 1024 events).
+const HISTORY_PAGES: usize = 4;
+
+/// The `since` of the next history page: after a full page that ends before `until` (the
+/// newest id when the first page was read), its cursor; `None` when the history is read.
+fn next_history_page(page: &LogPage, until: Option<u64>) -> Option<String> {
+    if page.entries.len() < HISTORY_LIMIT {
+        return None;
+    }
+    let cursor = page.next_cursor.as_deref()?;
+    let id = model::parse_eid(cursor)?;
+    let before = until.is_some_and(|until| id < until);
+    before.then(|| cursor.to_owned())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Link {
@@ -297,12 +311,28 @@ impl Store {
         });
     }
 
-    /// Reads what the server's ring holds of `station` and adds the rows the page does not have.
+    /// Reads the newest `HISTORY_LIMIT` entries the server's ring holds of `station` and adds
+    /// the rows the page does not have. A page starts at the oldest entry, so the pages are
+    /// followed up to the newest entry there was when the first one was read.
     pub async fn load_history(&self, station: &str) -> Result<(), ApiError> {
-        let path = format!("/v1/stations/{}/log?limit={HISTORY_LIMIT}", encode(station));
-        let page = self.get::<LogPage>(&path).await?;
-        let loaded: Vec<Entry> = page
-            .entries
+        let base = format!("/v1/stations/{}/log?limit={HISTORY_LIMIT}", encode(station));
+        let mut raw: VecDeque<api::RawEntry> = VecDeque::new();
+        let mut path = base.clone();
+        let mut until = None;
+        for _ in 0..HISTORY_PAGES {
+            let page = self.get::<LogPage>(&path).await?;
+            until = until.or_else(|| page.latest.as_deref().and_then(model::parse_eid));
+            let next = next_history_page(&page, until);
+            raw.extend(page.entries);
+            while raw.len() > HISTORY_LIMIT {
+                raw.pop_front();
+            }
+            match next {
+                Some(cursor) => path = format!("{base}&since={cursor}"),
+                None => break,
+            }
+        }
+        let loaded: Vec<Entry> = raw
             .iter()
             .filter_map(|raw| model::from_event(&raw.event, &raw.data, Some(&raw.id)))
             .collect();
@@ -428,4 +458,42 @@ impl Store {
 /// Shorthand for the shared store inside a component.
 pub fn use_store() -> Store {
     expect_context::<Store>()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(first: u64, count: u64, latest: u64) -> LogPage {
+        LogPage {
+            entries: (first..first + count)
+                .map(|id| api::RawEntry {
+                    id: id.to_string(),
+                    ..api::RawEntry::default()
+                })
+                .collect(),
+            next_cursor: (count > 0).then(|| (first + count - 1).to_string()),
+            gap: false,
+            latest: Some(latest.to_string()),
+        }
+    }
+
+    #[test]
+    fn history_pages_are_followed_to_the_newest_entry() {
+        // A full page of a ring that holds more: the next page starts after it.
+        let full = page(1, 1000, 1024);
+        let next = next_history_page(&full, Some(1024));
+        assert_eq!(next.as_deref(), Some("1000"));
+        // The rest is shorter than a page: done.
+        assert_eq!(next_history_page(&page(1001, 24, 1024), Some(1024)), None);
+        // A full page that reaches the newest entry of the first read: done, even when the
+        // station logged more since (the event stream shows those).
+        assert_eq!(next_history_page(&page(25, 1000, 1024), Some(1024)), None);
+        assert_eq!(next_history_page(&page(1, 1000, 1500), Some(1000)), None);
+        // Unknown newest id or cursor: one page only.
+        assert_eq!(next_history_page(&full, None), None);
+        let mut odd = full.clone();
+        odd.next_cursor = Some("x".to_owned());
+        assert_eq!(next_history_page(&odd, Some(1024)), None);
+    }
 }

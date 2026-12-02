@@ -53,6 +53,8 @@ pub struct Health {
 pub struct StepAnswer {
     pub ok: bool,
     pub step: StepReport,
+    /// What a passed step answered (the URL of `web_payment_url`, ...); null when none.
+    pub answer: Value,
 }
 
 /// The step entry of a run report: status, timing, message and failure evidence.
@@ -79,6 +81,8 @@ pub struct LogPage {
     pub entries: Vec<RawEntry>,
     pub next_cursor: Option<String>,
     pub gap: bool,
+    /// The id of the station's newest entry when the page was read.
+    pub latest: Option<String>,
 }
 
 /// One entry of the event ring: its id, the event name and the event object.
