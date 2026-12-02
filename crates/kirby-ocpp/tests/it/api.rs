@@ -223,7 +223,7 @@ async fn station_shapes_and_steps_keep_the_live_connection_and_transaction() {
     assert_eq!(detail["state"]["connectors"][0]["ev_connected"], false);
 
     let result = step(addr, STEPS, json!({"action":"plug","connector":1}), 200).await;
-    assert_keys(&result, &["ok", "step", "command"]);
+    assert_keys(&result, &["ok", "step", "command", "answer"]);
     assert_eq!(result["ok"], true);
     assert_eq!(result["command"], "started");
     assert_eq!(result["step"]["status"], "passed");
@@ -310,6 +310,14 @@ async fn payment_steps_run_on_a_2_1_station_only() {
     ] {
         let result = step(addr, STEPS, body.clone(), 200).await;
         assert_eq!(result["ok"], true, "{body}: {result}");
+        if body["action"] == "web_payment_url" {
+            // The step's answer carries the URL, as `capture` reads it.
+            let url = result["answer"]["url"].as_str().unwrap_or_default();
+            assert!(
+                url.starts_with("https://pay.example.com/CP-1/1/"),
+                "{result}"
+            );
+        }
     }
     let detail = settled(addr, STATION, |station| {
         station["state"]["payment"]["web_payments"][0]["url"].is_string()
@@ -361,6 +369,7 @@ async fn battery_swap_steps_run_on_a_2_1_station_only() {
     )
     .await;
     assert_eq!(result["ok"], true, "{result}");
+    assert!(result["answer"]["request_id"].is_number(), "{result}");
     let detail = settled(addr, STATION, |station| {
         station["state"]["battery_swap"]["batteries"][0]["serial"] == "EMPTY-1"
     })
@@ -539,7 +548,7 @@ async fn one_step_at_a_time_and_deadline_is_a_failed_report() {
     assert_eq!(expired["ok"], false);
     assert_eq!(expired["step"]["status"], "failed");
     assert_eq!(expired["step"]["reason"], "step timed out after 1 ms");
-    assert_keys(&expired, &["ok", "step", "command"]);
+    assert_keys(&expired, &["ok", "step", "command", "answer"]);
     assert_eq!(expired["command"], Value::Null, "a sleep sends no command");
 }
 
@@ -558,7 +567,9 @@ async fn step_reports_always_include_failure_evidence_fields() {
         ),
     ] {
         let result = step(addr, STEPS, body, 200).await;
-        assert_keys(&result, &["ok", "step", "command"]);
+        assert_keys(&result, &["ok", "step", "command", "answer"]);
+        // `plug` has no answer, and a failed step shows none.
+        assert_eq!(result["answer"], Value::Null, "{result}");
         // The station ran each command, whether the step passed or not.
         assert_eq!(result["command"], "started", "{result}");
         let Some(report) = result.get("step") else {
@@ -908,7 +919,7 @@ async fn a_timed_out_step_withdraws_a_command_that_was_not_sent() {
         // The Heartbeat stays unanswered far longer (`--call-timeout-ms`); the deadline only has
         // to leave the step time to queue its command.
         let withdrawn = step(addr, &format!("{STEPS}?timeout_ms=1000"), start_tx, 200).await;
-        assert_keys(&withdrawn, &["ok", "step", "command"]);
+        assert_keys(&withdrawn, &["ok", "step", "command", "answer"]);
         assert_eq!(withdrawn["ok"], false, "{withdrawn}");
         assert_eq!(withdrawn["command"], "withdrawn", "{withdrawn}");
         assert_eq!(

@@ -6,6 +6,7 @@
 use serde_json::{Value, json};
 
 use crate::ocpp::Protocol;
+use crate::ocpp::v2::types::IdTokenType;
 
 /// How a key is typed and checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1368,7 +1369,11 @@ pub fn catalog_json(protocol: Protocol) -> Value {
                 "title": step.title,
                 "summary": step.summary,
                 "group": step.group,
-                "fields": step.fields.iter().map(field_json).collect::<Vec<_>>(),
+                "fields": step
+                    .fields
+                    .iter()
+                    .map(|field| field_json(field, protocol))
+                    .collect::<Vec<_>>(),
                 "template": step.template(),
             })
         })
@@ -1376,9 +1381,41 @@ pub fn catalog_json(protocol: Protocol) -> Value {
     json!({"protocol": protocol.token(), "steps": steps})
 }
 
-fn field_json(field: &StepField) -> Value {
+/// The token types a step offers: OCPP 2.1 adds `DirectPayment`, `EVCCID`, `NEVI` and `VIN`
+/// to the 2.0.1 list.
+fn choices_of(values: &'static [&'static str], protocol: Protocol) -> &'static [&'static str] {
+    if protocol == Protocol::V21 && std::ptr::eq(values, TOKEN_TYPES) {
+        IdTokenType::V21_NAMES
+    } else {
+        values
+    }
+}
+
+/// The initial value as JSON of the key's type: a number, a boolean, a JSON value or text.
+fn default_json(field: &StepField) -> Value {
+    if field.default.is_empty() {
+        return Value::Null;
+    }
+    let text = || Value::String(field.default.to_owned());
+    match field.kind {
+        FieldType::Integer { .. } => field
+            .default
+            .parse::<u64>()
+            .map_or_else(|_| text(), Value::from),
+        FieldType::Boolean => field
+            .default
+            .parse::<bool>()
+            .map_or_else(|_| text(), Value::from),
+        FieldType::Json | FieldType::Object => {
+            serde_json::from_str(field.default).unwrap_or_else(|_| text())
+        }
+        FieldType::Text | FieldType::Choice(_) => text(),
+    }
+}
+
+fn field_json(field: &StepField, protocol: Protocol) -> Value {
     let choices: &[&str] = match field.kind {
-        FieldType::Choice(values) => values,
+        FieldType::Choice(values) => choices_of(values, protocol),
         _ => &[],
     };
     json!({
@@ -1386,7 +1423,7 @@ fn field_json(field: &StepField) -> Value {
         "label": field.label,
         "type": field.kind.name(),
         "choices": choices,
-        "default": (!field.default.is_empty()).then_some(field.default),
+        "default": default_json(field),
         "required": field.required,
         "hint": field.hint,
     })
@@ -1539,5 +1576,72 @@ mod tests {
             "connector"
         );
         assert_eq!(find(Protocol::V21, "plug").unwrap().fields[0].name, "evse");
+    }
+
+    /// The `default` of a field as the catalog of `protocol` serves it.
+    fn served(protocol: Protocol, step: &str, key: &str) -> Value {
+        let catalog = catalog_json(protocol);
+        let step = catalog["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == step)
+            .unwrap()
+            .clone();
+        step["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["name"] == key)
+            .unwrap()
+            .clone()
+    }
+
+    #[test]
+    fn defaults_have_the_type_of_their_key() {
+        assert_eq!(served(Protocol::V201, "plug", "evse")["default"], json!(1));
+        assert_eq!(
+            served(Protocol::V16, "plug", "connector")["default"],
+            json!(1)
+        );
+        assert_eq!(
+            served(Protocol::V201, "send_raw", "validate")["default"],
+            json!(true)
+        );
+        assert_eq!(
+            served(Protocol::V201, "send_raw", "payload")["default"],
+            json!({})
+        );
+        assert_eq!(
+            served(Protocol::V201, "start_tx", "type")["default"],
+            json!("ISO14443")
+        );
+        // Every default parses as its type, in every protocol.
+        for protocol in PROTOCOLS {
+            for step in steps(protocol) {
+                for field in step.fields {
+                    let value = default_json(field);
+                    let ok = match field.kind {
+                        _ if field.default.is_empty() => value.is_null(),
+                        FieldType::Integer { .. } => value.is_u64(),
+                        FieldType::Boolean => value.is_boolean(),
+                        FieldType::Object => value.is_object(),
+                        FieldType::Json => !value.is_string() || field.default.starts_with('"'),
+                        FieldType::Text | FieldType::Choice(_) => value.is_string(),
+                    };
+                    assert!(ok, "{protocol:?} {}.{}: {value}", step.name, field.name);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_2_1_token_types_are_the_2_1_list() {
+        let newer = served(Protocol::V21, "authorize", "type");
+        assert_eq!(newer["choices"], json!(IdTokenType::V21_NAMES));
+        let older = served(Protocol::V201, "authorize", "type");
+        assert_eq!(older["choices"], json!(TOKEN_TYPES));
+        let swap = served(Protocol::V21, "battery_swap", "type");
+        assert_eq!(swap["choices"], json!(IdTokenType::V21_NAMES));
     }
 }

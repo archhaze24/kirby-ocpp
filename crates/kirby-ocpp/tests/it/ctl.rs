@@ -293,8 +293,19 @@ async fn ctl_reads_stations_log_and_the_step_catalog() {
         assert_eq!(code(&out), Some(0), "{args:?}: {}", text(&out.stderr));
         assert!(json_out(&out).get(key).is_some(), "{args:?}");
     }
+    // `--limit` without `--since` shows the newest entries: the tail of the whole log.
+    let all = json_out(&ctl(&["--url", &api, "log", "CP-1", "--limit", "1000"]));
     let log = json_out(&ctl(&["--url", &api, "log", "CP-1", "--limit", "1"]));
+    let entries = all["entries"].as_array().unwrap();
+    let id = |entry: &Value| entry["id"].as_str().unwrap().parse::<u64>().unwrap();
+    let newest_then = id(entries.last().unwrap());
     let since = log["next_cursor"].as_str().unwrap();
+    let newest_now: u64 = since.parse().unwrap();
+    assert!(newest_now >= newest_then, "{log} vs {all}");
+    assert!(entries.len() > 1, "{all}");
+    assert_eq!(log["entries"].as_array().map(Vec::len), Some(1), "{log}");
+    let out = ctl(&["--url", &api, "step", "CP-1", r#"{"action":"heartbeat"}"#]);
+    assert_eq!(code(&out), Some(0), "{}", text(&out.stderr));
     let next = json_out(&ctl(&["--url", &api, "log", "CP-1", "--since", since]));
     let first = next["entries"][0]["id"]
         .as_str()

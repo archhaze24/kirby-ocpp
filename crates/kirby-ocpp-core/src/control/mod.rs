@@ -11,22 +11,48 @@ use crate::scenario::{Step, parse_json_step};
 use crate::station::{Event, Snapshot, TransactionState};
 use crate::ws::ConnectionState;
 
-/// One event as a JSON object: the serde form plus the extracted `payload` of frames.
+/// One event as a JSON object: the serde form plus the extracted `payload` of frames. A
+/// `state_changed` event gets the time it is serialized as its `ts`; see [`event_json_at`].
 #[must_use]
 pub fn event_json(event: &Event) -> Value {
+    event_json_at(event, chrono::Utc::now())
+}
+
+/// [`event_json`] for an event received at `received`, the `ts` of a `state_changed` event
+/// (frames and log lines carry their own).
+#[must_use]
+pub fn event_json_at(event: &Event, received: chrono::DateTime<chrono::Utc>) -> Value {
     let mut value = serde_json::to_value(event).unwrap_or(Value::Null);
-    if let (Event::Frame(record), Some(object)) = (event, value.as_object_mut()) {
-        let index = match record.frame.get(0).and_then(Value::as_u64) {
-            Some(2) => 3,
-            Some(3) => 2,
-            _ => 99,
-        };
-        object.insert(
-            "payload".to_owned(),
-            record.frame.get(index).cloned().unwrap_or(Value::Null),
-        );
+    let Some(object) = value.as_object_mut() else {
+        return value;
+    };
+    match event {
+        Event::Frame(record) => {
+            object.insert(
+                "payload".to_owned(),
+                frame_payload(&record.frame).cloned().unwrap_or(Value::Null),
+            );
+        }
+        Event::StateChanged => {
+            object.insert(
+                "ts".to_owned(),
+                serde_json::to_value(received).unwrap_or(Value::Null),
+            );
+        }
+        Event::Log(_) => {}
     }
     value
+}
+
+/// The payload of a frame: of a CALL (`[2, id, action, payload]`), a SEND (`[6, id, action,
+/// payload]`, OCPP 2.1) or a CALLRESULT (`[3, id, payload]`); `None` for the others.
+#[must_use]
+pub fn frame_payload(frame: &Value) -> Option<&Value> {
+    match frame.get(0).and_then(Value::as_u64) {
+        Some(2 | 6) => frame.get(3),
+        Some(3) => frame.get(2),
+        _ => None,
+    }
 }
 
 /// A snapshot of a station speaking one of the supported OCPP versions.
@@ -145,6 +171,43 @@ mod tests {
                 "active_transactions": 0,
             })
         );
+    }
+
+    fn frame_event(frame: Value) -> Event {
+        Event::Frame(crate::station::FrameRecord {
+            ts: chrono::Utc::now(),
+            direction: crate::station::Direction::Out,
+            msg_id: frame.get(1).and_then(Value::as_str).map(str::to_owned),
+            action: None,
+            frame,
+        })
+    }
+
+    #[test]
+    fn event_json_extracts_the_payload_of_calls_sends_and_results() {
+        let stream = json!({"id": 1, "pending": 0, "data": [{"t": 0, "v": "7.2"}]});
+        for (frame, payload) in [
+            (json!([2, "1", "Heartbeat", {}]), json!({})),
+            (json!([3, "1", {"t": "x"}]), json!({"t": "x"})),
+            (
+                json!([6, "5", "NotifyPeriodicEventStream", stream]),
+                stream.clone(),
+            ),
+            (json!([4, "1", "InternalError", "", {}]), Value::Null),
+            (json!([5, "1", "InternalError", "", {}]), Value::Null),
+        ] {
+            let value = event_json(&frame_event(frame.clone()));
+            assert_eq!(value["type"], "frame");
+            assert_eq!(value["payload"], payload, "{frame}");
+        }
+    }
+
+    #[test]
+    fn state_changed_events_carry_a_time() {
+        let value = event_json(&Event::StateChanged);
+        assert_eq!(value["type"], "state_changed");
+        let ts = value["ts"].as_str().unwrap();
+        assert!(chrono::DateTime::parse_from_rfc3339(ts).is_ok(), "{ts}");
     }
 
     #[test]

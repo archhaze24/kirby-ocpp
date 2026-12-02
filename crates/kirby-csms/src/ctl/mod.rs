@@ -62,7 +62,9 @@ pub struct CtlCli {
     command: Cmd,
 }
 
+/// The connection options of every command, under their own help heading.
 #[derive(Debug, Args)]
+#[command(next_help_heading = "Connection options")]
 struct Global {
     /// Base URL of the API (http:// or https://, no credentials)
     #[arg(
@@ -476,6 +478,7 @@ async fn execute(cli: &CtlCli) -> Result<u8, Fail> {
                 count: args.count,
                 once: args.once,
                 with_id: args.with_id,
+                types: Vec::new(),
             };
             let mut emit = |line: &str| out::write_stdout(format!("{line}\n").as_bytes());
             events::tail(&client, &options, &mut emit).await.map(|()| 0)
@@ -559,4 +562,22 @@ async fn faults_command(client: &Client, printer: Printer, faults: &FaultsCmd) -
         FaultsCmd::Clear => requests::faults_clear(),
     };
     simple(client, printer, spec).await
+}
+
+#[cfg(test)]
+mod help_tests {
+    use super::command;
+
+    #[test]
+    fn command_help_puts_the_connection_options_last() {
+        let mut root = command();
+        root.build();
+        let faults = root.find_subcommand_mut("faults").unwrap();
+        let add = faults.find_subcommand_mut("add").unwrap();
+        let help = add.render_help().to_string();
+        let own = help.find("--only-protocol").unwrap();
+        let heading = help.find("Connection options:").unwrap();
+        let url = help.find("--url <URL>").unwrap();
+        assert!(own < heading && heading < url, "{help}");
+    }
 }

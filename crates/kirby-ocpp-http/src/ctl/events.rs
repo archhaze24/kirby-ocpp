@@ -32,6 +32,26 @@ pub struct TailOptions {
     pub once: bool,
     /// Print `{"id":"...","event":"...","data":{...}}` instead of the bare event object.
     pub with_id: bool,
+    /// Print only events of these types (the `event:` names); empty prints every event.
+    /// Events left out still move the resume id and do not count toward `count`. A `resync`
+    /// or `note` (events were missed) is printed whatever the filter.
+    pub types: Vec<String>,
+}
+
+impl TailOptions {
+    /// Whether `event` is one of the requested types (and counts toward `count`).
+    fn selects(&self, event: &Event) -> bool {
+        self.types.is_empty()
+            || event
+                .name
+                .as_deref()
+                .is_some_and(|name| self.types.iter().any(|wanted| wanted == name))
+    }
+
+    /// Whether `event` is printed: a selected one, or a sign that events were missed.
+    fn prints(&self, event: &Event) -> bool {
+        self.selects(event) || matches!(event.name.as_deref(), Some("resync" | "note"))
+    }
 }
 
 /// One server-sent event.
@@ -144,7 +164,7 @@ pub async fn tail(client: &Client, args: &TailOptions, emit: Emit<'_>) -> Result
     let mut connected_once = false;
     let mut noted = false;
     loop {
-        let before = printed;
+        let (before, before_id) = (printed, last_id);
         let attempt = attempt(client, path, args, &mut last_id, &mut printed, &mut *emit).await;
         match attempt {
             Ok(End::Done) => return Ok(()),
@@ -159,7 +179,8 @@ pub async fn tail(client: &Client, args: &TailOptions, emit: Emit<'_>) -> Result
                 }
                 // A stream that delivered nothing is no progress: a server that answers 200
                 // but never sends an event must not be retried forever.
-                if printed > before {
+                // An event left out by `types` is progress too.
+                if printed > before || last_id != before_id {
                     failures = 0;
                 } else {
                     failures += 1;
@@ -260,9 +281,15 @@ async fn attempt(
         let events = parser.feed(&piece).map_err(super::Fail::Transport)?;
         for event in events {
             let line = event_line(&event, args.with_id).map_err(super::Fail::Transport)?;
-            emit(&line).map_err(super::Fail::output)?;
             if let Some(id) = event.id.as_deref().and_then(|id| id.parse::<u64>().ok()) {
                 *last_id = Some(id);
+            }
+            if !args.prints(&event) {
+                continue;
+            }
+            emit(&line).map_err(super::Fail::output)?;
+            if !args.selects(&event) {
+                continue;
             }
             *printed += 1;
             if args.count.is_some_and(|count| *printed >= count) {
@@ -381,7 +408,64 @@ mod tests {
             count,
             once,
             with_id,
+            types: Vec::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn types_filter_the_printed_events_and_count_only_those() {
+        let (client, _heads) = fake_server(vec![
+            "id: 1\nevent: state_changed\ndata: {\"type\":\"state_changed\"}\n\n\
+             id: 2\nevent: frame\ndata: {\"type\":\"frame\",\"n\":1}\n\n\
+             id: 3\nevent: log\ndata: {\"type\":\"log\"}\n\n\
+             id: 4\nevent: frame\ndata: {\"type\":\"frame\",\"n\":2}\n\n",
+        ])
+        .await;
+        let mut lines = Vec::new();
+        let mut emit = |line: &str| {
+            lines.push(line.to_owned());
+            Ok(())
+        };
+        let mut options = args(Some(2), true, false);
+        options.types = vec!["frame".to_owned()];
+        tail(&client, &options, &mut emit).await.unwrap();
+        assert_eq!(
+            lines,
+            [
+                "{\"type\":\"frame\",\"n\":1}",
+                "{\"type\":\"frame\",\"n\":2}"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_filter_still_prints_the_signs_of_missed_events() {
+        let (client, _heads) = fake_server(vec![
+            "id: 7\nevent: resync\ndata: {\"type\":\"resync\",\"text\":\"gone\"}\n\n\
+             id: 8\nevent: log\ndata: {\"type\":\"log\"}\n\n\
+             id: 9\nevent: note\ndata: {\"type\":\"note\",\"text\":\"3 events were dropped\"}\n\n\
+             id: 10\nevent: frame\ndata: {\"type\":\"frame\",\"n\":1}\n\n\
+             id: 11\nevent: frame\ndata: {\"type\":\"frame\",\"n\":2}\n\n",
+        ])
+        .await;
+        let mut lines = Vec::new();
+        let mut emit = |line: &str| {
+            lines.push(line.to_owned());
+            Ok(())
+        };
+        // The resync and the note are printed but not counted: two frames end the tail.
+        let mut options = args(Some(2), true, false);
+        options.types = vec!["frame".to_owned()];
+        tail(&client, &options, &mut emit).await.unwrap();
+        assert_eq!(
+            lines,
+            [
+                "{\"type\":\"resync\",\"text\":\"gone\"}",
+                "{\"type\":\"note\",\"text\":\"3 events were dropped\"}",
+                "{\"type\":\"frame\",\"n\":1}",
+                "{\"type\":\"frame\",\"n\":2}"
+            ]
+        );
     }
 
     #[tokio::test]

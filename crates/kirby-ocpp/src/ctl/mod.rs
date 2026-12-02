@@ -66,7 +66,9 @@ pub struct CtlCli {
     command: Cmd,
 }
 
+/// The connection options of every command, under their own help heading.
 #[derive(Debug, Args)]
+#[command(next_help_heading = "Connection options")]
 struct Global {
     /// Base URL of the API (http:// or https://, no credentials)
     #[arg(
@@ -149,11 +151,12 @@ enum Cmd {
         #[arg(long, value_name = "MS", value_parser = parse_millis)]
         timeout_ms: Option<u32>,
     },
-    /// Show the recent events of a station, oldest first
+    /// Show the newest events of a station, oldest first (with --since: the events after it)
     Log {
         /// Station id
         id: String,
-        /// Number of events, 1 to 1000 (default 100)
+        /// Number of events, 1 to 1000 (default 100): the newest ones, or the first ones after
+        /// --since
         #[arg(long, value_name = "COUNT", value_parser = clap::value_parser!(u32).range(1..=1000))]
         limit: Option<u32>,
         /// Only events after this event id (the `next_cursor` or `latest` of an earlier answer)
@@ -189,7 +192,14 @@ struct EventsArgs {
     /// Print `{"id":"...","event":"...","data":{...}}` instead of the bare event object
     #[arg(long)]
     with_id: bool,
+    /// Print only events of this type (repeatable): frame, log, state_changed or note;
+    /// --count counts only those. A resync or note (events were missed) is always printed
+    #[arg(long = "type", value_name = "TYPE", value_parser = EVENT_TYPES)]
+    types: Vec<String>,
 }
+
+/// The event types of the stream.
+const EVENT_TYPES: [&str; 4] = ["frame", "log", "state_changed", "note"];
 
 fn non_empty_path(value: &str) -> Result<PathBuf, String> {
     if value.is_empty() {
@@ -215,6 +225,90 @@ pub async fn run() -> ExitCode {
         Ok(code) => ExitCode::from(code),
         Err(fail) => report(fail),
     }
+}
+
+/// Entries `ctl log` shows without --limit.
+const DEFAULT_LOG_LIMIT: u32 = 100;
+/// Entries of one log page read by `ctl log` (the API's maximum).
+const LOG_PAGE: u32 = 1000;
+/// Most pages `ctl log` reads to reach the newest entries (the ring holds 1024 events).
+const LOG_PAGES: usize = 4;
+
+/// The newest entries of a station's log, gathered from pages that start at the oldest one.
+#[derive(Debug)]
+struct LogTail {
+    limit: usize,
+    kept: std::collections::VecDeque<Value>,
+    /// The newest id when the first page was read: paging stops there.
+    until: Option<u64>,
+    gap: bool,
+    page: Value,
+}
+
+impl LogTail {
+    fn new(limit: u32) -> Self {
+        Self {
+            limit: usize::try_from(limit).unwrap_or(usize::MAX),
+            kept: std::collections::VecDeque::new(),
+            until: None,
+            gap: false,
+            page: Value::Null,
+        }
+    }
+
+    /// Takes one page; returns the `since` of the next one, `None` when the newest is read.
+    fn take(&mut self, mut page: Value) -> Option<u64> {
+        let id = |value: &Value| value.as_str().and_then(|text| text.parse::<u64>().ok());
+        self.until = self.until.or_else(|| id(&page["latest"]));
+        self.gap |= page["gap"] == Value::Bool(true);
+        let entries = match page.get_mut("entries").map(Value::take) {
+            Some(Value::Array(entries)) => entries,
+            _ => Vec::new(),
+        };
+        let full = entries.len() >= LOG_PAGE as usize;
+        self.kept.extend(entries);
+        while self.kept.len() > self.limit {
+            self.kept.pop_front();
+        }
+        let cursor = id(&page["next_cursor"]);
+        self.page = page;
+        let until = self.until?;
+        cursor.filter(|cursor| full && *cursor < until)
+    }
+
+    /// The answer as the API shapes a page: the kept entries, the last page's cursor fields.
+    fn finish(mut self) -> Value {
+        let next = self
+            .kept
+            .back()
+            .map_or(Value::Null, |entry| entry["id"].clone());
+        if let Some(page) = self.page.as_object_mut() {
+            page.insert("entries".to_owned(), Value::Array(self.kept.into()));
+            page.insert("next_cursor".to_owned(), next);
+            page.insert("gap".to_owned(), Value::Bool(self.gap));
+        }
+        self.page
+    }
+}
+
+/// `ctl log` without --since: the newest `limit` entries, oldest first.
+async fn newest_log(client: &Client, printer: Printer, id: &str, limit: u32) -> Result<u8, Fail> {
+    let mut tail = LogTail::new(limit);
+    let mut since = None;
+    for _ in 0..LOG_PAGES {
+        let spec = requests::log(id, Some(LOG_PAGE), since);
+        let reply = fetch(client, &spec, client.timeout).await?;
+        let page: Value = serde_json::from_slice(&reply.body).map_err(|_| {
+            Fail::Transport("the answer is not JSON; is --url the control API?".to_owned())
+        })?;
+        since = tail.take(page);
+        if since.is_none() {
+            break;
+        }
+    }
+    let body = serde_json::to_vec(&tail.finish()).map_err(|e| Fail::Transport(e.to_string()))?;
+    printer.json(&body).map_err(Fail::output)?;
+    Ok(0)
 }
 
 /// Largest step accepted (the API refuses request bodies above 1 MiB).
@@ -312,9 +406,16 @@ async fn execute(cli: &CtlCli) -> Result<u8, Fail> {
                 EXIT_NOT_OK
             })
         }
-        Cmd::Log { id, limit, since } => {
-            simple(&client, printer, requests::log(id, *limit, *since)).await
-        }
+        Cmd::Log {
+            id,
+            limit,
+            since: Some(since),
+        } => simple(&client, printer, requests::log(id, *limit, Some(*since))).await,
+        Cmd::Log {
+            id,
+            limit,
+            since: None,
+        } => newest_log(&client, printer, id, limit.unwrap_or(DEFAULT_LOG_LIMIT)).await,
         Cmd::Steps { protocol } => simple(&client, printer, requests::steps(protocol)).await,
         Cmd::Events(args) => {
             let options = TailOptions {
@@ -323,6 +424,7 @@ async fn execute(cli: &CtlCli) -> Result<u8, Fail> {
                 count: args.count,
                 once: args.once,
                 with_id: args.with_id,
+                types: args.types.clone(),
             };
             let mut emit = |line: &str| out::write_stdout(format!("{line}\n").as_bytes());
             events::tail(&client, &options, &mut emit).await.map(|()| 0)
@@ -348,6 +450,57 @@ mod tests {
         std::fs::write(&path, r#"{"action":"plug","connector":1}"#).unwrap();
         assert_eq!(read_step(None, Some(&path)).unwrap()["action"], "plug");
         assert!(read_step(None, Some(&dir.path().join("missing"))).is_err());
+    }
+
+    fn page(first: u64, count: u64, latest: u64) -> Value {
+        let entries: Vec<Value> = (first..first + count)
+            .map(|id| serde_json::json!({"id": id.to_string(), "event": "log", "data": {}}))
+            .collect();
+        let next = entries.last().map_or(Value::Null, |e| e["id"].clone());
+        serde_json::json!({"station": "CP-1", "entries": entries, "next_cursor": next,
+                           "gap": false, "latest": latest.to_string()})
+    }
+
+    #[test]
+    fn log_tail_keeps_the_newest_entries_across_pages() {
+        let mut tail = LogTail::new(3);
+        assert_eq!(tail.take(page(1, 1000, 1024)), Some(1000));
+        assert_eq!(tail.take(page(1001, 24, 1030)), None);
+        let answer = tail.finish();
+        let ids: Vec<&str> = answer["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["1022", "1023", "1024"]);
+        assert_eq!(answer["next_cursor"], "1024");
+        assert_eq!(answer["latest"], "1030");
+        assert_eq!(answer["gap"], false);
+        // A short ring: one page; an empty one keeps the page's shape.
+        let mut tail = LogTail::new(100);
+        assert_eq!(tail.take(page(5, 7, 11)), None);
+        assert_eq!(tail.finish()["entries"].as_array().unwrap().len(), 7);
+        let mut tail = LogTail::new(100);
+        assert_eq!(tail.take(page(1, 0, 9)), None);
+        let empty = tail.finish();
+        assert_eq!(empty["next_cursor"], Value::Null);
+        assert_eq!(empty["latest"], "9");
+        // A full page that already reaches the first page's newest id ends the paging.
+        let mut tail = LogTail::new(10);
+        assert_eq!(tail.take(page(25, 1000, 1024)), None);
+    }
+
+    #[test]
+    fn command_help_puts_the_connection_options_last() {
+        let mut root = command();
+        root.build();
+        let events = root.find_subcommand_mut("events").unwrap();
+        let help = events.render_help().to_string();
+        let own = help.find("--type <TYPE>").unwrap();
+        let heading = help.find("Connection options:").unwrap();
+        let url = help.find("--url <URL>").unwrap();
+        assert!(own < heading && heading < url, "{help}");
     }
 
     #[test]
