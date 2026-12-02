@@ -658,7 +658,7 @@ pub fn render_with_protocol(
     values: &[(&str, Value)],
     comments: &[String],
 ) -> String {
-    render_blocks_with_protocol(schema, protocol, values, &[], comments)
+    render_blocks_with_protocol(schema, Some(protocol), values, &[], comments)
 }
 
 /// One element of an array of tables to render: key name and value, in any order.
@@ -672,13 +672,20 @@ pub fn render_with_blocks(
     blocks: &[(&str, Vec<BlockValues<'_>>)],
     comments: &[String],
 ) -> String {
-    render_blocks_with_protocol(schema, default_protocol(schema), values, blocks, comments)
+    render_blocks_with_protocol(
+        schema,
+        Some(default_protocol(schema)),
+        values,
+        blocks,
+        comments,
+    )
 }
 
-/// [`render_with_blocks`] with an explicit top-level `protocol`.
+/// [`render_with_blocks`] with an explicit top-level `protocol`; `None` leaves the key out
+/// (the file then declares no protocol).
 pub fn render_blocks_with_protocol(
     schema: &Schema,
-    protocol: &str,
+    protocol: Option<&str>,
     values: &[(&str, Value)],
     blocks: &[(&str, Vec<BlockValues<'_>>)],
     comments: &[String],
@@ -691,7 +698,9 @@ pub fn render_blocks_with_protocol(
         out.push('\n');
     }
     let _ = writeln!(out, "schema = {SCHEMA_VERSION}");
-    let _ = writeln!(out, "protocol = {}", toml_string(protocol));
+    if let Some(protocol) = protocol {
+        let _ = writeln!(out, "protocol = {}", toml_string(protocol));
+    }
     for section in schema.sections {
         let lines: Vec<String> = section
             .keys
@@ -732,13 +741,13 @@ pub fn render_json(
     values: &[(&str, Value)],
     blocks: &[(&str, Vec<BlockValues<'_>>)],
 ) -> serde_json::Value {
-    render_json_with_protocol(schema, default_protocol(schema), values, blocks)
+    render_json_with_protocol(schema, Some(default_protocol(schema)), values, blocks)
 }
 
-/// [`render_json`] with an explicit `protocol` value.
+/// [`render_json`] with an explicit `protocol` value; `None` writes `null`.
 pub fn render_json_with_protocol(
     schema: &Schema,
-    protocol: &str,
+    protocol: Option<&str>,
     values: &[(&str, Value)],
     blocks: &[(&str, Vec<BlockValues<'_>>)],
 ) -> serde_json::Value {
@@ -1341,15 +1350,29 @@ mod tests {
         );
         assert_eq!(
             render_with_blocks(&TWO_PROTOCOLS, &values, &[], &[]),
-            render_blocks_with_protocol(&TWO_PROTOCOLS, "ocpp1.6", &values, &[], &[])
+            render_blocks_with_protocol(&TWO_PROTOCOLS, Some("ocpp1.6"), &values, &[], &[])
         );
         assert_eq!(
             render_json(&TWO_PROTOCOLS, &values, &[]),
-            render_json_with_protocol(&TWO_PROTOCOLS, "ocpp1.6", &values, &[])
+            render_json_with_protocol(&TWO_PROTOCOLS, Some("ocpp1.6"), &values, &[])
         );
-        let json = render_json_with_protocol(&TWO_PROTOCOLS, "ocpp2.0.1", &values, &[]);
+        let json = render_json_with_protocol(&TWO_PROTOCOLS, Some("ocpp2.0.1"), &values, &[]);
         assert_eq!(json["protocol"], "ocpp2.0.1");
         assert_eq!(json["connection"]["ws_ping"], 5);
+    }
+
+    #[test]
+    fn without_a_protocol_the_key_is_left_out_or_null() {
+        let values = vec![("ws_ping", Value::Integer(5))];
+        let text = render_blocks_with_protocol(&TWO_PROTOCOLS, None, &values, &[], &[]);
+        assert!(text.starts_with("schema = 1\n\n[connection]\n"), "{text}");
+        assert!(!text.contains("protocol"), "{text}");
+        let parsed = parse_str(&text, Path::new("/x.toml"), &TWO_PROTOCOLS, None).unwrap();
+        assert_eq!(parsed.protocol(), None);
+        assert_eq!(parsed.get("ws_ping"), Some(&Value::Integer(5)));
+        let json = render_json_with_protocol(&TWO_PROTOCOLS, None, &values, &[]);
+        assert_eq!(json["protocol"], serde_json::Value::Null);
+        assert!(json.as_object().unwrap().contains_key("protocol"));
     }
 
     #[test]
