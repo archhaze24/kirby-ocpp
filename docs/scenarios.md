@@ -976,6 +976,7 @@ Variables (the defaults are the tokens [`kirby-csms`](csms.md#connecting-station
 | `TC_C_02_CSMS` | Authorize with `invalid_token` | `idTokenInfo.status` `Invalid` or `Unknown` |
 | `TC_C_06_CSMS` | Authorize with `blocked_token` | `Blocked` or `Invalid` |
 | `TC_C_07_CSMS` | Authorize with `expired_token` | `Expired` or `Invalid` |
+| `TC_C_08_CSMS` | A first session puts `valid_token` in the authorization cache; in the second (`TxStartPoint` `EVConnected`) the token authorizes the running transaction from the cache: `Updated` with trigger `Authorized`, no Authorize | `Accepted` for the token in that TransactionEventResponse |
 | `TC_E_03_CSMS` | Cable first (`TxStartPoint` `EVConnected,Authorized`, so the cable starts the transaction), then the token, then charging | Every StatusNotification and TransactionEvent; `Accepted` for the token in AuthorizeResponse and in the TransactionEventResponse of the `Authorized` event |
 | `TC_E_04_CSMS` | Token first (`TxStartPoint` `Authorized`), then the cable, then charging | The same |
 | `TC_E_07_CSMS` | A charging transaction with `TxStartPoint` and `TxStopPoint` `PowerPathClosed`, stopped with the token (`Ended`, trigger `StopAuthorized`, reason `Local`) | `Accepted` for the token; every TransactionEvent, the `Ended` event included |
