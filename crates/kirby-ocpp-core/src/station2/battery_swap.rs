@@ -732,7 +732,7 @@ impl Station2Actor {
         let empty = self.empty_slots().len();
         if empty < count {
             return Err(invalid_state(format!(
-                "{empty} empty slot(s) for {count} batteries"
+                "not enough empty slots for the returned batteries: {count} needed, {empty} free"
             )));
         }
         Ok(None)
@@ -839,7 +839,7 @@ impl Station2Actor {
         let empty = self.empty_slots();
         if empty.len() < count {
             return Err(invalid_state(format!(
-                "{} empty slot(s) for {count} batteries",
+                "not enough empty slots for the returned batteries: {count} needed, {} free",
                 empty.len()
             )));
         }
