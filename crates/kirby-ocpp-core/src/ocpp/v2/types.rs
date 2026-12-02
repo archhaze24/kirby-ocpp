@@ -189,6 +189,23 @@ impl IdTokenType {
         Self::NoAuthorization,
     ];
 
+    /// The kinds OCPP 2.1 defines (`IdTokenEnumStringType` of the appendix), in its order.
+    /// The 2.1 schemas take any string of at most 20 characters; these are the suggested ones.
+    pub const V21_NAMES: &'static [&'static str] = &[
+        "Central",
+        "DirectPayment",
+        "eMAID",
+        "EVCCID",
+        "ISO14443",
+        "ISO15693",
+        "KeyCode",
+        "Local",
+        "MacAddress",
+        "NEVI",
+        "NoAuthorization",
+        "VIN",
+    ];
+
     /// The wire string.
     #[must_use]
     pub fn as_str(&self) -> &str {
@@ -732,6 +749,21 @@ mod tests {
         check_enum::<Phase>("MeterValuesRequest.json", "PhaseEnumType");
         check_enum::<ReadingContext>("MeterValuesRequest.json", "ReadingContextEnumType");
         check_enum::<AttributeType>("GetVariablesRequest.json", "AttributeEnumType");
+    }
+
+    #[test]
+    fn the_2_1_names_extend_the_2_0_1_kinds_and_fit_the_schema() {
+        for kind in IdTokenType::KNOWN {
+            assert!(IdTokenType::V21_NAMES.contains(&kind.as_str()), "{kind:?}");
+        }
+        for name in ["DirectPayment", "EVCCID", "NEVI", "VIN"] {
+            assert!(IdTokenType::V21_NAMES.contains(&name));
+            assert_eq!(
+                IdTokenType::from_wire(name),
+                IdTokenType::Other(name.to_owned())
+            );
+        }
+        assert!(IdTokenType::V21_NAMES.iter().all(|name| name.len() <= 20));
     }
 
     #[test]

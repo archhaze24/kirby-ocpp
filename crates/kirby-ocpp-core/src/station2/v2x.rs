@@ -516,11 +516,13 @@ impl Station2Actor {
 
     /// The most the EV on `evse` may discharge in watts, `None` when it may not: OCPP 2.1, an
     /// ISO 15118-20 EV with `max_discharge_w`, `V2XChargingCtrlr.Enabled`, a transaction that
-    /// negotiated bidirectional power transfer and no priority charging.
+    /// negotiated bidirectional power transfer and no priority charging. A swap battery never
+    /// discharges.
     pub(super) fn v2x_discharge_max_w(&self, evse: u32) -> Option<f64> {
         let ev = self.config.ev?;
         let tx = self.active_tx(evse)?;
         let allowed = self.protocol() == Protocol::V21
+            && tx.battery.is_none()
             && ev.iso15118 == EvIso15118::Iso20
             && self.iso_v2x_enabled(evse)
             && !tx.priority_charging
@@ -528,10 +530,11 @@ impl Station2Actor {
         ev.max_discharge_w.filter(|_| allowed).map(f64::from)
     }
 
-    /// The EV of the transaction on `evse`, when the battery model is on.
+    /// The EV of the transaction on `evse`, when the battery model is on: the swap battery of
+    /// a slot transaction, otherwise the EV model of the station.
     pub(super) fn v2x_ev_state(&self, evse: u32) -> Option<EvState> {
-        let mut config = self.config.ev?;
         let tx = self.active_tx(evse)?;
+        let mut config = tx.battery.or(self.config.ev)?;
         if let Some(target) = tx.iso15118.as_ref().and_then(|iso| iso.target_soc) {
             config.target_soc = target;
         }

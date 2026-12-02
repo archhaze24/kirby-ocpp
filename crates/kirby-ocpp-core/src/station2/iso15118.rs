@@ -369,12 +369,13 @@ impl Station2Actor {
         self.dm.evse_text(V2X, "Enabled", None, evse) == "true"
     }
 
-    /// The ISO 15118 EV of the battery model, when the EV and the station speak ISO 15118.
-    fn iso_ev(&self) -> Option<EvConfig> {
+    /// The ISO 15118 EV of the battery model on `evse`, when the EV and the station speak
+    /// ISO 15118. A battery in a swap slot is not an ISO 15118 EV (S04).
+    fn iso_ev(&self, evse: u32) -> Option<EvConfig> {
         self.config
             .ev
             .filter(|ev| ev.iso15118.is_on())
-            .filter(|_| self.iso_enabled())
+            .filter(|_| self.iso_enabled() && !self.slot_holds_battery(evse))
     }
 
     fn iso_plugged(&self, evse: u32) -> bool {
@@ -386,14 +387,14 @@ impl Station2Actor {
     /// ISO 15118 transaction that sent its needs, one otherwise (K01.FR.34, K19.FR.07).
     pub(super) fn iso_tx_schedules(&self, evse: u32) -> usize {
         let dynamic = self.protocol() == Protocol::V21
-            && self.iso_ev().is_some_and(|ev| {
+            && self.iso_ev(evse).is_some_and(|ev| {
                 ev.iso15118 == EvIso15118::Iso20 && ev.control_mode == EvControlMode::Dynamic
             });
         let negotiated = self
             .active_tx(evse)
             .and_then(|tx| tx.iso15118.as_ref())
             .is_some_and(|iso| iso.needs_at.is_some());
-        if self.iso_ev().is_some() && negotiated && !dynamic {
+        if self.iso_ev(evse).is_some() && negotiated && !dynamic {
             MAX_ISO_SCHEDULES
         } else {
             1
@@ -433,7 +434,7 @@ impl Station2Actor {
     /// The `additionalInfo` the token of an ISO 15118-20 transaction on `evse` carries on OCPP
     /// 2.1 with `V2XChargingCtrlr.Enabled` (Q01.FR.02).
     pub(super) fn iso_token_info(&self, evse: u32) -> Option<AdditionalInfo> {
-        let ev = self.iso_ev()?;
+        let ev = self.iso_ev(evse)?;
         let ready = self.protocol() == Protocol::V21
             && ev.iso15118 == EvIso15118::Iso20
             && self.iso_v2x_enabled(evse)
@@ -450,7 +451,7 @@ impl Station2Actor {
     /// A `TransactionEvent` of `evse` was queued: when it made the transaction send its token
     /// with the EV connected, the EV hands over its charging needs (once per transaction).
     pub(super) fn iso_after_tx_event(&mut self, evse: u32) {
-        let Some(ev) = self.iso_ev() else {
+        let Some(ev) = self.iso_ev(evse) else {
             return;
         };
         let now = self.clock.now_utc();
@@ -509,7 +510,7 @@ impl Station2Actor {
     }
 
     fn iso_needs_input(&self, evse: u32) -> Option<NeedsInput> {
-        let ev = self.iso_ev()?;
+        let ev = self.iso_ev(evse)?;
         let tx = self.active_tx(evse)?;
         let iso = tx.iso15118.as_ref()?;
         // The SoC follows the energy the EV keeps: imported minus exported.
@@ -620,7 +621,7 @@ impl Station2Actor {
         // (K15.FR.04), as on 2.0.1.
         let v2x_session = self.protocol() == Protocol::V21
             && self
-                .iso_ev()
+                .iso_ev(evse)
                 .is_some_and(|ev| ev.iso15118 == EvIso15118::Iso20);
         if status == "Rejected" && v2x_session {
             self.log(
@@ -710,7 +711,13 @@ impl Station2Actor {
                 "target_soc must be 1 to 100".to_owned(),
             ));
         }
-        if self.iso_ev().is_none() {
+        if self.slot_holds_battery(evse) {
+            return Err(StationError::InvalidState {
+                connector: None,
+                reason: format!("EVSE {evse} holds a swap battery, which does not speak ISO 15118"),
+            });
+        }
+        if self.iso_ev(evse).is_none() {
             return Err(StationError::InvalidState {
                 connector: None,
                 reason:
@@ -744,7 +751,7 @@ impl Station2Actor {
     /// A `TxProfile` was accepted for the transaction on `evse`: once its needs went out, the
     /// EV reports the schedule it follows with `NotifyEVChargingSchedule`.
     pub(super) fn iso_after_tx_profile(&mut self, evse: u32, profile: &Value) {
-        let Some(ev) = self.iso_ev() else {
+        let Some(ev) = self.iso_ev(evse) else {
             return;
         };
         let negotiated = self
@@ -820,7 +827,7 @@ impl Station2Actor {
 
     /// The value of a `ConnectedEV` variable of `evse`.
     pub(super) fn connected_ev_value(&self, evse: u32, var: ConnectedEvVar) -> String {
-        let ev = self.iso_ev().filter(|_| self.iso_plugged(evse));
+        let ev = self.iso_ev(evse).filter(|_| self.iso_plugged(evse));
         let Some(ev) = ev else {
             return if var == ConnectedEvVar::Available {
                 "false".to_owned()

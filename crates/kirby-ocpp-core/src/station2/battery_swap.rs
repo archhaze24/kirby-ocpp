@@ -50,7 +50,7 @@ use crate::ocpp::Protocol;
 use crate::ocpp::frame::ErrorCode;
 use crate::ocpp::responder::ReplyHandle;
 use crate::ocpp::v2::messages::{ConnectorStatus, Mutability, TriggerReason};
-use crate::ocpp::v2::types::{ChargingState, IdTokenType, StopReason};
+use crate::ocpp::v2::types::{ChargingState, Component, IdTokenType, StopReason, Variable};
 use crate::platform::time::{self, Instant};
 use crate::station::LogLevel;
 
@@ -200,6 +200,9 @@ pub(crate) struct SwapState {
     next_request_id: i32,
     session: Option<Session>,
     outbox: VecDeque<Outgoing>,
+    /// Requests handed to the connection and not answered yet, by `seq`: the state file
+    /// keeps them until the answer.
+    in_flight: BTreeMap<u64, Outgoing>,
     next_seq: u64,
 }
 
@@ -319,6 +322,39 @@ impl Station2Actor {
         Ok(())
     }
 
+    /// Turning `BatterySwapCtrlr.Enabled` on while an EVSE has a cable EV or a transaction is
+    /// refused: a swap station takes no cables and fixes the stop point, so that EVSE could
+    /// not be freed. Returns why, `None` when the change may go ahead.
+    pub(super) fn swap_enable_refusal(
+        &self,
+        component: &Component,
+        variable: &Variable,
+        value: &str,
+    ) -> Option<String> {
+        let unnamed = |instance: Option<&String>| instance.is_none_or(String::is_empty);
+        let enabling = self.protocol() == Protocol::V21
+            && component.name == BATTERY_SWAP
+            && component.evse.is_none()
+            && unnamed(component.instance.as_ref())
+            && variable.name == "Enabled"
+            && unnamed(variable.instance.as_ref())
+            && value == "true"
+            && !self.dm.swap_mode();
+        if !enabling {
+            return None;
+        }
+        let busy = self.evses.iter().map(|e| e.id).find(|&evse| {
+            self.active_tx(evse).is_some()
+                || self
+                    .evse(evse)
+                    .is_some_and(|e| e.connectors.iter().any(|c| c.ev_connected))
+        })?;
+        Some(format!(
+            "EVSE {busy} has a cable EV or a transaction: unplug the EV and let the transaction \
+             end first"
+        ))
+    }
+
     // ---- batteries ---------------------------------------------------------------------
 
     /// The SoC of the battery in `evse` now.
@@ -422,6 +458,13 @@ impl Station2Actor {
                     .map_or(DEFAULT_BATTERY_WH, |ev| ev.battery_wh.max(1))
             }),
         }
+    }
+
+    /// A swap battery sits in slot `evse` or charges in its transaction: the EV model of the
+    /// station is not connected there.
+    pub(super) fn slot_holds_battery(&self, evse: u32) -> bool {
+        self.swap.batteries.contains_key(&evse)
+            || self.active_tx(evse).is_some_and(|tx| tx.battery.is_some())
     }
 
     /// Puts `battery` into its (empty) slot: the connector becomes occupied.
@@ -1098,32 +1141,44 @@ impl Station2Actor {
             return;
         }
         for item in std::mem::take(&mut self.swap.outbox) {
-            let retry = item.clone();
+            let seq = item.seq;
+            let (action, payload) = (item.action, item.payload.clone());
+            self.swap.in_flight.insert(seq, item);
             self.call_raw(
                 Origin2::Station,
-                item.action,
-                item.payload,
+                action,
+                payload,
                 true,
-                Box::new(move |actor, result| match result {
-                    Err(
-                        CallError::Closed { .. }
-                        | CallError::NotConnected
-                        | CallError::NotRegistered { .. },
-                    ) => {
-                        // Kept for the next connection, in the order it was made.
-                        let outbox = &mut actor.swap.outbox;
-                        let at = outbox.partition_point(|queued| queued.seq < retry.seq);
-                        if outbox.len() < MAX_OUTBOX {
-                            outbox.insert(at, retry);
+                Box::new(move |actor, result| {
+                    let Some(retry) = actor.swap.in_flight.remove(&seq) else {
+                        return;
+                    };
+                    match result {
+                        Err(
+                            CallError::Closed { .. }
+                            | CallError::NotConnected
+                            | CallError::NotRegistered { .. },
+                        ) => {
+                            // Kept for the next connection, in the order it was made.
+                            let outbox = &mut actor.swap.outbox;
+                            let at = outbox.partition_point(|queued| queued.seq < retry.seq);
+                            if outbox.len() < MAX_OUTBOX {
+                                outbox.insert(at, retry);
+                            }
                         }
-                    }
-                    Err(error) => actor.log(
-                        LogLevel::Warn,
-                        format!("{} not delivered: {error}", retry.action),
-                    ),
-                    Ok(_) => {
-                        if retry.action == BATTERY_SWAP_ACTION {
-                            actor.mark_dirty();
+                        Err(error) => {
+                            actor.log(
+                                LogLevel::Warn,
+                                format!("{} not delivered: {error}", retry.action),
+                            );
+                            if retry.action == BATTERY_SWAP_ACTION {
+                                actor.mark_dirty();
+                            }
+                        }
+                        Ok(_) => {
+                            if retry.action == BATTERY_SWAP_ACTION {
+                                actor.mark_dirty();
+                            }
                         }
                     }
                 }),
@@ -1241,13 +1296,7 @@ impl Station2Actor {
                 .filter_map(|evse| self.battery_now(*evse))
                 .collect(),
             next_request_id: self.swap.next_request_id,
-            pending: self
-                .swap
-                .outbox
-                .iter()
-                .filter(|item| item.action == BATTERY_SWAP_ACTION)
-                .map(|item| item.payload.clone())
-                .collect(),
+            pending: self.pending_battery_swaps(),
             offered: self
                 .swap
                 .session
@@ -1262,6 +1311,25 @@ impl Station2Actor {
                     Phase::WaitingIn => None,
                 }),
         }
+    }
+
+    /// The `BatterySwap` requests not answered yet, sent or waiting, in the order they were
+    /// made (at most [`MAX_OUTBOX`], the newest).
+    fn pending_battery_swaps(&self) -> Vec<Value> {
+        let mut pending: Vec<&Outgoing> = self
+            .swap
+            .in_flight
+            .values()
+            .chain(&self.swap.outbox)
+            .filter(|item| item.action == BATTERY_SWAP_ACTION)
+            .collect();
+        pending.sort_by_key(|item| item.seq);
+        let skip = pending.len().saturating_sub(MAX_OUTBOX);
+        pending
+            .into_iter()
+            .skip(skip)
+            .map(|item| item.payload.clone())
+            .collect()
     }
 
     /// The persisted offered swap as a session, which the restore then ends.

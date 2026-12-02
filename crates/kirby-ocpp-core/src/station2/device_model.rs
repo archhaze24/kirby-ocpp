@@ -1817,6 +1817,13 @@ impl Station2Actor {
         value: String,
         reply: Reply2,
     ) {
+        if let Some(info) = self.swap_enable_refusal(&component, &variable, &value) {
+            let _ = reply.send(Err(StationError::InvalidState {
+                connector: None,
+                reason: format!("{}.{}: {info}", component.name, variable.name),
+            }));
+            return;
+        }
         let result = self.dm.set_value(&component, &variable, None, &value);
         let answer = match result {
             Ok(applied) => {

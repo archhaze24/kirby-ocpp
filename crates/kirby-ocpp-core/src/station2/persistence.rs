@@ -24,6 +24,7 @@
 //! the OCPP 2.1 default tariffs and DER controls, and the network profiles the CSMS set. The
 //! certificate keys (and the `BasicAuthPassword`s) are in the secrets file only.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
@@ -209,13 +210,28 @@ impl Station2Actor {
                 charging_before_reset: persisted.reset_resume,
             });
         }
+        // The card payments come back first: a stored transaction that ends now (PowerLoss)
+        // notes its last cost and energy in its payment session.
+        let live = Self::restored_transaction_ids(&persisted.tx, &persisted.queue);
+        self.payment_restore(persisted.payment, &live);
         self.tx_restore(persisted.tx, persisted.saved_at);
         self.restore_queue(persisted.queue);
         self.reservations_restore(persisted.reservations);
-        self.payment_restore(persisted.payment);
         self.battery_swap_restore(persisted.battery_swap);
         // The new boot count is written with the next flush.
         self.mark_dirty();
+    }
+
+    /// The transactions that still have events to send after the restore: every stored one
+    /// (it resumes, or ends with `PowerLoss` even when its EVSE is gone) and those with
+    /// queued events.
+    fn restored_transaction_ids(tx: &TxPersist, queue: &QueuePersist) -> BTreeSet<String> {
+        queue
+            .events
+            .iter()
+            .map(|event| event.transaction_id.clone())
+            .chain(tx.active.iter().map(|active| active.id.0.clone()))
+            .collect()
     }
 
     /// The state worth keeping.

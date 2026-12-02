@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use kirby_ocpp_core::config::{EvConfig, EvIso15118};
 use kirby_ocpp_core::ocpp::Protocol;
 use kirby_ocpp_core::scenario::{Action, Action2, Scenario};
 use kirby_ocpp_core::station2::BatteryInput;
@@ -452,6 +453,81 @@ async fn without_an_id_token_the_slot_transaction_has_no_authorization() {
     session.stop().await;
 }
 
+/// A swapped battery is not the ISO 15118 EV of the battery model: the slot transaction sends
+/// no charging needs, its token carries no EVCCID and `ConnectedEV` shows no EV, even when the
+/// station has a bidirectional ISO 15118-20 EV configured and V2X is on.
+#[tokio::test]
+async fn a_slot_transaction_ignores_the_iso15118_ev_model() {
+    let csms = swap_csms().await;
+    csms.respond("NotifyEVChargingNeeds", |_| {
+        Reply::Result(json!({"status": "Accepted"}))
+    });
+    let mut config = v21(StationConfig::new(csms.url())
+        .with_connectors(2)
+        .with_call_timeout_ms(2_000)
+        .with_heartbeat_interval_secs(3600)
+        .without_persistence());
+    config.ev = Some(EvConfig {
+        initial_soc: 20,
+        target_soc: 80,
+        iso15118: EvIso15118::Iso20,
+        max_discharge_w: Some(5_000),
+        ..EvConfig::new(60_000)
+    });
+    let session = Session::spawn(csms, config).await;
+    session.enable().await;
+    assert_eq!(
+        session
+            .set_variable("ISO15118Ctrlr", "Enabled", "true")
+            .await,
+        "Accepted"
+    );
+    let answer = call(
+        &session.csms,
+        "SetVariables",
+        json!({"setVariableData": [{
+            "attributeValue": "true",
+            "component": {"name": "V2XChargingCtrlr", "evse": {"id": 1}},
+            "variable": {"name": "Enabled"},
+        }]}),
+    )
+    .await;
+    assert_eq!(
+        answer["setVariableResult"][0]["attributeStatus"], "Accepted",
+        "{answer}"
+    );
+    set_variables(&session.csms, &[(SWAP, "IdToken", None, "BSS-001")]).await;
+    let mark = session.csms.mark();
+    session.battery_in(1, "BAT-1", 50, Some(2_000)).await;
+    let started = session
+        .event(mark, |p| {
+            p["eventType"] == "Started" && p["evse"]["id"] == 1
+        })
+        .await;
+    assert_eq!(
+        started["idToken"],
+        json!({"idToken": "BSS-001", "type": "Central"}),
+        "{started}"
+    );
+    // The events of slot 1 are delivered before the one of slot 2, and charging needs follow
+    // their transaction's events at once: none came for slot 1.
+    session.battery_in(2, "BAT-2", 50, Some(2_000)).await;
+    session
+        .event(mark, |p| {
+            p["eventType"] == "Started" && p["evse"]["id"] == 2
+        })
+        .await;
+    assert_eq!(calls_of(&session.csms, "NotifyEVChargingNeeds"), NONE);
+    let available = session
+        .get_variable(
+            json!({"name": "ConnectedEV", "evse": {"id": 1}}),
+            json!({"name": "Available"}),
+        )
+        .await;
+    assert_eq!(available["attributeValue"], "false", "{available}");
+    session.stop().await;
+}
+
 #[tokio::test]
 async fn a_remote_swap_takes_the_empty_battery_and_hands_out_a_charged_one() {
     let session = Session::start(true).await;
@@ -560,6 +636,75 @@ async fn a_local_swap_is_authorized_and_ends_after_timeout_in() {
         .await;
     assert!(late.is_err(), "{late:?}");
     assert_eq!(calls_of(&session.csms, "BatterySwap"), NONE);
+    session.stop().await;
+}
+
+/// A cable EV or a cable transaction keeps the station from becoming a swap station: once it
+/// is on, cables cannot be unplugged and the stop point is fixed, so the EVSE would be stuck.
+#[tokio::test]
+async fn the_mode_is_refused_while_a_cable_ev_is_plugged_in() {
+    let session = Session::start(false).await;
+    let enable = Command2::SetVariable {
+        component: serde_json::from_value(json!({"name": SWAP})).unwrap(),
+        variable: serde_json::from_value(json!({"name": "Enabled"})).unwrap(),
+        value: "true".to_owned(),
+    };
+    let mark = session.csms.mark();
+    session
+        .try_send(Command2::PlugIn { evse: 2 })
+        .await
+        .unwrap();
+    session
+        .try_send(Command2::PresentToken {
+            evse: Some(2),
+            id_token: "TAG".to_owned(),
+            token_type: kirby_ocpp_core::ocpp::v2::types::IdTokenType::Iso14443,
+        })
+        .await
+        .unwrap();
+    session.event(mark, |p| p["eventType"] == "Started").await;
+    let answer = call(
+        &session.csms,
+        "SetVariables",
+        json!({"setVariableData": [{
+            "attributeValue": "true",
+            "component": {"name": SWAP},
+            "variable": {"name": "Enabled"},
+        }]}),
+    )
+    .await;
+    let result = &answer["setVariableResult"][0];
+    assert_eq!(result["attributeStatus"], "Rejected", "{answer}");
+    assert_eq!(
+        result["attributeStatusInfo"]["reasonCode"], "Occupied",
+        "{answer}"
+    );
+    assert!(
+        result["attributeStatusInfo"]["additionalInfo"]
+            .as_str()
+            .is_some_and(|info| info.contains("EVSE 2")),
+        "{answer}"
+    );
+    let refused = session.try_send(enable.clone()).await;
+    assert!(
+        refused
+            .as_ref()
+            .is_err_and(|error| error.to_string().contains("EVSE 2")),
+        "{refused:?}"
+    );
+    // The cable session ends as usual; then the mode can be turned on.
+    session
+        .try_send(Command2::Unplug { evse: 2 })
+        .await
+        .unwrap();
+    session
+        .wait("EVSE 2 free", |s| {
+            s.evse(2)
+                .is_some_and(|e| e.transaction.is_none() && !e.connectors[0].ev_connected)
+        })
+        .await;
+    session.try_send(enable).await.unwrap();
+    session.battery_in(2, "BAT-2", 50, None).await;
     session.stop().await;
 }
 
@@ -983,6 +1128,63 @@ async fn an_offered_swap_is_reported_after_a_restart() {
     })
     .await;
     assert!(snapshot.battery_swap.swap.is_none());
+    stop(&station, task).await;
+    csms.shutdown().await;
+}
+
+/// A `BatterySwap` the CSMS has not answered yet stays in the state file: a crash before the
+/// answer sends it again after the restart.
+#[tokio::test]
+async fn an_unanswered_battery_swap_stays_in_the_state_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let csms = swap_csms().await;
+    let config = v21(persistent_config(&csms, dir.path()));
+    let (station, task) = booted(&config).await;
+    set_variables(&csms, &[(SWAP, "Enabled", None, "true")]).await;
+    swap_response(&station, battery_in_command(1, "FULL", 99)).await;
+    csms.respond("BatterySwap", |_| Reply::Silence);
+    let mark = csms.mark();
+    let offered = swap_response(
+        &station,
+        Command2::BatterySwap {
+            id_token: Some("DRIVER".to_owned()),
+            token_type: None,
+            batteries: vec![battery("EMPTY", 5)],
+            take: false,
+        },
+    )
+    .await;
+    assert_eq!(offered["phase"], "offered", "{offered}");
+    csms.wait_for_call_after(mark, "BatterySwap", |p| p["eventType"] == "BatteryIn", STEP)
+        .await
+        .unwrap();
+    // The write that holds the inserted battery was made after the BatteryIn went out.
+    let path = super::station2_persistence::store(dir.path())
+        .path()
+        .to_owned();
+    let deadline = tokio::time::Instant::now() + STEP;
+    let state = loop {
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        if let Ok(state) = serde_json::from_str::<Value>(&text)
+            && state["battery_swap"]["batteries"]
+                .as_array()
+                .is_some_and(|batteries| batteries.iter().any(|b| b["serial"] == "EMPTY"))
+        {
+            break state;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the inserted battery is not in the state file: {text}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    };
+    let pending = &state["battery_swap"]["pending"];
+    assert!(
+        pending
+            .as_array()
+            .is_some_and(|pending| pending.iter().any(|p| p["eventType"] == "BatteryIn")),
+        "{pending}"
+    );
     stop(&station, task).await;
     csms.shutdown().await;
 }

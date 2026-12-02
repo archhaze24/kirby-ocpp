@@ -1272,10 +1272,12 @@ impl Station2Actor {
         }
     }
 
-    /// Takes back the persisted payment state; call it after the transactions and the queue
-    /// are restored. A card payment whose authorization did not survive the restart is
-    /// canceled (C19); one whose transaction is gone is forgotten.
-    pub(super) fn payment_restore(&mut self, persisted: PaymentPersist) {
+    /// Takes back the persisted payment state; call it before the transactions are restored,
+    /// so a transaction that the restore ends notes its last cost in its session. A session
+    /// is kept while its transaction is in `live` (it resumes, ends now, or still has events
+    /// to send); one whose transaction is gone is forgotten. A card payment without a
+    /// transaction id did not survive the restart and is canceled (C19).
+    pub(super) fn payment_restore(&mut self, persisted: PaymentPersist, live: &BTreeSet<String>) {
         if self.protocol() != Protocol::V21 {
             return;
         }
@@ -1284,15 +1286,7 @@ impl Station2Actor {
         for session in persisted.sessions.into_iter().skip(skip) {
             match &session.transaction_id {
                 None => canceled.push(session),
-                Some(id)
-                    if self.queue_has_messages_for(Some(id))
-                        || self
-                            .evses
-                            .iter()
-                            .any(|e| self.active_tx(e.id).is_some_and(|tx| tx.id.0 == *id)) =>
-                {
-                    self.payment.sessions.push_back(session);
-                }
+                Some(id) if live.contains(id) => self.payment.sessions.push_back(session),
                 Some(_) => {}
             }
         }

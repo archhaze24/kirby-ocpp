@@ -1313,3 +1313,150 @@ async fn settlements_wait_offline_and_survive_a_restart_with_the_shared_secret()
     assert_eq!(secrets["web_payment_shared_secret"], secret);
     csms.shutdown().await;
 }
+
+/// A restart ends the stored card transaction with `PowerLoss`: its payment is settled with
+/// the last cost the CSMS sent, as without the restart.
+#[tokio::test]
+async fn a_card_transaction_ended_by_a_restart_settles_its_last_cost() {
+    let dir = tempfile::tempdir().unwrap();
+    let csms = v21_csms().await;
+    csms.respond("NotifySettlement", |_| Reply::Result(json!({})));
+    let spawn = |csms: &MockCsms| {
+        let mut config = persistent_config(csms, dir.path());
+        Protocol::V21.token().clone_into(&mut config.ws_subprotocol);
+        config.protocol = Protocol::V21;
+        Station2::spawn(config, Arc::new(SystemClock))
+    };
+    let (station, task) = spawn(&csms);
+    timeout(STEP, station.connect()).await.unwrap().unwrap();
+    wait_booted(&station).await;
+    enable_terminal(&csms, &[]).await;
+    timeout(STEP, station.send(Command2::PlugIn { evse: 1 }))
+        .await
+        .unwrap()
+        .unwrap();
+    let answer = match timeout(
+        STEP,
+        station.send(Command2::PayByCard {
+            evse: Some(1),
+            psp_ref: Some("PSP-L".to_owned()),
+            details: BTreeMap::new(),
+            settlement: SettlementOutcome::Settled,
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    {
+        Outcome2::Response { payload } => payload,
+        other => panic!("pay_by_card answered {other:?}"),
+    };
+    let tx = answer["transaction_id"].clone();
+    let reply = call(
+        &csms,
+        "CostUpdated",
+        json!({"transactionId": tx, "totalCost": 2.5}),
+    )
+    .await;
+    assert_eq!(reply, json!({}));
+    wait_snapshot(&station, "the CSMS cost", |s| {
+        s.evse(1).and_then(|e| e.total_cost) == Some(2.5)
+    })
+    .await;
+    stop(&station, task).await;
+
+    // The CSMS answers the Ended event without a total cost.
+    let mark = csms.mark();
+    let (station, task) = spawn(&csms);
+    timeout(STEP, station.connect()).await.unwrap().unwrap();
+    let ended = csms
+        .wait_for_call_after(
+            mark,
+            "TransactionEvent",
+            |p| p["eventType"] == "Ended",
+            STEP,
+        )
+        .await
+        .unwrap();
+    assert_eq!(ended["transactionInfo"]["stoppedReason"], "PowerLoss");
+    let settlement = csms
+        .wait_for_call_after(mark, "NotifySettlement", |p| p["pspRef"] == "PSP-L", STEP)
+        .await
+        .unwrap();
+    assert_eq!(settlement["status"], "Settled", "{settlement}");
+    assert_eq!(settlement["settlementAmount"], 2.5, "{settlement}");
+    assert_eq!(settlement["transactionId"], tx);
+    stop(&station, task).await;
+    csms.shutdown().await;
+}
+
+/// The stored card transaction of an EVSE the restarted station no longer has still ends
+/// with `PowerLoss`, and its payment is still settled.
+#[tokio::test]
+async fn a_card_transaction_of_a_removed_evse_is_settled_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let csms = v21_csms().await;
+    csms.respond("NotifySettlement", |_| Reply::Result(json!({})));
+    let spawn = |csms: &MockCsms, connectors: u32| {
+        let mut config = persistent_config(csms, dir.path()).with_connectors(connectors);
+        Protocol::V21.token().clone_into(&mut config.ws_subprotocol);
+        config.protocol = Protocol::V21;
+        Station2::spawn(config, Arc::new(SystemClock))
+    };
+    let (station, task) = spawn(&csms, 2);
+    timeout(STEP, station.connect()).await.unwrap().unwrap();
+    wait_booted(&station).await;
+    enable_terminal(&csms, &[]).await;
+    timeout(STEP, station.send(Command2::PlugIn { evse: 2 }))
+        .await
+        .unwrap()
+        .unwrap();
+    let answer = match timeout(
+        STEP,
+        station.send(Command2::PayByCard {
+            evse: Some(2),
+            psp_ref: Some("PSP-R".to_owned()),
+            details: BTreeMap::new(),
+            settlement: SettlementOutcome::Settled,
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    {
+        Outcome2::Response { payload } => payload,
+        other => panic!("pay_by_card answered {other:?}"),
+    };
+    let tx = answer["transaction_id"].clone();
+    // Every event of the transaction is answered: nothing of it waits in the queue.
+    wait_snapshot(&station, "the delivered card transaction", |s| {
+        s.queued_events == 0
+            && s.evse(2)
+                .and_then(|e| e.transaction.as_ref())
+                .is_some_and(|t| tx.as_str() == Some(t.transaction_id.as_str()))
+    })
+    .await;
+    stop(&station, task).await;
+
+    let mark = csms.mark();
+    let (station, task) = spawn(&csms, 1);
+    timeout(STEP, station.connect()).await.unwrap().unwrap();
+    let ended = csms
+        .wait_for_call_after(
+            mark,
+            "TransactionEvent",
+            |p| p["eventType"] == "Ended" && p["transactionInfo"]["transactionId"] == tx,
+            STEP,
+        )
+        .await
+        .unwrap();
+    assert_eq!(ended["transactionInfo"]["stoppedReason"], "PowerLoss");
+    let settlement = csms
+        .wait_for_call_after(mark, "NotifySettlement", |p| p["pspRef"] == "PSP-R", STEP)
+        .await
+        .unwrap();
+    assert_eq!(settlement["transactionId"], tx, "{settlement}");
+    assert_eq!(station.snapshot().evses.len(), 1);
+    stop(&station, task).await;
+    csms.shutdown().await;
+}

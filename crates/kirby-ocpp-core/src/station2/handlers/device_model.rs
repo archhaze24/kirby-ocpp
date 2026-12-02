@@ -156,6 +156,23 @@ pub(in crate::station2) fn set_variables(
             results.push(result);
             continue;
         }
+        // OCPP 2.1 battery swap: not while a cable EV or transaction holds an EVSE.
+        if data
+            .attribute_type
+            .is_none_or(|kind| kind == AttributeType::Actual)
+            && let Some(info) =
+                actor.swap_enable_refusal(&data.component, &data.variable, &data.attribute_value)
+        {
+            results.push(SetVariableResult {
+                attribute_type: Some(AttributeType::Actual),
+                attribute_status: SetVariableStatus::Rejected,
+                attribute_status_info: Some(status_info("Occupied", info)),
+                component: data.component.clone(),
+                variable: data.variable.clone(),
+                custom_data: None,
+            });
+            continue;
+        }
         let (result, applied) = answer_set(&mut actor.dm, data);
         if let Some(applied) = applied {
             applied_any = true;
