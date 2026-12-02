@@ -12,7 +12,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [B Provisioning](#b-provisioning) | 22 | 14 | 27 | 14 |
 | [C Authorization](#c-authorization) | 16 | 5 | 29 | 5 |
 | [D Local authorization list management](#d-local-authorization-list-management) | 6 | 6 | 6 | 6 |
-| [E Transactions](#e-transactions) | 27 | 7 | 36 | 7 |
+| [E Transactions](#e-transactions) | 27 | 16 | 36 | 16 |
 | [F Remote control](#f-remote-control) | 15 | 15 | 16 | 15 |
 | [G Availability](#g-availability) | 10 | 9 | 10 | 9 |
 | [H Reservation](#h-reservation) | 9 | 5 | 9 | 5 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 13 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 2 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 2 | 0 |
-| All | 251 | 75 | 329 | 75 |
+| All | 251 | 84 | 329 | 84 |
 
 ## A Security
 
@@ -128,24 +128,24 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
-| `TC_E_01_CSMS` | Start transaction options - PowerPathClosed | E01.FR.05 | Not checked yet |
-| `TC_E_02_CSMS` | Start transaction options - EnergyTransfer | E01.FR.06 | Not checked yet |
+| `TC_E_01_CSMS` | Start transaction options - PowerPathClosed | E01.FR.05 | [2.0.1](../conformance/csms/v201/TC_E_01_CSMS.toml), [2.1](../conformance/csms/v21/TC_E_01_CSMS.toml) |
+| `TC_E_02_CSMS` | Start transaction options - EnergyTransfer | E01.FR.06 | [2.0.1](../conformance/csms/v201/TC_E_02_CSMS.toml), [2.1](../conformance/csms/v21/TC_E_02_CSMS.toml) |
 | `TC_E_03_CSMS` | Local start transaction - Cable plugin first - Success | E02.FR.02 | [2.0.1](../conformance/csms/v201/TC_E_03_CSMS.toml), [2.1](../conformance/csms/v21/TC_E_03_CSMS.toml) |
 | `TC_E_04_CSMS` | Local start transaction - Authorization first - Success | E03.FR.02 | [2.0.1](../conformance/csms/v201/TC_E_04_CSMS.toml), [2.1](../conformance/csms/v21/TC_E_04_CSMS.toml) |
 | `TC_E_07_CSMS` | Stop transaction options - PowerPathClosed - Local stop | E06.FR.06 | [2.0.1](../conformance/csms/v201/TC_E_07_CSMS.toml), [2.1](../conformance/csms/v21/TC_E_07_CSMS.toml) |
-| `TC_E_08_CSMS` | Stop transaction options - EnergyTransfer stopped - StopAuthorized | E06.FR.07 | Not checked yet |
-| `TC_E_09_CSMS` | Start transaction options - EVConnected | E01.FR.02 | Not checked yet |
-| `TC_E_10_CSMS` | Start transaction options - Authorized - Local | E01.FR.03 | Not checked yet |
+| `TC_E_08_CSMS` | Stop transaction options - EnergyTransfer stopped - StopAuthorized | E06.FR.07 | [2.0.1](../conformance/csms/v201/TC_E_08_CSMS.toml), [2.1](../conformance/csms/v21/TC_E_08_CSMS.toml) |
+| `TC_E_09_CSMS` | Start transaction options - EVConnected | E01.FR.02 | [2.0.1](../conformance/csms/v201/TC_E_09_CSMS.toml), [2.1](../conformance/csms/v21/TC_E_09_CSMS.toml) |
+| `TC_E_10_CSMS` | Start transaction options - Authorized - Local | E01.FR.03 | [2.0.1](../conformance/csms/v201/TC_E_10_CSMS.toml), [2.1](../conformance/csms/v21/TC_E_10_CSMS.toml) |
 | `TC_E_11_CSMS` | Start transaction options - DataSigned | E01.FR.04 | Not checked: The station does not sign meter values. |
 | `TC_E_12_CSMS` | Start transaction options - ParkingBayOccupied | E01.FR.01 | Not checked yet |
-| `TC_E_14_CSMS` | Stop transaction options - EVDisconnected - Charging Station side | E06.FR.02 | Not checked yet |
+| `TC_E_14_CSMS` | Stop transaction options - EVDisconnected - Charging Station side | E06.FR.02 | [2.0.1](../conformance/csms/v201/TC_E_14_CSMS.toml), [2.1](../conformance/csms/v21/TC_E_14_CSMS.toml) |
 | `TC_E_15_CSMS` | Stop transaction options - StopAuthorized - Local | E06.FR.03 | [2.0.1](../conformance/csms/v201/TC_E_15_CSMS.toml), [2.1](../conformance/csms/v21/TC_E_15_CSMS.toml) |
 | `TC_E_16_CSMS` | Stop transaction options - Deauthorized - Invalid idToken | E06.FR.04, E01.FR.11, E01.FR.12 | Not checked yet |
-| `TC_E_17_CSMS` | Stop transaction options - Deauthorized - EV side disconnect | E06.FR.04 | Not checked yet |
+| `TC_E_17_CSMS` | Stop transaction options - Deauthorized - EV side disconnect | E06.FR.04 | [2.0.1](../conformance/csms/v201/TC_E_17_CSMS.toml), [2.1](../conformance/csms/v21/TC_E_17_CSMS.toml) |
 | `TC_E_19_CSMS` | Stop transaction options - ParkingBayUnoccupied | E06.FR.01 | Not checked yet |
-| `TC_E_20_CSMS` | Stop transaction options - EVDisconnected - EV side (able to charge IEC 61851-1 EV) | E06.FR.02 | Not checked yet |
+| `TC_E_20_CSMS` | Stop transaction options - EVDisconnected - EV side (able to charge IEC 61851-1 EV) | E06.FR.02 | [2.0.1](../conformance/csms/v201/TC_E_20_CSMS.toml), [2.1](../conformance/csms/v21/TC_E_20_CSMS.toml) |
 | `TC_E_21_CSMS` | Stop transaction options - StopAuthorized - Remote | E06.FR.03, F03.FR.01, F03.FR.09, F03.FR.10 | [2.0.1](../conformance/csms/v201/manual/TC_E_21_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_E_21_CSMS.toml) |
-| `TC_E_22_CSMS` | Stop transaction options - EnergyTransfer stopped - SuspendedEV | E06.FR.07 | Not checked yet |
+| `TC_E_22_CSMS` | Stop transaction options - EnergyTransfer stopped - SuspendedEV | E06.FR.07 | [2.0.1](../conformance/csms/v201/TC_E_22_CSMS.toml), [2.1](../conformance/csms/v21/TC_E_22_CSMS.toml) |
 | `TC_E_26_CSMS` | Disconnect cable on EV-side - Suspend transaction | E10.FR.01 | Not checked yet |
 | `TC_E_29_CSMS` | Check Transaction status - Transaction with id ongoing - with message in queue | E14.FR.02, E14.FR.04 | Not checked yet |
 | `TC_E_30_CSMS` | Check Transaction status - Transaction with id ongoing - without message in queue | E14.FR.02, E14.FR.05 | [2.0.1](../conformance/csms/v201/manual/TC_E_30_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_E_30_CSMS.toml) |

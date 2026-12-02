@@ -979,6 +979,12 @@ Variables (the defaults are the tokens [`kirby-csms`](csms.md#connecting-station
 | `TC_E_04_CSMS` | Token first (`TxStartPoint` `Authorized`), then the cable, then charging | The same |
 | `TC_E_07_CSMS` | A charging transaction with `TxStartPoint` and `TxStopPoint` `PowerPathClosed`, stopped with the token (`Ended`, trigger `StopAuthorized`, reason `Local`) | `Accepted` for the token; every TransactionEvent, the `Ended` event included |
 | `TC_E_15_CSMS` | The same with the default start and stop points | The same |
+| `TC_E_01_CSMS`, `TC_E_02_CSMS` | Token first, then the cable; the transaction starts when the power path closes (`TxStartPoint` `PowerPathClosed`) or when energy flows (`EnergyTransfer`, the `Started` event is already `Charging`) | `Accepted` for the token in AuthorizeResponse and in the TransactionEventResponse of the `Started` event |
+| `TC_E_09_CSMS` | The cable alone starts the transaction (`TxStartPoint` `EVConnected`; `Started` with trigger `CablePluggedIn`) | The StatusNotification and the `Started` event |
+| `TC_E_10_CSMS` | The token alone starts the transaction (`TxStartPoint` `Authorized`; `Started` with trigger `Authorized`) | `Accepted` for the token, as in `TC_E_01_CSMS` |
+| `TC_E_08_CSMS`, `TC_E_22_CSMS` | `TxStopPoint` `EnergyTransfer`: the end of the energy transfer ends the transaction, after a second token (`Ended`, reason `Local`) or when the EV suspends charging (`Ended`, trigger `ChargingStateChanged`, reason `StoppedByEV`) | Every TransactionEvent, the `Ended` event included |
+| `TC_E_14_CSMS` | `TxStopPoint` `EVConnected`: a second token stops the energy transfer, the transaction goes on until the cable is unplugged (`Ended`, trigger `EVCommunicationLost`, reason `EVDisconnected`) | The StatusNotifications and every TransactionEvent |
+| `TC_E_17_CSMS`, `TC_E_20_CSMS` | The cable is unplugged while charging is suspended (`SuspendedEV` or `SuspendedEVSE`): `Ended` with trigger `EVCommunicationLost` and reason `EVDisconnected` | The same |
 | `TC_J_07_CSMS` | The cable starts the transaction; the `Started` event carries a `Transaction.Begin` sample | The TransactionEvent |
 | `TC_J_09_CSMS` | Three periodic samples during charging (`Updated`, trigger `MeterValuePeriodic`) | Each of them |
 | `TC_J_10_CSMS` | The cable is unplugged during charging: `Ended` with trigger `EVCommunicationLost`, reason `EVDisconnected` and the meter values | The `Ended` event |

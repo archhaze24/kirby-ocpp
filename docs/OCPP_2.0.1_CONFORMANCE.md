@@ -311,6 +311,11 @@ The scenarios in `conformance/csms/v201/` (with `manual/` for the cases that nee
 | `TC_C_02_CSMS`, `TC_C_06_CSMS`, `TC_C_07_CSMS` | The tokens come from variables; the type is `token_type` |
 | `TC_E_03_CSMS`, `TC_E_04_CSMS` | The station sets `TxStartPoint` itself so that the transaction starts where the reusable states start it; the `Started` event of `TC_E_04_CSMS` has no `evse` (the cable is not plugged in yet) |
 | `TC_E_07_CSMS`, `TC_E_15_CSMS` | The main steps are the same in both test cases; the scenarios differ in `TxStartPoint` and `TxStopPoint`. `<Configured Transaction Duration>` is not waited for |
+| `TC_E_01_CSMS`, `TC_E_02_CSMS` | Connector states are reported with `StatusNotification` only (no `NotifyEvent`). The trigger of the `Started` event is not asserted; in `TC_E_01_CSMS` the station sends it with trigger `CablePluggedIn` and charging state `EVConnected` instead of `ChargingStateChanged` and `SuspendedEVSE` |
+| `TC_E_08_CSMS` | The station sets `TxStopPoint` `EnergyTransfer` and builds the reusable state itself; the `Ended` event has trigger `StopAuthorized` instead of `ChargingStateChanged`. The charging state is not asserted |
+| `TC_E_22_CSMS` | The station sets `TxStopPoint` `EnergyTransfer`; the `Ended` event reports `chargingState` `EVConnected` instead of `SuspendedEV` (the station reports the state after the transaction, see [Transactions](#transactions)) |
+| `TC_E_09_CSMS`, `TC_E_10_CSMS`, `TC_E_14_CSMS` | The station sets the start or stop point the case needs (`EVConnected`, `Authorized`) and builds the reusable state with a cable and a token |
+| `TC_E_17_CSMS`, `TC_E_20_CSMS` | The reusable state `EnergyTransferSuspended` is reached with `SuspendedEV` (`TC_E_17_CSMS`) or `SuspendedEVSE` (`TC_E_20_CSMS`); the EV-side disconnect is an unplugged cable |
 | `TC_J_09_CSMS` | The three samples are sent one after another, not at the sampled-data interval; their timestamps are not compared |
 | `TC_J_10_CSMS` | One periodic sample before the cable is unplugged; the intervals between timestamps are not compared |
 | `TC_B_02_CSMS`, `TC_B_30_CSMS`, `TC_B_31_CSMS` | The central system is set up beforehand to answer the first boot `Pending` (`registration/`). The checked boot is the first one, with the reason the station boots with |
