@@ -695,7 +695,7 @@ capture = { psp = "/psp_ref" }
 
 #### Battery swap steps (2.1)
 
-Three steps run a battery swap station ([OCPP 2.1 conformance](OCPP_2.1_CONFORMANCE.md#battery-swap)); each is a load error in a 2.0.1 file. They need `BatterySwapCtrlr.Enabled`, which `set_variable` turns on; each EVSE is then a battery slot.
+Three steps run a battery swap station ([OCPP 2.1 conformance](OCPP_2.1_CONFORMANCE.md#battery-swap)); each is a load error in a 2.0.1 file. They need `BatterySwapCtrlr.Enabled`, which `set_variable` turns on; each EVSE is then a battery slot. The example below needs a station with two slots (`--connectors 2`): one holds the charged battery, the other takes the returned one.
 
 | Action | Fields | What it does |
 | --- | --- | --- |
