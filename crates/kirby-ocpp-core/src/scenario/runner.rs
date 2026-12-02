@@ -439,8 +439,8 @@ async fn run_inner<T: ScenarioTarget>(
                 StepStatus::Skipped
             } else {
                 failed = true;
-                cut_short = true;
-                StepStatus::Failed("cancelled".to_owned())
+                cut_short = cancel.reason().is_none();
+                StepStatus::Failed(cancel.failure())
             };
             let mut report = StepReport::new(index, name, status, 0);
             report.detail.label = label;
@@ -472,7 +472,8 @@ async fn run_inner<T: ScenarioTarget>(
             Ok(()) => StepStatus::Passed,
             Err(reason) => {
                 failed = true;
-                cut_short |= cancel.is_cancelled();
+                // A `fail` reason is a failure of the step, not a cancelled run.
+                cut_short |= cancel.is_cancelled() && cancel.reason().is_none();
                 StepStatus::Failed(reason)
             }
         };
@@ -825,7 +826,8 @@ impl<T: ScenarioTarget> Ctx<'_, T> {
         };
         // The step's future is gone here: a command still waiting for its turn was withdrawn.
         let command = self.ticket.state();
-        let result = result.unwrap_or_else(|| Err(format!("cancelled{}", command_suffix(command))));
+        let result = result
+            .unwrap_or_else(|| Err(format!("{}{}", cancel.failure(), command_suffix(command))));
         (result, command)
     }
 
@@ -1020,7 +1022,7 @@ impl<T: ScenarioTarget> Ctx<'_, T> {
                     });
                     return Err(format!("timed out after {timeout_ms} ms waiting for a {call} CALL"));
                 }
-                () = self.cancel.cancelled() => return Err("cancelled".to_owned()),
+                () = self.cancel.cancelled() => return Err(self.cancel.failure()),
             }
         }
     }
@@ -1037,7 +1039,7 @@ impl<T: ScenarioTarget> Ctx<'_, T> {
             }
             tokio::select! {
                 biased;
-                () = self.cancel.cancelled() => return Err("cancelled".to_owned()),
+                () = self.cancel.cancelled() => return Err(self.cancel.failure()),
                 () = sleep_until(deadline) => {},
                 event = self.events.recv() => match event {
                     Ok(event) => self.record(event),

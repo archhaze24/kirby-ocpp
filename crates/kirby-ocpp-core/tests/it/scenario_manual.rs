@@ -292,3 +292,66 @@ timeout_ms = 200
     );
     rig.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_failed_cancel_token_fails_the_waiting_step_with_its_reason() {
+    let mut rig = Rig::start().await;
+    rig.connect_booted().await;
+    let scenario = load(
+        "1.6",
+        r#"
+[[steps]]
+action = "manual_action"
+text = "Clear the cache."
+call = "ClearCache"
+timeout_ms = 60000
+
+[[steps]]
+action = "heartbeat"
+"#,
+    )
+    .unwrap();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let cancel = CancelToken::new();
+    let driver = async {
+        loop {
+            match rx.recv().await {
+                Some(ScenarioProgress::ManualAction { .. }) => {
+                    cancel.fail("the driver failed");
+                    // A later reason or a plain cancel does not replace the first one.
+                    cancel.fail("another reason");
+                    cancel.cancel();
+                    return;
+                }
+                Some(_) => {}
+                None => panic!("no prompt"),
+            }
+        }
+    };
+    let no_vars = Vars::new();
+    let (report, ()) = timeout(LIMIT, async {
+        tokio::join!(
+            run_scenario_with_vars(&rig.station, &scenario, &cancel, Some(&tx), &no_vars, 1),
+            driver
+        )
+    })
+    .await
+    .expect("the step fails long before its timeout");
+    assert_eq!(report.status, RunStatus::Failed, "{report:#?}");
+    assert!(
+        !report.cancelled,
+        "a reason is a failure, not a cancelled run"
+    );
+    assert_eq!(
+        report.steps[0].status,
+        StepStatus::Failed("the driver failed".to_owned()),
+        "{report:#?}"
+    );
+    assert_eq!(report.steps[1].status, StepStatus::Skipped, "{report:#?}");
+    // Without a reason the token keeps "cancelled".
+    let plain = CancelToken::new();
+    plain.cancel();
+    plain.fail("too late");
+    assert_eq!(plain.reason(), None);
+    rig.shutdown().await;
+}

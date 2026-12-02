@@ -395,6 +395,8 @@ impl ScenarioError {
 pub struct CancelToken {
     tx: Arc<watch::Sender<bool>>,
     rx: watch::Receiver<bool>,
+    /// Why the run was stopped, when the canceller gave a reason ([`CancelToken::fail`]).
+    reason: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl Default for CancelToken {
@@ -409,11 +411,41 @@ impl CancelToken {
         Self {
             tx: Arc::new(tx),
             rx,
+            reason: Arc::default(),
         }
     }
 
     pub fn cancel(&self) {
         self.tx.send_replace(true);
+    }
+
+    /// Stops the run like [`CancelToken::cancel`], but the step in flight fails with `reason`
+    /// instead of "cancelled", and the report counts it as a failure (`cancelled` stays
+    /// false). The first reason given wins; a token already cancelled without one keeps
+    /// "cancelled".
+    pub fn fail(&self, reason: impl Into<String>) {
+        if !self.is_cancelled() {
+            let mut slot = self
+                .reason
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            slot.get_or_insert_with(|| reason.into());
+        }
+        self.cancel();
+    }
+
+    /// The reason given to [`CancelToken::fail`], if any.
+    pub fn reason(&self) -> Option<String> {
+        self.reason
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The failure of a step the token cut short: the [`CancelToken::fail`] reason, else
+    /// "cancelled".
+    pub(crate) fn failure(&self) -> String {
+        self.reason().unwrap_or_else(|| "cancelled".to_owned())
     }
 
     pub fn is_cancelled(&self) -> bool {
