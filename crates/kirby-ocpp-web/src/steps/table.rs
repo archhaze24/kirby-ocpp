@@ -255,6 +255,23 @@ pub const TOKEN_TYPES: &[&str] = &[
     "NoAuthorization",
 ];
 
+/// The token types of OCPP 2.1 (`IdTokenEnumStringType`, as `IdTokenType::V21_NAMES` of the
+/// core and the `/v1/steps` catalog of a 2.1 station).
+pub const TOKEN_TYPES_V21: &[&str] = &[
+    "Central",
+    "DirectPayment",
+    "eMAID",
+    "EVCCID",
+    "ISO14443",
+    "ISO15693",
+    "KeyCode",
+    "Local",
+    "MacAddress",
+    "NEVI",
+    "NoAuthorization",
+    "VIN",
+];
+
 pub const CHARGING_STATES: &[&str] = &[
     "Charging",
     "EVConnected",
@@ -273,6 +290,13 @@ const EVSE: Field = number("evse", "EVSE", 1, "1", true, "");
 const ID_TAG: Field = text("id_tag", "Token (idTag)", true, "");
 const ID_TOKEN: Field = text("id_token", "Token (idToken)", true, "");
 const TOKEN_TYPE: Field = choice("type", "Token type", TOKEN_TYPES, DEFAULT_TOKEN_TYPE, true);
+const TOKEN_TYPE_V21: Field = choice(
+    "type",
+    "Token type",
+    TOKEN_TYPES_V21,
+    DEFAULT_TOKEN_TYPE,
+    true,
+);
 const WH_DELTA: Field = number(
     "wh_delta",
     "Energy to add (Wh)",
@@ -574,17 +598,31 @@ const V16_STEPS: [Step; 23] = [
 // ---- OCPP 2.x ---------------------------------------------------------------------------------
 
 const V2_EVSE: [Field; 1] = [EVSE];
-const V2_AUTHORIZE: [Field; 2] = [ID_TOKEN, TOKEN_TYPE];
-const V2_START: [Field; 3] = [EVSE, ID_TOKEN, TOKEN_TYPE];
-const V2_PRESENT: [Field; 3] = [
-    Field {
-        required: false,
-        hint: "Leave empty to present the token on the station",
-        ..EVSE
-    },
-    ID_TOKEN,
-    TOKEN_TYPE,
-];
+/// The fields of the token steps (`authorize`, `start_tx`, `present_token`) of one version.
+struct TokenFields {
+    authorize: [Field; 2],
+    start: [Field; 3],
+    present: [Field; 3],
+}
+
+const fn token_fields(token_type: Field) -> TokenFields {
+    TokenFields {
+        authorize: [ID_TOKEN, token_type],
+        start: [EVSE, ID_TOKEN, token_type],
+        present: [
+            Field {
+                required: false,
+                hint: "Leave empty to present the token on the station",
+                ..EVSE
+            },
+            ID_TOKEN,
+            token_type,
+        ],
+    }
+}
+
+const V201_TOKENS: TokenFields = token_fields(TOKEN_TYPE);
+const V21_TOKENS: TokenFields = token_fields(TOKEN_TYPE_V21);
 const V201_STOP: [Field; 2] = [
     EVSE,
     choice("reason", "Reason", REASONS_V201, "Local", false),
@@ -767,6 +805,7 @@ const V21_ONLY_STEPS: [Step; 1] = [step(
 )];
 
 const fn v2_steps(
+    tokens: &'static TokenFields,
     stop_fields: &'static [Field],
     external_limit_fields: &'static [Field],
 ) -> [Step; 29] {
@@ -783,21 +822,21 @@ const fn v2_steps(
             "Authorize",
             UNITS,
             "Send Authorize; the token must be accepted",
-            &V2_AUTHORIZE,
+            &tokens.authorize,
         ),
         step(
             "start_tx",
             "Start transaction",
             UNITS,
             "Present the token on the EVSE and start a transaction",
-            &V2_START,
+            &tokens.start,
         ),
         step(
             "present_token",
             "Present token",
             UNITS,
             "Present a token with no expected outcome; it may also stop a transaction",
-            &V2_PRESENT,
+            &tokens.present,
         ),
         step(
             "stop_tx",
@@ -1213,7 +1252,13 @@ const V21_BATTERY_SWAP: [Field; 4] = [
         false,
         "Authorizes the swap at the station; leave empty to go on with the swap the station waits for",
     ),
-    choice("type", "Token type", TOKEN_TYPES, DEFAULT_TOKEN_TYPE, false),
+    choice(
+        "type",
+        "Token type",
+        TOKEN_TYPES_V21,
+        DEFAULT_TOKEN_TYPE,
+        false,
+    ),
     Field {
         name: "batteries",
         label: "Returned batteries",
@@ -1261,7 +1306,7 @@ const V2_TAIL: usize = 3;
 /// The 2.x steps with the OCPP 2.1 steps (external limit update, payment, DER alarms, event
 /// streams, battery swap) before the waiting and scripted ones.
 const fn v21_steps() -> [Step; 39] {
-    let base = v2_steps(&V21_STOP, &V21_EXTERNAL_LIMIT);
+    let base = v2_steps(&V21_TOKENS, &V21_STOP, &V21_EXTERNAL_LIMIT);
     let streams: [Step; 6] = joined(V21_DER_STREAM_STEPS, V21_BATTERY_STEPS);
     let rest: [Step; 9] = joined(V21_PAYMENT_STEPS, streams);
     let extras: [Step; 10] = joined(V21_ONLY_STEPS, rest);
@@ -1284,7 +1329,7 @@ const fn v21_steps() -> [Step; 39] {
     out
 }
 
-const V201_STEPS: [Step; 29] = v2_steps(&V201_STOP, &V201_EXTERNAL_LIMIT);
+const V201_STEPS: [Step; 29] = v2_steps(&V201_TOKENS, &V201_STOP, &V201_EXTERNAL_LIMIT);
 const V21_STEPS: [Step; 39] = v21_steps();
 
 /// The steps of a protocol, in the order the picker shows them.
@@ -1518,5 +1563,27 @@ mod tests {
                 "Scripted answers"
             ]
         );
+    }
+
+    #[test]
+    fn token_steps_offer_the_token_types_of_their_version() {
+        let types = |proto: Proto, step: &str| {
+            let step = find(proto, step).unwrap_or_else(|| panic!("{step}"));
+            let field = step.fields.iter().find(|f| f.name == "type").expect("type");
+            match field.kind {
+                Kind::Choice(values) => values,
+                other => panic!("{other:?}"),
+            }
+        };
+        for step in ["authorize", "start_tx", "present_token"] {
+            assert_eq!(types(Proto::V201, step), TOKEN_TYPES, "{step}");
+            assert_eq!(types(Proto::V21, step), TOKEN_TYPES_V21, "{step}");
+        }
+        assert_eq!(types(Proto::V21, "battery_swap"), TOKEN_TYPES_V21);
+        // 2.1 adds to the 2.0.1 list.
+        assert!(TOKEN_TYPES.iter().all(|t| TOKEN_TYPES_V21.contains(t)));
+        for added in ["DirectPayment", "EVCCID", "NEVI", "VIN"] {
+            assert!(TOKEN_TYPES_V21.contains(&added) && !TOKEN_TYPES.contains(&added));
+        }
     }
 }
