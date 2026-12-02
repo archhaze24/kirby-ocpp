@@ -68,6 +68,9 @@ pub struct StepDetail {
     /// Failed assertions only: what was seen, clipped.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub actual: Option<String>,
+    /// Passed steps only: the answer a `capture` reads. Not part of run reports.
+    #[serde(skip)]
+    pub answer: Option<Value>,
 }
 
 impl StepReport {
@@ -82,6 +85,7 @@ impl StepReport {
                 params: None,
                 expected: None,
                 actual: None,
+                answer: None,
             }),
             name,
             status,
@@ -476,6 +480,9 @@ async fn run_inner<T: ScenarioTarget>(
         let mut report = StepReport::new(index, name, status, millis(step_started.elapsed()));
         report.detail.label = label;
         report.detail.action = evidence.action.unwrap_or(action);
+        // Only a single API step (`step_deadline` set) keeps its answer: scenarios do not hold
+        // the answers of every step.
+        report.detail.answer = evidence.answer.filter(|_| step_deadline.is_some());
         if matches!(report.status, StepStatus::Failed(_)) {
             report.detail.params = evidence.params.or_else(|| step_params(flat_step.step));
             report.detail.expected = evidence.expected;
@@ -561,6 +568,8 @@ pub struct Evidence {
     pub(crate) params: Option<Value>,
     pub(crate) expected: Option<Value>,
     pub(crate) actual: Option<String>,
+    /// The answer of a step that passed (what a `capture` reads).
+    pub(crate) answer: Option<Value>,
     /// The ticket of the station command the step sent last.
     pub(crate) ticket: TicketSlot,
 }
@@ -724,7 +733,8 @@ impl<T: ScenarioTarget> Ctx<'_, T> {
             return;
         };
         self.replies.record(&record, self.handle.protocol());
-        if record.frame.get(0).and_then(Value::as_u64) != Some(2) {
+        // A CALL, or an OCPP 2.1 SEND (same shape, no answer): `expect_call` matches both.
+        if !matches!(record.frame.get(0).and_then(Value::as_u64), Some(2 | 6)) {
             return;
         }
         let Some(call) = record.frame.get(2).and_then(Value::as_str) else {
@@ -930,6 +940,7 @@ impl<T: ScenarioTarget> Ctx<'_, T> {
                 .insert(name, value)
                 .map_err(|e| format!("capture `{name}`: {e}"))?;
         }
+        self.evidence.answer = answer;
         Ok(())
     }
 

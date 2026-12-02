@@ -1580,6 +1580,103 @@ const CAPTURE_STEPS_V2: &str =
     "send_raw, data_transfer, expect_call, authorize, start_tx and present_token";
 const CAPTURE_STEPS_V21: &str = "send_raw, data_transfer, expect_call, authorize, start_tx, present_token, pay_by_card, validate_vat_number, web_payment_url, battery_in and battery_swap";
 
+/// Reads the action of a step table (`name`, `expect` and `capture` already taken out) in the
+/// grammar of `mode`.
+fn parse_action_of(table: toml::Table, tag: &str, mode: Protocol) -> Result<Action, String> {
+    if mode == Protocol::V16 {
+        toml::Value::Table(table).try_into::<Action>().map_err(|e| {
+            format!(
+                "action `{tag}`: {}",
+                super::with_suggestion(e.message().to_owned())
+            )
+        })
+    } else {
+        super::model2::parse_action(table, tag, mode)
+    }
+}
+
+/// The smallest and largest value of a Rust integer type that serde names in a message.
+fn integer_bounds(type_name: &str) -> Option<(i128, i128)> {
+    Some(match type_name {
+        "u8" => (0, i128::from(u8::MAX)),
+        "u16" => (0, i128::from(u16::MAX)),
+        "u32" => (0, i128::from(u32::MAX)),
+        "u64" | "usize" => (0, i128::from(u64::MAX)),
+        "i8" => (i128::from(i8::MIN), i128::from(i8::MAX)),
+        "i16" => (i128::from(i16::MIN), i128::from(i16::MAX)),
+        "i32" => (i128::from(i32::MIN), i128::from(i32::MAX)),
+        _ => return None,
+    })
+}
+
+/// Replaces the first integer `from` in `table` (nested tables included) by `to` and returns
+/// its dotted key.
+fn replace_integer(table: &mut toml::Table, from: i64, to: i64) -> Option<String> {
+    for (key, value) in table.iter_mut() {
+        match value {
+            toml::Value::Integer(number) if *number == from => {
+                *number = to;
+                return Some(key.clone());
+            }
+            toml::Value::Table(inner) => {
+                if let Some(path) = replace_integer(inner, from, to) {
+                    return Some(format!("{key}.{path}"));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A friendly message for serde's "invalid value: integer `N`, expected u8" (a number outside
+/// the field's type): the step's own range check of the nearest value the type holds, so the
+/// documented range shows, or else the type's bound under the field's name.
+fn out_of_type_message(
+    message: &str,
+    mut table: toml::Table,
+    tag: &str,
+    mode: Protocol,
+) -> Option<String> {
+    let rest = message.split("invalid value: integer `").nth(1)?;
+    let (number, rest) = rest.split_once("`, expected ")?;
+    let number: i64 = number.parse().ok()?;
+    let type_name: String = rest
+        .chars()
+        .take_while(char::is_ascii_alphanumeric)
+        .collect();
+    let (min, max) = integer_bounds(&type_name)?;
+    let nearest = i64::try_from(i128::from(number).clamp(min, max)).ok()?;
+    let key = replace_integer(&mut table, number, nearest)?;
+    let fallback = if i128::from(number) < min {
+        format!("`{key}` must be {min} or more")
+    } else {
+        format!("`{key}` must be at most {max}")
+    };
+    let Ok(action) = parse_action_of(table, tag, mode) else {
+        return Some(fallback);
+    };
+    let step = Step {
+        name: None,
+        expect: None,
+        capture: BTreeMap::new(),
+        action,
+    };
+    match validate_steps(
+        std::slice::from_ref(&step),
+        &mut Vec::new(),
+        &BTreeSet::new(),
+        mode,
+    ) {
+        Err(checked) => Some(
+            checked
+                .strip_prefix("step 1: ")
+                .map_or_else(|| checked.clone(), str::to_owned),
+        ),
+        Ok(()) => Some(fallback),
+    }
+}
+
 /// `open_loops` is the number of `repeat` steps around this one; `mode` is the version the
 /// file declares (`Protocol::V16` without a declaration). 2.0.1 and 2.1 share the 2.x grammar.
 fn parse_step(mut table: toml::Table, open_loops: usize, mode: Protocol) -> Result<Step, String> {
@@ -1641,18 +1738,9 @@ fn parse_step(mut table: toml::Table, open_loops: usize, mode: Protocol) -> Resu
         Some(toml::Value::String(s)) => s.clone(),
         Some(_) => return Err("`action` must be a string".to_owned()),
     };
-    let mut action = if v2 {
-        super::model2::parse_action(table, &tag, mode)?
-    } else {
-        toml::Value::Table(table)
-            .try_into::<Action>()
-            .map_err(|e| {
-                format!(
-                    "action `{tag}`: {}",
-                    super::with_suggestion(e.message().to_owned())
-                )
-            })?
-    };
+    let backup = table.clone();
+    let mut action = parse_action_of(table, &tag, mode)
+        .map_err(|message| out_of_type_message(&message, backup, &tag, mode).unwrap_or(message))?;
     validate_expect_reply(&action, mode)?;
     validate_manual_action(&mut action, mode)?;
     super::matcher::validate_patterns(&action, expect.as_ref(), true)?;

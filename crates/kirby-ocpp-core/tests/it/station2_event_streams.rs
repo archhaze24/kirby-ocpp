@@ -454,3 +454,79 @@ fn the_stream_steps_are_2_1_only() {
         assert!(error.contains(message), "{error}");
     }
 }
+
+/// `sample_s` has no default: the parser, the step catalog and the docs table all require it.
+#[test]
+fn sample_s_is_required_everywhere() {
+    let error = Scenario::from_toml(
+        "name = \"t\"\nocpp_version = \"2.1\"\n[[steps]]\naction = \"open_event_stream\"\ncomponent = \"EVSE\"\nevse = 1\nvariable = \"Power\"\nvalues = 10\n",
+    )
+    .expect_err("no sample_s")
+    .to_string();
+    assert!(error.contains("missing field `sample_s`"), "{error}");
+    let catalog = kirby_ocpp_core::control::steps::find(Protocol::V21, "open_event_stream")
+        .expect("in the catalog");
+    let field = catalog
+        .fields
+        .iter()
+        .find(|field| field.name == "sample_s")
+        .expect("a sample_s field");
+    assert!(field.required);
+    let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/scenarios.md");
+    let text = std::fs::read_to_string(docs).expect("docs page");
+    let row = text
+        .lines()
+        .find(|line| line.starts_with("| `open_event_stream` (2.1) |"))
+        .expect("the step row");
+    let keys = row.split(" | ").nth(1).expect("the keys column");
+    let (required, optional) = keys.split_once("optional:").expect("an optional part");
+    assert!(required.contains("required:") && required.contains("`sample_s`"));
+    assert!(!optional.contains("`sample_s`"), "{row}");
+}
+
+/// `expect_call` matches the SEND `NotifyPeriodicEventStream` like a CALL, and `capture`
+/// reads its payload.
+#[tokio::test]
+async fn a_scenario_checks_the_stream_messages_with_expect_call() {
+    let csms = csms().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (station, task) = boot(&csms, dir.path(), Protocol::V21).await;
+    let scenario = Scenario::from_toml(
+        r#"
+name = "stream"
+ocpp_version = "2.1"
+
+[[steps]]
+action = "open_event_stream"
+component = "ChargingStation"
+variable = "AvailabilityState"
+sample_s = 1
+values = 2
+
+[[steps]]
+action = "expect_call"
+call = "NotifyPeriodicEventStream"
+direction = "out"
+match = { id = 1, pending = 0 }
+capture = { first = "/data/0/v" }
+"#,
+    )
+    .expect("the scenario loads");
+    let report = timeout(
+        STEP,
+        kirby_ocpp_core::scenario::run_scenario(
+            &station,
+            &scenario,
+            &kirby_ocpp_core::scenario::CancelToken::new(),
+            None,
+        ),
+    )
+    .await
+    .expect("the scenario ends");
+    assert_eq!(
+        report.status,
+        kirby_ocpp_core::scenario::RunStatus::Passed,
+        "{report:?}"
+    );
+    stop(&station, task).await;
+}

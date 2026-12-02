@@ -579,7 +579,7 @@ fn key_mistakes_name_the_2_0_1_spelling() {
     );
     assert_eq!(
         step_err("action = \"plug\"\nevse = -1"),
-        "step 1: action `plug`: invalid value: integer `-1`, expected u32 (line 3, column 1)"
+        "step 1: `evse` must be 1 or more (line 3, column 1)"
     );
     assert_eq!(
         step_err("action = \"status_notification\"\nevse = 1"),
@@ -639,6 +639,54 @@ fn number_ranges_and_timeouts_are_checked_at_load_time() {
         step_err("action = \"repeat\"\ncount = 2\n[[steps.steps]]\naction = \"plug\"\nevse = 0"),
         "step 1.1: `evse` must be 1 or more"
     );
+}
+
+/// A number outside its field's integer type reads like the range error of a number inside
+/// it, without Rust type names.
+#[test]
+fn numbers_outside_their_type_name_the_documented_range() {
+    assert_eq!(
+        step_err("action = \"plug\"\nevse = -1"),
+        "step 1: `evse` must be 1 or more (line 3, column 1)"
+    );
+    assert_eq!(
+        step_err("action = \"plug\"\nevse = 5000000000"),
+        "step 1: `evse` must be at most 4294967295 (line 3, column 1)"
+    );
+    assert_eq!(
+        step_err("action = \"meter\"\nevse = 1\nwh_delta = -5"),
+        "step 1: `wh_delta` must be 0 or more (line 3, column 1)"
+    );
+    assert_eq!(
+        step_err(
+            "action = \"set_variable\"\ncomponent = { name = \"C\", evse = -2 }\nvariable = \"V\"\nvalue = \"x\""
+        ),
+        "step 1: `component.evse` must be 1 or more (line 3, column 1)"
+    );
+    let v21 = |step: &str| {
+        Scenario::from_toml(&format!(
+            "name = \"t\"\nocpp_version = \"2.1\"\n[[steps]]\n{step}\n"
+        ))
+        .map_err(|e| e.to_string().replace("invalid scenario: ", ""))
+        .expect_err(step)
+    };
+    assert_eq!(
+        v21("action = \"ev_charging_needs\"\nevse = 1\ntarget_soc = 900"),
+        "step 1: `target_soc` must be 1 to 100 (line 3, column 1)"
+    );
+    // The same through a JSON step (the HTTP API and `ctl step`).
+    let json = kirby_ocpp_core::scenario::parse_json_step(
+        &serde_json::json!({"action": "ev_charging_needs", "evse": 1, "target_soc": 900}),
+        Protocol::V21,
+    )
+    .expect_err("out of range");
+    assert_eq!(json, "`target_soc` must be 1 to 100");
+    // OCPP 1.6 files too.
+    let v16 = Scenario::from_toml("name = \"t\"\n[[steps]]\naction = \"meter\"\nwh_delta = -1\n")
+        .expect_err("negative")
+        .to_string();
+    assert!(v16.contains("`wh_delta` must be 0 or more"), "{v16}");
+    assert!(!v16.contains("u64"), "{v16}");
 }
 
 #[test]

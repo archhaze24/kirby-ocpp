@@ -94,6 +94,9 @@ struct Converter<'a> {
     dropped_warnings: usize,
     skipped: usize,
     connect_seen: bool,
+    /// The EVSE of the previous command when it was `advance_meter` (OCPP 2.x): a
+    /// `sample_meter` of that EVSE right after it is the second half of one `meter` step.
+    advanced: Option<Value>,
 }
 
 impl<'a> Converter<'a> {
@@ -134,6 +137,7 @@ impl<'a> Converter<'a> {
             dropped_warnings: 0,
             skipped: 0,
             connect_seen: false,
+            advanced: None,
         }
     }
 
@@ -422,7 +426,23 @@ impl<'a> Converter<'a> {
 
     fn command2(&mut self, command: &Map<String, Value>, scope: Scope, at: &str) {
         let tag = command.get("command").and_then(Value::as_str).unwrap_or("");
+        let evse = command.get("evse").filter(|value| !value.is_null());
+        let advanced = std::mem::take(&mut self.advanced);
+        if tag == "advance_meter" {
+            self.advanced = evse.cloned();
+        }
         let (action, keys): (&str, &[&str]) = match tag {
+            // The `meter` step advances the meter, then samples it: one step.
+            "sample_meter" if advanced.is_some() && advanced.as_ref() == evse => return,
+            // A sample on its own: `meter` without energy sends the same reading.
+            "sample_meter" => {
+                if let Some(evse) = evse {
+                    self.push(json!({"action": "meter", "evse": evse, "wh_delta": 0}), at);
+                } else {
+                    self.skip("a sample_meter command without an EVSE", at);
+                }
+                return;
+            }
             "connect"
             | "reconnect"
             | "disconnect"

@@ -822,6 +822,8 @@ fn session_2_x(version: &str) -> Recording {
             json!({"command": "present_token", "evse": null, "id_token": "TAG", "token_type": "Local"}),
         ),
         cmd(json!({"command": "advance_meter", "evse": 1, "wh_delta": 123})),
+        // The sample a `meter` step takes after advancing the meter: part of that step.
+        cmd(json!({"command": "sample_meter", "evse": 1})),
         cmd(json!({"command": "set_charging_state", "evse": 1, "state": "Charging"})),
         cmd(json!({"command": "stop_transaction", "evse": 1, "reason": "Local"})),
         cmd(json!({"command": "unplug", "evse": 1})),
@@ -1061,6 +1063,10 @@ action = "reconnect"
 [[steps]]
 action = "wait_for"
 condition = { kind = "registration", status = "Accepted" }
+[[steps]]
+action = "meter"
+evse = 1
+wh_delta = 0
 "#;
 
 #[test]
@@ -1074,9 +1080,8 @@ fn conversion_2_x_maps_recorded_commands() {
         assert_eq!(
             converted.warnings,
             [
-                "skipped a set_variable command whose value was redacted at +28.0s",
-                "skipped a set_variable command for a connector-level component (the step names the EVSE only) at +29.0s",
-                "skipped `sample_meter` (no scenario step for it) at +35.0s",
+                "skipped a set_variable command whose value was redacted at +29.0s",
+                "skipped a set_variable command for a connector-level component (the step names the EVSE only) at +30.0s",
             ]
         );
     }
