@@ -647,9 +647,14 @@ impl Task {
     where
         W: Sink<Message, Error = WsError> + Unpin,
     {
-        if let Some(record) = record {
-            self.emit(ConnectionEvent::Frame(record)).await?;
-        }
+        // The record of a CALL travels with the call itself (see `incoming_call`).
+        let call_record = match (&frame, record) {
+            (IncomingFrame::Unhandled(Frame::Call { .. }), record) => record,
+            (_, record) => {
+                self.emit_record(record).await?;
+                None
+            }
+        };
         let frame = match frame {
             IncomingFrame::Unhandled(frame) => frame,
             IncomingFrame::Malformed(error) => {
@@ -674,7 +679,10 @@ impl Task {
                 id,
                 action,
                 payload,
-            } => self.incoming_call(id, action, payload, sink).await,
+            } => {
+                self.incoming_call(id, action, payload, call_record, sink)
+                    .await
+            }
             Frame::CallResult { id, .. } => {
                 debug!(message_id = %id, "CALLRESULT for an unknown or expired CALL ignored");
                 Ok(())
@@ -730,11 +738,13 @@ impl Task {
     }
 
     /// Validates a CSMS CALL. Invalid ones are answered here; valid ones are delivered.
+    /// `record` is the frame record of the CALL, reported first.
     async fn incoming_call<W>(
         &mut self,
         id: String,
         action: String,
         payload: Value,
+        record: Option<FrameRecord>,
         sink: &mut W,
     ) -> Flow
     where
@@ -743,6 +753,7 @@ impl Task {
         // A CALL id that is still being handled is a retransmission: ignore it, the one reply
         // for the first copy goes out when the owner answers.
         if self.incoming.contains_key(&id) {
+            self.emit_record(record).await?;
             return self
                 .warn(format!(
                     "ignored duplicate CALL {id} ({action}): the first one is still being handled"
@@ -775,6 +786,7 @@ impl Task {
             ))
         };
         if let Some((code, description)) = rejection {
+            self.emit_record(record).await?;
             self.warn(format!(
                 "rejected CALL {id} ({action}) with {code}: {description}"
             ))
@@ -785,13 +797,39 @@ impl Task {
 
         let reply = ReplyHandle::new(id.clone(), self.replies.clone());
         self.incoming.insert(id.clone(), action.clone());
-        self.emit(ConnectionEvent::Call(IncomingCall {
+        let call = ConnectionEvent::Call(IncomingCall {
             id,
             action,
             payload,
             reply,
-        }))
-        .await
+        });
+        let Some(record) = record else {
+            return self.emit(call).await;
+        };
+        // The record and the call go into the channel together. The owner handles the call
+        // right after the record, so whatever reacts to the record (a scenario step that saw
+        // the frame and then clears its scripted replies) comes after the call was handled.
+        let mut permits = self
+            .events
+            .reserve_many(2)
+            .await
+            .map_err(|_| Stop::Requested)?;
+        match (permits.next(), permits.next()) {
+            (Some(first), Some(second)) => {
+                first.send(ConnectionEvent::Frame(record));
+                second.send(call);
+                Ok(())
+            }
+            _ => Err(Stop::Requested),
+        }
+    }
+
+    /// Reports a frame record, if there is one.
+    async fn emit_record(&self, record: Option<FrameRecord>) -> Flow {
+        match record {
+            Some(record) => self.emit(ConnectionEvent::Frame(record)).await,
+            None => Ok(()),
+        }
     }
 
     fn call_result(&self, id: &str, pending: Pending, payload: Value) -> Option<RejectedResult> {
@@ -1534,6 +1572,64 @@ mod tests {
         .await
         .expect("the call within the deadline");
         assert_eq!((call.id.as_str(), call.action.as_str()), ("7", "Ping"));
+    }
+
+    /// Takes every event already in the channel, without waiting.
+    fn drain_now(events: &mut mpsc::Receiver<ConnectionEvent>) -> Vec<ConnectionEvent> {
+        std::iter::from_fn(|| events.try_recv().ok()).collect()
+    }
+
+    fn is_record_of(event: &ConnectionEvent, id: &str) -> bool {
+        matches!(event, ConnectionEvent::Frame(record) if record.msg_id.as_deref() == Some(id))
+    }
+
+    #[tokio::test]
+    async fn the_record_of_a_valid_call_never_reaches_the_owner_without_the_call() {
+        let mut rig = rig(ping_schemas(Protocol::V201)).await;
+        // Fill the channel with the records of unmatched answers.
+        timeout(DEADLINE, async {
+            for _ in 0..EVENT_CAPACITY {
+                rig.reply_with(serde_json::json!([3, "unmatched", {}]))
+                    .await;
+            }
+            while rig.events.len() < EVENT_CAPACITY {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        rig.peer
+            .send(Message::Text(r#"[2,"7","Ping",{"n":1}]"#.into()))
+            .await
+            .unwrap();
+        // The task reads the CALL and waits for room in the full channel.
+        for _ in 0..100 {
+            tokio::task::yield_now().await;
+        }
+        // One free place: the record must not take it while the call has none.
+        assert!(rig.events.recv().await.is_some());
+        for _ in 0..100 {
+            if rig.events.len() == EVENT_CAPACITY {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        let mut seen = drain_now(&mut rig.events);
+        let call = timeout(DEADLINE, async {
+            loop {
+                if let Some(at) = seen.iter().position(|event| is_record_of(event, "7")) {
+                    break seen.drain(at..).nth(1);
+                }
+                seen.push(rig.events.recv().await.expect("the task ended"));
+                seen.extend(drain_now(&mut rig.events));
+            }
+        })
+        .await
+        .expect("the record within the deadline");
+        assert!(
+            matches!(&call, Some(ConnectionEvent::Call(call)) if call.id == "7"),
+            "the call follows its record at once, got {call:?}"
+        );
     }
 
     #[tokio::test]
