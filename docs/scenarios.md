@@ -966,6 +966,7 @@ Variables (the defaults are the tokens [`kirby-csms`](csms.md#connecting-station
 | `invalid_token` (2.0.1), `invalid_tag` (1.6) | `INVALIDAUTH` | `TC_C_02_CSMS`, `csms-authorize-invalid` | not know it, or hold it as invalid |
 | `blocked_token`, `blocked_tag` | `BADTAG` | `TC_C_06_CSMS`, `csms-authorize-blocked` | hold it as blocked |
 | `expired_token` | `EXPIREDAUTH` | `TC_C_07_CSMS` | hold it as expired |
+| `master_pass_token`, `master_pass_group_id` | `PARENTAUTH`, `PARENTTAG` | `TC_C_49_CSMS` | accept the token with this group (`groupIdToken`) |
 | `token_type` | `ISO14443` | `TC_C_02_CSMS`, `TC_C_06_CSMS`, `TC_C_07_CSMS`, and the `TC_F_*`, `TC_H_*` and `TC_K_37_CSMS` operator checks | know the tokens with this type |
 | `connector_type` | `cType2` | `TC_H_15_CSMS` | reserve a connector of this type (the type of the station's connector) |
 | `csms_root_certificate`, `manufacturer_root_certificate`, `v2g_root_certificate`, `mo_root_certificate` | self-signed test certificates (PEM) | `TC_M_01_CSMS` to `TC_M_05_CSMS`, `TC_M_20_CSMS`, `TC_M_21_CSMS` | nothing: they are only the `example` of the InstallCertificate steps (the certificate the CSMS sends is not compared) |
@@ -978,6 +979,7 @@ Variables (the defaults are the tokens [`kirby-csms`](csms.md#connecting-station
 | `TC_C_06_CSMS` | Authorize with `blocked_token` | `Blocked` or `Invalid` |
 | `TC_C_07_CSMS` | Authorize with `expired_token` | `Expired` or `Invalid` |
 | `TC_C_08_CSMS` | A first session puts `valid_token` in the authorization cache; in the second (`TxStartPoint` `EVConnected`) the token authorizes the running transaction from the cache: `Updated` with trigger `Authorized`, no Authorize | `Accepted` for the token in that TransactionEventResponse |
+| `TC_C_49_CSMS` | With `AuthCtrlr.MasterPassGroupId` set to `master_pass_group_id`, `master_pass_token` is presented during a charging transaction; the station (no user interface) ends it: `Ended` with reason `MasterPass` and the master pass token | `Accepted` with `groupIdToken` `master_pass_group_id` in AuthorizeResponse and in the TransactionEventResponse of the `Ended` event |
 | `TC_E_03_CSMS` | Cable first (`TxStartPoint` `EVConnected,Authorized`, so the cable starts the transaction), then the token, then charging | Every StatusNotification and TransactionEvent; `Accepted` for the token in AuthorizeResponse and in the TransactionEventResponse of the `Authorized` event |
 | `TC_E_04_CSMS` | Token first (`TxStartPoint` `Authorized`), then the cable, then charging | The same |
 | `TC_E_07_CSMS` | A charging transaction with `TxStartPoint` and `TxStopPoint` `PowerPathClosed`, stopped with the token (`Ended`, trigger `StopAuthorized`, reason `Local`) | `Accepted` for the token; every TransactionEvent, the `Ended` event included |

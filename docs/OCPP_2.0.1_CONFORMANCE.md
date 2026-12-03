@@ -310,6 +310,7 @@ The scenarios in `conformance/csms/v201/` (with `manual/` for the cases that nee
 | `TC_B_01_CSMS` | The station is already booted when the scenario starts; the checked BootNotification is a second one, with reason `Unknown` instead of `PowerUp`. Connector states are reported with `StatusNotification` only (no `NotifyEvent`) |
 | `TC_C_02_CSMS`, `TC_C_06_CSMS`, `TC_C_07_CSMS` | The tokens come from variables; the type is `token_type` |
 | `TC_C_08_CSMS` | The memory state (the token in the authorization cache) comes from a first session in the same scenario; `TxStartPoint` is `EVConnected` instead of one with `ParkingBayOccupancy` |
+| `TC_C_49_CSMS` | One EVSE has a transaction instead of two; the master pass and its group come from variables |
 | `TC_E_03_CSMS`, `TC_E_04_CSMS` | The station sets `TxStartPoint` itself so that the transaction starts where the reusable states start it; the `Started` event of `TC_E_04_CSMS` has no `evse` (the cable is not plugged in yet) |
 | `TC_E_07_CSMS`, `TC_E_15_CSMS` | The main steps are the same in both test cases; the scenarios differ in `TxStartPoint` and `TxStopPoint`. `<Configured Transaction Duration>` is not waited for |
 | `TC_E_01_CSMS`, `TC_E_02_CSMS` | Connector states are reported with `StatusNotification` only (no `NotifyEvent`). The trigger of the `Started` event is not asserted; in `TC_E_01_CSMS` the station sends it with trigger `CablePluggedIn` and charging state `EVConnected` instead of `ChargingStateChanged` and `SuspendedEVSE` |
