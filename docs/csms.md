@@ -104,7 +104,7 @@ The idTag (1.6) or `idToken.idToken` (2.x) selects the authorization status:
 | `CONCURRENTSTART` | `Accepted` | `ConcurrentTx` | `ConcurrentTx` |
 | `EXPIREDAUTH` | `Accepted` with an `expiryDate` in the past | `Accepted` | `Expired` |
 | `EXPIREDSTART` | `Accepted` | `Accepted` with an `expiryDate` in the past | `Expired` |
-| `PARENTAUTH` | `Accepted` with `parentIdTag` `PARENTTAG` | `Accepted` | `Accepted` with `groupIdToken` `PARENTTAG` |
+| `PARENTAUTH`, `PARENTAUTH2` | `Accepted` with `parentIdTag` `PARENTTAG` | `Accepted` | `Accepted` with `groupIdToken` `PARENTTAG` |
 | any other value, and on 2.x any token of type `NoAuthorization` | `Accepted` | `Accepted` | `Accepted` |
 
 ### Validation and unknown actions

@@ -10,7 +10,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | --- | --- | --- | --- | --- |
 | [A Security](#a-security) | 13 | 0 | 13 | 0 |
 | [B Provisioning](#b-provisioning) | 22 | 17 | 27 | 17 |
-| [C Authorization](#c-authorization) | 16 | 8 | 29 | 8 |
+| [C Authorization](#c-authorization) | 16 | 11 | 29 | 11 |
 | [D Local authorization list management](#d-local-authorization-list-management) | 6 | 6 | 6 | 6 |
 | [E Transactions](#e-transactions) | 27 | 23 | 36 | 23 |
 | [F Remote control](#f-remote-control) | 15 | 15 | 16 | 15 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 13 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 2 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 2 | 0 |
-| All | 251 | 135 | 329 | 135 |
+| All | 251 | 138 | 329 | 138 |
 
 ## A Security
 
@@ -90,9 +90,9 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_C_20_CSMS` | Authorization through authorization cache - Invalid | use case C12 | [2.0.1](../conformance/csms/v201/TC_C_20_CSMS.toml), [2.1](../conformance/csms/v21/TC_C_20_CSMS.toml) |
 | `TC_C_37_CSMS` | Clear Authorization Data in Authorization Cache - Accepted | use case C11 | [2.0.1](../conformance/csms/v201/manual/TC_C_37_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_C_37_CSMS.toml) |
 | `TC_C_38_CSMS` | Clear Authorization Data in Authorization Cache - Rejected | use case C11 | [2.0.1](../conformance/csms/v201/manual/TC_C_38_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_C_38_CSMS.toml) |
-| `TC_C_39_CSMS` | Authorization by GroupId - Success | use case C09 | Not checked yet |
-| `TC_C_40_CSMS` | Authorization by GroupId - Success with Local Authorization List | use case C09 | Not checked yet |
-| `TC_C_43_CSMS` | Authorization by GroupId - Invalid status with Local Authorization List | use case C09 | Not checked yet |
+| `TC_C_39_CSMS` | Authorization by GroupId - Success | use case C09 | [2.0.1](../conformance/csms/v201/TC_C_39_CSMS.toml), [2.1](../conformance/csms/v21/TC_C_39_CSMS.toml) |
+| `TC_C_40_CSMS` | Authorization by GroupId - Success with Local Authorization List | use case C09 | [2.0.1](../conformance/csms/v201/TC_C_40_CSMS.toml), [2.1](../conformance/csms/v21/TC_C_40_CSMS.toml) |
+| `TC_C_43_CSMS` | Authorization by GroupId - Invalid status with Local Authorization List | use case C09 | [2.0.1](../conformance/csms/v201/TC_C_43_CSMS.toml), [2.1](../conformance/csms/v21/TC_C_43_CSMS.toml) |
 | `TC_C_47_CSMS` | Stop Transaction with a Master Pass - With UI - All transactions | use case C16 | Not checked: The station has no user interface to choose the transactions a master pass ends; `TC_C_49_CSMS` checks the same answers. |
 | `TC_C_48_CSMS` | Stop Transaction with a Master Pass - With UI - With UI - Specific transactions | use case C16 | Not checked: The station has no user interface to choose the transactions a master pass ends; `TC_C_49_CSMS` checks the same answers. |
 | `TC_C_49_CSMS` | Stop Transaction with a Master Pass - Without UI | use case C16 | [2.0.1](../conformance/csms/v201/TC_C_49_CSMS.toml), [2.1](../conformance/csms/v21/TC_C_49_CSMS.toml) |
