@@ -16,6 +16,7 @@ tag as the GitHub release notes.
 - CSMS checks `TC_P_03_CSMS` (messages with `customData`), and operator checks `TC_B_18_CSMS` (GetReport with component criteria and a component variable, an empty result first), `TC_K_70_CSMS` (a TxDefaultProfile and a ChargingStationMaxProfile with different ids), `TC_B_42_CSMS` and `TC_B_44_CSMS` (SetNetworkProfile, accepted and failed) in the 2.0.1 and 2.1 sets.
 - CSMS check `TC_C_49_CSMS` (a master pass ends the running transaction; the CSMS names the master pass group) in the 2.0.1 and 2.1 sets, with the variables `master_pass_token` and `master_pass_group_id`.
 - CSMS check `TC_C_20_CSMS` (a token from the authorization cache that the CSMS holds as invalid, sent raw) in the 2.0.1 and 2.1 sets.
+- CSMS checks `TC_E_16_CSMS` (a token that is invalid in the `Started` event, sent raw), `TC_E_26_CSMS` (EV-side disconnect and reconnect of a suspended transaction), `TC_E_38_CSMS` (EV not ready) and `TC_E_39_CSMS` (EV connection timeout) in the 2.0.1 and 2.1 sets.
 - CSMS check `TC_J_08_CSMS` (the `Transaction.Begin` sample of a transaction started before the EVSE is known) in the 2.0.1 and 2.1 sets.
 
 ### Changed
@@ -26,6 +27,7 @@ tag as the GitHub release notes.
 
 ### Fixed
 
+- OCPP 2.x: unplugging the cable of a transaction that survives it (`StopTxOnEVSideDisconnect` `false` and no stop point lost) reports charging state `Idle` in the `EVCommunicationLost` event (E10); it reported `SuspendedEV`, and sent no event at all when the EV had already suspended charging.
 - The step runner of the emulator web UI offers the OCPP 2.1 token types (`DirectPayment`, `EVCCID`, `NEVI`, `VIN` and the rest) on a 2.1 station; it offered the 2.0.1 list.
 - `kirby-csms --print-config` prints the top-level `protocol` the configuration file declares and leaves it out without one (`null` in JSON); it always printed `ocpp1.6`, although `kirby-csms` serves every protocol its `subprotocol` policy allows.
 - A `reply` step with `must_fire = true` could fail as unused when the scenario ended right after the CSMS command it answers (for example on a `manual_action` that is the last step): the station saw the command before it took the scripted reply. The emulator now handles an incoming CALL before anything that reacts to its frame.
