@@ -1,0 +1,18 @@
+name = "TC_E_12_CSMS"
+ocpp_version = "2.1"
+description = "Start transaction options - ParkingBayOccupied"
+tags = ["csms-check", "ocpp2.1"]
+
+# The messages are sent raw, for a transaction of their own: the station has no parking bay
+# sensor (TxStartPoint ParkingBayOccupancy).
+[[steps]]
+name = "the CSMS answers TransactionEvent Started (EVDetected)"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Started", timestamp = "2026-01-01T00:00:00Z", triggerReason = "EVDetected", seqNo = 0, evse = { id = 1, connectorId = 1 }, transactionInfo = { transactionId = "PARKING-START-TX", chargingState = "Idle" } }
+
+[[steps]]
+name = "clean up: the CSMS answers TransactionEvent Ended (EVDeparted)"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Ended", timestamp = "2026-01-01T00:00:01Z", triggerReason = "EVDeparted", seqNo = 1, transactionInfo = { transactionId = "PARKING-START-TX", chargingState = "Idle", stoppedReason = "Local" } }

@@ -1,0 +1,26 @@
+name = "TC_E_19_CSMS"
+ocpp_version = "2.1"
+description = "Stop transaction options - ParkingBayUnoccupied"
+tags = ["csms-check", "ocpp2.1"]
+
+# The messages are sent raw, for a transaction of their own: the station has no parking bay
+# sensor (TxStopPoint ParkingBayOccupancy).
+# Reusable state EVDisconnected: the cable was plugged in and unplugged again.
+[[steps]]
+name = "before: the CSMS answers TransactionEvent Started (CablePluggedIn)"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Started", timestamp = "2026-01-01T00:00:00Z", triggerReason = "CablePluggedIn", seqNo = 0, evse = { id = 1, connectorId = 1 }, transactionInfo = { transactionId = "PARKING-STOP-TX", chargingState = "EVConnected" } }
+
+[[steps]]
+name = "before: the CSMS answers TransactionEvent Updated (EVCommunicationLost)"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Updated", timestamp = "2026-01-01T00:00:01Z", triggerReason = "EVCommunicationLost", seqNo = 1, transactionInfo = { transactionId = "PARKING-STOP-TX", chargingState = "Idle" } }
+
+# Main: the EV leaves the parking bay.
+[[steps]]
+name = "the CSMS answers TransactionEvent Ended (EVDeparted, Local)"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Ended", timestamp = "2026-01-01T00:00:02Z", triggerReason = "EVDeparted", seqNo = 2, transactionInfo = { transactionId = "PARKING-STOP-TX", chargingState = "Idle", stoppedReason = "Local" } }
