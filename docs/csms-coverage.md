@@ -17,7 +17,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [G Availability](#g-availability) | 10 | 10 | 10 | 10 |
 | [H Reservation](#h-reservation) | 9 | 8 | 9 | 8 |
 | [I Tariff and cost](#i-tariff-and-cost) | 2 | 0 | 12 | 0 |
-| [J Meter values](#j-meter-values) | 9 | 3 | 9 | 3 |
+| [J Meter values](#j-meter-values) | 9 | 4 | 9 | 4 |
 | [K Smart charging](#k-smart-charging) | 32 | 23 | 45 | 23 |
 | [L Firmware management](#l-firmware-management) | 19 | 0 | 19 | 0 |
 | [M ISO 15118 certificate management](#m-iso-15118-certificate-management) | 18 | 15 | 20 | 15 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 13 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 2 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 2 | 0 |
-| All | 251 | 123 | 329 | 123 |
+| All | 251 | 124 | 329 | 124 |
 
 ## A Security
 
@@ -241,7 +241,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_J_03_CSMS` | Clock-aligned Meter Values - EventType Ended | J01.FR.18 | Not checked yet |
 | `TC_J_04_CSMS` | Clock-aligned Meter Values - Signed | J01.FR.21 | Not checked: The station does not sign meter values. |
 | `TC_J_07_CSMS` | Sampled Meter Values - EventType Started - EVSE known | J02.FR.19 | [2.0.1](../conformance/csms/v201/TC_J_07_CSMS.toml), [2.1](../conformance/csms/v21/TC_J_07_CSMS.toml) |
-| `TC_J_08_CSMS` | Sampled Meter Values - Context Transaction.Begin - EVSE not known | J02.FR.19 | Not checked yet |
+| `TC_J_08_CSMS` | Sampled Meter Values - Context Transaction.Begin - EVSE not known | J02.FR.19 | [2.0.1](../conformance/csms/v201/TC_J_08_CSMS.toml), [2.1](../conformance/csms/v21/TC_J_08_CSMS.toml) |
 | `TC_J_09_CSMS` | Sampled Meter Values - EventType Updated | J02.FR.19 | [2.0.1](../conformance/csms/v201/TC_J_09_CSMS.toml), [2.1](../conformance/csms/v21/TC_J_09_CSMS.toml) |
 | `TC_J_10_CSMS` | Sampled Meter Values - EventType Ended | J02.FR.19 | [2.0.1](../conformance/csms/v201/TC_J_10_CSMS.toml), [2.1](../conformance/csms/v21/TC_J_10_CSMS.toml) |
 | `TC_J_11_CSMS` | Sampled Meter Values - Signed | J02.FR.21 | Not checked: The station does not sign meter values. |

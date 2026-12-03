@@ -993,6 +993,7 @@ Variables (the defaults are the tokens [`kirby-csms`](csms.md#connecting-station
 | `TC_E_53_CSMS` | Two transactions one after the other, each starting again at `seqNo` 0 | Both `Started` events and every other TransactionEvent |
 | `TC_G_20_CSMS` | NotifyEvent: `Problem` of `ConnectorPlugRetentionLock` is `true` (the cable lock failed) | The NotifyEvent |
 | `TC_J_07_CSMS` | The cable starts the transaction; the `Started` event carries a `Transaction.Begin` sample | The TransactionEvent |
+| `TC_J_08_CSMS` | The token starts the transaction (`TxStartPoint` `Authorized`): `Started` without an EVSE or a sample; the cable then brings the EVSE and the `Transaction.Begin` sample (`Updated`, trigger `CablePluggedIn`), then charging | `Accepted` for the token; every TransactionEvent |
 | `TC_J_09_CSMS` | Three periodic samples during charging (`Updated`, trigger `MeterValuePeriodic`) | Each of them |
 | `TC_J_10_CSMS` | The cable is unplugged during charging: `Ended` with trigger `EVCommunicationLost`, reason `EVDisconnected` and the meter values | The `Ended` event |
 | `TC_P_02_CSMS` | DataTransfer with `unknown_vendor_id` and `unknown_message_id` | `UnknownVendorId`, `UnknownMessageId` or `Rejected` |
