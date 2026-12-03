@@ -1,0 +1,19 @@
+name = "TC_B_42_CSMS"
+ocpp_version = "2.1"
+description = "Set new NetworkConnectionProfile - Accepted"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the station will accept the network profile"
+action = "reply"
+call = "SetNetworkProfile"
+result = { status = "Accepted" }
+must_fire = true
+
+[[steps]]
+name = "the CSMS sets a network connection profile"
+action = "manual_action"
+text = "At the CSMS, set a new network connection profile for station ${station_id} in one of its configuration slots (JSON transport)."
+call = "SetNetworkProfile"
+match = { configurationSlot = { "$type" = "integer" }, connectionData = { messageTimeout = { "$type" = "integer" }, ocppCsmsUrl = { "$type" = "string" }, ocppInterface = { "$type" = "string" }, ocppTransport = "JSON", ocppVersion = { "$or" = [{ "$exists" = false }, { "$in" = ["OCPP20", "OCPP201", "OCPP21"] }] }, securityProfile = { "$type" = "integer" } } }
+example = { configurationSlot = 1, connectionData = { ocppVersion = "OCPP20", ocppTransport = "JSON", ocppCsmsUrl = "wss://csms.example.com/ocpp", messageTimeout = 30, securityProfile = 1, ocppInterface = "Wired0" } }

@@ -1,0 +1,19 @@
+name = "TC_B_44_CSMS"
+ocpp_version = "2.0.1"
+description = "Set new NetworkConnectionProfile - Failed"
+tags = ["csms-check", "ocpp2.0.1", "manual"]
+
+[[steps]]
+name = "the station will fail to store the network profile"
+action = "reply"
+call = "SetNetworkProfile"
+result = { status = "Failed" }
+must_fire = true
+
+[[steps]]
+name = "the CSMS sets a network connection profile"
+action = "manual_action"
+text = "At the CSMS, set a new network connection profile for station ${station_id} in one of its configuration slots. The station answers Failed; the CSMS shows that the profile was not set."
+call = "SetNetworkProfile"
+match = { configurationSlot = { "$type" = "integer" }, connectionData = { ocppCsmsUrl = { "$type" = "string" } } }
+example = { configurationSlot = 1, connectionData = { ocppVersion = "OCPP20", ocppTransport = "JSON", ocppCsmsUrl = "wss://csms.example.com/ocpp", messageTimeout = 30, securityProfile = 1, ocppInterface = "Wired0" } }
