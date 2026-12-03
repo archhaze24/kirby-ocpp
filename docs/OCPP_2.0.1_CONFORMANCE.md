@@ -328,6 +328,7 @@ The scenarios in `conformance/csms/v201/` (with `manual/` for the cases that nee
 | `TC_J_08_CSMS` | The station sets `TxStartPoint` `Authorized` itself, so that the transaction starts in the reusable state Authorized |
 | `TC_J_09_CSMS` | The three samples are sent one after another, not at the sampled-data interval; their timestamps are not compared |
 | `TC_J_10_CSMS` | One periodic sample before the cable is unplugged; the intervals between timestamps are not compared |
+| `TC_K_48_CSMS`, `TC_K_50_CSMS`, `TC_K_51_CSMS`, `TC_K_52_CSMS` | The external limit is 1000 W on EVSE 1. The check sets it itself, also before it is released in `TC_K_50_CSMS` and `TC_K_51_CSMS`; in `TC_K_51_CSMS` setting it already sends an `Updated` event with trigger `ChargingRateChanged` |
 | `TC_B_02_CSMS`, `TC_B_30_CSMS`, `TC_B_31_CSMS` | The central system is set up beforehand to answer the first boot `Pending` (`registration/`). The checked boot is the first one, with the reason the station boots with |
 | `TC_B_31_CSMS` | The `Pending` variant only: a station that was answered `Rejected` answers every command of the central system with `SecurityError` (B03.FR.08), so the TriggerMessage cannot work |
 | `TC_B_06_CSMS`, `TC_B_07_CSMS`, `TC_B_09_CSMS`, `TC_B_10_CSMS` | Whether the central system shows the values read or set is not checked |

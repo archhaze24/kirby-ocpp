@@ -1001,6 +1001,9 @@ Variables (the defaults are the tokens [`kirby-csms`](csms.md#connecting-station
 | `TC_J_08_CSMS` | The token starts the transaction (`TxStartPoint` `Authorized`): `Started` without an EVSE or a sample; the cable then brings the EVSE and the `Transaction.Begin` sample (`Updated`, trigger `CablePluggedIn`), then charging | `Accepted` for the token; every TransactionEvent |
 | `TC_J_09_CSMS` | Three periodic samples during charging (`Updated`, trigger `MeterValuePeriodic`) | Each of them |
 | `TC_J_10_CSMS` | The cable is unplugged during charging: `Ended` with trigger `EVCommunicationLost`, reason `EVDisconnected` and the meter values | The `Ended` event |
+| `TC_K_48_CSMS` | An external limit (source `EMS`) on EVSE 1 without a transaction: NotifyChargingLimit | The NotifyChargingLimit |
+| `TC_K_50_CSMS` | The external limit on EVSE 1 is released without a transaction: ClearedChargingLimit | The ClearedChargingLimit |
+| `TC_K_51_CSMS` | The external limit on EVSE 1 is released during charging: ClearedChargingLimit, then an `Updated` event with trigger `ChargingRateChanged` | Both messages |
 | `TC_P_02_CSMS` | DataTransfer with `unknown_vendor_id` and `unknown_message_id` | `UnknownVendorId`, `UnknownMessageId` or `Rejected` |
 | `TC_P_03_CSMS` | A StatusNotification and a TransactionEvent that carry `customData` (the event also in `transactionInfo`), then the end of that transaction | Each of them |
 | `csms-v201-heartbeat` | Heartbeat | `currentTime` in RFC 3339 form |
@@ -1045,6 +1048,7 @@ kirby-ocpp --url wss://csms.example.com/ocpp --id CP-CHECK --protocol ocpp2.0.1 
 | `TC_G_03` to `TC_G_17` | ChangeAvailability of an EVSE, the station or a connector (idle, back to operative, with a transaction) | The status and target; the StatusNotification that follows is answered |
 | `TC_H_01`, `TC_H_08`, `TC_H_14`, `TC_H_15`, `TC_H_17`, `TC_H_19`, `TC_H_20`, `TC_H_22` | ReserveNow (an EVSE, any EVSE, a connector type, with a group id, refused), CancelReservation | Token and EVSE (or `connector_type`), a `groupIdToken` where the case needs one; the id of the reservation; the Reserved, Faulted and ReservationStatusUpdate messages are answered |
 | `TC_K_01` to `TC_K_70` | SetChargingProfile, ClearChargingProfile, GetChargingProfiles, GetCompositeSchedule, RequestStartTransaction with a profile; in `TC_K_70` two profiles in a row | Purpose, kind, EVSE, `startSchedule` and the limit of the first period; in `TC_K_70` a different id for the second profile |
+| `TC_K_52` | GetChargingProfiles while an external limit (source `EMS`) is on EVSE 1 | An integer `requestId`; the ReportChargingProfiles of the external limit is answered |
 | `TC_M_01` to `TC_M_05` | InstallCertificate of a CSMS, manufacturer, V2G or mobility operator root certificate (the station answers `Accepted`, in `TC_M_05` `Failed`) | The certificate type; a certificate is present |
 | `TC_M_12` to `TC_M_19` | GetInstalledCertificateIds of one type, two types, every type (no type); the station reports scripted hash data (SHA256, SHA384 and SHA512 in `TC_M_12`, a chain in `TC_M_15`, `NotFound` in `TC_M_19`) | The requested types |
 | `TC_M_20`, `TC_M_21` | InstallCertificate, then GetInstalledCertificateIds and DeleteCertificate (three rounds, one per hash algorithm, in `TC_M_20`; the station answers `Failed` in `TC_M_21`) | DeleteCertificate carries the hash data the station reported |

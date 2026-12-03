@@ -18,7 +18,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [H Reservation](#h-reservation) | 9 | 8 | 9 | 8 |
 | [I Tariff and cost](#i-tariff-and-cost) | 2 | 0 | 12 | 0 |
 | [J Meter values](#j-meter-values) | 9 | 4 | 9 | 4 |
-| [K Smart charging](#k-smart-charging) | 32 | 23 | 45 | 23 |
+| [K Smart charging](#k-smart-charging) | 32 | 27 | 45 | 27 |
 | [L Firmware management](#l-firmware-management) | 19 | 0 | 19 | 0 |
 | [M ISO 15118 certificate management](#m-iso-15118-certificate-management) | 18 | 15 | 20 | 15 |
 | [N Diagnostics](#n-diagnostics) | 30 | 0 | 36 | 0 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 13 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 2 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 2 | 0 |
-| All | 251 | 129 | 329 | 129 |
+| All | 251 | 133 | 329 | 133 |
 
 ## A Security
 
@@ -271,10 +271,10 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_K_37_CSMS` | Remote start transaction with charging profile - Success | K05.FR.02, F01.FR.08, F01.FR.09, F01.FR.11 | [2.0.1](../conformance/csms/v201/manual/TC_K_37_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_37_CSMS.toml) |
 | `TC_K_43_CSMS` | Get Composite Schedule - Specific EVSE | K08.FR.01 | [2.0.1](../conformance/csms/v201/manual/TC_K_43_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_43_CSMS.toml) |
 | `TC_K_44_CSMS` | Get Composite Schedule - Charging Station | K08.FR.01 | [2.0.1](../conformance/csms/v201/manual/TC_K_44_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_44_CSMS.toml) |
-| `TC_K_48_CSMS` | EMS Control - Set / Update External Charging Limit (not on a transaction) | use case K12 | Not checked yet |
-| `TC_K_50_CSMS` | EMS Control - Reset / release external charging limit - Without ongoing transaction | use case K13 | Not checked yet |
-| `TC_K_51_CSMS` | EMS Control - Reset / release external charging limit - With ongoing transaction | use case K13 | Not checked yet |
-| `TC_K_52_CSMS` | EMS Control - Set / Update External Charging Limit (not on a transaction) - ChargingStationExternalConstraints in report | use case K12 | Not checked yet |
+| `TC_K_48_CSMS` | EMS Control - Set / Update External Charging Limit (not on a transaction) | use case K12 | [2.0.1](../conformance/csms/v201/TC_K_48_CSMS.toml), [2.1](../conformance/csms/v21/TC_K_48_CSMS.toml) |
+| `TC_K_50_CSMS` | EMS Control - Reset / release external charging limit - Without ongoing transaction | use case K13 | [2.0.1](../conformance/csms/v201/TC_K_50_CSMS.toml), [2.1](../conformance/csms/v21/TC_K_50_CSMS.toml) |
+| `TC_K_51_CSMS` | EMS Control - Reset / release external charging limit - With ongoing transaction | use case K13 | [2.0.1](../conformance/csms/v201/TC_K_51_CSMS.toml), [2.1](../conformance/csms/v21/TC_K_51_CSMS.toml) |
+| `TC_K_52_CSMS` | EMS Control - Set / Update External Charging Limit (not on a transaction) - ChargingStationExternalConstraints in report | use case K12 | [2.0.1](../conformance/csms/v201/manual/TC_K_52_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_52_CSMS.toml) |
 | `TC_K_53_CSMS` | Charging with load leveling based on High Level Communication - Success | K15.FR.02, K15.FR.03, K15.FR.05, K15.FR.07, K15.FR.11 | Not checked yet |
 | `TC_K_55_CSMS` | Charging with load leveling based on High Level Communication - EV charging profile exceeds limits | K15.FR.12, K15.FR.13, K16.FR.07, K16.FR.08, K17.FR.12, K17.FR.13 | Not checked yet |
 | `TC_K_57_CSMS` | Renegotiating a Charging Schedule ISO 15118-20 - Initiated by EV | K17.FR.02, K17.FR.03, K17.FR.05, K17.FR.07, K17.FR.11 | Not checked yet |
