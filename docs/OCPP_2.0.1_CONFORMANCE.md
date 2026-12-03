@@ -322,6 +322,7 @@ The scenarios in `conformance/csms/v201/` (with `manual/` for the cases that nee
 | `TC_E_53_CSMS` | The second transaction is authorized from the authorization cache, so only the first one sends `Authorize` |
 | `TC_G_20_CSMS` | The NotifyEvent is sent as a raw message with fixed timestamps; the station's own cable lock is not involved |
 | `TC_E_16_CSMS` | The messages are sent raw, for a transaction of their own |
+| `TC_E_12_CSMS`, `TC_E_19_CSMS` | The messages are sent raw, for a transaction of their own: the station has no parking bay sensor |
 | `TC_E_26_CSMS` | The station sets `TxStopPoint` `Authorized` and `StopTxOnEVSideDisconnect` `false` itself; the reusable state `EnergyTransferSuspended` is reached with `SuspendedEVSE`; the EV-side disconnect is an unplugged cable. Connector states are reported with `StatusNotification` only (no `NotifyEvent`) |
 | `TC_E_38_CSMS` | The station sets `TxStartPoint` `Authorized` itself. It offers energy as soon as the cable is plugged in, so a `Charging` event comes before the `SuspendedEV` event |
 | `TC_E_39_CSMS` | The station sets `TxStartPoint` `Authorized` and `EVConnectionTimeOut` (2 s) itself |
