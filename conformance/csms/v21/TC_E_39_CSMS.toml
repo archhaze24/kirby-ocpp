@@ -1,0 +1,67 @@
+name = "TC_E_39_CSMS"
+ocpp_version = "2.1"
+description = "Stop transaction options - Deauthorized - timeout"
+tags = ["csms-check", "ocpp2.1"]
+
+# valid_token must be an ISO14443 token the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+# The transaction starts with the authorization (reusable state Authorized); the EV does not
+# connect within the shortened connection timeout.
+[[steps]]
+name = "start transactions on authorization"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStartPoint"
+value = "Authorized"
+
+[[steps]]
+name = "shorten the EV connection timeout"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "EVConnectionTimeOut"
+value = "2"
+
+[[steps]]
+name = "present the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "the CSMS accepts the token in AuthorizeResponse"
+action = "expect_reply"
+call = "Authorize"
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "the CSMS answers TransactionEvent Started (Authorized)"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Started", triggerReason = "Authorized" }
+
+# Main: the EV connection timeout ends the transaction.
+[[steps]]
+name = "TransactionEvent Ended (EVConnectTimeout, Timeout) was sent"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+timeout_ms = 10000
+match = { eventType = "Ended", triggerReason = "EVConnectTimeout", transactionInfo = { stoppedReason = "Timeout" } }
+
+[[steps]]
+name = "the CSMS answers TransactionEvent Ended"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Ended" }
+
+[[steps]]
+name = "clean up: the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "clean up: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

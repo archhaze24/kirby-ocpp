@@ -1,0 +1,133 @@
+name = "TC_E_26_CSMS"
+ocpp_version = "2.0.1"
+description = "Disconnect cable on EV-side - Suspend transaction"
+tags = ["csms-check", "ocpp2.0.1"]
+
+# valid_token must be an ISO14443 token the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+# The transaction survives the EV-side disconnect: no stop point ends with the cable.
+[[steps]]
+name = "end transactions only on deauthorization"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStopPoint"
+value = "Authorized"
+
+[[steps]]
+name = "keep the transaction when the cable is unplugged on the EV side"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "StopTxOnEVSideDisconnect"
+value = "false"
+
+# Reusable state EnergyTransferSuspended.
+[[steps]]
+name = "before: plug in the cable"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "before: present the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "before: the CSMS accepts the token"
+action = "expect_reply"
+call = "Authorize"
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "before: energy transfer starts"
+action = "wait_for"
+condition = { kind = "charging_state", evse = 1, state = "Charging" }
+
+[[steps]]
+name = "before: the station suspends energy transfer"
+action = "charging_state"
+evse = 1
+state = "SuspendedEVSE"
+
+[[steps]]
+name = "before: the CSMS answers TransactionEvent Updated (SuspendedEVSE)"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { triggerReason = "ChargingStateChanged", transactionInfo = { chargingState = "SuspendedEVSE" } }
+
+# Main: the cable is unplugged on the EV side and plugged in again.
+[[steps]]
+name = "unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "TransactionEvent Updated (EVCommunicationLost, Idle) was sent"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Updated", triggerReason = "EVCommunicationLost", transactionInfo = { chargingState = "Idle" } }
+
+[[steps]]
+name = "the CSMS answers TransactionEvent EVCommunicationLost"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { triggerReason = "EVCommunicationLost" }
+
+[[steps]]
+name = "the CSMS answers StatusNotification Available"
+action = "expect_reply"
+call = "StatusNotification"
+request = { connectorStatus = "Available" }
+
+[[steps]]
+name = "plug in the cable again"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "TransactionEvent Updated (CablePluggedIn, EVConnected) was sent"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Updated", triggerReason = "CablePluggedIn", transactionInfo = { chargingState = "EVConnected" } }
+
+[[steps]]
+name = "the CSMS answers TransactionEvent CablePluggedIn"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { triggerReason = "CablePluggedIn" }
+
+[[steps]]
+name = "energy transfer starts again"
+action = "wait_for"
+condition = { kind = "charging_state", evse = 1, state = "Charging" }
+
+[[steps]]
+name = "the CSMS answers TransactionEvent Updated (Charging)"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { triggerReason = "ChargingStateChanged", transactionInfo = { chargingState = "Charging" } }
+
+[[steps]]
+name = "clean up: stop the transaction with the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "clean up: unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "clean up: the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "clean up: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

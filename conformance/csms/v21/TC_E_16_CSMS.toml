@@ -1,0 +1,25 @@
+name = "TC_E_16_CSMS"
+ocpp_version = "2.1"
+description = "Stop transaction options - Deauthorized - Invalid idToken"
+tags = ["csms-check", "ocpp2.1"]
+
+# invalid_token must be a token the CSMS does not know or holds as invalid.
+[vars]
+invalid_token = "INVALIDAUTH"
+token_type = "ISO14443"
+
+# The messages are sent raw, for a transaction of their own: the station asks with an
+# Authorize before it starts a transaction for a token, while the case starts one with the
+# token in the Started event.
+[[steps]]
+name = "the CSMS answers the token in TransactionEvent Started with Invalid or Unknown"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Started", timestamp = "2026-01-01T00:00:00Z", triggerReason = "Authorized", seqNo = 0, evse = { id = 1, connectorId = 1 }, transactionInfo = { transactionId = "DEAUTHORIZED-TX", chargingState = "EVConnected" }, idToken = { idToken = "${invalid_token}", type = "${token_type}" } }
+expect = { payload = { idTokenInfo = { status = { "$in" = ["Invalid", "Unknown"] } } } }
+
+[[steps]]
+name = "the CSMS answers TransactionEvent Ended (Deauthorized)"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Ended", timestamp = "2026-01-01T00:00:01Z", triggerReason = "Deauthorized", seqNo = 1, transactionInfo = { transactionId = "DEAUTHORIZED-TX", chargingState = "EVConnected", stoppedReason = "DeAuthorized" } }
