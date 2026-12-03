@@ -10,7 +10,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | --- | --- | --- | --- | --- |
 | [A Security](#a-security) | 13 | 0 | 13 | 0 |
 | [B Provisioning](#b-provisioning) | 22 | 17 | 27 | 17 |
-| [C Authorization](#c-authorization) | 16 | 7 | 29 | 7 |
+| [C Authorization](#c-authorization) | 16 | 8 | 29 | 8 |
 | [D Local authorization list management](#d-local-authorization-list-management) | 6 | 6 | 6 | 6 |
 | [E Transactions](#e-transactions) | 27 | 17 | 36 | 17 |
 | [F Remote control](#f-remote-control) | 15 | 15 | 16 | 15 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 13 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 2 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 2 | 0 |
-| All | 251 | 124 | 329 | 124 |
+| All | 251 | 125 | 329 | 125 |
 
 ## A Security
 
@@ -87,7 +87,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_C_06_CSMS` | Local start transaction - Authorization Blocked | C01.FR.07 | [2.0.1](../conformance/csms/v201/TC_C_06_CSMS.toml), [2.1](../conformance/csms/v21/TC_C_06_CSMS.toml) |
 | `TC_C_07_CSMS` | Local start transaction - Authorization Expired | C01.FR.07 | [2.0.1](../conformance/csms/v201/TC_C_07_CSMS.toml), [2.1](../conformance/csms/v21/TC_C_07_CSMS.toml) |
 | `TC_C_08_CSMS` | Authorization through authorization cache - Accepted | use case C12 | [2.0.1](../conformance/csms/v201/TC_C_08_CSMS.toml), [2.1](../conformance/csms/v21/TC_C_08_CSMS.toml) |
-| `TC_C_20_CSMS` | Authorization through authorization cache - Invalid | use case C12 | Not checked yet |
+| `TC_C_20_CSMS` | Authorization through authorization cache - Invalid | use case C12 | [2.0.1](../conformance/csms/v201/TC_C_20_CSMS.toml), [2.1](../conformance/csms/v21/TC_C_20_CSMS.toml) |
 | `TC_C_37_CSMS` | Clear Authorization Data in Authorization Cache - Accepted | use case C11 | [2.0.1](../conformance/csms/v201/manual/TC_C_37_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_C_37_CSMS.toml) |
 | `TC_C_38_CSMS` | Clear Authorization Data in Authorization Cache - Rejected | use case C11 | [2.0.1](../conformance/csms/v201/manual/TC_C_38_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_C_38_CSMS.toml) |
 | `TC_C_39_CSMS` | Authorization by GroupId - Success | use case C09 | Not checked yet |
