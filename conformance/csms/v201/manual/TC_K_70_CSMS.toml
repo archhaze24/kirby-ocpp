@@ -1,0 +1,70 @@
+name = "TC_K_70_CSMS"
+ocpp_version = "2.0.1"
+description = "Set Charging Profile - Multiple Profiles"
+tags = ["csms-check", "ocpp2.0.1", "manual"]
+
+# valid_token must be an ISO14443 token the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+# Reusable state EnergyTransferStarted, cable first.
+[[steps]]
+name = "before: plug in the cable"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "before: present the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "before: the CSMS accepts the token"
+action = "expect_reply"
+call = "Authorize"
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "before: energy transfer starts"
+action = "wait_for"
+condition = { kind = "charging_state", evse = 1, state = "Charging" }
+
+# Main.
+[[steps]]
+name = "the CSMS sets a TxDefaultProfile"
+action = "manual_action"
+text = "At the CSMS, set a TxDefaultProfile (Absolute, or Recurring with a recurrency kind; with a start of the schedule) on station ${station_id}."
+call = "SetChargingProfile"
+match = { chargingProfile = { "$or" = [{ id = { "$type" = "integer" }, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Absolute", chargingSchedule = { "$every" = { startSchedule = { "$datetime" = true } } } }, { id = { "$type" = "integer" }, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Recurring", recurrencyKind = { "$type" = "string" }, chargingSchedule = { "$every" = { startSchedule = { "$datetime" = true } } } }] } }
+example = { evseId = 0, chargingProfile = { id = 701, stackLevel = 0, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Absolute", chargingSchedule = [{ id = 1, startSchedule = "2026-01-01T00:00:00Z", chargingRateUnit = "A", chargingSchedulePeriod = [{ startPeriod = 0, limit = 16.0 }] }] } }
+capture = { first_profile_id = "/chargingProfile/id" }
+
+[[steps]]
+name = "the CSMS sets a ChargingStationMaxProfile with another id"
+action = "manual_action"
+text = "At the CSMS, also set a ChargingStationMaxProfile (Absolute, with a start of the schedule) on station ${station_id}, with another profile id than the TxDefaultProfile."
+call = "SetChargingProfile"
+match = { evseId = 0, chargingProfile = { id = { "$type" = "integer", "$ne" = "${first_profile_id}" }, chargingProfilePurpose = "ChargingStationMaxProfile", chargingProfileKind = "Absolute", chargingSchedule = { "$every" = { startSchedule = { "$datetime" = true } } } } }
+example = { evseId = 0, chargingProfile = { id = 702, stackLevel = 0, chargingProfilePurpose = "ChargingStationMaxProfile", chargingProfileKind = "Absolute", chargingSchedule = [{ id = 1, startSchedule = "2026-01-01T00:00:00Z", chargingRateUnit = "A", chargingSchedulePeriod = [{ startPeriod = 0, limit = 32.0 }] }] } }
+
+[[steps]]
+name = "clean up: stop the transaction with the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "clean up: unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "clean up: the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "clean up: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

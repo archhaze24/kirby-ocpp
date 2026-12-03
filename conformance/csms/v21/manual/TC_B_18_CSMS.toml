@@ -1,0 +1,35 @@
+name = "TC_B_18_CSMS"
+ocpp_version = "2.1"
+description = "Get Custom Report - with componentCriteria and component/variables"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the station will report an empty result set"
+action = "reply"
+call = "GetReport"
+result = { status = "EmptyResultSet" }
+must_fire = true
+
+[[steps]]
+name = "the CSMS asks for EVSE 1 AvailabilityState of Problem components"
+action = "manual_action"
+text = "At the CSMS, request a custom report from station ${station_id} for EVSE 1 AvailabilityState, limited to components with a problem (componentCriteria Problem). The station answers EmptyResultSet."
+call = "GetReport"
+match = { requestId = { "$type" = "integer" }, componentCriteria = ["Problem"], componentVariable = [{ component = { name = "EVSE", evse = { id = 1 } }, variable = { name = "AvailabilityState" } }] }
+example = { requestId = 181, componentCriteria = ["Problem"], componentVariable = [{ component = { name = "EVSE", evse = { id = 1 } }, variable = { name = "AvailabilityState" } }] }
+
+[[steps]]
+name = "the CSMS asks for EVSE 1 AvailabilityState of Available components"
+action = "manual_action"
+text = "At the CSMS, request a custom report from station ${station_id} for EVSE 1 AvailabilityState, limited to available components (componentCriteria Available)."
+call = "GetReport"
+match = { requestId = { "$type" = "integer" }, componentCriteria = ["Available"], componentVariable = [{ component = { name = "EVSE", evse = { id = 1 } }, variable = { name = "AvailabilityState" } }] }
+example = { requestId = 182, componentCriteria = ["Available"], componentVariable = [{ component = { name = "EVSE", evse = { id = 1 } }, variable = { name = "AvailabilityState" } }] }
+capture = { request_id = "/requestId" }
+
+[[steps]]
+name = "the CSMS answers the NotifyReport of the request"
+action = "expect_reply"
+call = "NotifyReport"
+request = { requestId = "${request_id}", reportData = [{ component = { name = "EVSE", evse = { id = 1 } }, variable = { name = "AvailabilityState" } }] }
+timeout_ms = 30000

@@ -1,0 +1,24 @@
+name = "TC_P_03_CSMS"
+ocpp_version = "2.0.1"
+description = "CustomData - Receive custom data"
+tags = ["csms-check", "ocpp2.0.1"]
+
+# The messages are sent raw, with customData in the request and in transactionInfo, for a
+# transaction of their own that the last message ends again.
+[[steps]]
+name = "the CSMS answers a StatusNotification with customData"
+action = "send_raw"
+call = "StatusNotification"
+payload = { timestamp = "2026-01-01T00:00:00Z", connectorStatus = "Available", evseId = 1, connectorId = 1, customData = { vendorId = "org.example.vendor", note = "custom status data" } }
+
+[[steps]]
+name = "the CSMS answers a TransactionEvent with customData"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Started", timestamp = "2026-01-01T00:00:00Z", triggerReason = "CablePluggedIn", seqNo = 0, evse = { id = 1, connectorId = 1 }, transactionInfo = { transactionId = "CUSTOM-DATA-TX", chargingState = "EVConnected", customData = { vendorId = "org.example.vendor", note = "custom transaction data" } }, customData = { vendorId = "org.example.vendor", note = "custom event data" } }
+
+[[steps]]
+name = "clean up: the CSMS answers the end of that transaction"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Ended", timestamp = "2026-01-01T00:00:01Z", triggerReason = "EVCommunicationLost", seqNo = 1, transactionInfo = { transactionId = "CUSTOM-DATA-TX", chargingState = "Idle", stoppedReason = "EVDisconnected" } }
