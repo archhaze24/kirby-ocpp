@@ -9,7 +9,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | Block | 2.0.1 cases | 2.0.1 checked | 2.1 cases | 2.1 checked |
 | --- | --- | --- | --- | --- |
 | [A Security](#a-security) | 13 | 0 | 13 | 0 |
-| [B Provisioning](#b-provisioning) | 22 | 14 | 27 | 14 |
+| [B Provisioning](#b-provisioning) | 22 | 15 | 27 | 15 |
 | [C Authorization](#c-authorization) | 16 | 6 | 29 | 6 |
 | [D Local authorization list management](#d-local-authorization-list-management) | 6 | 6 | 6 | 6 |
 | [E Transactions](#e-transactions) | 27 | 17 | 36 | 17 |
@@ -18,16 +18,16 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [H Reservation](#h-reservation) | 9 | 8 | 9 | 8 |
 | [I Tariff and cost](#i-tariff-and-cost) | 2 | 0 | 12 | 0 |
 | [J Meter values](#j-meter-values) | 9 | 3 | 9 | 3 |
-| [K Smart charging](#k-smart-charging) | 32 | 22 | 45 | 22 |
+| [K Smart charging](#k-smart-charging) | 32 | 23 | 45 | 23 |
 | [L Firmware management](#l-firmware-management) | 19 | 0 | 19 | 0 |
 | [M ISO 15118 certificate management](#m-iso-15118-certificate-management) | 18 | 15 | 20 | 15 |
 | [N Diagnostics](#n-diagnostics) | 30 | 0 | 36 | 0 |
 | [O Display message](#o-display-message) | 21 | 0 | 23 | 0 |
-| [P Data transfer](#p-data-transfer) | 2 | 1 | 2 | 1 |
+| [P Data transfer](#p-data-transfer) | 2 | 2 | 2 | 2 |
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 13 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 2 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 2 | 0 |
-| All | 251 | 117 | 329 | 117 |
+| All | 251 | 120 | 329 | 120 |
 
 ## A Security
 
@@ -61,7 +61,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_B_12_CSMS` | Get Base Report - ConfigurationInventory | B07.FR.07 | [2.0.1](../conformance/csms/v201/manual/TC_B_12_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_12_CSMS.toml) |
 | `TC_B_13_CSMS` | Get Base Report - FullInventory | B07.FR.08 | [2.0.1](../conformance/csms/v201/manual/TC_B_13_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_13_CSMS.toml) |
 | `TC_B_14_CSMS` | Get Base Report - SummaryInventory | B07.FR.09 | [2.0.1](../conformance/csms/v201/manual/TC_B_14_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_14_CSMS.toml) |
-| `TC_B_18_CSMS` | Get Custom Report - with componentCriteria and component/variables | B08.FR.01, B08.FR.03 | Not checked yet |
+| `TC_B_18_CSMS` | Get Custom Report - with componentCriteria and component/variables | B08.FR.01, B08.FR.03 | [2.0.1](../conformance/csms/v201/manual/TC_B_18_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_18_CSMS.toml) |
 | `TC_B_20_CSMS` | Reset Charging Station - Without ongoing transaction - OnIdle | B11.FR.04 | [2.0.1](../conformance/csms/v201/manual/TC_B_20_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_20_CSMS.toml) |
 | `TC_B_21_CSMS` | Reset Charging Station - With Ongoing Transaction - OnIdle | B12.FR.01, B12.FR.03, E07.FR.03 | [2.0.1](../conformance/csms/v201/manual/TC_B_21_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_21_CSMS.toml) |
 | `TC_B_22_CSMS` | Reset Charging Station - With Ongoing Transaction - Immediate | use case B12 | [2.0.1](../conformance/csms/v201/manual/TC_B_22_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_22_CSMS.toml) |
@@ -281,7 +281,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_K_58_CSMS` | Renegotiating a Charging Schedule ISO 15118-2 - Initiated by CSMS | K16.FR.06 | Not checked yet |
 | `TC_K_59_CSMS` | Renegotiating a Charging Schedule ISO 15118-2 - Initiated by CSMS - Send NotifyEVChargingNeeds | K16.FR.12 | Not checked yet |
 | `TC_K_60_CSMS` | Set Charging Profile - TxProfile with ongoing transaction on the specified EVSE | K01.FR.03, K01.FR.31 | [2.0.1](../conformance/csms/v201/manual/TC_K_60_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_60_CSMS.toml) |
-| `TC_K_70_CSMS` | Set Charging Profile - Multiple Profiles | none named | Not checked yet |
+| `TC_K_70_CSMS` | Set Charging Profile - Multiple Profiles | none named | [2.0.1](../conformance/csms/v201/manual/TC_K_70_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_70_CSMS.toml) |
 | `TC_K_100_CSMS` (2.1 only) | Set Charging Profile - maxOfflineDuration | use case K01 | Not checked yet |
 | `TC_K_101_CSMS` (2.1 only) | Set Charging Profile - Change operation mode | use case K01 | Not checked yet |
 | `TC_K_102_CSMS` (2.1 only) | Set Charging Profile - limitAtSoc | K01.FR.104 | Not checked yet |
@@ -419,7 +419,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
 | `TC_P_02_CSMS` | Data Transfer to the CSMS - Rejected / Unknown VendorId / Unknown MessageId | P02.FR.06, P02.FR.07 | [2.0.1](../conformance/csms/v201/TC_P_02_CSMS.toml), [2.1](../conformance/csms/v21/TC_P_02_CSMS.toml) |
-| `TC_P_03_CSMS` | CustomData - Receive custom data | none named | Not checked yet |
+| `TC_P_03_CSMS` | CustomData - Receive custom data | none named | [2.0.1](../conformance/csms/v201/TC_P_03_CSMS.toml), [2.1](../conformance/csms/v21/TC_P_03_CSMS.toml) |
 
 ## Q Bidirectional power transfer
 
