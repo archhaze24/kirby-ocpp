@@ -1,0 +1,19 @@
+name = "TC_M_17_CSMS"
+ocpp_version = "2.1"
+description = "Retrieve certificates from Charging Station - CSMSRootCertificate & ManufacturerRootCertificate"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the station will report its CSMS and manufacturer root certificates"
+action = "reply"
+call = "GetInstalledCertificateIds"
+result = { status = "Accepted", certificateHashDataChain = [{ certificateType = "CSMSRootCertificate", certificateHashData = { hashAlgorithm = "SHA256", issuerNameHash = "0b184e9b4b172cb71894ec3e8374d9997a8a36caddd3dfeeb7e64b9f53cc001a", issuerKeyHash = "4d3a5125e5251a8547fa0b6f934b5844b7b180c8c815916a1856293126a3d847", serialNumber = "4231d0eda1272de180eb2ed046c31d373e0d3446" } }, { certificateType = "ManufacturerRootCertificate", certificateHashData = { hashAlgorithm = "SHA256", issuerNameHash = "b000b4e12ba8613036e81ca743e10329841d524567f30328694f1b5e81b3f004", issuerKeyHash = "3e888f6d1e84ab62bcf2cd1fc2107cd5860a4e27ba3fad501d518ffd4207438e", serialNumber = "58a374ae1dd44b0a9bd34edadea0e7bba9611760" } }] }
+must_fire = true
+
+[[steps]]
+name = "the CSMS retrieves the CSMS and manufacturer root certificates"
+action = "manual_action"
+text = "At the CSMS, retrieve the installed CSMS root and manufacturer root certificates of station ${station_id} in one request (certificateType CSMSRootCertificate and ManufacturerRootCertificate)."
+call = "GetInstalledCertificateIds"
+match = { certificateType = { "$size" = 2, "$contains" = ["CSMSRootCertificate", "ManufacturerRootCertificate"] } }
+example = { certificateType = ["CSMSRootCertificate", "ManufacturerRootCertificate"] }

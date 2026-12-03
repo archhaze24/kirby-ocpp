@@ -1,0 +1,20 @@
+name = "TC_M_15_CSMS"
+ocpp_version = "2.0.1"
+description = "Retrieve certificates from Charging Station - V2GCertificateChain"
+tags = ["csms-check", "ocpp2.0.1", "manual"]
+
+# The chain is reported as its leaf certificate with one sub-CA certificate under childCertificateHashData.
+[[steps]]
+name = "the station will report its V2G certificate chain"
+action = "reply"
+call = "GetInstalledCertificateIds"
+result = { status = "Accepted", certificateHashDataChain = [{ certificateType = "V2GCertificateChain", certificateHashData = { hashAlgorithm = "SHA256", issuerNameHash = "6c1d0e1e0f020bcd3d0e9719794ae5314d18d9077981ccab3f7d0ccaffdab078", issuerKeyHash = "b9f3856bc002ae948e9bf37a82e34f249aaa30576331f537e19a5ce0adce006a", serialNumber = "70105da70c1f1c48628b2b38587a5b089c461ea7" }, childCertificateHashData = [{ hashAlgorithm = "SHA256", issuerNameHash = "19786ea9e1b5fd4046b81c39f4e2ab2d5e8220721cd18fea2b2bc37ef9f95075", issuerKeyHash = "051db980550bf03833d93c9245125bcb598cc94da5164fa16ba62673fe737d6f", serialNumber = "2583c115f389e01fa307de15346cc15a169dc83e" }] }] }
+must_fire = true
+
+[[steps]]
+name = "the CSMS retrieves the V2G certificate chain"
+action = "manual_action"
+text = "At the CSMS, retrieve the installed V2G certificate chain (certificateType V2GCertificateChain) of station ${station_id}. The station reports the chain with one sub-CA certificate."
+call = "GetInstalledCertificateIds"
+match = { certificateType = ["V2GCertificateChain"] }
+example = { certificateType = ["V2GCertificateChain"] }

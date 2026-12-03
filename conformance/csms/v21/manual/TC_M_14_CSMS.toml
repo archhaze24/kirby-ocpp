@@ -1,0 +1,19 @@
+name = "TC_M_14_CSMS"
+ocpp_version = "2.1"
+description = "Retrieve certificates from Charging Station - V2GRootCertificate"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the station will report its V2G root certificate"
+action = "reply"
+call = "GetInstalledCertificateIds"
+result = { status = "Accepted", certificateHashDataChain = [{ certificateType = "V2GRootCertificate", certificateHashData = { hashAlgorithm = "SHA256", issuerNameHash = "6c1d0e1e0f020bcd3d0e9719794ae5314d18d9077981ccab3f7d0ccaffdab078", issuerKeyHash = "b9f3856bc002ae948e9bf37a82e34f249aaa30576331f537e19a5ce0adce006a", serialNumber = "70105da70c1f1c48628b2b38587a5b089c461ea7" } }] }
+must_fire = true
+
+[[steps]]
+name = "the CSMS retrieves the V2G root certificates"
+action = "manual_action"
+text = "At the CSMS, retrieve the installed V2G root certificates (certificateType V2GRootCertificate) of station ${station_id}."
+call = "GetInstalledCertificateIds"
+match = { certificateType = ["V2GRootCertificate"] }
+example = { certificateType = ["V2GRootCertificate"] }

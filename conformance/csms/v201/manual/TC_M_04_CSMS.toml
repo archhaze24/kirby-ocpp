@@ -1,0 +1,34 @@
+name = "TC_M_04_CSMS"
+ocpp_version = "2.0.1"
+description = "Install CA certificate - MORootCertificate"
+tags = ["csms-check", "ocpp2.0.1", "manual"]
+
+# mo_root_certificate is the certificate the CSMS installs (the default is a self-signed test certificate).
+[vars]
+mo_root_certificate = """-----BEGIN CERTIFICATE-----
+MIIBfjCCASSgAwIBAgIUJYPBFfOJ4B+jB94VNGzBWhadyD4wCgYIKoZIzj0EAwIw
+JDEiMCAGA1UEAwwZa2lyYnktb2NwcCBjb25mb3JtYW5jZSBtbzAgFw0yNjEyMDEw
+NzMzMzZaGA8yMTI2MTEwNzA3MzMzNlowJDEiMCAGA1UEAwwZa2lyYnktb2NwcCBj
+b25mb3JtYW5jZSBtbzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABI0RafFfGkXw
+aiYuqGtQ5q7OTUPqJzH12t7IzXvRVPR4li26Vzh09sBObrbpBSjuYsrP9tryzMSj
+Htt6F90NPAejMjAwMB0GA1UdDgQWBBR5LWQR/xLDoxWhSCEk5gkxmiISOzAPBgNV
+HRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIQCnuzXz4KFRbSoT7W3OiO8W
+v/YcfpgpCvlcItm0rKpwnAIgXKqTtfGfNceHyexlqPfdclJnqY7bSFhRfO9uv8qh
+UtI=
+-----END CERTIFICATE-----
+"""
+
+[[steps]]
+name = "the station will install the certificate"
+action = "reply"
+call = "InstallCertificate"
+result = { status = "Accepted" }
+must_fire = true
+
+[[steps]]
+name = "the CSMS installs a mobility operator root certificate"
+action = "manual_action"
+text = "At the CSMS, install the mobility operator root certificate (certificateType MORootCertificate) on station ${station_id}."
+call = "InstallCertificate"
+match = { certificateType = "MORootCertificate", certificate = { "$type" = "string" } }
+example = { certificateType = "MORootCertificate", certificate = "${mo_root_certificate}" }

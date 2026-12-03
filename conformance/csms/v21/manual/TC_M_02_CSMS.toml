@@ -1,0 +1,34 @@
+name = "TC_M_02_CSMS"
+ocpp_version = "2.1"
+description = "Install CA certificate - ManufacturerRootCertificate"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+# manufacturer_root_certificate is the certificate the CSMS installs (the default is a self-signed test certificate).
+[vars]
+manufacturer_root_certificate = """-----BEGIN CERTIFICATE-----
+MIIBkjCCATigAwIBAgIUWKN0rh3USwqb007a3qDnu6lhF2AwCgYIKoZIzj0EAwIw
+LjEsMCoGA1UEAwwja2lyYnktb2NwcCBjb25mb3JtYW5jZSBtYW51ZmFjdHVyZXIw
+IBcNMjYxMjAxMDczMzM2WhgPMjEyNjExMDcwNzMzMzZaMC4xLDAqBgNVBAMMI2tp
+cmJ5LW9jcHAgY29uZm9ybWFuY2UgbWFudWZhY3R1cmVyMFkwEwYHKoZIzj0CAQYI
+KoZIzj0DAQcDQgAEwQvap0uwusS9H39KWIykEbb+dLyvy+8qsG0JfHecOERrSArJ
+dvM1R32L1dkL7bhJZ374TjfFAHtCXCQBvN+Xy6MyMDAwHQYDVR0OBBYEFLcwZfeQ
+AvG7uqOPJPXBK7xRJTFOMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSAAw
+RQIhAJshjGJ9VwpEeqipZSm2b/o4RcSq6/umtsXZGQSA8rnlAiABfqX5E6MDjQ6O
+uOA2PSwcBBUNm5obDVSnsOZ7pvBIyQ==
+-----END CERTIFICATE-----
+"""
+
+[[steps]]
+name = "the station will install the certificate"
+action = "reply"
+call = "InstallCertificate"
+result = { status = "Accepted" }
+must_fire = true
+
+[[steps]]
+name = "the CSMS installs a manufacturer root certificate"
+action = "manual_action"
+text = "At the CSMS, install the manufacturer root certificate (certificateType ManufacturerRootCertificate) on station ${station_id}."
+call = "InstallCertificate"
+match = { certificateType = "ManufacturerRootCertificate", certificate = { "$type" = "string" } }
+example = { certificateType = "ManufacturerRootCertificate", certificate = "${manufacturer_root_certificate}" }

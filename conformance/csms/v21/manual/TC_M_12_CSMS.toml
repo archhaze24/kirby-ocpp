@@ -1,0 +1,50 @@
+name = "TC_M_12_CSMS"
+ocpp_version = "2.1"
+description = "Retrieve certificates from Charging Station - CSMSRootCertificate"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+# The station reports the same CSMS root certificate three times, hashed with SHA256, SHA384 and SHA512.
+[[steps]]
+name = "the station will report its CSMS root certificate hashed with SHA256"
+action = "reply"
+call = "GetInstalledCertificateIds"
+result = { status = "Accepted", certificateHashDataChain = [{ certificateType = "CSMSRootCertificate", certificateHashData = { hashAlgorithm = "SHA256", issuerNameHash = "0b184e9b4b172cb71894ec3e8374d9997a8a36caddd3dfeeb7e64b9f53cc001a", issuerKeyHash = "4d3a5125e5251a8547fa0b6f934b5844b7b180c8c815916a1856293126a3d847", serialNumber = "4231d0eda1272de180eb2ed046c31d373e0d3446" } }] }
+must_fire = true
+
+[[steps]]
+name = "the CSMS retrieves the CSMS root certificates"
+action = "manual_action"
+text = "At the CSMS, retrieve the installed CSMS root certificates (certificateType CSMSRootCertificate) of station ${station_id}. The station reports one, hashed with SHA256."
+call = "GetInstalledCertificateIds"
+match = { certificateType = ["CSMSRootCertificate"] }
+example = { certificateType = ["CSMSRootCertificate"] }
+
+[[steps]]
+name = "the station will report its CSMS root certificate hashed with SHA384"
+action = "reply"
+call = "GetInstalledCertificateIds"
+result = { status = "Accepted", certificateHashDataChain = [{ certificateType = "CSMSRootCertificate", certificateHashData = { hashAlgorithm = "SHA384", issuerNameHash = "fadb80c361e17061bdc89dec4b3c3077f5cc3547a9b13fa0b57965cc59e6043fd5f3f569e9919f04e5dc6eb737682ac8", issuerKeyHash = "498a71b8342c370959f4d86bd992f3ecb2ef622e7b837c9f453ced318279be3ef4aa9e0677cbe221f7f6d8e609713e20", serialNumber = "4231d0eda1272de180eb2ed046c31d373e0d3446" } }] }
+must_fire = true
+
+[[steps]]
+name = "the CSMS retrieves the CSMS root certificates again"
+action = "manual_action"
+text = "At the CSMS, retrieve the installed CSMS root certificates (certificateType CSMSRootCertificate) of station ${station_id} again. The station now reports the certificate hashed with SHA384."
+call = "GetInstalledCertificateIds"
+match = { certificateType = ["CSMSRootCertificate"] }
+example = { certificateType = ["CSMSRootCertificate"] }
+
+[[steps]]
+name = "the station will report its CSMS root certificate hashed with SHA512"
+action = "reply"
+call = "GetInstalledCertificateIds"
+result = { status = "Accepted", certificateHashDataChain = [{ certificateType = "CSMSRootCertificate", certificateHashData = { hashAlgorithm = "SHA512", issuerNameHash = "98a5cc07216c30fb9b2650816c4ae78f9b16ae16b6237fd31dd614635ba68edbfce32b4723c340b04e90f6056b87ba2d3c33466006ac1213c596189eb5737262", issuerKeyHash = "196ae562b506707301c01d77e5bd1442d5c9c7d501022ca4b73b39347a0c00aa54a1db339508c69c40429e32f95bf9498095b476b6c38b6ce7e9a14f938ffdac", serialNumber = "4231d0eda1272de180eb2ed046c31d373e0d3446" } }] }
+must_fire = true
+
+[[steps]]
+name = "the CSMS retrieves the CSMS root certificates a third time"
+action = "manual_action"
+text = "At the CSMS, retrieve the installed CSMS root certificates (certificateType CSMSRootCertificate) of station ${station_id} once more. The station now reports the certificate hashed with SHA512."
+call = "GetInstalledCertificateIds"
+match = { certificateType = ["CSMSRootCertificate"] }
+example = { certificateType = ["CSMSRootCertificate"] }

@@ -1,0 +1,34 @@
+name = "TC_M_03_CSMS"
+ocpp_version = "2.1"
+description = "Install CA certificate - V2GRootCertificate"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+# v2g_root_certificate is the certificate the CSMS installs (the default is a self-signed test certificate).
+[vars]
+v2g_root_certificate = """-----BEGIN CERTIFICATE-----
+MIIBfzCCASagAwIBAgIUcBBdpwwfHEhiiys4WHpbCJxGHqcwCgYIKoZIzj0EAwIw
+JTEjMCEGA1UEAwwaa2lyYnktb2NwcCBjb25mb3JtYW5jZSB2MmcwIBcNMjYxMjAx
+MDczMzM2WhgPMjEyNjExMDcwNzMzMzZaMCUxIzAhBgNVBAMMGmtpcmJ5LW9jcHAg
+Y29uZm9ybWFuY2UgdjJnMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEMXmcF99K
+Cgx0BtDi4QqRVgGr5c/Y2NOyG9B6b8fSHnnbjTwvKNWwwNAU8SDBTw7dm/dZ/Z44
+dCioIyhgK/YBVKMyMDAwHQYDVR0OBBYEFNgTlVlBoFZEl+j678yalAC/QzVsMA8G
+A1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDRwAwRAIgKg+YLaRuitbpPbTkeS/P
+taTVyV8G7tP+EcfJa3MVmc0CIGdf+TmYRzhjIU6tONQGCuw+KRyrqCsxps/iBjB4
+HV0x
+-----END CERTIFICATE-----
+"""
+
+[[steps]]
+name = "the station will install the certificate"
+action = "reply"
+call = "InstallCertificate"
+result = { status = "Accepted" }
+must_fire = true
+
+[[steps]]
+name = "the CSMS installs a V2G root certificate"
+action = "manual_action"
+text = "At the CSMS, install the V2G root certificate (certificateType V2GRootCertificate) on station ${station_id}."
+call = "InstallCertificate"
+match = { certificateType = "V2GRootCertificate", certificate = { "$type" = "string" } }
+example = { certificateType = "V2GRootCertificate", certificate = "${v2g_root_certificate}" }

@@ -1,0 +1,156 @@
+name = "TC_M_20_CSMS"
+ocpp_version = "2.0.1"
+description = "Delete a certificate from a Charging Station - Success"
+tags = ["csms-check", "ocpp2.0.1", "manual"]
+
+# csms_root_certificate is the certificate the CSMS installs (the default is a self-signed test certificate).
+# Install, look up and delete run three times; the station reports the certificate hashed with
+# SHA256, SHA384 and SHA512 in turn.
+[vars]
+csms_root_certificate = """-----BEGIN CERTIFICATE-----
+MIIBgTCCASigAwIBAgIUQjHQ7aEnLeGA6y7QRsMdNz4NNEYwCgYIKoZIzj0EAwIw
+JjEkMCIGA1UEAwwba2lyYnktb2NwcCBjb25mb3JtYW5jZSBjc21zMCAXDTI2MTIw
+MTA3MzMzNloYDzIxMjYxMTA3MDczMzM2WjAmMSQwIgYDVQQDDBtraXJieS1vY3Bw
+IGNvbmZvcm1hbmNlIGNzbXMwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASubcYl
+ZtEwzFFgkZ3Lx7mi1lnHS7LLoV/UXiZRTLjIaMM0HWJvU90KBizwImtxbZBd/PiL
+m9UcC/oX+0/JfWFpozIwMDAdBgNVHQ4EFgQUA/jjOU0s00geB1EdU1Ep0NeEbOMw
+DwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNHADBEAiBxh/E1SuP0Np3NQy5/
+DW1ZXakwMiGd57YUJ3WkIHhSrwIge47sC1R31PKCaynzYhhwON+WjObwQzYYt3qn
+y2PBsWw=
+-----END CERTIFICATE-----
+"""
+
+[[steps]]
+name = "the station will install the certificate (SHA256 round)"
+action = "reply"
+call = "InstallCertificate"
+result = { status = "Accepted" }
+must_fire = true
+
+[[steps]]
+name = "the CSMS installs a CSMS root certificate (SHA256 round)"
+action = "manual_action"
+text = "At the CSMS, install the CSMS root certificate (certificateType CSMSRootCertificate) on station ${station_id}."
+call = "InstallCertificate"
+match = { certificateType = "CSMSRootCertificate", certificate = { "$type" = "string" } }
+example = { certificateType = "CSMSRootCertificate", certificate = "${csms_root_certificate}" }
+
+[[steps]]
+name = "the station will report the certificate hashed with SHA256"
+action = "reply"
+call = "GetInstalledCertificateIds"
+result = { status = "Accepted", certificateHashDataChain = [{ certificateType = "CSMSRootCertificate", certificateHashData = { hashAlgorithm = "SHA256", issuerNameHash = "0b184e9b4b172cb71894ec3e8374d9997a8a36caddd3dfeeb7e64b9f53cc001a", issuerKeyHash = "4d3a5125e5251a8547fa0b6f934b5844b7b180c8c815916a1856293126a3d847", serialNumber = "4231d0eda1272de180eb2ed046c31d373e0d3446" } }] }
+must_fire = true
+
+[[steps]]
+name = "the station will delete the certificate (SHA256 round)"
+action = "reply"
+call = "DeleteCertificate"
+result = { status = "Accepted" }
+must_fire = true
+
+[[steps]]
+name = "the CSMS looks up the certificate to delete (SHA256 round)"
+action = "manual_action"
+text = "At the CSMS, delete the CSMS root certificate of station ${station_id}. First the CSMS retrieves the installed certificates (certificateType CSMSRootCertificate, or no type); the station reports one, hashed with SHA256."
+call = "GetInstalledCertificateIds"
+match = { certificateType = { "$or" = [{ "$exists" = false }, { "$contains" = ["CSMSRootCertificate"] }] } }
+example = { certificateType = ["CSMSRootCertificate"] }
+
+[[steps]]
+name = "the CSMS deletes the certificate by its SHA256 hash data"
+action = "manual_action"
+text = "At the CSMS, delete the CSMS root certificate that station ${station_id} reported, by its SHA256 hash data."
+call = "DeleteCertificate"
+match = { certificateHashData = { hashAlgorithm = "SHA256", issuerNameHash = "0b184e9b4b172cb71894ec3e8374d9997a8a36caddd3dfeeb7e64b9f53cc001a", issuerKeyHash = "4d3a5125e5251a8547fa0b6f934b5844b7b180c8c815916a1856293126a3d847", serialNumber = "4231d0eda1272de180eb2ed046c31d373e0d3446" } }
+example = { certificateHashData = { hashAlgorithm = "SHA256", issuerNameHash = "0b184e9b4b172cb71894ec3e8374d9997a8a36caddd3dfeeb7e64b9f53cc001a", issuerKeyHash = "4d3a5125e5251a8547fa0b6f934b5844b7b180c8c815916a1856293126a3d847", serialNumber = "4231d0eda1272de180eb2ed046c31d373e0d3446" } }
+
+[[steps]]
+name = "the station will install the certificate (SHA384 round)"
+action = "reply"
+call = "InstallCertificate"
+result = { status = "Accepted" }
+must_fire = true
+
+[[steps]]
+name = "the CSMS installs a CSMS root certificate (SHA384 round)"
+action = "manual_action"
+text = "At the CSMS, install the CSMS root certificate (certificateType CSMSRootCertificate) on station ${station_id} again."
+call = "InstallCertificate"
+match = { certificateType = "CSMSRootCertificate", certificate = { "$type" = "string" } }
+example = { certificateType = "CSMSRootCertificate", certificate = "${csms_root_certificate}" }
+
+[[steps]]
+name = "the station will report the certificate hashed with SHA384"
+action = "reply"
+call = "GetInstalledCertificateIds"
+result = { status = "Accepted", certificateHashDataChain = [{ certificateType = "CSMSRootCertificate", certificateHashData = { hashAlgorithm = "SHA384", issuerNameHash = "fadb80c361e17061bdc89dec4b3c3077f5cc3547a9b13fa0b57965cc59e6043fd5f3f569e9919f04e5dc6eb737682ac8", issuerKeyHash = "498a71b8342c370959f4d86bd992f3ecb2ef622e7b837c9f453ced318279be3ef4aa9e0677cbe221f7f6d8e609713e20", serialNumber = "4231d0eda1272de180eb2ed046c31d373e0d3446" } }] }
+must_fire = true
+
+[[steps]]
+name = "the station will delete the certificate (SHA384 round)"
+action = "reply"
+call = "DeleteCertificate"
+result = { status = "Accepted" }
+must_fire = true
+
+[[steps]]
+name = "the CSMS looks up the certificate to delete (SHA384 round)"
+action = "manual_action"
+text = "At the CSMS, delete the CSMS root certificate of station ${station_id} again. First the CSMS retrieves the installed certificates (certificateType CSMSRootCertificate, or no type); the station now reports the certificate hashed with SHA384."
+call = "GetInstalledCertificateIds"
+match = { certificateType = { "$or" = [{ "$exists" = false }, { "$contains" = ["CSMSRootCertificate"] }] } }
+example = { certificateType = ["CSMSRootCertificate"] }
+
+[[steps]]
+name = "the CSMS deletes the certificate by its SHA384 hash data"
+action = "manual_action"
+text = "At the CSMS, delete the CSMS root certificate that station ${station_id} reported, by its SHA384 hash data."
+call = "DeleteCertificate"
+match = { certificateHashData = { hashAlgorithm = "SHA384", issuerNameHash = "fadb80c361e17061bdc89dec4b3c3077f5cc3547a9b13fa0b57965cc59e6043fd5f3f569e9919f04e5dc6eb737682ac8", issuerKeyHash = "498a71b8342c370959f4d86bd992f3ecb2ef622e7b837c9f453ced318279be3ef4aa9e0677cbe221f7f6d8e609713e20", serialNumber = "4231d0eda1272de180eb2ed046c31d373e0d3446" } }
+example = { certificateHashData = { hashAlgorithm = "SHA384", issuerNameHash = "fadb80c361e17061bdc89dec4b3c3077f5cc3547a9b13fa0b57965cc59e6043fd5f3f569e9919f04e5dc6eb737682ac8", issuerKeyHash = "498a71b8342c370959f4d86bd992f3ecb2ef622e7b837c9f453ced318279be3ef4aa9e0677cbe221f7f6d8e609713e20", serialNumber = "4231d0eda1272de180eb2ed046c31d373e0d3446" } }
+
+[[steps]]
+name = "the station will install the certificate (SHA512 round)"
+action = "reply"
+call = "InstallCertificate"
+result = { status = "Accepted" }
+must_fire = true
+
+[[steps]]
+name = "the CSMS installs a CSMS root certificate (SHA512 round)"
+action = "manual_action"
+text = "At the CSMS, install the CSMS root certificate (certificateType CSMSRootCertificate) on station ${station_id} once more."
+call = "InstallCertificate"
+match = { certificateType = "CSMSRootCertificate", certificate = { "$type" = "string" } }
+example = { certificateType = "CSMSRootCertificate", certificate = "${csms_root_certificate}" }
+
+[[steps]]
+name = "the station will report the certificate hashed with SHA512"
+action = "reply"
+call = "GetInstalledCertificateIds"
+result = { status = "Accepted", certificateHashDataChain = [{ certificateType = "CSMSRootCertificate", certificateHashData = { hashAlgorithm = "SHA512", issuerNameHash = "98a5cc07216c30fb9b2650816c4ae78f9b16ae16b6237fd31dd614635ba68edbfce32b4723c340b04e90f6056b87ba2d3c33466006ac1213c596189eb5737262", issuerKeyHash = "196ae562b506707301c01d77e5bd1442d5c9c7d501022ca4b73b39347a0c00aa54a1db339508c69c40429e32f95bf9498095b476b6c38b6ce7e9a14f938ffdac", serialNumber = "4231d0eda1272de180eb2ed046c31d373e0d3446" } }] }
+must_fire = true
+
+[[steps]]
+name = "the station will delete the certificate (SHA512 round)"
+action = "reply"
+call = "DeleteCertificate"
+result = { status = "Accepted" }
+must_fire = true
+
+[[steps]]
+name = "the CSMS looks up the certificate to delete (SHA512 round)"
+action = "manual_action"
+text = "At the CSMS, delete the CSMS root certificate of station ${station_id} once more. First the CSMS retrieves the installed certificates (certificateType CSMSRootCertificate, or no type); the station now reports the certificate hashed with SHA512."
+call = "GetInstalledCertificateIds"
+match = { certificateType = { "$or" = [{ "$exists" = false }, { "$contains" = ["CSMSRootCertificate"] }] } }
+example = { certificateType = ["CSMSRootCertificate"] }
+
+[[steps]]
+name = "the CSMS deletes the certificate by its SHA512 hash data"
+action = "manual_action"
+text = "At the CSMS, delete the CSMS root certificate that station ${station_id} reported, by its SHA512 hash data."
+call = "DeleteCertificate"
+match = { certificateHashData = { hashAlgorithm = "SHA512", issuerNameHash = "98a5cc07216c30fb9b2650816c4ae78f9b16ae16b6237fd31dd614635ba68edbfce32b4723c340b04e90f6056b87ba2d3c33466006ac1213c596189eb5737262", issuerKeyHash = "196ae562b506707301c01d77e5bd1442d5c9c7d501022ca4b73b39347a0c00aa54a1db339508c69c40429e32f95bf9498095b476b6c38b6ce7e9a14f938ffdac", serialNumber = "4231d0eda1272de180eb2ed046c31d373e0d3446" } }
+example = { certificateHashData = { hashAlgorithm = "SHA512", issuerNameHash = "98a5cc07216c30fb9b2650816c4ae78f9b16ae16b6237fd31dd614635ba68edbfce32b4723c340b04e90f6056b87ba2d3c33466006ac1213c596189eb5737262", issuerKeyHash = "196ae562b506707301c01d77e5bd1442d5c9c7d501022ca4b73b39347a0c00aa54a1db339508c69c40429e32f95bf9498095b476b6c38b6ce7e9a14f938ffdac", serialNumber = "4231d0eda1272de180eb2ed046c31d373e0d3446" } }

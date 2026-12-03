@@ -1,0 +1,19 @@
+name = "TC_M_18_CSMS"
+ocpp_version = "2.1"
+description = "Retrieve certificates from Charging Station - All certificateTypes"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the station will report all its certificates"
+action = "reply"
+call = "GetInstalledCertificateIds"
+result = { status = "Accepted", certificateHashDataChain = [{ certificateType = "CSMSRootCertificate", certificateHashData = { hashAlgorithm = "SHA256", issuerNameHash = "0b184e9b4b172cb71894ec3e8374d9997a8a36caddd3dfeeb7e64b9f53cc001a", issuerKeyHash = "4d3a5125e5251a8547fa0b6f934b5844b7b180c8c815916a1856293126a3d847", serialNumber = "4231d0eda1272de180eb2ed046c31d373e0d3446" } }, { certificateType = "ManufacturerRootCertificate", certificateHashData = { hashAlgorithm = "SHA256", issuerNameHash = "b000b4e12ba8613036e81ca743e10329841d524567f30328694f1b5e81b3f004", issuerKeyHash = "3e888f6d1e84ab62bcf2cd1fc2107cd5860a4e27ba3fad501d518ffd4207438e", serialNumber = "58a374ae1dd44b0a9bd34edadea0e7bba9611760" } }, { certificateType = "V2GRootCertificate", certificateHashData = { hashAlgorithm = "SHA256", issuerNameHash = "6c1d0e1e0f020bcd3d0e9719794ae5314d18d9077981ccab3f7d0ccaffdab078", issuerKeyHash = "b9f3856bc002ae948e9bf37a82e34f249aaa30576331f537e19a5ce0adce006a", serialNumber = "70105da70c1f1c48628b2b38587a5b089c461ea7" } }, { certificateType = "MORootCertificate", certificateHashData = { hashAlgorithm = "SHA256", issuerNameHash = "19786ea9e1b5fd4046b81c39f4e2ab2d5e8220721cd18fea2b2bc37ef9f95075", issuerKeyHash = "051db980550bf03833d93c9245125bcb598cc94da5164fa16ba62673fe737d6f", serialNumber = "2583c115f389e01fa307de15346cc15a169dc83e" } }] }
+must_fire = true
+
+[[steps]]
+name = "the CSMS retrieves the certificates of every type"
+action = "manual_action"
+text = "At the CSMS, retrieve all installed certificates of station ${station_id}, of every type (no certificateType)."
+call = "GetInstalledCertificateIds"
+match = { certificateType = { "$exists" = false } }
+example = {}

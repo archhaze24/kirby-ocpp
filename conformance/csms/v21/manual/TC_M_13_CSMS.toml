@@ -1,0 +1,19 @@
+name = "TC_M_13_CSMS"
+ocpp_version = "2.1"
+description = "Retrieve certificates from Charging Station - ManufacturerRootCertificate"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the station will report its manufacturer root certificate"
+action = "reply"
+call = "GetInstalledCertificateIds"
+result = { status = "Accepted", certificateHashDataChain = [{ certificateType = "ManufacturerRootCertificate", certificateHashData = { hashAlgorithm = "SHA256", issuerNameHash = "b000b4e12ba8613036e81ca743e10329841d524567f30328694f1b5e81b3f004", issuerKeyHash = "3e888f6d1e84ab62bcf2cd1fc2107cd5860a4e27ba3fad501d518ffd4207438e", serialNumber = "58a374ae1dd44b0a9bd34edadea0e7bba9611760" } }] }
+must_fire = true
+
+[[steps]]
+name = "the CSMS retrieves the manufacturer root certificates"
+action = "manual_action"
+text = "At the CSMS, retrieve the installed manufacturer root certificates (certificateType ManufacturerRootCertificate) of station ${station_id}."
+call = "GetInstalledCertificateIds"
+match = { certificateType = ["ManufacturerRootCertificate"] }
+example = { certificateType = ["ManufacturerRootCertificate"] }

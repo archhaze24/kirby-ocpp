@@ -1,0 +1,34 @@
+name = "TC_M_05_CSMS"
+ocpp_version = "2.0.1"
+description = "Install CA certificate - Failed"
+tags = ["csms-check", "ocpp2.0.1", "manual"]
+
+# csms_root_certificate is the certificate the CSMS installs (the default is a self-signed test certificate).
+[vars]
+csms_root_certificate = """-----BEGIN CERTIFICATE-----
+MIIBgTCCASigAwIBAgIUQjHQ7aEnLeGA6y7QRsMdNz4NNEYwCgYIKoZIzj0EAwIw
+JjEkMCIGA1UEAwwba2lyYnktb2NwcCBjb25mb3JtYW5jZSBjc21zMCAXDTI2MTIw
+MTA3MzMzNloYDzIxMjYxMTA3MDczMzM2WjAmMSQwIgYDVQQDDBtraXJieS1vY3Bw
+IGNvbmZvcm1hbmNlIGNzbXMwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASubcYl
+ZtEwzFFgkZ3Lx7mi1lnHS7LLoV/UXiZRTLjIaMM0HWJvU90KBizwImtxbZBd/PiL
+m9UcC/oX+0/JfWFpozIwMDAdBgNVHQ4EFgQUA/jjOU0s00geB1EdU1Ep0NeEbOMw
+DwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNHADBEAiBxh/E1SuP0Np3NQy5/
+DW1ZXakwMiGd57YUJ3WkIHhSrwIge47sC1R31PKCaynzYhhwON+WjObwQzYYt3qn
+y2PBsWw=
+-----END CERTIFICATE-----
+"""
+
+[[steps]]
+name = "the station will fail to install the certificate"
+action = "reply"
+call = "InstallCertificate"
+result = { status = "Failed" }
+must_fire = true
+
+[[steps]]
+name = "the CSMS installs a CSMS root certificate"
+action = "manual_action"
+text = "At the CSMS, install the CSMS root certificate (certificateType CSMSRootCertificate) on station ${station_id}. The station answers Failed; the CSMS shows that the certificate was not installed."
+call = "InstallCertificate"
+match = { certificateType = "CSMSRootCertificate", certificate = { "$type" = "string" } }
+example = { certificateType = "CSMSRootCertificate", certificate = "${csms_root_certificate}" }
