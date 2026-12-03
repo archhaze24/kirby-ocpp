@@ -1521,8 +1521,8 @@ impl Station2Actor {
 
     /// The EV on `evse` was unplugged. With `StopTxOnEVSideDisconnect` or a stop point that the
     /// connection loss ends, the transaction ends (`EVCommunicationLost`, `EVDisconnected`);
-    /// otherwise it is suspended (`SuspendedEV`) and resumes when the cable is plugged in
-    /// again (E10).
+    /// otherwise it continues with charging state `Idle` and resumes when the cable is
+    /// plugged in again (E10).
     pub(super) fn on_ev_disconnected(&mut self, evse: u32) {
         self.settle_tx_meters();
         let Some(tx) = self.tx.active.get_mut(&evse) else {
@@ -1542,10 +1542,12 @@ impl Station2Actor {
                 None,
             );
         } else {
-            self.set_charging_state_internal(
+            // No EV is connected: `Idle`, also for an EV that had reached its target.
+            self.apply_charging_state(
                 evse,
-                ChargingState::SuspendedEv,
+                ChargingState::Idle,
                 TriggerReason::EvCommunicationLost,
+                false,
             );
         }
     }
@@ -2697,7 +2699,7 @@ mod tests {
         assert_eq!(
             rows[2..],
             [
-                row("Updated", "EVCommunicationLost", 2, Some("SuspendedEV")),
+                row("Updated", "EVCommunicationLost", 2, Some("Idle")),
                 row("Updated", "CablePluggedIn", 3, Some("EVConnected")),
                 row("Updated", "ChargingStateChanged", 4, Some("Charging")),
             ]
@@ -2706,6 +2708,30 @@ mod tests {
         assert_eq!(
             events[3]["evse"]["id"], 1,
             "evse is sent again after replug"
+        );
+    }
+
+    #[tokio::test]
+    async fn unplugging_a_suspended_ev_reports_idle() {
+        let mut a = actor();
+        set_var(&mut a, "TxCtrlr", "TxStopPoint", "Authorized");
+        set_var(&mut a, "TxCtrlr", "StopTxOnEVSideDisconnect", "false");
+        plug(&mut a, 1);
+        a.on_authorized(1, token("TAG"), None, TriggerReason::Authorized)
+            .expect("authorized");
+        a.set_charging_state_internal(
+            1,
+            ChargingState::SuspendedEv,
+            TriggerReason::ChargingStateChanged,
+        );
+        unplug(&mut a, 1);
+        let rows = summary(&a);
+        assert_eq!(
+            rows[2..],
+            [
+                row("Updated", "ChargingStateChanged", 2, Some("SuspendedEV")),
+                row("Updated", "EVCommunicationLost", 3, Some("Idle")),
+            ]
         );
     }
 
