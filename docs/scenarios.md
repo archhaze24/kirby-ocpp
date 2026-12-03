@@ -968,6 +968,7 @@ Variables (the defaults are the tokens [`kirby-csms`](csms.md#connecting-station
 | `expired_token` | `EXPIREDAUTH` | `TC_C_07_CSMS` | hold it as expired |
 | `token_type` | `ISO14443` | `TC_C_02_CSMS`, `TC_C_06_CSMS`, `TC_C_07_CSMS`, and the `TC_F_*`, `TC_H_*` and `TC_K_37_CSMS` operator checks | know the tokens with this type |
 | `connector_type` | `cType2` | `TC_H_15_CSMS` | reserve a connector of this type (the type of the station's connector) |
+| `csms_root_certificate`, `manufacturer_root_certificate`, `v2g_root_certificate`, `mo_root_certificate` | self-signed test certificates (PEM) | `TC_M_01_CSMS` to `TC_M_05_CSMS`, `TC_M_20_CSMS`, `TC_M_21_CSMS` | nothing: they are only the `example` of the InstallCertificate steps (the certificate the CSMS sends is not compared) |
 | `unknown_vendor_id`, `unknown_message_id` | `org.example.unknown-vendor`, `unknown-message` | `TC_P_02_CSMS`, `csms-data-transfer-unknown-vendor` | have no implementation for the vendor |
 
 | Scenario | The station does | The central system must answer |
@@ -1033,6 +1034,9 @@ kirby-ocpp --url wss://csms.example.com/ocpp --id CP-CHECK --protocol ocpp2.0.1 
 | `TC_G_03` to `TC_G_17` | ChangeAvailability of an EVSE, the station or a connector (idle, back to operative, with a transaction) | The status and target; the StatusNotification that follows is answered |
 | `TC_H_01`, `TC_H_08`, `TC_H_14`, `TC_H_15`, `TC_H_17`, `TC_H_19`, `TC_H_20`, `TC_H_22` | ReserveNow (an EVSE, any EVSE, a connector type, with a group id, refused), CancelReservation | Token and EVSE (or `connector_type`), a `groupIdToken` where the case needs one; the id of the reservation; the Reserved, Faulted and ReservationStatusUpdate messages are answered |
 | `TC_K_01` to `TC_K_60` | SetChargingProfile, ClearChargingProfile, GetChargingProfiles, GetCompositeSchedule, RequestStartTransaction with a profile | Purpose, kind, EVSE, `startSchedule` and the limit of the first period |
+| `TC_M_01` to `TC_M_05` | InstallCertificate of a CSMS, manufacturer, V2G or mobility operator root certificate (the station answers `Accepted`, in `TC_M_05` `Failed`) | The certificate type; a certificate is present |
+| `TC_M_12` to `TC_M_19` | GetInstalledCertificateIds of one type, two types, every type (no type); the station reports scripted hash data (SHA256, SHA384 and SHA512 in `TC_M_12`, a chain in `TC_M_15`, `NotFound` in `TC_M_19`) | The requested types |
+| `TC_M_20`, `TC_M_21` | InstallCertificate, then GetInstalledCertificateIds and DeleteCertificate (three rounds, one per hash algorithm, in `TC_M_20`; the station answers `Failed` in `TC_M_21`) | DeleteCertificate carries the hash data the station reported |
 | `csms-reset-soft`, `csms-reset-hard`, `csms-get-configuration`, `csms-change-configuration`, `csms-remote-start`, `csms-remote-stop`, `csms-trigger-*`, `csms-change-availability-*`, `csms-unlock-connector`, `csms-clear-cache`, `csms-send-local-list`, `csms-get-local-list-version`, `csms-reserve-now`, `csms-cancel-reservation`, `csms-set-charging-profile`, `csms-clear-charging-profile` (1.6) | The command of the name | Its key fields; the messages that follow are answered |
 
 #### Registration checks

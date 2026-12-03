@@ -20,14 +20,14 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [J Meter values](#j-meter-values) | 9 | 3 | 9 | 3 |
 | [K Smart charging](#k-smart-charging) | 32 | 22 | 45 | 22 |
 | [L Firmware management](#l-firmware-management) | 19 | 0 | 19 | 0 |
-| [M ISO 15118 certificate management](#m-iso-15118-certificate-management) | 18 | 0 | 20 | 0 |
+| [M ISO 15118 certificate management](#m-iso-15118-certificate-management) | 18 | 15 | 20 | 15 |
 | [N Diagnostics](#n-diagnostics) | 30 | 0 | 36 | 0 |
 | [O Display message](#o-display-message) | 21 | 0 | 23 | 0 |
 | [P Data transfer](#p-data-transfer) | 2 | 1 | 2 | 1 |
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 13 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 2 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 2 | 0 |
-| All | 251 | 102 | 329 | 102 |
+| All | 251 | 117 | 329 | 117 |
 
 ## A Security
 
@@ -324,21 +324,21 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
-| `TC_M_01_CSMS` | Install CA certificate - CSMSRootCertificate | M05.FR.01 | Not checked yet |
-| `TC_M_02_CSMS` | Install CA certificate - ManufacturerRootCertificate | M05.FR.01 | Not checked yet |
-| `TC_M_03_CSMS` | Install CA certificate - V2GRootCertificate | M05.FR.01 | Not checked yet |
-| `TC_M_04_CSMS` | Install CA certificate - MORootCertificate | M05.FR.01 | Not checked yet |
-| `TC_M_05_CSMS` | Install CA certificate - Failed | M05.FR.01, M05.FR.03 | Not checked yet |
-| `TC_M_12_CSMS` | Retrieve certificates from Charging Station - CSMSRootCertificate | M03.FR.01 | Not checked yet |
-| `TC_M_13_CSMS` | Retrieve certificates from Charging Station - ManufacturerRootCertificate | M03.FR.01 | Not checked yet |
-| `TC_M_14_CSMS` | Retrieve certificates from Charging Station - V2GRootCertificate | M03.FR.01 | Not checked yet |
-| `TC_M_15_CSMS` | Retrieve certificates from Charging Station - V2GCertificateChain | M03.FR.01, M03.FR.05 | Not checked yet |
-| `TC_M_16_CSMS` | Retrieve certificates from Charging Station - MORootCertificate | M03.FR.01 | Not checked yet |
-| `TC_M_17_CSMS` | Retrieve certificates from Charging Station - CSMSRootCertificate & ManufacturerRootCertificate | M03.FR.01 | Not checked yet |
-| `TC_M_18_CSMS` | Retrieve certificates from Charging Station - All certificateTypes | M03.FR.01 | Not checked yet |
-| `TC_M_19_CSMS` | Retrieve certificates from Charging Station - No matching certificate found | M03.FR.01, M03.FR.02 | Not checked yet |
-| `TC_M_20_CSMS` | Delete a certificate from a Charging Station - Success | M04.FR.01, M04.FR.07 | Not checked yet |
-| `TC_M_21_CSMS` | Delete a certificate from a Charging Station - Failed | M04.FR.01, M04.FR.07 | Not checked yet |
+| `TC_M_01_CSMS` | Install CA certificate - CSMSRootCertificate | M05.FR.01 | [2.0.1](../conformance/csms/v201/manual/TC_M_01_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_M_01_CSMS.toml) |
+| `TC_M_02_CSMS` | Install CA certificate - ManufacturerRootCertificate | M05.FR.01 | [2.0.1](../conformance/csms/v201/manual/TC_M_02_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_M_02_CSMS.toml) |
+| `TC_M_03_CSMS` | Install CA certificate - V2GRootCertificate | M05.FR.01 | [2.0.1](../conformance/csms/v201/manual/TC_M_03_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_M_03_CSMS.toml) |
+| `TC_M_04_CSMS` | Install CA certificate - MORootCertificate | M05.FR.01 | [2.0.1](../conformance/csms/v201/manual/TC_M_04_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_M_04_CSMS.toml) |
+| `TC_M_05_CSMS` | Install CA certificate - Failed | M05.FR.01, M05.FR.03 | [2.0.1](../conformance/csms/v201/manual/TC_M_05_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_M_05_CSMS.toml) |
+| `TC_M_12_CSMS` | Retrieve certificates from Charging Station - CSMSRootCertificate | M03.FR.01 | [2.0.1](../conformance/csms/v201/manual/TC_M_12_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_M_12_CSMS.toml) |
+| `TC_M_13_CSMS` | Retrieve certificates from Charging Station - ManufacturerRootCertificate | M03.FR.01 | [2.0.1](../conformance/csms/v201/manual/TC_M_13_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_M_13_CSMS.toml) |
+| `TC_M_14_CSMS` | Retrieve certificates from Charging Station - V2GRootCertificate | M03.FR.01 | [2.0.1](../conformance/csms/v201/manual/TC_M_14_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_M_14_CSMS.toml) |
+| `TC_M_15_CSMS` | Retrieve certificates from Charging Station - V2GCertificateChain | M03.FR.01, M03.FR.05 | [2.0.1](../conformance/csms/v201/manual/TC_M_15_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_M_15_CSMS.toml) |
+| `TC_M_16_CSMS` | Retrieve certificates from Charging Station - MORootCertificate | M03.FR.01 | [2.0.1](../conformance/csms/v201/manual/TC_M_16_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_M_16_CSMS.toml) |
+| `TC_M_17_CSMS` | Retrieve certificates from Charging Station - CSMSRootCertificate & ManufacturerRootCertificate | M03.FR.01 | [2.0.1](../conformance/csms/v201/manual/TC_M_17_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_M_17_CSMS.toml) |
+| `TC_M_18_CSMS` | Retrieve certificates from Charging Station - All certificateTypes | M03.FR.01 | [2.0.1](../conformance/csms/v201/manual/TC_M_18_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_M_18_CSMS.toml) |
+| `TC_M_19_CSMS` | Retrieve certificates from Charging Station - No matching certificate found | M03.FR.01, M03.FR.02 | [2.0.1](../conformance/csms/v201/manual/TC_M_19_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_M_19_CSMS.toml) |
+| `TC_M_20_CSMS` | Delete a certificate from a Charging Station - Success | M04.FR.01, M04.FR.07 | [2.0.1](../conformance/csms/v201/manual/TC_M_20_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_M_20_CSMS.toml) |
+| `TC_M_21_CSMS` | Delete a certificate from a Charging Station - Failed | M04.FR.01, M04.FR.07 | [2.0.1](../conformance/csms/v201/manual/TC_M_21_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_M_21_CSMS.toml) |
 | `TC_M_24_CSMS` | Get Charging Station Certificate status - Success | M06.FR.01, M06.FR.02, M06.FR.03, M06.FR.08, M06.FR.09 | Not checked yet |
 | `TC_M_26_CSMS` | Certificate Installation EV - Success | M01.FR.01 | Not checked yet |
 | `TC_M_28_CSMS` | Certificate Update EV - Success | M02.FR.01 | Not checked yet |
