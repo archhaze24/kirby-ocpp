@@ -20,6 +20,8 @@ tag as the GitHub release notes.
 - CSMS check `TC_J_08_CSMS` (the `Transaction.Begin` sample of a transaction started before the EVSE is known) in the 2.0.1 and 2.1 sets.
 - CSMS checks for external charging limits in the 2.0.1 and 2.1 sets: `TC_K_48_CSMS` (a limit set without a transaction), `TC_K_50_CSMS` and `TC_K_51_CSMS` (a limit released without and with a transaction), and the operator check `TC_K_52_CSMS` (the external limit in the reported charging profiles).
 - CSMS checks `TC_E_12_CSMS` and `TC_E_19_CSMS` (a transaction started and ended by the parking bay sensor, sent raw) in the 2.0.1 and 2.1 sets.
+- `kirby-csms`: the idTag and token `PARENTAUTH2` is answered like `PARENTAUTH` (`Accepted` with the parent idTag or group `PARENTTAG`), so two tokens share a group.
+- CSMS checks for authorization by group in the 2.0.1 and 2.1 sets: `TC_C_39_CSMS` (a second token of the same group stops the transaction), `TC_C_40_CSMS` and `TC_C_43_CSMS` (tokens from the local authorization list, sent raw), with the variables `group_token`, `group_token2` and `group_id`.
 
 ### Changed
 
