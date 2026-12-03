@@ -1,0 +1,34 @@
+name = "TC_C_20_CSMS"
+ocpp_version = "2.0.1"
+description = "Authorization through authorization cache - Invalid"
+tags = ["csms-check", "ocpp2.0.1"]
+
+# invalid_token must be a token the CSMS does not know or holds as invalid.
+[vars]
+invalid_token = "INVALIDAUTH"
+token_type = "ISO14443"
+
+# The messages are sent raw, for a transaction of their own: the station would send an
+# Authorize for a token that is not in its cache, while the case authorizes the running
+# transaction from the cache, without an Authorize.
+
+# Reusable state EVConnectedPreSession.
+[[steps]]
+name = "the CSMS answers TransactionEvent Started (CablePluggedIn)"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Started", timestamp = "2026-01-01T00:00:00Z", triggerReason = "CablePluggedIn", seqNo = 0, evse = { id = 1, connectorId = 1 }, transactionInfo = { transactionId = "CACHE-INVALID-TX", chargingState = "EVConnected" } }
+
+# Main.
+[[steps]]
+name = "the CSMS answers the token from the cache with Invalid or Unknown"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Updated", timestamp = "2026-01-01T00:00:01Z", triggerReason = "Authorized", seqNo = 1, transactionInfo = { transactionId = "CACHE-INVALID-TX", chargingState = "EVConnected" }, idToken = { idToken = "${invalid_token}", type = "${token_type}" } }
+expect = { payload = { idTokenInfo = { status = { "$in" = ["Invalid", "Unknown"] } } } }
+
+[[steps]]
+name = "clean up: the CSMS answers the end of that transaction"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Ended", timestamp = "2026-01-01T00:00:02Z", triggerReason = "Deauthorized", seqNo = 2, transactionInfo = { transactionId = "CACHE-INVALID-TX", chargingState = "EVConnected", stoppedReason = "DeAuthorized" } }
