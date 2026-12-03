@@ -1,0 +1,93 @@
+name = "TC_C_39_CSMS"
+ocpp_version = "2.1"
+description = "Authorization by GroupId - Success"
+tags = ["csms-check", "ocpp2.1"]
+
+# group_token and group_token2 must be two ISO14443 tokens the CSMS accepts with the same
+# group group_id.
+[vars]
+group_token = "PARENTAUTH"
+group_token2 = "PARENTAUTH2"
+group_id = "PARENTTAG"
+
+# The second token ends the authorization, the transaction ends with the cable.
+[[steps]]
+name = "end transactions only when the cable is unplugged"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStopPoint"
+value = "EVConnected"
+
+# Reusable state EVConnectedPreSession.
+[[steps]]
+name = "before: plug in the cable"
+action = "plug"
+evse = 1
+
+# Main: the first token starts the transaction, the second one of the same group stops it.
+[[steps]]
+name = "present the first token"
+action = "present_token"
+evse = 1
+id_token = "${group_token}"
+
+[[steps]]
+name = "the CSMS accepts the first token with the group"
+action = "expect_reply"
+call = "Authorize"
+request = { idToken = { idToken = "${group_token}" } }
+match = { idTokenInfo = { status = "Accepted", groupIdToken = { idToken = "${group_id}" } } }
+
+[[steps]]
+name = "the CSMS accepts the first token with the group in TransactionEventResponse"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { idToken = { idToken = "${group_token}" } }
+match = { idTokenInfo = { status = "Accepted", groupIdToken = { idToken = "${group_id}" } } }
+
+[[steps]]
+name = "energy transfer starts"
+action = "wait_for"
+condition = { kind = "charging_state", evse = 1, state = "Charging" }
+
+[[steps]]
+name = "present the second token"
+action = "present_token"
+evse = 1
+id_token = "${group_token2}"
+
+[[steps]]
+name = "the CSMS accepts the second token with the same group"
+action = "expect_reply"
+call = "Authorize"
+request = { idToken = { idToken = "${group_token2}" } }
+match = { idTokenInfo = { status = "Accepted", groupIdToken = { idToken = "${group_id}" } } }
+
+[[steps]]
+name = "TransactionEvent Updated (StopAuthorized) with the second token was sent"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Updated", triggerReason = "StopAuthorized", idToken = { idToken = "${group_token2}" } }
+
+[[steps]]
+name = "the CSMS accepts the second token with the group in TransactionEventResponse"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { triggerReason = "StopAuthorized" }
+match = { idTokenInfo = { status = "Accepted", groupIdToken = { idToken = "${group_id}" } } }
+
+[[steps]]
+name = "clean up: unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "clean up: the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "clean up: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

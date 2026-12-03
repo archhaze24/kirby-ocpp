@@ -1,0 +1,50 @@
+name = "TC_C_40_CSMS"
+ocpp_version = "2.1"
+description = "Authorization by GroupId - Success with Local Authorization List"
+tags = ["csms-check", "ocpp2.1"]
+
+# group_token and group_token2 must be two tokens of type token_type the CSMS accepts with
+# the same group group_id.
+[vars]
+group_token = "PARENTAUTH"
+group_token2 = "PARENTAUTH2"
+group_id = "PARENTTAG"
+token_type = "ISO14443"
+
+# The messages are sent raw, for a transaction of their own: the station would send an
+# Authorize for tokens that are not in its local authorization list, while the case takes
+# both tokens from the list, without an Authorize.
+
+# Reusable state EVConnectedPreSession.
+[[steps]]
+name = "before: the CSMS answers TransactionEvent Started (CablePluggedIn)"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Started", timestamp = "2026-01-01T00:00:00Z", triggerReason = "CablePluggedIn", seqNo = 0, evse = { id = 1, connectorId = 1 }, transactionInfo = { transactionId = "GROUP-LIST-TX", chargingState = "EVConnected" } }
+
+# Main.
+[[steps]]
+name = "the CSMS accepts the first token with the group"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Updated", timestamp = "2026-01-01T00:00:01Z", triggerReason = "Authorized", seqNo = 1, transactionInfo = { transactionId = "GROUP-LIST-TX", chargingState = "EVConnected" }, idToken = { idToken = "${group_token}", type = "${token_type}" } }
+expect = { payload = { idTokenInfo = { status = "Accepted", groupIdToken = { idToken = "${group_id}" } } } }
+
+[[steps]]
+name = "the CSMS answers TransactionEvent Updated (Charging)"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Updated", timestamp = "2026-01-01T00:00:02Z", triggerReason = "ChargingStateChanged", seqNo = 2, transactionInfo = { transactionId = "GROUP-LIST-TX", chargingState = "Charging" } }
+
+[[steps]]
+name = "the CSMS accepts the second token with the same group"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Updated", timestamp = "2026-01-01T00:00:03Z", triggerReason = "StopAuthorized", seqNo = 3, transactionInfo = { transactionId = "GROUP-LIST-TX", chargingState = "EVConnected" }, idToken = { idToken = "${group_token2}", type = "${token_type}" } }
+expect = { payload = { idTokenInfo = { status = "Accepted", groupIdToken = { idToken = "${group_id}" } } } }
+
+[[steps]]
+name = "clean up: the CSMS answers TransactionEvent Ended (EVCommunicationLost)"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Ended", timestamp = "2026-01-01T00:00:04Z", triggerReason = "EVCommunicationLost", seqNo = 4, transactionInfo = { transactionId = "GROUP-LIST-TX", chargingState = "Idle", stoppedReason = "EVDisconnected" } }
