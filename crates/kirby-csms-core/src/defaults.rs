@@ -134,7 +134,7 @@ fn authorize_info(id_tag: &str, now: DateTime<Utc>) -> Value {
         "BADTAG" => json!({ "status": "Blocked" }),
         "INVALIDAUTH" => json!({ "status": "Invalid" }),
         "EXPIREDAUTH" => json!({ "status": "Accepted", "expiryDate": expired(now) }),
-        "PARENTAUTH" => json!({ "status": "Accepted", "parentIdTag": "PARENTTAG" }),
+        "PARENTAUTH" | "PARENTAUTH2" => json!({ "status": "Accepted", "parentIdTag": "PARENTTAG" }),
         "CONCURRENTAUTH" => json!({ "status": "ConcurrentTx" }),
         _ => json!({ "status": "Accepted" }),
     }
@@ -191,6 +191,17 @@ mod tests {
                 panic!("expected a result");
             };
             assert_eq!(body["idTagInfo"]["status"], "Invalid", "{action} {tag}");
+        }
+        for tag in ["PARENTAUTH", "PARENTAUTH2"] {
+            let Reply::Result(body) = default_reply("Authorize", &json!({"idTag": tag}), 5, None)
+            else {
+                panic!("expected a result");
+            };
+            assert_eq!(
+                body["idTagInfo"],
+                json!({"status": "Accepted", "parentIdTag": "PARENTTAG"}),
+                "{tag}"
+            );
         }
     }
 

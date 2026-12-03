@@ -67,7 +67,7 @@ fn id_token_info(token: Option<&Value>, now: DateTime<Utc>) -> Value {
         }),
         "CONCURRENTAUTH" | "CONCURRENTSTART" => json!({ "status": "ConcurrentTx" }),
         "INVALIDAUTH" | "INVALIDSTART" => json!({ "status": "Invalid" }),
-        "PARENTAUTH" => json!({
+        "PARENTAUTH" | "PARENTAUTH2" => json!({
             "status": "Accepted",
             "groupIdToken": { "idToken": "PARENTTAG", "type": "Central" },
         }),
@@ -276,13 +276,15 @@ pub(crate) mod tests {
                     })
                 );
             }
-            assert_eq!(
-                status(action, "PARENTAUTH"),
-                json!({
-                    "status": "Accepted",
-                    "groupIdToken": { "idToken": "PARENTTAG", "type": "Central" },
-                })
-            );
+            for token in ["PARENTAUTH", "PARENTAUTH2"] {
+                assert_eq!(
+                    status(action, token),
+                    json!({
+                        "status": "Accepted",
+                        "groupIdToken": { "idToken": "PARENTTAG", "type": "Central" },
+                    })
+                );
+            }
             assert_eq!(status(action, "ANYTHING"), json!({ "status": "Accepted" }));
         }
     }
