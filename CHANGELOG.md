@@ -15,6 +15,7 @@ tag as the GitHub release notes.
 - Operator CSMS checks for certificate management in the 2.0.1 and 2.1 sets: `TC_M_01_CSMS` to `TC_M_05_CSMS` (InstallCertificate of each root certificate type, and a failed install), `TC_M_12_CSMS` to `TC_M_19_CSMS` (GetInstalledCertificateIds by type, for several types and for every type, with SHA256, SHA384 and SHA512 hash data and a certificate chain, and no matching certificate), `TC_M_20_CSMS` and `TC_M_21_CSMS` (DeleteCertificate with the hash data the station reported, accepted and failed). New variables `csms_root_certificate`, `manufacturer_root_certificate`, `v2g_root_certificate` and `mo_root_certificate` set the certificates of the examples.
 - CSMS checks `TC_P_03_CSMS` (messages with `customData`), and operator checks `TC_B_18_CSMS` (GetReport with component criteria and a component variable, an empty result first), `TC_K_70_CSMS` (a TxDefaultProfile and a ChargingStationMaxProfile with different ids), `TC_B_42_CSMS` and `TC_B_44_CSMS` (SetNetworkProfile, accepted and failed) in the 2.0.1 and 2.1 sets.
 - CSMS check `TC_C_49_CSMS` (a master pass ends the running transaction; the CSMS names the master pass group) in the 2.0.1 and 2.1 sets, with the variables `master_pass_token` and `master_pass_group_id`.
+- CSMS check `TC_C_20_CSMS` (a token from the authorization cache that the CSMS holds as invalid, sent raw) in the 2.0.1 and 2.1 sets.
 - CSMS check `TC_J_08_CSMS` (the `Transaction.Begin` sample of a transaction started before the EVSE is known) in the 2.0.1 and 2.1 sets.
 
 ### Changed
