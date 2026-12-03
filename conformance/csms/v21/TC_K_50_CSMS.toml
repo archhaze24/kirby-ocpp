@@ -1,0 +1,32 @@
+name = "TC_K_50_CSMS"
+ocpp_version = "2.1"
+description = "EMS Control - Reset / release external charging limit - Without ongoing transaction"
+tags = ["csms-check", "ocpp2.1"]
+
+[[steps]]
+name = "before: the external system limits EVSE 1"
+action = "external_limit"
+evse = 1
+limit = { chargingRateUnit = "W", chargingSchedulePeriod = [{ startPeriod = 0, limit = 1000 }] }
+
+[[steps]]
+name = "before: the CSMS answers NotifyChargingLimit"
+action = "expect_reply"
+call = "NotifyChargingLimit"
+
+# Main: the external system releases its limit, no transaction runs.
+[[steps]]
+name = "the external system releases the limit"
+action = "clear_external_limit"
+evse = 1
+
+[[steps]]
+name = "the CSMS answers ClearedChargingLimit (EMS)"
+action = "expect_reply"
+call = "ClearedChargingLimit"
+request = { chargingLimitSource = "EMS" }
+
+[[steps]]
+name = "clean up: the CSMS took every message"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

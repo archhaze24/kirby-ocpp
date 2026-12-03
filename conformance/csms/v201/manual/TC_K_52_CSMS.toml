@@ -1,0 +1,52 @@
+name = "TC_K_52_CSMS"
+ocpp_version = "2.0.1"
+description = "EMS Control - Set / Update External Charging Limit (not on a transaction) - ChargingStationExternalConstraints in report"
+tags = ["csms-check", "ocpp2.0.1", "manual"]
+
+[[steps]]
+name = "before: the external system limits EVSE 1"
+action = "external_limit"
+evse = 1
+limit = { chargingRateUnit = "W", chargingSchedulePeriod = [{ startPeriod = 0, limit = 1000 }] }
+
+[[steps]]
+name = "before: the CSMS answers NotifyChargingLimit"
+action = "expect_reply"
+call = "NotifyChargingLimit"
+
+# Main: the station reports the profile of the external system.
+[[steps]]
+name = "the CSMS asks for the charging profiles"
+action = "manual_action"
+text = "At the CSMS, request the charging profiles of station ${station_id}, without a filter that leaves out EVSE 1, the purpose ChargingStationExternalConstraints or the limit source EMS."
+call = "GetChargingProfiles"
+match = { requestId = { "$type" = "integer" } }
+example = { requestId = 352, chargingProfile = { chargingProfilePurpose = "ChargingStationExternalConstraints" } }
+
+[[steps]]
+name = "ReportChargingProfiles (EMS) was sent"
+action = "expect_call"
+call = "ReportChargingProfiles"
+direction = "out"
+match = { chargingLimitSource = "EMS", evseId = 1 }
+
+[[steps]]
+name = "the CSMS answers ReportChargingProfiles"
+action = "expect_reply"
+call = "ReportChargingProfiles"
+request = { chargingLimitSource = "EMS" }
+
+[[steps]]
+name = "clean up: the external system releases the limit"
+action = "clear_external_limit"
+evse = 1
+
+[[steps]]
+name = "clean up: the CSMS answers ClearedChargingLimit"
+action = "expect_reply"
+call = "ClearedChargingLimit"
+
+[[steps]]
+name = "clean up: the CSMS took every message"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }
