@@ -1,0 +1,86 @@
+name = "TC_C_49_CSMS"
+ocpp_version = "2.0.1"
+description = "Stop Transaction with a Master Pass - Without UI"
+tags = ["csms-check", "ocpp2.0.1"]
+
+# valid_token must be an ISO14443 token the CSMS accepts. master_pass_token must be a token
+# the CSMS accepts with the group master_pass_group_id.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+master_pass_token = "PARENTAUTH"
+master_pass_group_id = "PARENTTAG"
+
+# Memory state: the station knows the master pass group. The station has no user interface,
+# so a master pass ends every running transaction.
+[[steps]]
+name = "configure the master pass group"
+action = "set_variable"
+component = "AuthCtrlr"
+variable = "MasterPassGroupId"
+value = "${master_pass_group_id}"
+
+# Reusable state EnergyTransferStarted, cable first.
+[[steps]]
+name = "before: plug in the cable"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "before: present the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "before: the CSMS accepts the token"
+action = "expect_reply"
+call = "Authorize"
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "before: energy transfer starts"
+action = "wait_for"
+condition = { kind = "charging_state", evse = 1, state = "Charging" }
+
+# Main: the master pass is presented.
+[[steps]]
+name = "present the master pass"
+action = "present_token"
+evse = 1
+id_token = "${master_pass_token}"
+
+[[steps]]
+name = "the CSMS accepts the master pass with the master pass group"
+action = "expect_reply"
+call = "Authorize"
+request = { idToken = { idToken = "${master_pass_token}" } }
+match = { idTokenInfo = { status = "Accepted", groupIdToken = { idToken = "${master_pass_group_id}" } } }
+
+[[steps]]
+name = "TransactionEvent Ended (MasterPass) with the master pass was sent"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Ended", idToken = { idToken = "${master_pass_token}" }, transactionInfo = { stoppedReason = "MasterPass" } }
+
+[[steps]]
+name = "the CSMS accepts the master pass with the master pass group in TransactionEventResponse"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Ended" }
+match = { idTokenInfo = { status = "Accepted", groupIdToken = { idToken = "${master_pass_group_id}" } } }
+
+[[steps]]
+name = "clean up: unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "clean up: the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "clean up: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }
