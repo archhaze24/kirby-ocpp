@@ -1138,7 +1138,9 @@ async fn an_offered_swap_is_reported_after_a_restart() {
 async fn an_unanswered_battery_swap_stays_in_the_state_file() {
     let dir = tempfile::tempdir().unwrap();
     let csms = swap_csms().await;
-    let config = v21(persistent_config(&csms, dir.path()));
+    // The unanswered request must not time out (and leave the pending list) while the test
+    // reads the state file.
+    let config = v21(persistent_config(&csms, dir.path())).with_call_timeout_ms(60_000);
     let (station, task) = booted(&config).await;
     set_variables(&csms, &[(SWAP, "Enabled", None, "true")]).await;
     swap_response(&station, battery_in_command(1, "FULL", 99)).await;
