@@ -18,6 +18,7 @@ tag as the GitHub release notes.
 - CSMS check `TC_C_20_CSMS` (a token from the authorization cache that the CSMS holds as invalid, sent raw) in the 2.0.1 and 2.1 sets.
 - CSMS checks `TC_E_16_CSMS` (a token that is invalid in the `Started` event, sent raw), `TC_E_26_CSMS` (EV-side disconnect and reconnect of a suspended transaction), `TC_E_38_CSMS` (EV not ready) and `TC_E_39_CSMS` (EV connection timeout) in the 2.0.1 and 2.1 sets.
 - CSMS check `TC_J_08_CSMS` (the `Transaction.Begin` sample of a transaction started before the EVSE is known) in the 2.0.1 and 2.1 sets.
+- CSMS checks for external charging limits in the 2.0.1 and 2.1 sets: `TC_K_48_CSMS` (a limit set without a transaction), `TC_K_50_CSMS` and `TC_K_51_CSMS` (a limit released without and with a transaction), and the operator check `TC_K_52_CSMS` (the external limit in the reported charging profiles).
 
 ### Changed
 
