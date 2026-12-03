@@ -963,11 +963,11 @@ Variables (the defaults are the tokens [`kirby-csms`](csms.md#connecting-station
 | Variable | Default | Used by | The central system must |
 | --- | --- | --- | --- |
 | `valid_token` (2.x), `valid_tag` (1.6) | `KIRBY-OCPP-TAG` | transactions, remote starts, reservations, local lists | accept it (ISO14443 in 2.x, `token_type` where the scenario declares it) |
-| `invalid_token` (2.0.1), `invalid_tag` (1.6) | `INVALIDAUTH` | `TC_C_02_CSMS`, `TC_C_20_CSMS`, `csms-authorize-invalid` | not know it, or hold it as invalid |
+| `invalid_token` (2.0.1), `invalid_tag` (1.6) | `INVALIDAUTH` | `TC_C_02_CSMS`, `TC_C_20_CSMS`, `TC_E_16_CSMS`, `csms-authorize-invalid` | not know it, or hold it as invalid |
 | `blocked_token`, `blocked_tag` | `BADTAG` | `TC_C_06_CSMS`, `csms-authorize-blocked` | hold it as blocked |
 | `expired_token` | `EXPIREDAUTH` | `TC_C_07_CSMS` | hold it as expired |
 | `master_pass_token`, `master_pass_group_id` | `PARENTAUTH`, `PARENTTAG` | `TC_C_49_CSMS` | accept the token with this group (`groupIdToken`) |
-| `token_type` | `ISO14443` | `TC_C_02_CSMS`, `TC_C_06_CSMS`, `TC_C_07_CSMS`, `TC_C_20_CSMS`, and the `TC_F_*`, `TC_H_*` and `TC_K_37_CSMS` operator checks | know the tokens with this type |
+| `token_type` | `ISO14443` | `TC_C_02_CSMS`, `TC_C_06_CSMS`, `TC_C_07_CSMS`, `TC_C_20_CSMS`, `TC_E_16_CSMS`, and the `TC_F_*`, `TC_H_*` and `TC_K_37_CSMS` operator checks | know the tokens with this type |
 | `connector_type` | `cType2` | `TC_H_15_CSMS` | reserve a connector of this type (the type of the station's connector) |
 | `csms_root_certificate`, `manufacturer_root_certificate`, `v2g_root_certificate`, `mo_root_certificate` | self-signed test certificates (PEM) | `TC_M_01_CSMS` to `TC_M_05_CSMS`, `TC_M_20_CSMS`, `TC_M_21_CSMS` | nothing: they are only the `example` of the InstallCertificate steps (the certificate the CSMS sends is not compared) |
 | `unknown_vendor_id`, `unknown_message_id` | `org.example.unknown-vendor`, `unknown-message` | `TC_P_02_CSMS`, `csms-data-transfer-unknown-vendor` | have no implementation for the vendor |
@@ -991,6 +991,10 @@ Variables (the defaults are the tokens [`kirby-csms`](csms.md#connecting-station
 | `TC_E_08_CSMS`, `TC_E_22_CSMS` | `TxStopPoint` `EnergyTransfer`: the end of the energy transfer ends the transaction, after a second token (`Ended`, reason `Local`) or when the EV suspends charging (`Ended`, trigger `ChargingStateChanged`, reason `StoppedByEV`) | Every TransactionEvent, the `Ended` event included |
 | `TC_E_14_CSMS` | `TxStopPoint` `EVConnected`: a second token stops the energy transfer, the transaction goes on until the cable is unplugged (`Ended`, trigger `EVCommunicationLost`, reason `EVDisconnected`) | The StatusNotifications and every TransactionEvent |
 | `TC_E_17_CSMS`, `TC_E_20_CSMS` | The cable is unplugged while charging is suspended (`SuspendedEV` or `SuspendedEVSE`): `Ended` with trigger `EVCommunicationLost` and reason `EVDisconnected` | The same |
+| `TC_E_16_CSMS` | Raw TransactionEvents of a transaction of its own: `Started` with trigger `Authorized` and `invalid_token`, then `Ended` with trigger `Deauthorized` and reason `DeAuthorized` | `idTokenInfo.status` `Invalid` or `Unknown` in the answer to `Started`; the `Ended` event |
+| `TC_E_26_CSMS` | `TxStopPoint` `Authorized` and `StopTxOnEVSideDisconnect` `false`: while charging is suspended (`SuspendedEVSE`) the cable is unplugged (`Updated`, trigger `EVCommunicationLost`, `Idle`; StatusNotification `Available`) and plugged in again (`CablePluggedIn`, then `Charging`) | Every TransactionEvent and StatusNotification |
+| `TC_E_38_CSMS` | The token starts the transaction (`TxStartPoint` `Authorized`), the cable follows, then the EV takes no energy (`Updated`, trigger `ChargingStateChanged`, `SuspendedEV`) | Every TransactionEvent |
+| `TC_E_39_CSMS` | The token starts the transaction (`TxStartPoint` `Authorized`, `EVConnectionTimeOut` 2 s) and no cable follows: `Ended` with trigger `EVConnectTimeout` and reason `Timeout` | `Accepted` for the token; the `Ended` event |
 | `TC_E_53_CSMS` | Two transactions one after the other, each starting again at `seqNo` 0 | Both `Started` events and every other TransactionEvent |
 | `TC_G_20_CSMS` | NotifyEvent: `Problem` of `ConnectorPlugRetentionLock` is `true` (the cable lock failed) | The NotifyEvent |
 | `TC_J_07_CSMS` | The cable starts the transaction; the `Started` event carries a `Transaction.Begin` sample | The TransactionEvent |
