@@ -325,6 +325,7 @@ The scenarios in `conformance/csms/v201/` (with `manual/` for the cases that nee
 | `TC_B_31_CSMS` | The `Pending` variant only: a station that was answered `Rejected` answers every command of the central system with `SecurityError` (B03.FR.08), so the TriggerMessage cannot work |
 | `TC_B_06_CSMS`, `TC_B_07_CSMS`, `TC_B_09_CSMS`, `TC_B_10_CSMS` | Whether the central system shows the values read or set is not checked |
 | `TC_B_18_CSMS` | The `EmptyResultSet` answer to the first request comes from a `reply` step; the second request gets the station's own report |
+| `TC_B_42_CSMS`, `TC_B_44_CSMS` | The station's answer comes from a `reply` step (it keeps its profiles). The configured values of the profile are checked for their type only; `ocppVersion` may be omitted, as OCPP 2.1 allows |
 | `TC_P_03_CSMS` | The messages are sent raw, for a transaction of their own that a third raw message ends |
 | `TC_B_12_CSMS`, `TC_B_13_CSMS`, `TC_B_14_CSMS` | The answer to the last NotifyReport of the request is checked; whether the central system shows the report is not |
 | `TC_B_20_CSMS`, `TC_B_21_CSMS`, `TC_B_22_CSMS` | Connector states after the reboot are reported with `StatusNotification` only (no `NotifyEvent`); `TC_B_21_CSMS` stops the transaction with the token (`Ended` with `StopAuthorized`) |
@@ -344,7 +345,7 @@ Not in the set yet (every case with its status: [CSMS check coverage](csms-cover
 
 - `TC_B_58_CSMS` (subprotocol negotiation): a scenario cannot offer several subprotocols. `kirby-ocpp check --protocol ocpp2.0.1 --ws-subprotocol ocpp0.1` covers the refused offer.
 - `TC_B_08_CSMS`: the station holds `DeviceDataCtrlr.ItemsPerMessage` read-only at 100, so the limit of 4 the test case needs cannot be set.
-- Reset of a single EVSE and `ImmediateAndResume` (`TC_B_25_CSMS`, `TC_B_26_CSMS`, `TC_B_27_CSMS` and the 2.1-only reset cases), network profiles (`TC_B_42_CSMS`, `TC_B_44_CSMS`), clock-aligned and signed meter values, cost, ISO 15118 and the parts that the station does not implement.
+- Reset of a single EVSE and `ImmediateAndResume` (`TC_B_25_CSMS`, `TC_B_26_CSMS`, `TC_B_27_CSMS` and the 2.1-only reset cases), clock-aligned and signed meter values, cost, ISO 15118 and the parts that the station does not implement.
 
 ## CSMS side (`kirby-csms`)
 

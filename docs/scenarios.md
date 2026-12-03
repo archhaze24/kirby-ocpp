@@ -1024,6 +1024,7 @@ kirby-ocpp --url wss://csms.example.com/ocpp --id CP-CHECK --protocol ocpp2.0.1 
 | `TC_B_09`, `TC_B_10` | SetVariables of one / two variables | Names, values, `attributeType` absent or `Actual` |
 | `TC_B_18` | GetReport of EVSE 1 `AvailabilityState` with `componentCriteria` `Problem` (the station answers `EmptyResultSet`), then `Available` | Criteria, component and variable; the NotifyReport of the second request is answered |
 | `TC_B_12`, `TC_B_13`, `TC_B_14` | GetBaseReport `ConfigurationInventory`, `FullInventory`, `SummaryInventory` | An integer `requestId` of 0 or more; every NotifyReport of the request is answered |
+| `TC_B_42`, `TC_B_44` | SetNetworkProfile (the station answers `Accepted` / `Failed`) | A configuration slot and a connection profile; `TC_B_42` JSON transport and every field of the profile |
 | `TC_B_20`, `TC_B_21`, `TC_B_22` | Reset `OnIdle` (idle and with a transaction) and `Immediate`, without `evseId` | The boot after the reset is accepted; the transaction events are answered |
 | `TC_C_37`, `TC_C_38` | ClearCache | The CALL arrives |
 | `TC_D_01` to `TC_D_04` | SendLocalList full, differential update, differential remove, full and empty | Update type, version, entries with or without `idTokenInfo` |

@@ -9,7 +9,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | Block | 2.0.1 cases | 2.0.1 checked | 2.1 cases | 2.1 checked |
 | --- | --- | --- | --- | --- |
 | [A Security](#a-security) | 13 | 0 | 13 | 0 |
-| [B Provisioning](#b-provisioning) | 22 | 15 | 27 | 15 |
+| [B Provisioning](#b-provisioning) | 22 | 17 | 27 | 17 |
 | [C Authorization](#c-authorization) | 16 | 6 | 29 | 6 |
 | [D Local authorization list management](#d-local-authorization-list-management) | 6 | 6 | 6 | 6 |
 | [E Transactions](#e-transactions) | 27 | 17 | 36 | 17 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 13 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 2 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 2 | 0 |
-| All | 251 | 120 | 329 | 120 |
+| All | 251 | 122 | 329 | 122 |
 
 ## A Security
 
@@ -70,8 +70,8 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_B_27_CSMS` | Reset EVSE - With Ongoing Transaction - Immediate | use case B12 | Not checked: The station rejects a Reset of a single EVSE. |
 | `TC_B_30_CSMS` | Cold Boot Charging Station - Pending/Rejected - SecurityError | B02.FR.09, B03.FR.07 | [2.0.1](../conformance/csms/v201/registration/TC_B_30_CSMS.toml), [2.1](../conformance/csms/v21/registration/TC_B_30_CSMS.toml) |
 | `TC_B_31_CSMS` | Cold Boot Charging Station - Pending/Rejected - TriggerMessage | use case B02, F06 | [2.0.1](../conformance/csms/v201/registration/TC_B_31_CSMS.toml), [2.1](../conformance/csms/v21/registration/TC_B_31_CSMS.toml) |
-| `TC_B_42_CSMS` | Set new NetworkConnectionProfile - Accepted | B09.FR.01 | Not checked yet |
-| `TC_B_44_CSMS` | Set new NetworkConnectionProfile - Failed | B09.FR.03 | Not checked yet |
+| `TC_B_42_CSMS` | Set new NetworkConnectionProfile - Accepted | B09.FR.01 | [2.0.1](../conformance/csms/v201/manual/TC_B_42_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_42_CSMS.toml) |
+| `TC_B_44_CSMS` | Set new NetworkConnectionProfile - Failed | B09.FR.03 | [2.0.1](../conformance/csms/v201/manual/TC_B_44_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_44_CSMS.toml) |
 | `TC_B_58_CSMS` | WebSocket Subprotocol validation | none named | Not checked: A scenario cannot offer several WebSocket subprotocols; `kirby-ocpp check --protocol ocpp2.0.1 --ws-subprotocol ocpp0.1` covers the refused offer. |
 | `TC_B_100_CSMS` (2.1 only) | Set new NetworkConnectionProfile - Identity and password | B09.FR.01, B09.FR.14 | Not checked yet |
 | `TC_B_103_CSMS` (2.1 only) | Reset ImmediateAndResume - With Ongoing Transaction - Resuming Energy Transfer | B13.FR.31 | Not checked yet |
