@@ -124,6 +124,7 @@ Defined in `.config/nextest.toml`:
 * `retries = 0`: a flaky test fails the build instead of passing on a retry.
 * `slow-timeout = { period = "20s", terminate-after = 3 }`: a test that runs for 60 s is treated as hung and terminated, so a hang fails the job in a minute instead of at the job timeout.
 * Two tests of `kirby-csms::api` wait for the 10 s HTTP head timeout on purpose (`slow_clients_and_connection_flood_are_cut`, `head_timer_only_stops_for_a_real_request`); they get `period = "45s", terminate-after = 2`.
+* The station check block runs of `kirby-csms::station_checks` (`the_b_checks_pass_in_both_orders`, ...) run a whole Part 6 block twice on one station, and a base report check watches the report for 5 s; they get `period = "60s", terminate-after = 3` and start first.
 
 Run it locally the way CI does:
 
