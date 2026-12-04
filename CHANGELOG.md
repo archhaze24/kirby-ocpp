@@ -23,6 +23,7 @@ tag as the GitHub release notes.
 - `kirby-csms`: the idTag and token `PARENTAUTH2` is answered like `PARENTAUTH` (`Accepted` with the parent idTag or group `PARENTTAG`), so two tokens share a group.
 - CSMS checks for authorization by group in the 2.0.1 and 2.1 sets: `TC_C_39_CSMS` (a second token of the same group stops the transaction), `TC_C_40_CSMS` and `TC_C_43_CSMS` (tokens from the local authorization list, sent raw), with the variables `group_token`, `group_token2` and `group_id`.
 - CSMS checks for clock-aligned meter values in the 2.0.1 and 2.1 sets: `TC_J_01_CSMS` (without a transaction), `TC_J_02_CSMS` (during a transaction) and `TC_J_03_CSMS` (clock-aligned samples in the `Ended` event).
+- Operator CSMS checks `TC_E_29_CSMS`, `TC_E_31_CSMS` and `TC_E_33_CSMS` (GetTransactionStatus after the station was offline, with messages in the queue) in the 2.0.1 and 2.1 sets.
 
 ### Changed
 
