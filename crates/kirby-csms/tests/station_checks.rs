@@ -878,9 +878,15 @@ fn lint(
     {
         wrong.push("a check in `manual/` without `manual_action`".to_owned());
     }
-    // After a Reset the station is still known as booted: the next command must wait for the
-    // BootNotification that follows that Reset. A Reset the check expects to be refused
-    // (`status` other than Accepted or Scheduled) reboots nothing and needs no barrier.
+    wrong.extend(reset_barriers(&all));
+    wrong
+}
+
+/// After a Reset the station is still known as booted: the next command must wait for the
+/// BootNotification that follows that Reset. A Reset the check expects to be refused
+/// (`status` other than Accepted or Scheduled) reboots nothing and needs no barrier.
+fn reset_barriers(all: &[&toml::Table]) -> Vec<String> {
+    let mut wrong = Vec::new();
     for (at, step) in all.iter().enumerate() {
         if str_of(step, "action") != Some("call") || calls_of(step) != ["Reset"] {
             continue;
