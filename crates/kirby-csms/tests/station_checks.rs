@@ -5,7 +5,8 @@
 //! - One test per Part 6 block: the block's checks run in file order and then in reverse order
 //!   on one long-lived station, in one `kirby-csms` process (a 2.x station that reconnects to
 //!   a new process sends no new BootNotification). A check that leaves the station changed,
-//!   or that passes only after another check, fails one of the two orders.
+//!   or that passes only after another check, fails one of the two orders. A block whose
+//!   operator checks (`manual/`) wait long runs them in a few more tests at the same time.
 //! - A `manual_action` prompt is acted on by running the step's `example` on the station.
 //! - Negative runs show that the checks can fail: a station that reports another value, an
 //!   answer or a CALL that breaks the schema, and a CALL that an `expect_no_call` forbids.
@@ -78,6 +79,11 @@ const CHECK_WAIT: Duration = Duration::from_secs(120);
 const STEP_WAIT: Duration = Duration::from_secs(30);
 /// `--timeout` for every check, in seconds.
 const CHECK_TIMEOUT: &str = "120";
+/// The station's MessageTimeout, in milliseconds.
+const CALL_TIMEOUT_MS: u64 = 5_000;
+/// `retry_window_ms` of the retry checks: the MessageTimeout plus the attempt interval of 1 s,
+/// with a margin.
+const RETRY_WINDOW_MS: u64 = CALL_TIMEOUT_MS + 3_000;
 const POLL: Duration = Duration::from_millis(25);
 
 fn checks_dir(set: &str) -> PathBuf {
@@ -216,7 +222,11 @@ impl Csms {
 }
 
 fn config(addr: &str, protocol: Protocol, id: &str) -> StationConfig {
-    let mut config = StationConfig::new(format!("ws://{addr}/ocpp")).with_charge_point_id(id);
+    // A short MessageTimeout keeps the retry checks (TC_E_41, TC_E_42) quick; their window
+    // after the last transmission is `RETRY_WINDOW_MS`.
+    let mut config = StationConfig::new(format!("ws://{addr}/ocpp"))
+        .with_charge_point_id(id)
+        .with_call_timeout_ms(CALL_TIMEOUT_MS);
     config.persist = false;
     config.protocol = protocol;
     protocol.token().clone_into(&mut config.ws_subprotocol);
@@ -507,29 +517,69 @@ fn failures(report: &Value) -> String {
     }
 }
 
-/// Runs the checks of `block` in `set` in file order and then in reverse order against one
-/// station in one `kirby-csms` process. Returns how long the run took, or why it failed.
-async fn block_run(set: &str, protocol: Protocol, block: char) -> Result<Duration, String> {
-    let main = block_files(set, block);
-    let manual_set = format!("{set}/manual");
-    let manual = block_files(&manual_set, block);
-    if main.is_empty() && manual.is_empty() {
+/// Which checks of a block one test runs.
+#[derive(Clone, Copy, Debug)]
+enum Part {
+    /// The checks of the set and of its `manual/` directory.
+    All,
+    /// Only the checks of the set.
+    Unattended,
+    /// Every `of`-th check of the set's `manual/` directory, from the `nth` (0-based): a block
+    /// whose operator checks wait long runs them in several tests at the same time.
+    Manual { nth: usize, of: usize },
+}
+
+impl Part {
+    /// The checks of `block` in `set` that this part runs, in file order.
+    fn files(self, set: &str, block: char) -> Vec<PathBuf> {
+        let manual = || block_files(&format!("{set}/manual"), block);
+        match self {
+            Self::All => block_files(set, block)
+                .into_iter()
+                .chain(manual())
+                .collect(),
+            Self::Unattended => block_files(set, block),
+            Self::Manual { nth, of } => manual().into_iter().skip(nth).step_by(of).collect(),
+        }
+    }
+
+    /// A short label for the station id.
+    fn label(self) -> String {
+        match self {
+            Self::All => "all".to_owned(),
+            Self::Unattended => "unattended".to_owned(),
+            Self::Manual { nth, of } => format!("manual{}of{of}", nth + 1),
+        }
+    }
+}
+
+/// Runs the checks of `block` in `set` that `part` names in file order and then in reverse
+/// order against one station in one `kirby-csms` process. Returns how long the run took, or
+/// why it failed.
+async fn block_run(
+    set: &str,
+    protocol: Protocol,
+    block: char,
+    part: Part,
+) -> Result<Duration, String> {
+    let forward = part.files(set, block);
+    if forward.is_empty() {
         return Ok(Duration::ZERO);
     }
     let dir = tempfile::tempdir().unwrap();
     // A file named twice runs once: the reverse order runs from copies.
     let reverse_dir = dir.path().join("reverse");
     std::fs::create_dir(&reverse_dir).unwrap();
-    let forward: Vec<&PathBuf> = main.iter().chain(&manual).collect();
     let mut args: Vec<OsString> = Vec::new();
-    for (checks, set) in [(&main, set), (&manual, manual_set.as_str())] {
-        if !checks.is_empty() {
-            args.extend(["--script".into(), checks_dir(set).into_os_string()]);
-        }
+    for path in &forward {
+        args.extend(["--script".into(), path.clone().into_os_string()]);
     }
-    args.extend(["--filter".into(), format!("TC_{block}_*").into()]);
     // A string default stays a string: SetVariables gets "1", and TC_J_01 runs in seconds.
     args.extend(["--var".into(), "aligned_interval=1".into()]);
+    args.extend([
+        "--var".into(),
+        format!("retry_window_ms={RETRY_WINDOW_MS}").into(),
+    ]);
     for path in forward.iter().rev() {
         let copy = reverse_dir.join(file_name(path));
         std::fs::copy(path, &copy).unwrap();
@@ -540,7 +590,7 @@ async fn block_run(set: &str, protocol: Protocol, block: char) -> Result<Duratio
         .map(|path| stem(path))
         .chain(forward.iter().rev().map(|path| stem(path)))
         .collect();
-    let id = format!("CP-{block}-{}", set.replace(['v', '/'], ""));
+    let id = format!("CP-{block}-{}-{}", set.replace('v', ""), part.label());
     let report = dir.path().join("report.json");
     let run = run_checks(protocol, &id, &report, &args, &[], BLOCK_WAIT).await;
     let rows: Vec<(String, String)> = run.report["scenarios"]
@@ -567,7 +617,7 @@ async fn block_run(set: &str, protocol: Protocol, block: char) -> Result<Duratio
         Ok(run.elapsed)
     } else {
         Err(format!(
-            "{set} block {block}: expected {expected:?} to pass, ran {names:?}\n{}",
+            "{set} block {block} ({part:?}): expected {expected:?} to pass, ran {names:?}\n{}",
             run.describe()
         ))
     }
@@ -575,11 +625,16 @@ async fn block_run(set: &str, protocol: Protocol, block: char) -> Result<Duratio
 
 /// Runs `block` for 2.0.1 and 2.1 at the same time and fails with both outcomes.
 async fn block_test(block: char) {
+    block_part_test(block, Part::All).await;
+}
+
+/// Runs `part` of `block` for 2.0.1 and 2.1 at the same time and fails with both outcomes.
+async fn block_part_test(block: char, part: Part) {
     let (older, newer) = tokio::join!(
-        block_run("v201", Protocol::V201, block),
-        block_run("v21", Protocol::V21, block)
+        block_run("v201", Protocol::V201, block, part),
+        block_run("v21", Protocol::V21, block, part)
     );
-    eprintln!("block {block}: 2.0.1 {older:?}, 2.1 {newer:?}");
+    eprintln!("block {block} ({part:?}): 2.0.1 {older:?}, 2.1 {newer:?}");
     assert!(older.is_ok() && newer.is_ok(), "{older:?}\n{newer:?}");
 }
 
@@ -590,7 +645,22 @@ async fn the_b_checks_pass_in_both_orders() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_c_checks_pass_in_both_orders() {
-    block_test('C').await;
+    block_part_test('C', Part::Unattended).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_first_c_operator_checks_pass_in_both_orders() {
+    block_part_test('C', Part::Manual { nth: 0, of: 3 }).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_second_c_operator_checks_pass_in_both_orders() {
+    block_part_test('C', Part::Manual { nth: 1, of: 3 }).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_third_c_operator_checks_pass_in_both_orders() {
+    block_part_test('C', Part::Manual { nth: 2, of: 3 }).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -600,7 +670,17 @@ async fn the_d_checks_pass_in_both_orders() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_e_checks_pass_in_both_orders() {
-    block_test('E').await;
+    block_part_test('E', Part::Unattended).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_first_e_operator_checks_pass_in_both_orders() {
+    block_part_test('E', Part::Manual { nth: 0, of: 2 }).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_second_e_operator_checks_pass_in_both_orders() {
+    block_part_test('E', Part::Manual { nth: 1, of: 2 }).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
