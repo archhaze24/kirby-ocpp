@@ -18,6 +18,10 @@ cases = [
 ]
 
 [[not_checked]]
+reason = "For a station that lacks a feature (the SummaryInventory report, a component criterion) that kirby-ocpp has, so the check could not be verified against the emulator"
+cases = ["TC_B_15_CS", "TC_B_19_CS"]
+
+[[not_checked]]
 reason = "Needs an EV that communicates with the station over ISO 15118"
 cases = [
     "TC_C_50_CS", "TC_C_51_CS", "TC_C_52_CS", "TC_C_53_CS", "TC_C_54_CS", "TC_C_55_CS",
