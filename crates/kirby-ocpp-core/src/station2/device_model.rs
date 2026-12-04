@@ -1588,7 +1588,9 @@ impl DeviceModel {
                 evse,
                 connector,
             };
-            items.push(self.report_item(&target, base != ReportBase::SummaryInventory, live));
+            // Characteristics in every base report: required for the configuration and full
+            // inventories (B07.FR.07/08), optional but useful for the summary.
+            items.push(self.report_item(&target, true, live));
         };
         for spec in self
             .specs()
@@ -2997,7 +2999,12 @@ mod tests {
         let items = report_text(&dm, ReportBase::SummaryInventory);
         assert_eq!(items.len(), 1 + 2 + 2);
         assert!(items.iter().all(|i| i.variable.name == "AvailabilityState"));
-        assert!(items.iter().all(|i| i.variable_characteristics.is_none()));
+        // Optional for a summary in Part 2 (B07.FR.09), checked by TC_B_14_CS.
+        assert!(items.iter().all(|i| {
+            i.variable_characteristics
+                .as_ref()
+                .is_some_and(|c| c.data_type == DataType::OptionList && c.values_list.is_some())
+        }));
     }
 
     #[test]
