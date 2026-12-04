@@ -454,6 +454,59 @@ async fn trigger_heartbeat_sends_one_heartbeat() {
     rig.stop().await;
 }
 
+/// The CSMS accepts the boot and sends a TriggerMessage in the very next frame. The station
+/// handles the boot answer first (wire order), so it is registered when the trigger runs and
+/// the Heartbeat it asked for is sent.
+#[tokio::test]
+async fn a_trigger_right_after_the_boot_answer_is_carried_out() {
+    let csms = v201_csms().await;
+    csms.respond("BootNotification", |_| Reply::Silence);
+    let clock = ManualClock::new(Utc::now());
+    let mut config = StationConfig::new(csms.url())
+        .with_call_timeout_ms(10_000)
+        .with_heartbeat_interval_secs(3600)
+        .without_persistence();
+    config.ws_ping_interval_secs = 0;
+    Protocol::V201
+        .token()
+        .clone_into(&mut config.ws_subprotocol);
+    config.protocol = Protocol::V201;
+    let (station, task) = Station2::spawn(config, Arc::new(clock));
+    station.connect().await.expect("connect");
+    csms.wait_for_call("BootNotification", STEP)
+        .await
+        .expect("a BootNotification");
+    let boot_id = csms
+        .received()
+        .iter()
+        .find(|received| received.action == "BootNotification")
+        .map(|received| received.message_id.clone())
+        .expect("the BootNotification id");
+    let answer = Frame::CallResult {
+        id: boot_id,
+        payload: json!({"status": "Accepted", "currentTime": "2026-03-01T12:00:00Z", "interval": 3600}),
+    };
+    // Answers to unknown ids only produce warnings; they keep the station's connection events
+    // queued, so it reads the boot answer and the trigger before it gets to either.
+    for index in 0..200 {
+        csms.send_raw(json!([3, format!("unknown-{index}"), {}]).to_string())
+            .expect("filler sent");
+    }
+    csms.send_raw(answer.to_json_string())
+        .expect("boot answer sent");
+    csms.send_raw(
+        json!([2, "trigger-after-boot", "TriggerMessage", {"requestedMessage": "Heartbeat"}])
+            .to_string(),
+    )
+    .expect("trigger sent");
+    csms.wait_for_call("Heartbeat", STEP)
+        .await
+        .expect("the triggered Heartbeat");
+    let _ = station.shutdown().await;
+    let _ = task.await;
+    csms.shutdown().await;
+}
+
 #[tokio::test]
 async fn trigger_boot_is_rejected_after_an_accepted_boot() {
     let rig = Rig::new().await;

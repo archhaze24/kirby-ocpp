@@ -90,6 +90,9 @@ pub(crate) struct Link2 {
     boot_in_flight: bool,
     /// A station-originated `Heartbeat` CALL is in flight; the timer skips its period.
     heartbeat_in_flight: bool,
+    /// Answers to our CALLs whose frame arrived but whose `CallDone` was not handled yet. An
+    /// incoming CALL handles that many answers first (wire order).
+    pub(super) answers_ahead: usize,
     /// The schemas (2.0.1 or 2.1) the connection validates against; built once.
     schemas: SchemaSet,
     /// When the link was lost; cleared once the statuses were re-sent.
@@ -114,6 +117,7 @@ impl Link2 {
             attempts: 0,
             boot_in_flight: false,
             heartbeat_in_flight: false,
+            answers_ahead: 0,
             schemas: SchemaSet::for_protocol(protocol).expect("bundled OCPP 2.x schemas compile"),
             offline_since: None,
             retry_reason: None,
@@ -163,6 +167,17 @@ fn userinfo_escape(text: &str) -> String {
 }
 
 /// The CSMS clock against the station clock, for logs. The system clock is never set.
+/// A CALLRESULT or CALLERROR from the CSMS that answers one of our CALLs: the connection
+/// names the action only when it matched a pending CALL.
+fn is_answer_to_us(record: &crate::ocpp::frame::FrameRecord) -> bool {
+    record.direction == crate::ocpp::frame::Direction::In
+        && record.action.is_some()
+        && matches!(
+            record.frame.get(0).and_then(serde_json::Value::as_u64),
+            Some(3 | 4)
+        )
+}
+
 fn describe_offset(offset: chrono::Duration) -> String {
     let direction = if offset.num_milliseconds() >= 0 {
         "ahead"
@@ -476,8 +491,16 @@ impl Station2Actor {
 
     pub(super) fn on_connection_event(&mut self, event: ConnectionEvent) {
         match event {
-            ConnectionEvent::Frame(record) => self.emit_frame(record),
-            ConnectionEvent::Call(call) => self.dispatch_incoming(call),
+            ConnectionEvent::Frame(record) => {
+                if is_answer_to_us(&record) {
+                    self.link.answers_ahead += 1;
+                }
+                self.emit_frame(record);
+            }
+            ConnectionEvent::Call(call) => {
+                self.finish_answers_ahead();
+                self.dispatch_incoming(call);
+            }
             ConnectionEvent::ProtocolWarning(text) => {
                 self.log(LogLevel::Warn, format!("protocol: {}", sanitize(&text)));
             }
@@ -532,6 +555,7 @@ impl Station2Actor {
         }
         self.link.boot_in_flight = false;
         self.link.heartbeat_in_flight = false;
+        self.link.answers_ahead = 0;
         self.timers.cancel(&TimerKey2::Heartbeat);
         self.timers.cancel(&TimerKey2::BootRetry);
         self.queue_mark_offline();
