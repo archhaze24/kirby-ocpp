@@ -9,7 +9,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | Block | 2.0.1 cases | 2.0.1 checked | 2.1 cases | 2.1 checked |
 | --- | --- | --- | --- | --- |
 | [A Security](#a-security) | 16 | 0 | 16 | 0 |
-| [B Provisioning](#b-provisioning) | 48 | 25 | 61 | 25 |
+| [B Provisioning](#b-provisioning) | 48 | 26 | 61 | 26 |
 | [C Authorization](#c-authorization) | 55 | 1 | 78 | 1 |
 | [D Local authorization list management](#d-local-authorization-list-management) | 9 | 9 | 9 | 9 |
 | [E Transactions](#e-transactions) | 47 | 2 | 61 | 2 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 25 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 8 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 3 | 0 |
-| All | 424 | 54 | 578 | 54 |
+| All | 424 | 55 | 578 | 55 |
 
 ## A Security
 
@@ -78,7 +78,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_B_25_CS` | Reset EVSE - Without ongoing transaction | B11.FR.01, B11.FR.08, B11.FR.10 | Not checked yet |
 | `TC_B_26_CS` | Reset EVSE - With Ongoing Transaction - OnIdle | B12.FR.01, B12.FR.07 | Not checked yet |
 | `TC_B_27_CS` | Reset EVSE - With Ongoing Transaction - Immediate | B12.FR.02, B12.FR.08, E07.FR.03 | Not checked yet |
-| `TC_B_28_CS` | Reset EVSE - Not Supported | B11.FR.01, B11.FR.09, B12.FR.01, B12.FR.09 | Not checked yet |
+| `TC_B_28_CS` | Reset EVSE - Not Supported | B11.FR.01, B11.FR.09, B12.FR.01, B12.FR.09 | [2.0.1](../conformance/station/v201/TC_B_28_CS.toml), [2.1](../conformance/station/v21/TC_B_28_CS.toml) |
 | `TC_B_29_CS` | Reset EVSE - With ongoing transaction - Not Supported | B12.FR.01, B12.FR.09 | Not checked yet |
 | `TC_B_30_CS` | Cold Boot Charging Station - Pending/Rejected - SecurityError | B03.FR.08 | [2.0.1](../conformance/station/v201/TC_B_30_CS.toml), [2.1](../conformance/station/v21/TC_B_30_CS.toml) |
 | `TC_B_32_CS` | Get Variables - Unknown component | B06.FR.06 | [2.0.1](../conformance/station/v201/TC_B_32_CS.toml), [2.1](../conformance/station/v21/TC_B_32_CS.toml) |
