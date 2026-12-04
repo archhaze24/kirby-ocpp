@@ -10,10 +10,10 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | --- | --- | --- | --- | --- |
 | [A Security](#a-security) | 16 | 0 | 16 | 0 |
 | [B Provisioning](#b-provisioning) | 48 | 31 | 61 | 34 |
-| [C Authorization](#c-authorization) | 55 | 33 | 78 | 33 |
+| [C Authorization](#c-authorization) | 55 | 34 | 78 | 34 |
 | [D Local authorization list management](#d-local-authorization-list-management) | 9 | 9 | 9 | 9 |
 | [E Transactions](#e-transactions) | 47 | 30 | 61 | 32 |
-| [F Remote control](#f-remote-control) | 24 | 17 | 25 | 17 |
+| [F Remote control](#f-remote-control) | 24 | 20 | 25 | 20 |
 | [G Availability](#g-availability) | 21 | 20 | 21 | 20 |
 | [H Reservation](#h-reservation) | 21 | 11 | 21 | 11 |
 | [I Tariff and cost](#i-tariff-and-cost) | 3 | 0 | 25 | 0 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 25 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 8 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 3 | 0 |
-| All | 424 | 198 | 578 | 212 |
+| All | 424 | 202 | 578 | 216 |
 
 ## A Security
 
@@ -172,7 +172,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_C_55_CS` | Authorization using Contract Certificates 15118 - Offline - ContractValidationOffline is false | C07.FR.07 | Not checked: Needs an EV that communicates with the station over ISO 15118. |
 | `TC_C_56_CS` | Local start transaction - Authorization Unknown | C01.FR.02 | [2.0.1](../conformance/station/v201/manual/TC_C_56_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_56_CS.toml) |
 | `TC_C_57_CS` | Authorization through authorization cache - AuthCacheDisablePostAuthorize | C12.FR.05, C10.FR.03 | Not checked yet |
-| `TC_C_58_CS` | Online authorization through local authorization list - LocalAuthListDisablePostAuthorize | C14.FR.03 | Not checked yet |
+| `TC_C_58_CS` | Online authorization through local authorization list - LocalAuthListDisablePostAuthorize | C14.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_C_58_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_58_CS.toml) |
 | `TC_C_100_CS` | Local start transaction - Authorization first - Cable plugin timeout | C01.FR.26 | [2.0.1](../conformance/station/v201/manual/TC_C_100_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_100_CS.toml) |
 | `TC_C_103_CS` (2.1 only) | Authorization with prepaid card - success | C17.FR.04 | Not checked yet |
 | `TC_C_104_CS` (2.1 only) | Authorization with prepaid card - no credit | C17.FR.05 | Not checked yet |
@@ -284,9 +284,9 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
 | `TC_F_01_CS` | Remote start transaction - Cable plugin first | F01.FR.03, F01.FR.04, F01.FR.05, F01.FR.13, F01.FR.17, F01.FR.19, F02.FR.01 | [2.0.1](../conformance/station/v201/manual/TC_F_01_CS.toml), [2.1](../conformance/station/v21/manual/TC_F_01_CS.toml) |
-| `TC_F_02_CS` | Remote start transaction - Remote start first - AuthorizeRemoteStart is true | F02.FR.01, F01.FR.01 | Not checked yet |
-| `TC_F_03_CS` | Remote start transaction - Remote start first - AuthorizeRemoteStart is false | F02.FR.01, F01.FR.02 | Not checked yet |
-| `TC_F_04_CS` | Remote start transaction - Remote start first - Cable plugin timeout | F02.FR.01, E03.FR.01, E03.FR.05 | Not checked yet |
+| `TC_F_02_CS` | Remote start transaction - Remote start first - AuthorizeRemoteStart is true | F02.FR.01, F01.FR.01 | [2.0.1](../conformance/station/v201/manual/TC_F_02_CS.toml), [2.1](../conformance/station/v21/manual/TC_F_02_CS.toml) |
+| `TC_F_03_CS` | Remote start transaction - Remote start first - AuthorizeRemoteStart is false | F02.FR.01, F01.FR.02 | [2.0.1](../conformance/station/v201/manual/TC_F_03_CS.toml), [2.1](../conformance/station/v21/manual/TC_F_03_CS.toml) |
+| `TC_F_04_CS` | Remote start transaction - Remote start first - Cable plugin timeout | F02.FR.01, E03.FR.01, E03.FR.05 | [2.0.1](../conformance/station/v201/TC_F_04_CS.toml), [2.1](../conformance/station/v21/TC_F_04_CS.toml) |
 | `TC_F_05_CS` | Remote unlock Connector - With ongoing transaction | F05.FR.01, F05.FR.02 | [2.0.1](../conformance/station/v201/manual/TC_F_05_CS.toml), [2.1](../conformance/station/v21/manual/TC_F_05_CS.toml) |
 | `TC_F_06_CS` | Remote unlock Connector - Without ongoing transaction - Accepted | F05.FR.01, F05.FR.04 | [2.0.1](../conformance/station/v201/TC_F_06_CS.toml), [2.1](../conformance/station/v21/TC_F_06_CS.toml) |
 | `TC_F_07_CS` | Remote unlock Connector - Without ongoing transaction - No cable connected | F05.FR.01, F05.FR.06 | [2.0.1](../conformance/station/v201/TC_F_07_CS.toml), [2.1](../conformance/station/v21/TC_F_07_CS.toml) |
