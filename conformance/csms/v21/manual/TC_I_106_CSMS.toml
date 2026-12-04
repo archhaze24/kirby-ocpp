@@ -1,0 +1,45 @@
+name = "TC_I_106_CSMS"
+ocpp_version = "2.1"
+description = "Set Default Tariff - validations"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the station will accept both tariffs"
+action = "reply"
+call = "SetDefaultTariff"
+result = { status = "Accepted" }
+times = 2
+must_fire = true
+
+[[steps]]
+name = "the CSMS sets a default tariff on EVSE 0 with every price element and tax rates"
+action = "manual_action"
+text = "At the CSMS, set a default tariff on EVSE 0 of station ${station_id} with validFrom and, each with a tax rate: an energy price, a charging time price, an idle time price, a fixed fee, a minimum cost, a maximum cost and a reservation time price."
+call = "SetDefaultTariff"
+match = { evseId = 0, tariff = { tariffId = { "$type" = "string" }, validFrom = { "$datetime" = true }, energy = { taxRates = { "$type" = "array" } }, chargingTime = { taxRates = { "$type" = "array" } }, idleTime = { taxRates = { "$type" = "array" } }, fixedFee = { taxRates = { "$type" = "array" } }, minCost = { "$or" = [{ exclTax = { "$type" = "number" }, taxRates = { "$type" = "array" } }, { inclTax = { "$type" = "number" }, taxRates = { "$type" = "array" } }] }, maxCost = { "$or" = [{ exclTax = { "$type" = "number" }, taxRates = { "$type" = "array" } }, { inclTax = { "$type" = "number" }, taxRates = { "$type" = "array" } }] }, reservationTime = { taxRates = { "$type" = "array" } } } }
+example = { evseId = 0, tariff = { tariffId = "TARIFF-EVSE-0", currency = "EUR", validFrom = "2026-01-01T00:00:00Z", energy = { prices = [{ priceKwh = 0.25 }], taxRates = [{ type = "VAT", tax = 21.0 }] }, chargingTime = { prices = [{ priceMinute = 0.05 }], taxRates = [{ type = "VAT", tax = 21.0 }] }, idleTime = { prices = [{ priceMinute = 0.1 }], taxRates = [{ type = "VAT", tax = 21.0 }] }, fixedFee = { prices = [{ priceFixed = 1.0 }], taxRates = [{ type = "VAT", tax = 21.0 }] }, minCost = { exclTax = 1.0, taxRates = [{ type = "VAT", tax = 21.0 }] }, maxCost = { exclTax = 50.0, taxRates = [{ type = "VAT", tax = 21.0 }] }, reservationTime = { prices = [{ priceMinute = 0.02 }], taxRates = [{ type = "VAT", tax = 21.0 }] } } }
+capture = { tariff_id = "/tariff/tariffId" }
+
+[[steps]]
+name = "the CSMS sets another default tariff on EVSE 1 with a reservation fee"
+action = "manual_action"
+text = "At the CSMS, set another default tariff (a new tariff id) on EVSE 1 of station ${station_id} with validFrom and, each with a tax rate: an energy price, a charging time price, an idle time price, a fixed fee, a minimum and a maximum cost (both excluding and including tax) and a fixed reservation fee."
+call = "SetDefaultTariff"
+match = { evseId = 1, tariff = { tariffId = { "$type" = "string", "$ne" = "${tariff_id}" }, validFrom = { "$datetime" = true }, energy = { taxRates = { "$type" = "array" } }, chargingTime = { taxRates = { "$type" = "array" } }, idleTime = { taxRates = { "$type" = "array" } }, fixedFee = { taxRates = { "$type" = "array" } }, minCost = { exclTax = { "$type" = "number" }, inclTax = { "$type" = "number" }, taxRates = { "$type" = "array" } }, maxCost = { exclTax = { "$type" = "number" }, inclTax = { "$type" = "number" }, taxRates = { "$type" = "array" } }, reservationFixed = { taxRates = { "$type" = "array" } } } }
+example = { evseId = 1, tariff = { tariffId = "TARIFF-EVSE-1", currency = "EUR", validFrom = "2026-01-01T00:00:00Z", energy = { prices = [{ priceKwh = 0.3 }], taxRates = [{ type = "VAT", tax = 21.0 }] }, chargingTime = { prices = [{ priceMinute = 0.05 }], taxRates = [{ type = "VAT", tax = 21.0 }] }, idleTime = { prices = [{ priceMinute = 0.1 }], taxRates = [{ type = "VAT", tax = 21.0 }] }, fixedFee = { prices = [{ priceFixed = 1.0 }], taxRates = [{ type = "VAT", tax = 21.0 }] }, minCost = { exclTax = 1.0, inclTax = 1.21, taxRates = [{ type = "VAT", tax = 21.0 }] }, maxCost = { exclTax = 50.0, inclTax = 60.5, taxRates = [{ type = "VAT", tax = 21.0 }] }, reservationFixed = { prices = [{ priceFixed = 2.0 }], taxRates = [{ type = "VAT", tax = 21.0 }] } } }
+capture = { tariff_id2 = "/tariff/tariffId" }
+
+[[steps]]
+name = "the station will report both tariffs"
+action = "reply"
+call = "GetTariffs"
+result = { status = "Accepted", tariffAssignments = [{ tariffId = "${tariff_id}", tariffKind = "DefaultTariff", validFrom = "2026-01-01T00:00:00Z" }, { tariffId = "${tariff_id2}", tariffKind = "DefaultTariff", evseIds = [1], validFrom = "2026-01-01T00:00:00Z" }] }
+must_fire = true
+
+[[steps]]
+name = "the CSMS asks for the tariffs of EVSE 0"
+action = "manual_action"
+text = "At the CSMS, request the tariffs of EVSE 0 from station ${station_id}."
+call = "GetTariffs"
+match = { evseId = 0 }
+example = { evseId = 0 }
