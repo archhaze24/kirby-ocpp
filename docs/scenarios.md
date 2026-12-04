@@ -448,7 +448,7 @@ name = "cycle"
 
 ### Match operators
 
-`match` of `expect_call`, `manual_action` and `expect_reply`, and `expect.payload`, compare by subset: objects by key, arrays element by element with equal length, everything else by equality. Where a value cannot be known in advance, write an operator object instead: an object whose keys all start with `$`. All its operators must hold.
+`match` of `expect_call`, `manual_action` and `expect_reply`, `expect.payload`, and in [CSMS scripts](#csms-scripts) `payload_contains` and `expect_payload`, compare by subset: objects by key, arrays element by element with equal length, everything else by equality. Where a value cannot be known in advance, write an operator object instead: an object whose keys all start with `$`. All its operators must hold.
 
 | Operator | Matches |
 | --- | --- |
@@ -1192,7 +1192,7 @@ The mapping of the scenarios to the test cases of OCPP 2.0.1 Part 6 is in [OCPP 
 
 `kirby-csms --script FILE` starts the server, runs the script against the stations that connect, prints the report and exits with its verdict. The stations are external processes (for example `kirby-ocpp`) that connect while the script waits. Steps run in order and the first failing step stops the run (later steps are `SKIP`).
 
-- Top-level keys: `name` (required, not empty), an optional `[vars]` table (see [Script variables](#script-variables-capture-and-payload-checks)), `[[steps]]` (at least one), and `description`, `ocpp_version`, `schema` and `tags` as in [File header keys](#file-header-keys). Other top-level keys are rejected.
+- Top-level keys: `name` (required, not empty), an optional `[vars]` table (see [Script variables](#script-variables-capture-and-payload-checks)), `[[steps]]` (at least one), optional `[[cleanup]]` steps (see [Cleanup steps](#cleanup-steps)), and `description`, `ocpp_version`, `schema` and `tags` as in [File header keys](#file-header-keys). Other top-level keys are rejected.
 - `ocpp_version` is `"1.6"` (the default), `"2.0.1"` or `"2.1"`. The 2.0.1 and 2.1 grammars are the same; the report and the JUnit class name (`ocpp2.1.<script name>`) carry the declared version.
 - Unknown fields inside a step are rejected, naming the step.
 
@@ -1240,20 +1240,21 @@ kirby-ocpp --url ws://127.0.0.1:9000/ocpp --id CP-1 run --scenario charge-sessio
 wait
 ```
 
-The whole run is bounded by `--timeout` (default 60 s, 1 to 86400): the step running at that moment fails with `the script --timeout was reached` and the rest are skipped. Other `kirby-csms` flags (`--listen`, TLS, security profile, `--json`, ...) are in [configuration.md](configuration.md).
+The main steps are bounded by `--timeout` (default 60 s, 1 to 86400): the step running at that moment fails with `the script --timeout was reached` and the rest are skipped. The `[[cleanup]]` steps then still run, see [Cleanup steps](#cleanup-steps). Other `kirby-csms` flags (`--listen`, TLS, security profile, `--json`, ...) are in [configuration.md](configuration.md).
 
 Exit codes: 0 when the script passed, 1 for a failed or timed-out step, 2 for a usage or script error, 130 for SIGINT. The full table is in [configuration.md](configuration.md#kirby-csms---script).
 
 ### Steps
 
-Every step takes an optional `name`. `timeout_ms` must be between 1 and 86400000. The default step names in reports are `wait_station CP-1`, `wait_call StartTransaction`, `call CP-1 ChangeConfiguration`, `sleep 100 ms`, `respond DataTransfer`, and so on.
+Every step takes an optional `name`. `timeout_ms` must be between 1 and 86400000. The default step names in reports are `wait_station CP-1`, `wait_call StartTransaction`, `wait_call StatusNotification|NotifyEvent` (for a `call` array), `call CP-1 ChangeConfiguration`, `sleep 100 ms`, `respond DataTransfer`, and so on.
 
 **Waiting**
 
 | Action | Fields | What it does |
 | --- | --- | --- |
 | `wait_station` | optional `station`, `count`, `booted` (default `false`), `timeout_ms` (default 30000) | Wait until `station` is connected and/or at least `count` stations are (default: 1). `booted = true` also needs the BootNotification, not only the open socket |
-| `wait_call` | `call`, optional `station`, `payload_contains`, `capture`, `timeout_ms` (default 5000) | Wait for an inbound CALL (from a given station, containing a payload subset); `capture` stores values of the matched payload |
+| `wait_call` | `call`, optional `station`, `payload_contains`, `after`, `capture`, `timeout_ms` (default 5000) | Wait for an inbound CALL (from a given station, matching `payload_contains`); `capture` stores values of the matched payload. `call` is an action name or an array of 1 to 32 names (any of them matches) |
+| `expect_no_call` | `call`, `within_ms`, optional `station`, `payload_contains`, `after` | Pass when no matching inbound CALL arrives within `within_ms` (1 to 86400000) from the start of this step, or of the `after` step. Fails as soon as one arrives, naming it. `call` as in `wait_call` |
 | `sleep` | `ms` | Wait (at most 86400000) |
 
 **Sending commands**
@@ -1296,8 +1297,76 @@ Every step takes an optional `name`. `timeout_ms` must be between 1 and 86400000
 **`wait_call` matching**
 
 - `wait_call` consumes the CALL it matches: each inbound CALL satisfies at most one `wait_call`, but waits may come in any order (a later wait can match a CALL that arrived before the previous wait's match).
-- CALLs that arrive while other steps run are kept (the last 10 000, at most about 16 MiB). Only CALLs some `wait_call` of the script names are remembered, and their payload only if a `wait_call` for that action uses `payload_contains` or `capture`. CALLs a `wait_call` already took are dropped first when the memory limit is reached.
-- If the event stream lagged (events were lost), a `wait_call` that was already waiting when the loss happened and finds no match fails at once with a lost-events error instead of waiting out its timeout; waits that start later are not affected.
+- CALLs that arrive while other steps run are kept (the last 10 000, at most about 16 MiB). Only CALLs whose action some `wait_call` or `expect_no_call` of the script (main or cleanup) names are remembered, and their payload only if a `wait_call` for that action uses `payload_contains` or `capture`, or an `expect_no_call` names it. CALLs a `wait_call` already took are dropped first when the memory limit is reached.
+- If the event stream lagged (events were lost), a `wait_call` that was already waiting when the loss happened and finds no match fails at once with a lost-events error instead of waiting out its timeout; waits that start later are not affected. An `expect_no_call` fails with that error when events were lost after its window opened.
+- `payload_contains` (and `expect_payload` of `call`) takes the [match operators](#match-operators) of emulator scenarios: `{ connectorStatus = { "$in" = ["Unavailable", "Faulted"] } }`, `{ "$or" = [p, q] }` at the top, and so on. Without operators the subset rule is unchanged: objects by key, arrays element by element at equal length, anything else equal. Every key that starts with `$` is an operator: an unknown operator, an operand of the wrong kind or an object that mixes `$` keys and plain keys is a load error naming the step. An operand may be a variable written as exactly `"${name}"` where scenarios allow it; a value of the wrong kind then fails the step.
+
+**`after`: only CALLs after a step started**
+
+- `after = "<name>"` on `wait_call` or `expect_no_call` counts only CALLs the server received after the step of that `name` started. Use it to tie a wait to the command that causes the CALL, so an older CALL of the same action cannot satisfy it: after a `Reset`, wait for the `BootNotification` with `after` naming the reset step, not with `wait_station booted = true` (the station is still known as booted from its first boot).
+- The step is marked when it starts, not when it ends, because a station may send the CALL before the server has seen its answer.
+- `after` must name an earlier step (a main step, or for a cleanup step a main step or an earlier cleanup step). An unknown name, the step's own name or the name of a later step is a load error. Once any step uses `after`, step names must be unique across `[[steps]]` and `[[cleanup]]`. The value is a step name, never substituted.
+- If the named step did not run (it was skipped), the step with `after` is skipped too.
+- An `expect_no_call` window runs from the named step's start for `within_ms`. If that time is already over when the step runs, it checks the CALLs that arrived in the window and ends at once. CALLs a `wait_call` already took do not count.
+
+```toml
+[[steps]]
+name = "EVSE made inoperative"
+action = "call"
+station = "CP-1"
+call = "ChangeAvailability"
+payload = { operationalStatus = "Inoperative", evse = { id = 1 } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "EVSE reported unavailable"
+action = "wait_call"
+station = "CP-1"
+call = ["StatusNotification", "NotifyEvent"]
+after = "EVSE made inoperative"
+payload_contains = { "$or" = [
+  { evseId = 1, connectorStatus = "Unavailable" },
+  { eventData = { "$contains" = [{ actualValue = "Unavailable", variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000
+
+[[steps]]
+name = "no transaction started"
+action = "expect_no_call"
+station = "CP-1"
+call = "TransactionEvent"
+after = "EVSE made inoperative"
+payload_contains = { eventType = "Started" }
+within_ms = 5000
+```
+
+### Cleanup steps
+
+`[[cleanup]]` takes the same steps as `[[steps]]` and runs after the main steps whether they passed or failed, to put the station and the server back the way the script found them (configuration, availability, response rules).
+
+- Cleanup steps run within what is left of `--timeout`, and get at least 10 seconds even when the main steps used it all up (a main step that ran into `--timeout` still gets its cleanup). The cleanup step running when that time is over fails with `the cleanup time was reached` and the rest are skipped.
+- Every cleanup step runs, also after an earlier cleanup step failed. A failing cleanup step fails the script.
+- A cleanup step that uses a variable that was never set (for example one a skipped main step would have captured) is skipped, and so is one whose `after` step did not run.
+- Reports list cleanup steps after the main steps, named `cleanup: <name>` (`cleanup: call CP-1 ChangeAvailability` without a `name`); the report and JUnit shapes do not change.
+- An interrupted run (SIGINT or SIGTERM) stops at once and runs no cleanup.
+
+```toml
+[[cleanup]]
+name = "EVSE operative again"
+action = "call"
+station = "CP-1"
+call = "ChangeAvailability"
+payload = { operationalStatus = "Operative", evse = { id = 1 } }
+expect_payload = { status = "Accepted" }
+
+[[cleanup]]
+name = "EVSE reported available"
+action = "wait_call"
+station = "CP-1"
+call = ["StatusNotification", "NotifyEvent"]
+after = "EVSE operative again"
+timeout_ms = 30000
+```
 
 ### Script variables, capture and payload checks
 
@@ -1305,10 +1374,10 @@ Scripts have the same variables as [emulator scenarios](#variables), with these 
 
 - `[vars]` at the top level declares variables (strings, numbers, booleans). `kirby-csms --script FILE --var NAME=VALUE` (repeatable, needs `--script`; a bad name is a usage error, exit 2) overrides or adds one; `true`/`false`/numbers keep their type.
 - `${name}` is replaced when the step runs, in `station`, `expect_status` and the JSON of `payload`, `payload_contains`, `expect_payload` and the payloads of `respond` and `inject_fault` (object keys are not substituted). A string that is exactly `"${name}"` keeps the variable's JSON type; `$${` is a literal `${`.
-- Action names (`call`, also in `wait_call`, `respond`, `clear_respond`, `inject_fault`) and typed fields (`ms`, `times`, `count`, `booted`, `timeout_ms`, `expect_error`) are not substituted. An unknown variable fails that step with a reason naming it.
+- Action names (`call`, also in `wait_call`, `expect_no_call`, `respond`, `clear_respond`, `inject_fault`), `after` and typed fields (`ms`, `times`, `count`, `booted`, `timeout_ms`, `within_ms`, `expect_error`) are not substituted. An unknown variable fails that step with a reason naming it (a cleanup step is skipped instead).
 - One substitution may produce at most about 1 MiB, and CSMS values in failure reasons are cut to about 200 characters.
 - `capture = { name = "/json/pointer" }` on `call` stores a value of the CALLRESULT payload, on `wait_call` a value of the matched CALL payload (the payload is then kept even without `payload_contains`). The empty pointer `""` captures the whole payload. A missing pointer fails the step. Names and pointers are checked when the script loads.
-- `expect_payload = { ... }` on `call`: the CALLRESULT payload must contain this JSON, with the same subset rule as `payload_contains` (objects by key, arrays element by element and equal length, anything else equal). It works together with `expect_status`; the order of checks is status, payload, capture.
+- `expect_payload = { ... }` on `call`: the CALLRESULT payload must contain this JSON, with the same subset rule and [match operators](#match-operators) as `payload_contains` (objects by key, arrays element by element and equal length, anything else equal). It works together with `expect_status`; the order of checks is status, payload, capture.
 
 ```toml
 name = "echo the tag"

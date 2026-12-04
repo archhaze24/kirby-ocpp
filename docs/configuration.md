@@ -610,7 +610,7 @@ None of these flags is a configuration file key.
 | `--report <PATH>` | | none | Script report as JSON; needs `--script` |
 | `--junit <PATH>` | | none | Script report as JUnit XML; needs `--script` |
 | `--var <NAME=VALUE>` | | none | Set a script variable, repeatable: `${NAME}` in the script becomes VALUE. Overrides `[vars]`; `true`/`false`/numbers keep their type; needs `--script` |
-| `--timeout <SECONDS>` | | `60` | Fail the script or the replay after this long, 1 to 86400; needs `--script` or `--replay`. A recording whose CALLs span more recorded time than this is refused (exit 2) |
+| `--timeout <SECONDS>` | | `60` | Fail the script or the replay after this long, 1 to 86400; needs `--script` or `--replay`. The `[[cleanup]]` steps of a script still run afterwards, for at least 10 s. A recording whose CALLs span more recorded time than this is refused (exit 2) |
 
 ### Configuration
 

@@ -53,6 +53,7 @@ The core compiles for `wasm32-unknown-unknown` in CI, with networking, TLS, cert
 | `fleet2.rs` | `Fleet2`: the same over OCPP 2.x stations, reusing the spec, events and summary types of `fleet.rs` |
 | `stats.rs` | `LoadStats`: per-station load counters both station kinds own (`load_stats()` on the handle), fed by the connection task (CALL sent, answer, CALLERROR, timeout, close, round trip) and the link code (connect, `Accepted`, disconnect); fixed-size round-trip histograms; `FleetLoad` merges them for the fleet report |
 | `store.rs` | `StationStore`: atomic versioned JSON state; `inspect` (read-only load) and `remove` back `kirby-ocpp state show` and `state reset` |
+| `suite_report.rs` | The pure parts of a suite run, for any binary that runs one: the `*.toml` files of a directory, `Selection` (`--filter`, `--skip`, `--tag`, `--skip-tag` globs and tags), `Row` with its retried attempts, the `suite_report` JSON (`summary_json`), and the CI outputs (`CiRow`, GitHub workflow commands, the Markdown summary with `SummaryLabels`). It starts no station and prints nothing |
 | `timers.rs`, `fs_util.rs` | Version-neutral plumbing: `TimerWheel` (also reachable as `station::timers`) and `write_atomic`, the durable replace-by-rename used by the store |
 | `platform/` | `platform::time` (`now`, `Instant`, `sleep`, `sleep_until`, `timeout`, `interval`) and `platform::task` (`spawn`, `JoinHandle`): Tokio re-exports on native targets, `wasmtimer` and `wasm_bindgen_futures::spawn_local` on wasm32 |
 | `config_file.rs` | Generic TOML configuration file loader: schema of tables and keys, unknown-key rejection, profiles, relative path resolution, secret-key refusal, rendering (no clap; the binaries supply their schema) |
@@ -175,7 +176,7 @@ The station does not connect by itself: the caller sends `Command::Connect`.
 | Response rules (emulator) | `station/response_rules.rs`, CLI `--rule` |
 | Certificates, security events, profiles (emulator) | `pki/`, `certificates.rs`, `security.rs`, `secure.rs`, `ws/tls.rs`, `ws/handshake.rs`; 2.x: `station2/certificates.rs`, `station2/certificates/`, `station2/handlers/certificates.rs`, `station2/security_events.rs` |
 | Scenarios, variables, loops and reports | `kirby-ocpp-core/src/scenario/` (`vars.rs` for `${name}` and capture) |
-| Suite runs (several scenarios, summary, JUnit) | `kirby-ocpp/src/suite.rs` |
+| Suite runs (several scenarios, summary, JUnit) | `kirby-ocpp/src/suite.rs` (running, retries, output files); `kirby-ocpp-core/src/suite_report.rs` (selection, `suite_report` JSON, annotations, Markdown summary) |
 | Fleet mode | `kirby-ocpp-core/src/fleet.rs`, `kirby-ocpp-core/src/fleet2.rs`, `kirby-ocpp-tui/src/fleet.rs`, `kirby-ocpp/src/fleet.rs` |
 | Persistence | `kirby-ocpp-core/src/store.rs`, `persist_driver.rs`, `station/persistence.rs` |
 | CSMS engine, typed commands, faults, scoped rules, auth | `kirby-csms-core/src/` (`server.rs`, `typed.rs`, `fault.rs`, `rules.rs`, `auth.rs`, `tls.rs`, `ids.rs`, `defaults.rs`/`defaults201.rs`/`defaults21.rs`, `state.rs`/`state201.rs`/`state21.rs`) |
