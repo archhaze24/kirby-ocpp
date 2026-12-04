@@ -30,6 +30,32 @@ use kirby_ocpp_core::{Station, Station2, StationConfig, SystemClock};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+#[path = "common/coverage.rs"]
+mod coverage;
+
+use coverage::{Checked, Side};
+
+/// The CSMS side of Part 6: `conformance/csms/` and `docs/csms-coverage.md`.
+const CSMS: Side = Side {
+    dir: "csms",
+    suffix: "_CSMS",
+    label: "CSMS",
+    page: "csms-coverage.md",
+    intro: "# CSMS check coverage\n\n\
+         Every CSMS test case of OCPP Part 6 (OCPP 2.0.1 Edition 4 and OCPP 2.1 Edition 2), with the [CSMS check](scenarios.md#csms-checks) that follows it. \
+         The requirements are the functional requirement ids of Part 2 that the test case names (the use cases when it names none). \
+         A check that passes shows that the central system answered as the test case expects in that run; it is not a certification. \
+         How each check differs from its test case is listed in the [OCPP 2.0.1 conformance notes](OCPP_2.0.1_CONFORMANCE.md#csms-checks).\n\n\
+         This page is generated from [`conformance/csms/test-cases.toml`](../conformance/csms/test-cases.toml) (the test cases), \
+         [`conformance/csms/coverage.toml`](../conformance/csms/coverage.toml) (why a case has no check) and the checks; \
+         `crates/kirby-csms/tests/csms_checks.rs` fails when it is out of date.\n\n\
+         ## Summary\n\n\
+         | Block | 2.0.1 cases | 2.0.1 checked | 2.1 cases | 2.1 checked |\n\
+         | --- | --- | --- | --- | --- |\n",
+    update_env: "CSMS_COVERAGE_UPDATE",
+    test_binary: "csms_checks",
+};
+
 /// Longest a station may take to connect and boot.
 const BOOT_WAIT: Duration = Duration::from_secs(30);
 /// Longest one scenario may run (each takes a few seconds at most against `kirby-csms`).
@@ -417,7 +443,7 @@ fn every_check_is_tagged_named_and_written_for_its_set() {
 /// defines.
 #[test]
 fn the_2_1_set_mirrors_the_2_0_1_set() {
-    let only_2_1: std::collections::BTreeSet<String> = test_cases()
+    let only_2_1: std::collections::BTreeSet<String> = coverage::test_cases(&CSMS)
         .into_iter()
         .filter(|case| case.editions == ["2.1"])
         .map(|case| format!("{}.toml", case.id))
@@ -562,105 +588,9 @@ async fn a_csms_that_sends_the_wrong_reset_fails_the_check() {
     );
 }
 
-/// One CSMS test case of `conformance/csms/test-cases.toml`.
-struct TestCase {
-    id: String,
-    title: String,
-    editions: Vec<String>,
-    use_cases: Vec<String>,
-    requirements: Vec<String>,
-}
-
-fn strings(value: &toml::Value, key: &str, id: &str) -> Vec<String> {
-    value
-        .get(key)
-        .and_then(toml::Value::as_array)
-        .unwrap_or_else(|| panic!("{id}: `{key}` is a list"))
-        .iter()
-        .map(|item| {
-            item.as_str()
-                .unwrap_or_else(|| panic!("{id}: `{key}` holds strings"))
-                .to_owned()
-        })
-        .collect()
-}
-
-/// `TC_K_100_CSMS` -> (`K`, 100), the order of the page.
-fn case_order(id: &str) -> (char, u32) {
-    let mut parts = id.split('_');
-    let block = parts.nth(1).and_then(|b| b.chars().next()).unwrap_or('?');
-    let number = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
-    (block, number)
-}
-
-fn test_cases() -> Vec<TestCase> {
-    let path = checks_dir("test-cases.toml");
-    let table: toml::Table = std::fs::read_to_string(&path)
-        .unwrap()
-        .parse()
-        .unwrap_or_else(|e| panic!("{} parses: {e}", path.display()));
-    let mut cases: Vec<TestCase> = table
-        .iter()
-        .map(|(id, value)| {
-            assert!(
-                id.starts_with("TC_") && id.ends_with("_CSMS") && case_order(id).1 > 0,
-                "{id} is a CSMS test case id"
-            );
-            let editions = strings(value, "editions", id);
-            assert!(
-                !editions.is_empty() && editions.iter().all(|e| e == "2.0.1" || e == "2.1"),
-                "{id}: {editions:?}"
-            );
-            TestCase {
-                id: id.clone(),
-                title: value
-                    .get("title")
-                    .and_then(toml::Value::as_str)
-                    .unwrap_or_else(|| panic!("{id} has a title"))
-                    .to_owned(),
-                editions,
-                use_cases: strings(value, "use_cases", id),
-                requirements: strings(value, "requirements", id),
-            }
-        })
-        .collect();
-    cases.sort_by_key(|case| case_order(&case.id));
-    cases
-}
-
-/// Test case id -> why it has no check, from `conformance/csms/coverage.toml`.
-fn not_checked() -> std::collections::BTreeMap<String, String> {
-    let path = checks_dir("coverage.toml");
-    let table: toml::Table = std::fs::read_to_string(&path)
-        .unwrap()
-        .parse()
-        .unwrap_or_else(|e| panic!("{} parses: {e}", path.display()));
-    assert_eq!(
-        table.keys().collect::<Vec<_>>(),
-        ["not_checked"],
-        "coverage.toml"
-    );
-    let mut reasons = std::collections::BTreeMap::new();
-    for group in table["not_checked"].as_array().expect("a list of groups") {
-        let reason = group["reason"].as_str().expect("a reason").to_owned();
-        assert!(
-            !reason.ends_with('.'),
-            "{reason}: no full stop, the page adds one"
-        );
-        for id in strings(group, "cases", &reason) {
-            assert!(
-                reasons.insert(id.clone(), reason.clone()).is_none(),
-                "{id} is listed twice in coverage.toml"
-            );
-        }
-    }
-    reasons
-}
-
 /// Test case id -> the check files that follow it, per version (`2.0.1`, `2.1`).
-fn checked_cases() -> std::collections::BTreeMap<String, Vec<(&'static str, String)>> {
-    let mut checked: std::collections::BTreeMap<String, Vec<(&'static str, String)>> =
-        std::collections::BTreeMap::new();
+fn checked_cases() -> Checked {
+    let mut checked = Checked::new();
     for (set, version) in [
         ("v201", "2.0.1"),
         ("v201/manual", "2.0.1"),
@@ -682,164 +612,18 @@ fn checked_cases() -> std::collections::BTreeMap<String, Vec<(&'static str, Stri
     checked
 }
 
-const BLOCKS: [(char, &str); 19] = [
-    ('A', "Security"),
-    ('B', "Provisioning"),
-    ('C', "Authorization"),
-    ('D', "Local authorization list management"),
-    ('E', "Transactions"),
-    ('F', "Remote control"),
-    ('G', "Availability"),
-    ('H', "Reservation"),
-    ('I', "Tariff and cost"),
-    ('J', "Meter values"),
-    ('K', "Smart charging"),
-    ('L', "Firmware management"),
-    ('M', "ISO 15118 certificate management"),
-    ('N', "Diagnostics"),
-    ('O', "Display message"),
-    ('P', "Data transfer"),
-    ('Q', "Bidirectional power transfer"),
-    ('R', "DER control"),
-    ('S', "Battery swapping"),
-];
-
-/// The text of `docs/csms-coverage.md`.
-fn coverage_page(
-    cases: &[TestCase],
-    checked: &std::collections::BTreeMap<String, Vec<(&'static str, String)>>,
-    reasons: &std::collections::BTreeMap<String, String>,
-) -> String {
-    use std::fmt::Write as _;
-    let in_edition = |case: &TestCase, version: &str| case.editions.iter().any(|e| e == version);
-    let is_checked = |case: &TestCase, version: &str| {
-        checked
-            .get(&case.id)
-            .is_some_and(|files| files.iter().any(|(v, _)| *v == version))
-    };
-    let mut page = String::from(
-        "# CSMS check coverage\n\n\
-         Every CSMS test case of OCPP Part 6 (OCPP 2.0.1 Edition 4 and OCPP 2.1 Edition 2), with the [CSMS check](scenarios.md#csms-checks) that follows it. \
-         The requirements are the functional requirement ids of Part 2 that the test case names (the use cases when it names none). \
-         A check that passes shows that the central system answered as the test case expects in that run; it is not a certification. \
-         How each check differs from its test case is listed in the [OCPP 2.0.1 conformance notes](OCPP_2.0.1_CONFORMANCE.md#csms-checks).\n\n\
-         This page is generated from [`conformance/csms/test-cases.toml`](../conformance/csms/test-cases.toml) (the test cases), \
-         [`conformance/csms/coverage.toml`](../conformance/csms/coverage.toml) (why a case has no check) and the checks; \
-         `crates/kirby-csms/tests/csms_checks.rs` fails when it is out of date.\n\n\
-         ## Summary\n\n\
-         | Block | 2.0.1 cases | 2.0.1 checked | 2.1 cases | 2.1 checked |\n\
-         | --- | --- | --- | --- | --- |\n",
-    );
-    let count = |block: Option<char>, version: &str, only_checked: bool| {
-        cases
-            .iter()
-            .filter(|case| block.is_none_or(|b| case_order(&case.id).0 == b))
-            .filter(|case| in_edition(case, version))
-            .filter(|case| !only_checked || is_checked(case, version))
-            .count()
-    };
-    for (block, name) in BLOCKS {
-        let _ = writeln!(
-            page,
-            "| [{block} {name}](#{anchor}) | {} | {} | {} | {} |",
-            count(Some(block), "2.0.1", false),
-            count(Some(block), "2.0.1", true),
-            count(Some(block), "2.1", false),
-            count(Some(block), "2.1", true),
-            anchor = format!("{block} {name}").to_lowercase().replace(' ', "-"),
-        );
-    }
-    let _ = writeln!(
-        page,
-        "| All | {} | {} | {} | {} |",
-        count(None, "2.0.1", false),
-        count(None, "2.0.1", true),
-        count(None, "2.1", false),
-        count(None, "2.1", true),
-    );
-    for (block, name) in BLOCKS {
-        let _ = write!(
-            page,
-            "\n## {block} {name}\n\n| Test case | Title | Requirements | Check |\n| --- | --- | --- | --- |\n"
-        );
-        for case in cases.iter().filter(|c| case_order(&c.id).0 == block) {
-            let refs = if case.requirements.is_empty() {
-                if case.use_cases.is_empty() {
-                    "none named".to_owned()
-                } else {
-                    format!("use case {}", case.use_cases.join(", "))
-                }
-            } else {
-                case.requirements.join(", ")
-            };
-            let check = match (checked.get(&case.id), reasons.get(&case.id)) {
-                (Some(files), _) => files
-                    .iter()
-                    .map(|(version, file)| format!("[{version}](../conformance/csms/{file})"))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                (None, Some(reason)) => format!("Not checked: {reason}."),
-                (None, None) => "Not checked yet".to_owned(),
-            };
-            let only = if in_edition(case, "2.0.1") {
-                ""
-            } else {
-                " (2.1 only)"
-            };
-            let _ = writeln!(
-                page,
-                "| `{}`{only} | {} | {refs} | {check} |",
-                case.id, case.title
-            );
-        }
-    }
-    page
-}
-
 /// `docs/csms-coverage.md` lists every Part 6 CSMS test case with its check or the reason
 /// it has none, and matches the checks, the test case list and `coverage.toml`.
+/// `CSMS_COVERAGE_UPDATE=1 cargo test -p kirby-csms --test csms_checks coverage` rewrites
+/// the page.
 #[test]
 fn the_coverage_page_matches_the_checks() {
-    let cases = test_cases();
+    let cases = coverage::test_cases(&CSMS);
     let checked = checked_cases();
-    let reasons = not_checked();
-    let by_id: std::collections::BTreeMap<&str, &TestCase> =
-        cases.iter().map(|case| (case.id.as_str(), case)).collect();
-    for (id, files) in &checked {
-        let case = by_id
-            .get(id.as_str())
-            .unwrap_or_else(|| panic!("{id} is not a Part 6 CSMS test case"));
-        for (version, file) in files {
-            assert!(
-                case.editions.iter().any(|e| e == version),
-                "{file}: {id} is not in the {version} Part 6"
-            );
-            let scenario = Scenario::load(&checks_dir(file)).unwrap();
-            assert_eq!(scenario.description, case.title, "{file}: the title");
-        }
-        assert!(
-            !reasons.contains_key(id),
-            "{id} is checked: drop it from coverage.toml"
-        );
-    }
-    for id in reasons.keys() {
-        assert!(
-            by_id.contains_key(id.as_str()),
-            "coverage.toml: {id} is not a test case"
-        );
-    }
-    let page = coverage_page(&cases, &checked, &reasons);
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/csms-coverage.md");
-    let current = std::fs::read_to_string(&path).unwrap_or_default();
-    if current != page {
-        // `CSMS_COVERAGE_UPDATE=1 cargo test -p kirby-csms --test csms_checks coverage`
-        // rewrites the page.
-        if std::env::var_os("CSMS_COVERAGE_UPDATE").is_some() {
-            std::fs::write(&path, &page).unwrap();
-            return;
-        }
-        panic!(
-            "docs/csms-coverage.md is out of date: run `CSMS_COVERAGE_UPDATE=1 cargo test -p kirby-csms --test csms_checks coverage`"
-        );
-    }
+    let reasons = coverage::not_checked(&CSMS);
+    coverage::check_consistency(&CSMS, &cases, &checked, &reasons, |file| {
+        Scenario::load(&checks_dir(file)).unwrap().description
+    });
+    let page = coverage::coverage_page(&CSMS, &cases, &checked, &reasons);
+    coverage::compare_page(&CSMS, &page);
 }
