@@ -4,8 +4,9 @@ description = "A token of the group set in AuthCtrlr.MasterPassGroupId starts no
 tags = ["conformance", "ocpp2.0.1"]
 
 # The CSMS script sets MasterPassGroupId to PARENTTAG. It answers an Authorize for PARENTAUTH
-# with that group; for CONF-MP-M it is told to do so once, and for the cached presentation
-# of PARENTAUTH it is told once to answer without a group, so only the cache can name it.
+# with that group, and for CONF-MP-M it is told to do so once. For the cached presentation
+# of PARENTAUTH it turns LocalPreAuthorize on, so the station takes the group from the cache
+# without asking (use case C12).
 
 [[steps]]
 name = "tell the CSMS the station is ready"
@@ -113,8 +114,8 @@ timeout_ms = 5000
 action = "wait_for"
 condition = { kind = "tx_idle", evse = 1 }
 
-# The master pass is in the authorization cache: the station knows its group. With
-# LocalPreAuthorize on it still asks the CSMS to confirm the token
+# The master pass is in the authorization cache: with LocalPreAuthorize on the station knows
+# its group from the cache and sends no Authorize
 
 [[steps]]
 name = "the transaction starts again"
@@ -140,7 +141,7 @@ direction = "in"
 match = { setVariableData = [{ attributeValue = "true", component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" } }] }
 
 [[steps]]
-name = "the CSMS will answer the next Authorize without a group"
+name = "the CSMS has turned LocalPreAuthorize on"
 action = "expect_call"
 call = "DataTransfer"
 direction = "in"
@@ -151,14 +152,6 @@ name = "the cached master pass PARENTAUTH is presented"
 action = "present_token"
 evse = 1
 id_token = "PARENTAUTH"
-
-[[steps]]
-name = "the station asks the CSMS to confirm the cached token"
-action = "expect_call"
-call = "Authorize"
-direction = "out"
-match = { idToken = { idToken = "PARENTAUTH", type = "ISO14443" } }
-timeout_ms = 5000
 
 [[steps]]
 name = "the transaction ends with the stop reason MasterPass"

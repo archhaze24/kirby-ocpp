@@ -2025,15 +2025,6 @@ payload = { setVariableData = [{ attributeValue = "true", component = { name = "
 expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }
 
 [[steps]]
-name = "master-pass: the next Authorize has no group"
-action = "inject_fault"
-call = "Authorize"
-station = "${station}"
-kind = "invalid_payload"
-payload = { idTokenInfo = { status = "Accepted" } }
-times = 1
-
-[[steps]]
 name = "master-pass: go"
 action = "call"
 station = "${station}"
@@ -2063,7 +2054,7 @@ station = "${station}"
 payload_contains = { eventType = "Ended", transactionInfo = { stoppedReason = "MasterPass" }, idToken = { idToken = "PARENTAUTH" } }
 
 [[steps]]
-name = "master-pass: both prepared Authorize answers were used"
+name = "master-pass: the prepared Authorize answer was used"
 action = "faults"
 station = "${station}"
 expect_count = 0
