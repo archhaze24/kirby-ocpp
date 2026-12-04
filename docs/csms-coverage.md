@@ -13,12 +13,12 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [C Authorization](#c-authorization) | 16 | 11 | 29 | 11 |
 | [D Local authorization list management](#d-local-authorization-list-management) | 6 | 6 | 6 | 6 |
 | [E Transactions](#e-transactions) | 27 | 26 | 36 | 26 |
-| [F Remote control](#f-remote-control) | 15 | 15 | 16 | 15 |
+| [F Remote control](#f-remote-control) | 15 | 15 | 16 | 16 |
 | [G Availability](#g-availability) | 10 | 10 | 10 | 10 |
 | [H Reservation](#h-reservation) | 9 | 8 | 9 | 8 |
 | [I Tariff and cost](#i-tariff-and-cost) | 2 | 0 | 12 | 0 |
 | [J Meter values](#j-meter-values) | 9 | 7 | 9 | 7 |
-| [K Smart charging](#k-smart-charging) | 32 | 27 | 45 | 27 |
+| [K Smart charging](#k-smart-charging) | 32 | 27 | 45 | 31 |
 | [L Firmware management](#l-firmware-management) | 19 | 0 | 19 | 0 |
 | [M ISO 15118 certificate management](#m-iso-15118-certificate-management) | 18 | 15 | 20 | 15 |
 | [N Diagnostics](#n-diagnostics) | 30 | 0 | 36 | 0 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 13 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 2 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 2 | 0 |
-| All | 251 | 144 | 329 | 144 |
+| All | 251 | 144 | 329 | 149 |
 
 ## A Security
 
@@ -184,7 +184,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_F_23_CSMS` | Trigger message - StatusNotification - Specific EVSE - Available | F06.FR.01, F06.FR.02, F06.FR.13 | [2.0.1](../conformance/csms/v201/manual/TC_F_23_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_F_23_CSMS.toml) |
 | `TC_F_24_CSMS` | Trigger message - StatusNotification - Specific EVSE - Occupied | F06.FR.01, F06.FR.02, F06.FR.13 | [2.0.1](../conformance/csms/v201/manual/TC_F_24_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_F_24_CSMS.toml) |
 | `TC_F_27_CSMS` | Trigger message - NotImplemented | F06.FR.08 | [2.0.1](../conformance/csms/v201/manual/TC_F_27_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_F_27_CSMS.toml) |
-| `TC_F_100_CSMS` (2.1 only) | Trigger message - CustomTrigger | use case F06 | Not checked yet |
+| `TC_F_100_CSMS` (2.1 only) | Trigger message - CustomTrigger | use case F06 | [2.1](../conformance/csms/v21/manual/TC_F_100_CSMS.toml) |
 
 ## G Availability
 
@@ -282,11 +282,11 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_K_59_CSMS` | Renegotiating a Charging Schedule ISO 15118-2 - Initiated by CSMS - Send NotifyEVChargingNeeds | K16.FR.12 | Not checked yet |
 | `TC_K_60_CSMS` | Set Charging Profile - TxProfile with ongoing transaction on the specified EVSE | K01.FR.03, K01.FR.31 | [2.0.1](../conformance/csms/v201/manual/TC_K_60_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_60_CSMS.toml) |
 | `TC_K_70_CSMS` | Set Charging Profile - Multiple Profiles | none named | [2.0.1](../conformance/csms/v201/manual/TC_K_70_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_K_70_CSMS.toml) |
-| `TC_K_100_CSMS` (2.1 only) | Set Charging Profile - maxOfflineDuration | use case K01 | Not checked yet |
+| `TC_K_100_CSMS` (2.1 only) | Set Charging Profile - maxOfflineDuration | use case K01 | [2.1](../conformance/csms/v21/manual/TC_K_100_CSMS.toml) |
 | `TC_K_101_CSMS` (2.1 only) | Set Charging Profile - Change operation mode | use case K01 | Not checked yet |
-| `TC_K_102_CSMS` (2.1 only) | Set Charging Profile - limitAtSoc | K01.FR.104 | Not checked yet |
-| `TC_K_104_CSMS` (2.1 only) | Set Charging Profile - PriorityCharging | K01.FR.72, K01.FR.73 | Not checked yet |
-| `TC_K_106_CSMS` (2.1 only) | Set Charging Profile - randomizedDelay | K01.FR.96 | Not checked yet |
+| `TC_K_102_CSMS` (2.1 only) | Set Charging Profile - limitAtSoc | K01.FR.104 | [2.1](../conformance/csms/v21/manual/TC_K_102_CSMS.toml) |
+| `TC_K_104_CSMS` (2.1 only) | Set Charging Profile - PriorityCharging | K01.FR.72, K01.FR.73 | [2.1](../conformance/csms/v21/manual/TC_K_104_CSMS.toml) |
+| `TC_K_106_CSMS` (2.1 only) | Set Charging Profile - randomizedDelay | K01.FR.96 | [2.1](../conformance/csms/v21/manual/TC_K_106_CSMS.toml) |
 | `TC_K_109_CSMS` (2.1 only) | EMS Control - Set Charging Profile - MaxExternalConstraintsId | K01.FR.80 | Not checked yet |
 | `TC_K_113_CSMS` (2.1 only) | Renegotiating a Charging Schedule ISO 15118-20 - Initiated by CSMS | K16.FR.06 | Not checked yet |
 | `TC_K_114_CSMS` (2.1 only) | Renegotiating a Charging Schedule ISO 15118-20 - Initiated by EV | K17.FR.02, K17.FR.03, K17.FR.05, K17.FR.07, K17.FR.08, K17.FR.11 | Not checked yet |

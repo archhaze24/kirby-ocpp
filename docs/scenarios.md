@@ -941,7 +941,7 @@ The CSMS checks test a central system: `kirby-ocpp suite` plays a station and ch
 | Directory | Protocol, tag | Scenario names |
 | --- | --- | --- |
 | `conformance/csms/v201/` | OCPP 2.0.1, `ocpp2.0.1` | The CSMS test case of OCPP Part 6 each follows (`TC_B_01_CSMS`; the ids and titles of OCPP 2.1 Edition 2 Part 6), with the test case title as its `description`; `csms-v201-heartbeat` has no test case of its own |
-| `conformance/csms/v21/` | OCPP 2.1, `ocpp2.1` | The 2.0.1 files with the version swapped (`csms-v21-heartbeat` for the heartbeat check), for a station started with `--protocol ocpp2.1`. A test keeps the two sets equal |
+| `conformance/csms/v21/` | OCPP 2.1, `ocpp2.1` | The 2.0.1 files with the version swapped (`csms-v21-heartbeat` for the heartbeat check), for a station started with `--protocol ocpp2.1`. A test keeps the two sets equal; `manual/` also holds checks of test cases that exist only in 2.1 |
 | `conformance/csms/v16/` | OCPP 1.6, `ocpp1.6` | `csms-<topic>` |
 
 Each set has two subdirectories that `suite DIR` does not enter (it reads only the files directly inside a directory), so the commands below stay unattended:
@@ -1059,6 +1059,8 @@ kirby-ocpp --url wss://csms.example.com/ocpp --id CP-CHECK --protocol ocpp2.0.1 
 | `TC_H_01`, `TC_H_08`, `TC_H_14`, `TC_H_15`, `TC_H_17`, `TC_H_19`, `TC_H_20`, `TC_H_22` | ReserveNow (an EVSE, any EVSE, a connector type, with a group id, refused), CancelReservation | Token and EVSE (or `connector_type`), a `groupIdToken` where the case needs one; the id of the reservation; the Reserved, Faulted and ReservationStatusUpdate messages are answered |
 | `TC_K_01` to `TC_K_70` | SetChargingProfile, ClearChargingProfile, GetChargingProfiles, GetCompositeSchedule, RequestStartTransaction with a profile; in `TC_K_70` two profiles in a row | Purpose, kind, EVSE, `startSchedule` and the limit of the first period; in `TC_K_70` a different id for the second profile |
 | `TC_K_52` | GetChargingProfiles while an external limit (source `EMS`) is on EVSE 1 | An integer `requestId`; the ReportChargingProfiles of the external limit is answered |
+| `TC_K_100`, `TC_K_102`, `TC_K_104`, `TC_K_106` (2.1 only) | SetChargingProfile with `maxOfflineDuration` and `invalidAfterOfflineDuration`, with `limitAtSoC`, of purpose `PriorityCharging`, with `useLocalTime` and `randomizedDelay` | The new fields: an integer `maxOfflineDuration`, `invalidAfterOfflineDuration` `true`; `limitAtSoC` with `soc` and `limit`; no schedule `duration`; a `randomizedDelay` above 0 |
+| `TC_F_100` (2.1 only) | TriggerMessage `CustomTrigger` `Custom2` for EVSE 1 | Message, trigger name and EVSE |
 | `TC_M_01` to `TC_M_05` | InstallCertificate of a CSMS, manufacturer, V2G or mobility operator root certificate (the station answers `Accepted`, in `TC_M_05` `Failed`) | The certificate type; a certificate is present |
 | `TC_M_12` to `TC_M_19` | GetInstalledCertificateIds of one type, two types, every type (no type); the station reports scripted hash data (SHA256, SHA384 and SHA512 in `TC_M_12`, a chain in `TC_M_15`, `NotFound` in `TC_M_19`) | The requested types |
 | `TC_M_20`, `TC_M_21` | InstallCertificate, then GetInstalledCertificateIds and DeleteCertificate (three rounds, one per hash algorithm, in `TC_M_20`; the station answers `Failed` in `TC_M_21`) | DeleteCertificate carries the hash data the station reported |
