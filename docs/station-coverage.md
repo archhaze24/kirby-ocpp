@@ -9,7 +9,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | Block | 2.0.1 cases | 2.0.1 checked | 2.1 cases | 2.1 checked |
 | --- | --- | --- | --- | --- |
 | [A Security](#a-security) | 16 | 0 | 16 | 0 |
-| [B Provisioning](#b-provisioning) | 48 | 21 | 61 | 21 |
+| [B Provisioning](#b-provisioning) | 48 | 25 | 61 | 25 |
 | [C Authorization](#c-authorization) | 55 | 1 | 78 | 1 |
 | [D Local authorization list management](#d-local-authorization-list-management) | 9 | 9 | 9 | 9 |
 | [E Transactions](#e-transactions) | 47 | 2 | 61 | 2 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 25 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 8 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 3 | 0 |
-| All | 424 | 50 | 578 | 50 |
+| All | 424 | 54 | 578 | 54 |
 
 ## A Security
 
@@ -62,13 +62,13 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_B_09_CS` | Set Variables - single value | B05.FR.01, B05.FR.02, B05.FR.03, B05.FR.10, B05.FR.12 | [2.0.1](../conformance/station/v201/TC_B_09_CS.toml), [2.1](../conformance/station/v21/TC_B_09_CS.toml) |
 | `TC_B_10_CS` | Set Variables - multiple values | B05.FR.01, B05.FR.02, B05.FR.03, B05.FR.10, B05.FR.12 | [2.0.1](../conformance/station/v201/TC_B_10_CS.toml), [2.1](../conformance/station/v21/TC_B_10_CS.toml) |
 | `TC_B_11_CS` | Set Variables - invalidly formatted values | B05.FR.07 | [2.0.1](../conformance/station/v201/TC_B_11_CS.toml), [2.1](../conformance/station/v21/TC_B_11_CS.toml) |
-| `TC_B_12_CS` | Get Base Report - ConfigurationInventory | B07.FR.01, B07.FR.03, B07.FR.04, B07.FR.07, B07.FR.10, B07.FR.12 | Not checked yet |
-| `TC_B_13_CS` | Get Base Report - FullInventory | B07.FR.01, B07.FR.03, B07.FR.04, B07.FR.08, B07.FR.10, B07.FR.12 | Not checked yet |
+| `TC_B_12_CS` | Get Base Report - ConfigurationInventory | B07.FR.01, B07.FR.03, B07.FR.04, B07.FR.07, B07.FR.10, B07.FR.12 | [2.0.1](../conformance/station/v201/TC_B_12_CS.toml), [2.1](../conformance/station/v21/TC_B_12_CS.toml) |
+| `TC_B_13_CS` | Get Base Report - FullInventory | B07.FR.01, B07.FR.03, B07.FR.04, B07.FR.08, B07.FR.10, B07.FR.12 | [2.0.1](../conformance/station/v201/TC_B_13_CS.toml), [2.1](../conformance/station/v21/TC_B_13_CS.toml) |
 | `TC_B_14_CS` | Get Base Report - SummaryInventory | B07.FR.01, B07.FR.03, B07.FR.04, B07.FR.09, B07.FR.10, B07.FR.12 | Not checked yet |
 | `TC_B_15_CS` | Get Base Report - Not Supported base report | B07.FR.02 | Not checked yet |
 | `TC_B_16_CS` | Get Custom Report - with component criteria | B08.FR.01, B08.FR.03, B08.FR.04, B08.FR.07, B08.FR.09, B08.FR.10, B08.FR.12, B08.FR.13, B08.FR.14, B06.FR.09 | Not checked yet |
-| `TC_B_17_CS` | Get Custom Report - with component/variable | B08.FR.01, B08.FR.03, B08.FR.04, B08.FR.11, B08.FR.12, B08.FR.14 | Not checked yet |
-| `TC_B_18_CS` | Get Custom Report - with component criteria and component/variable | B08.FR.01, B08.FR.03, B08.FR.04, B08.FR.05, B08.FR.11, B08.FR.12, B08.FR.14, B08.FR.15 | Not checked yet |
+| `TC_B_17_CS` | Get Custom Report - with component/variable | B08.FR.01, B08.FR.03, B08.FR.04, B08.FR.11, B08.FR.12, B08.FR.14 | [2.0.1](../conformance/station/v201/TC_B_17_CS.toml), [2.1](../conformance/station/v21/TC_B_17_CS.toml) |
+| `TC_B_18_CS` | Get Custom Report - with component criteria and component/variable | B08.FR.01, B08.FR.03, B08.FR.04, B08.FR.05, B08.FR.11, B08.FR.12, B08.FR.14, B08.FR.15 | [2.0.1](../conformance/station/v201/TC_B_18_CS.toml), [2.1](../conformance/station/v21/TC_B_18_CS.toml) |
 | `TC_B_19_CS` | Get Custom Report - for unknown component criteria | B08.FR.02 | Not checked yet |
 | `TC_B_20_CS` | Reset Charging Station - Without ongoing transaction - OnIdle | B11.FR.01, B11.FR.03, B11.FR.04, B01.FR.03 | [2.0.1](../conformance/station/v201/TC_B_20_CS.toml), [2.1](../conformance/station/v21/TC_B_20_CS.toml) |
 | `TC_B_21_CS` | Reset Charging Station - With Ongoing Transaction - OnIdle | B12.FR.01, B12.FR.03 | Not checked yet |
