@@ -1,0 +1,209 @@
+name = "TC_J_03_CS"
+ocpp_version = "2.1"
+description = "Clock-aligned Meter Values - EventType Ended"
+tags = ["station-check", "ocpp2.1", "manual"]
+check_schemas = true
+
+# Needs a station with an energy meter and a local authorization method, without a transaction.
+# Configuration State: AlignedDataCtrlr.TxEndedInterval is aligned_tx_ended_interval (seconds),
+# SampledDataCtrlr.TxEndedMeasurands is empty; AlignedDataCtrlr.SendDuringIdle false where
+# implemented (checked, not set). AlignedDataCtrlr.TxEndedMeasurands is pinned to
+# Energy.Active.Import.Register. Each pinned variable is read, set and restored. The transaction
+# charges for 3 s (raise the `sleep` in a copy for a longer interval), then ends; its Ended event
+# must carry clock-aligned values only. The timestamps are not checked. Reusable State
+# EnergyTransferStarted is reached by connecting the EV and presenting the idToken, with
+# TxStartPoint pinned to PowerPathClosed and AuthCtrlr.LocalPreAuthorize to false. The check
+# clears the authorization cache first, so that the station asks for the idToken with an
+# Authorize. Each pinned variable is read, set and restored. The transaction is ended with
+# RequestStopTransaction and the EV disconnect.
+[vars]
+station = "CP-1"
+evse_id = 1
+connector_id = 1
+id_token = "J03A0001"
+id_token_type = "ISO14443"
+aligned_tx_ended_interval = "1"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "idle sending off where implemented"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AlignedDataCtrlr" }, variable = { name = "SendDuringIdle" } }] }
+expect_payload = { getVariableResult = { "$contains" = [
+  { "$or" = [{ variable = { name = "SendDuringIdle" }, attributeStatus = "Accepted", attributeValue = "false" }, { variable = { name = "SendDuringIdle" }, attributeStatus = { "$in" = ["UnknownVariable", "UnknownComponent"] } }] },
+] } }
+
+[[steps]]
+name = "TxStartPoint read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { tx_start_point = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "LocalPreAuthorize read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { local_pre_authorize = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "aligned TxEndedInterval read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AlignedDataCtrlr" }, variable = { name = "TxEndedInterval" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { aligned_tx_ended_interval_before = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "aligned TxEndedMeasurands read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AlignedDataCtrlr" }, variable = { name = "TxEndedMeasurands" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { aligned_tx_ended_measurands = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "sampled TxEndedMeasurands read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "SampledDataCtrlr" }, variable = { name = "TxEndedMeasurands" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { sampled_tx_ended_measurands = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "configuration set"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "PowerPathClosed" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "false" },
+  { component = { name = "AlignedDataCtrlr" }, variable = { name = "TxEndedInterval" }, attributeValue = "${aligned_tx_ended_interval}" },
+  { component = { name = "AlignedDataCtrlr" }, variable = { name = "TxEndedMeasurands" }, attributeValue = "Energy.Active.Import.Register" },
+  { component = { name = "SampledDataCtrlr" }, variable = { name = "TxEndedMeasurands" }, attributeValue = "" },
+] }
+expect_payload = { setVariableResult = { "$size" = 5, "$every" = { attributeStatus = "Accepted" } } }
+
+[[steps]]
+name = "authorization cache cleared"
+action = "call"
+station = "${station}"
+call = "ClearCache"
+expect_payload = { status = { "$in" = ["Accepted", "Rejected"] } }
+
+[[steps]]
+name = "EV connected"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to EVSE ${evse_id}, connector ${connector_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Occupied" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Occupied", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "plug", evse = "${evse_id}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "idToken presented"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token} (${id_token_type}) at EVSE ${evse_id}."
+call = "Authorize"
+payload_contains = { idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "transaction started by the authorization"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "authorization cache cleared"
+payload_contains = { eventType = "Started", triggerReason = "Authorized", evse = { id = "${evse_id}", connectorId = "${connector_id}" }, idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+capture = { transaction_id = "/transactionInfo/transactionId" }
+timeout_ms = 30000
+
+[[steps]]
+name = "energy transfer started"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "authorization cache cleared"
+payload_contains = { eventType = "Updated", triggerReason = "ChargingStateChanged", transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging" } }
+timeout_ms = 30000
+
+[[steps]]
+name = "transaction duration"
+action = "sleep"
+ms = 3000
+
+[[steps]]
+name = "transaction stopped remotely"
+action = "call"
+station = "${station}"
+call = "RequestStopTransaction"
+payload = { transactionId = "${transaction_id}" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "EV disconnected"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from EVSE ${evse_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}", connectorId = "${connector_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "unplug", evse = "${evse_id}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "transaction ended with clock-aligned values"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "transaction stopped remotely"
+payload_contains = { eventType = "Ended", transactionInfo = { transactionId = "${transaction_id}" }, meterValue = { "$size" = { "$gt" = 0 }, "$every" = { sampledValue = { "$every" = { "$or" = [
+  { context = "Sample.Clock", location = { "$exists" = false } },
+  { context = "Sample.Clock", location = { "$ne" = "EV" } },
+  { context = "Sample.Clock", measurand = "SoC" },
+] }, "$contains" = [{ measurand = { "$or" = [{ "$exists" = false }, "Energy.Active.Import.Register"] } }] } } } }
+timeout_ms = 30000
+
+[[cleanup]]
+name = "transaction ended if one still runs"
+action = "call"
+station = "${station}"
+call = "RequestStopTransaction"
+payload = { transactionId = "${transaction_id}" }
+
+[[cleanup]]
+name = "configuration restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "${tx_start_point}" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "${local_pre_authorize}" },
+  { component = { name = "AlignedDataCtrlr" }, variable = { name = "TxEndedInterval" }, attributeValue = "${aligned_tx_ended_interval_before}" },
+  { component = { name = "AlignedDataCtrlr" }, variable = { name = "TxEndedMeasurands" }, attributeValue = "${aligned_tx_ended_measurands}" },
+  { component = { name = "SampledDataCtrlr" }, variable = { name = "TxEndedMeasurands" }, attributeValue = "${sampled_tx_ended_measurands}" },
+] }
+expect_payload = { setVariableResult = { "$size" = 5, "$every" = { attributeStatus = "Accepted" } } }

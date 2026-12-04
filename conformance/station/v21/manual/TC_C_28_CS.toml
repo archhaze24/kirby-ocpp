@@ -1,0 +1,107 @@
+name = "TC_C_28_CS"
+ocpp_version = "2.1"
+description = "Online authorization through local authorization list - Invalid & Not Accepted"
+tags = ["station-check", "ocpp2.1", "manual"]
+check_schemas = true
+
+# Needs a station with a Local Authorization List and an idle EVSE evse_id. Configuration
+# State: LocalAuthListCtrlr.Enabled true and AuthCtrlr.LocalPreAuthorize true (read, set and
+# restored); LocalAuthListCtrlr.DisablePostAuthorize false is checked where implemented, not
+# set. Memory State: a full list of version list_version holds invalid_id_token as Invalid;
+# the cleanup leaves an empty list of that version, as TC_D_01_CS does. invalid_id_token must
+# be a token the central system answers Invalid; the default is the test token that
+# kirby-csms answers so. The listed token must be sent in an Authorize (C14.FR.03), and no
+# transaction may start (the check waits 5 s).
+[vars]
+station = "CP-1"
+evse_id = 1
+invalid_id_token = "INVALIDAUTH"
+id_token_type = "ISO14443"
+list_version = 7
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "list post-authorization not disabled where implemented"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "LocalAuthListCtrlr" }, variable = { name = "DisablePostAuthorize" } }] }
+expect_payload = { getVariableResult = [{ "$or" = [{ attributeStatus = "Accepted", attributeValue = "false" }, { attributeStatus = { "$in" = ["UnknownVariable", "UnknownComponent"] } }] }] }
+
+[[steps]]
+name = "LocalAuthListCtrlr.Enabled read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "LocalAuthListCtrlr" }, variable = { name = "Enabled" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { local_list_enabled = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "LocalPreAuthorize read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { local_pre_authorize = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "local list and pre-authorization enabled"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "LocalAuthListCtrlr" }, variable = { name = "Enabled" }, attributeValue = "true" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "true" },
+] }
+expect_payload = { setVariableResult = { "$size" = 2, "$every" = { attributeStatus = "Accepted" } } }
+
+[[steps]]
+name = "invalid idToken stored in the local list"
+action = "call"
+station = "${station}"
+call = "SendLocalList"
+payload = { versionNumber = "${list_version}", updateType = "Full", localAuthorizationList = [{ idToken = { idToken = "${invalid_id_token}", type = "${id_token_type}" }, idTokenInfo = { status = "Invalid" } }] }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "listed invalid idToken presented"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${invalid_id_token} (${id_token_type}) at EVSE ${evse_id}, with no EV connected."
+call = "Authorize"
+payload_contains = { idToken = { idToken = "${invalid_id_token}", type = "${id_token_type}" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${invalid_id_token}", type = "${id_token_type}" }
+
+[[steps]]
+name = "no transaction for the invalid idToken"
+action = "expect_no_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "listed invalid idToken presented"
+within_ms = 5000
+
+[[cleanup]]
+name = "local list emptied"
+action = "call"
+station = "${station}"
+call = "SendLocalList"
+payload = { versionNumber = "${list_version}", updateType = "Full" }
+expect_payload = { status = "Accepted" }
+
+[[cleanup]]
+name = "local list and pre-authorization restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "LocalAuthListCtrlr" }, variable = { name = "Enabled" }, attributeValue = "${local_list_enabled}" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "${local_pre_authorize}" },
+] }
+expect_payload = { setVariableResult = { "$size" = 2, "$every" = { attributeStatus = "Accepted" } } }

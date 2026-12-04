@@ -1,0 +1,98 @@
+name = "TC_C_09_CS"
+ocpp_version = "2.1"
+description = "Authorization through authorization cache - Invalid & Not Accepted"
+tags = ["station-check", "ocpp2.1", "manual"]
+check_schemas = true
+
+# Needs a station with an authorization cache and an idle EVSE evse_id. Configuration State:
+# AuthCacheCtrlr.Enabled true and AuthCtrlr.LocalPreAuthorize true (read, set and restored);
+# AuthCacheCtrlr.DisablePostAuthorize false is checked where implemented, not set. Memory
+# State IdTokenCached for the invalid token: it is presented once and the central system
+# answers Invalid, which ends that state. invalid_id_token must be a token the central system
+# answers Invalid; the default is the test token that kirby-csms answers so. Presented again,
+# the token must be sent in an Authorize, and no transaction may start (the check waits 5 s).
+[vars]
+station = "CP-1"
+evse_id = 1
+invalid_id_token = "INVALIDAUTH"
+id_token_type = "ISO14443"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "cache post-authorization not disabled where implemented"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AuthCacheCtrlr" }, variable = { name = "DisablePostAuthorize" } }] }
+expect_payload = { getVariableResult = [{ "$or" = [{ attributeStatus = "Accepted", attributeValue = "false" }, { attributeStatus = { "$in" = ["UnknownVariable", "UnknownComponent"] } }] }] }
+
+[[steps]]
+name = "AuthCacheCtrlr.Enabled read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AuthCacheCtrlr" }, variable = { name = "Enabled" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { auth_cache_enabled = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "LocalPreAuthorize read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { local_pre_authorize = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "cache and pre-authorization enabled"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "AuthCacheCtrlr" }, variable = { name = "Enabled" }, attributeValue = "true" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "true" },
+] }
+expect_payload = { setVariableResult = { "$size" = 2, "$every" = { attributeStatus = "Accepted" } } }
+
+[[steps]]
+name = "invalid idToken presented to be cached"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${invalid_id_token} (${id_token_type}) at EVSE ${evse_id}, with no EV connected."
+call = "Authorize"
+payload_contains = { idToken = { idToken = "${invalid_id_token}", type = "${id_token_type}" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${invalid_id_token}", type = "${id_token_type}" }
+
+[[steps]]
+name = "cached invalid idToken presented again"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${invalid_id_token} (${id_token_type}) at EVSE ${evse_id} again."
+call = "Authorize"
+payload_contains = { idToken = { idToken = "${invalid_id_token}", type = "${id_token_type}" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${invalid_id_token}", type = "${id_token_type}" }
+
+[[steps]]
+name = "no transaction for the invalid idToken"
+action = "expect_no_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "invalid idToken presented to be cached"
+within_ms = 5000
+
+[[cleanup]]
+name = "cache and pre-authorization restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "AuthCacheCtrlr" }, variable = { name = "Enabled" }, attributeValue = "${auth_cache_enabled}" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "${local_pre_authorize}" },
+] }
+expect_payload = { setVariableResult = { "$size" = 2, "$every" = { attributeStatus = "Accepted" } } }

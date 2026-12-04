@@ -1,0 +1,51 @@
+name = "TC_C_05_CS"
+ocpp_version = "2.1"
+description = "Local start transaction - Authorization invalid - Cable lock"
+tags = ["station-check", "ocpp2.1", "manual"]
+check_schemas = true
+
+# For a station whose cable lock keeps the EV from being connected before an authorization;
+# the check presents the token with no EV connected and holds the same on a station without
+# one. Needs an idle EVSE evse_id. Configuration State: AuthCtrlr.Enabled true and
+# DisableRemoteAuthorization false are checked where implemented, not set. invalid_id_token
+# must be a token the central system answers Invalid; the default is the test token that
+# kirby-csms answers so. The check waits 5 s for a TransactionEvent that must not come.
+[vars]
+station = "CP-1"
+evse_id = 1
+invalid_id_token = "INVALIDAUTH"
+id_token_type = "ISO14443"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "authorization enabled where implemented"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "Enabled" } }, { component = { name = "AuthCtrlr" }, variable = { name = "DisableRemoteAuthorization" } }] }
+expect_payload = { getVariableResult = { "$contains" = [
+  { "$or" = [{ variable = { name = "Enabled" }, attributeStatus = "Accepted", attributeValue = "true" }, { variable = { name = "Enabled" }, attributeStatus = { "$in" = ["UnknownVariable", "UnknownComponent"] } }] },
+  { "$or" = [{ variable = { name = "DisableRemoteAuthorization" }, attributeStatus = "Accepted", attributeValue = "false" }, { variable = { name = "DisableRemoteAuthorization" }, attributeStatus = { "$in" = ["UnknownVariable", "UnknownComponent"] } }] },
+] } }
+
+[[steps]]
+name = "invalid idToken presented"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${invalid_id_token} (${id_token_type}) at EVSE ${evse_id}, with no EV connected."
+call = "Authorize"
+payload_contains = { idToken = { idToken = "${invalid_id_token}", type = "${id_token_type}" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${invalid_id_token}", type = "${id_token_type}" }
+
+[[steps]]
+name = "no TransactionEvent after the Authorize"
+action = "expect_no_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "invalid idToken presented"
+within_ms = 5000

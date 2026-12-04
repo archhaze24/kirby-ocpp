@@ -1,0 +1,112 @@
+name = "TC_F_01_CS"
+ocpp_version = "2.0.1"
+description = "Remote start transaction - Cable plugin first"
+tags = ["station-check", "ocpp2.0.1", "manual"]
+check_schemas = true
+
+# Needs a station without a cable lock and an idle EVSE evse_id. Configuration State:
+# AuthCtrlr.Enabled true and DisableRemoteAuthorization false are checked where implemented,
+# not set. The EV is connected first; the transaction is started with a
+# RequestStartTransaction. An Authorize for the token is allowed and not checked (it depends
+# on AuthCtrlr.AuthorizeRemoteStart and the cache). The first TransactionEvent after the
+# request must carry triggerReason RemoteStart and the remoteStartId. The transaction is
+# stopped with a RequestStopTransaction and the EV disconnected at the end.
+[vars]
+station = "CP-1"
+evse_id = 1
+connector_id = 1
+id_token = "F01A0001"
+id_token_type = "ISO14443"
+remote_start_id = 101
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "authorization enabled where implemented"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "Enabled" } }, { component = { name = "AuthCtrlr" }, variable = { name = "DisableRemoteAuthorization" } }] }
+expect_payload = { getVariableResult = { "$contains" = [
+  { "$or" = [{ variable = { name = "Enabled" }, attributeStatus = "Accepted", attributeValue = "true" }, { variable = { name = "Enabled" }, attributeStatus = { "$in" = ["UnknownVariable", "UnknownComponent"] } }] },
+  { "$or" = [{ variable = { name = "DisableRemoteAuthorization" }, attributeStatus = "Accepted", attributeValue = "false" }, { variable = { name = "DisableRemoteAuthorization" }, attributeStatus = { "$in" = ["UnknownVariable", "UnknownComponent"] } }] },
+] } }
+
+[[steps]]
+name = "EV connected"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to EVSE ${evse_id}, connector ${connector_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Occupied" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Occupied", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "plug", evse = "${evse_id}" }
+
+[[steps]]
+name = "remote start accepted"
+action = "call"
+station = "${station}"
+call = "RequestStartTransaction"
+payload = { idToken = { idToken = "${id_token}", type = "${id_token_type}" }, evseId = "${evse_id}", remoteStartId = "${remote_start_id}" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "transaction started remotely"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "remote start accepted"
+payload_contains = { eventType = { "$in" = ["Started", "Updated"] }, triggerReason = "RemoteStart", seqNo = { "$type" = "integer" }, idToken = { idToken = "${id_token}", type = "${id_token_type}" }, transactionInfo = { remoteStartId = "${remote_start_id}" } }
+capture = { transaction_id = "/transactionInfo/transactionId", seq_started = "/seqNo" }
+timeout_ms = 30000
+
+[[steps]]
+name = "energy transfer started"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "remote start accepted"
+payload_contains = { eventType = "Updated", triggerReason = "ChargingStateChanged", seqNo = { "$gt" = "${seq_started}" }, transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging" } }
+timeout_ms = 30000
+
+[[steps]]
+name = "remote stop accepted"
+action = "call"
+station = "${station}"
+call = "RequestStopTransaction"
+payload = { transactionId = "${transaction_id}" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "transaction stopped"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "remote stop accepted"
+payload_contains = { triggerReason = { "$in" = ["RemoteStop", "ChargingStateChanged"] }, transactionInfo = { transactionId = "${transaction_id}" } }
+timeout_ms = 30000
+
+[[steps]]
+name = "EV disconnected"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from EVSE ${evse_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "unplug", evse = "${evse_id}" }
+
+[[cleanup]]
+name = "transaction ended if it still runs"
+action = "call"
+station = "${station}"
+call = "RequestStopTransaction"
+payload = { transactionId = "${transaction_id}" }

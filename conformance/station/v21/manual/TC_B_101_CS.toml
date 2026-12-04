@@ -1,0 +1,100 @@
+name = "TC_B_101_CS"
+ocpp_version = "2.1"
+description = "Reset ImmediateAndResume - With Ongoing Transaction - TxResumptionTimeout 0 or <omitted> - Rejected"
+tags = ["station-check", "ocpp2.1", "manual"]
+check_schemas = true
+
+# Needs an idle EVSE evse_id. Configuration State: TxCtrlr.TxResumptionTimeout is checked to
+# be 0 or not implemented, not set (a station that resumes transactions after a reset needs it
+# set to 0 before the check). The test case names no Reusable State, but its title wants an
+# ongoing transaction, and without one an ImmediateAndResume Reset is accepted (B13.FR.02):
+# Reusable State EnergyTransferStarted is reached with id_token, the EV connected first. The
+# ImmediateAndResume Reset must be Rejected (B13.FR.01). The transaction is stopped with the
+# same token and the EV disconnected at the end.
+[vars]
+station = "CP-1"
+evse_id = 1
+connector_id = 1
+id_token = "B101A001"
+id_token_type = "ISO14443"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "transaction resumption off"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "TxCtrlr" }, variable = { name = "TxResumptionTimeout" } }] }
+expect_payload = { getVariableResult = [{ "$or" = [{ attributeStatus = "Accepted", attributeValue = "0" }, { attributeStatus = { "$in" = ["UnknownVariable", "UnknownComponent"] } }] }] }
+
+[[steps]]
+name = "EV connected"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to EVSE ${evse_id}, connector ${connector_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Occupied" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Occupied", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "plug", evse = "${evse_id}" }
+
+[[steps]]
+name = "idToken presented"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token} (${id_token_type}) at EVSE ${evse_id}."
+call = "TransactionEvent"
+payload_contains = { triggerReason = "Authorized", seqNo = { "$type" = "integer" }, idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+capture = { transaction_id = "/transactionInfo/transactionId", seq_started = "/seqNo" }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+
+[[steps]]
+name = "energy transfer started"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "EV connected"
+payload_contains = { eventType = "Updated", triggerReason = "ChargingStateChanged", seqNo = { "$gt" = "${seq_started}" }, transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging" } }
+timeout_ms = 30000
+
+[[steps]]
+name = "reset with resumption refused"
+action = "call"
+station = "${station}"
+call = "Reset"
+payload = { type = "ImmediateAndResume" }
+expect_payload = { status = "Rejected" }
+
+[[steps]]
+name = "session stopped"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token} again to stop the charging session."
+call = "TransactionEvent"
+payload_contains = { triggerReason = { "$in" = ["StopAuthorized", "ChargingStateChanged"] }, transactionInfo = { transactionId = "${transaction_id}" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+
+[[steps]]
+name = "EV disconnected"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from EVSE ${evse_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "unplug", evse = "${evse_id}" }
+
+[[cleanup]]
+name = "transaction ended if it still runs"
+action = "call"
+station = "${station}"
+call = "RequestStopTransaction"
+payload = { transactionId = "${transaction_id}" }

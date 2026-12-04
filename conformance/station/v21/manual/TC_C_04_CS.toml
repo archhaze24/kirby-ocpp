@@ -1,0 +1,122 @@
+name = "TC_C_04_CS"
+ocpp_version = "2.1"
+description = "Local Stop Transaction - Different idToken"
+tags = ["station-check", "ocpp2.1", "manual"]
+check_schemas = true
+
+# Needs a station with one idToken reader per EVSE and an idle EVSE evse_id. Configuration
+# State: AuthCtrlr.Enabled true and DisableRemoteAuthorization false are checked where
+# implemented, not set. Memory State: the authorization cache is cleared, so other_id_token
+# is in no cache; it must not be in the Local Authorization List and must have no group in
+# common with id_token. Reusable State EnergyTransferStarted is reached with the EV connected
+# first. After other_id_token is presented and answered Accepted, the check waits 5 s: no
+# TransactionEvent may carry an idToken and none may end the transaction. Then id_token stops
+# the transaction and the EV is disconnected.
+[vars]
+station = "CP-1"
+evse_id = 1
+connector_id = 1
+id_token = "C04A0001"
+other_id_token = "C04B0001"
+id_token_type = "ISO14443"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "authorization enabled where implemented"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "Enabled" } }, { component = { name = "AuthCtrlr" }, variable = { name = "DisableRemoteAuthorization" } }] }
+expect_payload = { getVariableResult = { "$contains" = [
+  { "$or" = [{ variable = { name = "Enabled" }, attributeStatus = "Accepted", attributeValue = "true" }, { variable = { name = "Enabled" }, attributeStatus = { "$in" = ["UnknownVariable", "UnknownComponent"] } }] },
+  { "$or" = [{ variable = { name = "DisableRemoteAuthorization" }, attributeStatus = "Accepted", attributeValue = "false" }, { variable = { name = "DisableRemoteAuthorization" }, attributeStatus = { "$in" = ["UnknownVariable", "UnknownComponent"] } }] },
+] } }
+
+[[steps]]
+name = "authorization cache cleared"
+action = "call"
+station = "${station}"
+call = "ClearCache"
+expect_payload = { status = { "$in" = ["Accepted", "Rejected"] } }
+
+[[steps]]
+name = "EV connected"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to EVSE ${evse_id}, connector ${connector_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Occupied" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Occupied", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "plug", evse = "${evse_id}" }
+
+[[steps]]
+name = "idToken presented"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token} (${id_token_type}) at EVSE ${evse_id}."
+call = "TransactionEvent"
+payload_contains = { triggerReason = "Authorized", seqNo = { "$type" = "integer" }, idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+capture = { transaction_id = "/transactionInfo/transactionId", seq_started = "/seqNo" }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+
+[[steps]]
+name = "energy transfer started"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "EV connected"
+payload_contains = { eventType = "Updated", triggerReason = "ChargingStateChanged", seqNo = { "$gt" = "${seq_started}" }, transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging" } }
+timeout_ms = 30000
+
+[[steps]]
+name = "different idToken presented"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${other_id_token} (${id_token_type}) at EVSE ${evse_id}."
+call = "Authorize"
+payload_contains = { idToken = { idToken = "${other_id_token}", type = "${id_token_type}" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${other_id_token}", type = "${id_token_type}" }
+
+[[steps]]
+name = "transaction neither given the other idToken nor ended"
+action = "expect_no_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "different idToken presented"
+payload_contains = { "$or" = [{ idToken = { "$exists" = true } }, { eventType = "Ended" }] }
+within_ms = 5000
+
+[[steps]]
+name = "session stopped"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token} again to stop the charging session."
+call = "TransactionEvent"
+payload_contains = { triggerReason = { "$in" = ["StopAuthorized", "ChargingStateChanged"] }, transactionInfo = { transactionId = "${transaction_id}" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+
+[[steps]]
+name = "EV disconnected"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from EVSE ${evse_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "unplug", evse = "${evse_id}" }
+
+[[cleanup]]
+name = "transaction ended if it still runs"
+action = "call"
+station = "${station}"
+call = "RequestStopTransaction"
+payload = { transactionId = "${transaction_id}" }

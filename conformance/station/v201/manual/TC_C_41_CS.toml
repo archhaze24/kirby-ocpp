@@ -1,0 +1,225 @@
+name = "TC_C_41_CS"
+ocpp_version = "2.0.1"
+description = "Authorization by GroupId - Success with Authorization Cache"
+tags = ["station-check", "ocpp2.0.1", "manual"]
+check_schemas = true
+
+# Needs a station with an authorization cache and an idle EVSE evse_id. Configuration State:
+# AuthCacheCtrlr.Enabled true and AuthCtrlr.LocalPreAuthorize true (read, set and restored).
+# id_token and id_token2 must be two tokens the central system answers Accepted with the same
+# groupIdToken; the defaults are the test tokens that kirby-csms answers with group PARENTTAG.
+# Memory State IdTokenCached for both: one whole charging session with each, the EV connected
+# first. Then id_token starts a transaction and id_token2 stops it; the EV is disconnected at
+# the end. An Authorize for a cached token is allowed and not checked.
+[vars]
+station = "CP-1"
+evse_id = 1
+connector_id = 1
+id_token = "PARENTAUTH"
+id_token2 = "PARENTAUTH2"
+id_token_type = "ISO14443"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "AuthCacheCtrlr.Enabled read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AuthCacheCtrlr" }, variable = { name = "Enabled" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { auth_cache_enabled = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "LocalPreAuthorize read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { local_pre_authorize = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "cache and pre-authorization enabled"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "AuthCacheCtrlr" }, variable = { name = "Enabled" }, attributeValue = "true" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "true" },
+] }
+expect_payload = { setVariableResult = { "$size" = 2, "$every" = { attributeStatus = "Accepted" } } }
+
+[[steps]]
+name = "EV connected for the first caching session"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to EVSE ${evse_id}, connector ${connector_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Occupied" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Occupied", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "plug", evse = "${evse_id}" }
+
+[[steps]]
+name = "idToken presented to be cached"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token} (${id_token_type}) at EVSE ${evse_id}."
+call = "TransactionEvent"
+payload_contains = { triggerReason = "Authorized", idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+capture = { cache_transaction_id = "/transactionInfo/transactionId" }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+
+[[steps]]
+name = "first caching session stopped"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token} again to stop the charging session."
+call = "TransactionEvent"
+payload_contains = { triggerReason = { "$in" = ["StopAuthorized", "ChargingStateChanged"] }, transactionInfo = { transactionId = "${cache_transaction_id}" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+
+[[steps]]
+name = "EV disconnected after the first caching session"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from EVSE ${evse_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "unplug", evse = "${evse_id}" }
+
+[[steps]]
+name = "EV connected for the second caching session"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to EVSE ${evse_id}, connector ${connector_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Occupied" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Occupied", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "plug", evse = "${evse_id}" }
+
+[[steps]]
+name = "other idToken presented to be cached"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token2} (${id_token_type}) at EVSE ${evse_id}."
+call = "TransactionEvent"
+payload_contains = { triggerReason = "Authorized", idToken = { idToken = "${id_token2}", type = "${id_token_type}" } }
+capture = { cache_transaction_id2 = "/transactionInfo/transactionId" }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token2}", type = "${id_token_type}" }
+
+[[steps]]
+name = "second caching session stopped"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token2} again to stop the charging session."
+call = "TransactionEvent"
+payload_contains = { triggerReason = { "$in" = ["StopAuthorized", "ChargingStateChanged"] }, transactionInfo = { transactionId = "${cache_transaction_id2}" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token2}", type = "${id_token_type}" }
+
+[[steps]]
+name = "EV disconnected after the second caching session"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from EVSE ${evse_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "unplug", evse = "${evse_id}" }
+
+[[steps]]
+name = "EV connected"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to EVSE ${evse_id}, connector ${connector_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Occupied" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Occupied", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "plug", evse = "${evse_id}" }
+
+[[steps]]
+name = "cached idToken of the group presented"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token} (${id_token_type}) at EVSE ${evse_id}."
+call = "TransactionEvent"
+payload_contains = { eventType = { "$in" = ["Started", "Updated"] }, triggerReason = "Authorized", seqNo = { "$type" = "integer" }, idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+capture = { transaction_id = "/transactionInfo/transactionId", seq_started = "/seqNo" }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+
+[[steps]]
+name = "energy transfer started"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "EV connected"
+payload_contains = { eventType = "Updated", triggerReason = "ChargingStateChanged", seqNo = { "$gt" = "${seq_started}" }, transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging" } }
+timeout_ms = 30000
+
+[[steps]]
+name = "other cached idToken of the group presented"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token2} (${id_token_type}) at EVSE ${evse_id} to stop the charging session."
+call = "TransactionEvent"
+payload_contains = { triggerReason = "StopAuthorized", seqNo = { "$gt" = "${seq_started}" }, idToken = { idToken = "${id_token2}", type = "${id_token_type}" }, transactionInfo = { transactionId = "${transaction_id}" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token2}", type = "${id_token_type}" }
+
+[[steps]]
+name = "EV disconnected"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from EVSE ${evse_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "unplug", evse = "${evse_id}" }
+
+[[cleanup]]
+name = "first caching transaction ended if it still runs"
+action = "call"
+station = "${station}"
+call = "RequestStopTransaction"
+payload = { transactionId = "${cache_transaction_id}" }
+
+[[cleanup]]
+name = "second caching transaction ended if it still runs"
+action = "call"
+station = "${station}"
+call = "RequestStopTransaction"
+payload = { transactionId = "${cache_transaction_id2}" }
+
+[[cleanup]]
+name = "transaction ended if it still runs"
+action = "call"
+station = "${station}"
+call = "RequestStopTransaction"
+payload = { transactionId = "${transaction_id}" }
+
+[[cleanup]]
+name = "cache and pre-authorization restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "AuthCacheCtrlr" }, variable = { name = "Enabled" }, attributeValue = "${auth_cache_enabled}" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "${local_pre_authorize}" },
+] }
+expect_payload = { setVariableResult = { "$size" = 2, "$every" = { attributeStatus = "Accepted" } } }

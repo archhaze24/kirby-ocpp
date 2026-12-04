@@ -1,0 +1,182 @@
+name = "TC_E_13_CS"
+ocpp_version = "2.1"
+description = "Start transaction options - Authorized - Remote"
+tags = ["station-check", "ocpp2.1", "manual"]
+check_schemas = true
+
+# Needs a station that supports TxStartPoint Authorized, without a transaction. Configuration
+# State: TxStartPoint Authorized; AuthCtrlr.Enabled true and AuthCtrlr.DisableRemoteAuthorization
+# false where implemented (checked, not set). AuthCtrlr.AuthorizeRemoteStart is pinned to true and
+# AuthCtrlr.LocalPreAuthorize to false, so the station asks for the idToken with an Authorize; the
+# check clears the authorization cache first. Each pinned variable is read, set and restored.
+# Connect the EV before TxCtrlr.EVConnectionTimeOut runs out. The cleanup ends the transaction
+# with RequestStopTransaction and asks to disconnect the EV, also after a failed step.
+[vars]
+station = "CP-1"
+evse_id = 1
+connector_id = 1
+id_token = "E13A0001"
+id_token_type = "ISO14443"
+remote_start_id = 1301
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "authorization enabled where implemented"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "Enabled" } }, { component = { name = "AuthCtrlr" }, variable = { name = "DisableRemoteAuthorization" } }] }
+expect_payload = { getVariableResult = { "$contains" = [
+  { "$or" = [{ variable = { name = "Enabled" }, attributeStatus = "Accepted", attributeValue = "true" }, { variable = { name = "Enabled" }, attributeStatus = { "$in" = ["UnknownVariable", "UnknownComponent"] } }] },
+  { "$or" = [{ variable = { name = "DisableRemoteAuthorization" }, attributeStatus = "Accepted", attributeValue = "false" }, { variable = { name = "DisableRemoteAuthorization" }, attributeStatus = { "$in" = ["UnknownVariable", "UnknownComponent"] } }] },
+] } }
+
+[[steps]]
+name = "TxStartPoint read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { tx_start_point = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "LocalPreAuthorize read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { local_pre_authorize = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "AuthorizeRemoteStart read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "AuthorizeRemoteStart" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { authorize_remote_start = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "configuration set"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "Authorized" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "false" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "AuthorizeRemoteStart" }, attributeValue = "true" },
+] }
+expect_payload = { setVariableResult = { "$size" = 3, "$every" = { attributeStatus = "Accepted" } } }
+
+[[steps]]
+name = "authorization cache cleared"
+action = "call"
+station = "${station}"
+call = "ClearCache"
+expect_payload = { status = { "$in" = ["Accepted", "Rejected"] } }
+
+[[steps]]
+name = "remote start accepted"
+action = "call"
+station = "${station}"
+call = "RequestStartTransaction"
+payload = { idToken = { idToken = "${id_token}", type = "${id_token_type}" }, evseId = "${evse_id}", remoteStartId = "${remote_start_id}" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "idToken authorized for the remote start"
+action = "wait_call"
+station = "${station}"
+call = "Authorize"
+after = "remote start accepted"
+payload_contains = { idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+timeout_ms = 30000
+
+[[steps]]
+name = "transaction started by the remote start"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "remote start accepted"
+payload_contains = { eventType = "Started", triggerReason = "RemoteStart", idToken = { idToken = "${id_token}", type = "${id_token_type}" }, transactionInfo = { remoteStartId = "${remote_start_id}" } }
+capture = { transaction_id = "/transactionInfo/transactionId" }
+timeout_ms = 30000
+
+[[steps]]
+name = "EV connected"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to EVSE ${evse_id}, connector ${connector_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Occupied" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Occupied", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "plug", evse = "${evse_id}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "EV connection reported in the transaction"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "transaction started by the remote start"
+payload_contains = { eventType = "Updated", triggerReason = { "$in" = ["CablePluggedIn", "ChargingStateChanged", "RemoteStart"] }, evse = { id = "${evse_id}", connectorId = "${connector_id}" }, transactionInfo = { transactionId = "${transaction_id}", chargingState = { "$in" = ["EVConnected", "SuspendedEVSE", "Charging"] } } }
+timeout_ms = 30000
+
+[[steps]]
+name = "energy transfer started"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "transaction started by the remote start"
+payload_contains = { eventType = "Updated", triggerReason = "ChargingStateChanged", transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging" } }
+timeout_ms = 30000
+
+[[cleanup]]
+name = "transaction stopped remotely"
+action = "call"
+station = "${station}"
+call = "RequestStopTransaction"
+payload = { transactionId = "${transaction_id}" }
+
+[[cleanup]]
+name = "EV disconnected"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from EVSE ${evse_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}", connectorId = "${connector_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "unplug", evse = "${evse_id}" }
+timeout_ms = 300000
+
+[[cleanup]]
+name = "transaction ended"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "transaction stopped remotely"
+payload_contains = { eventType = "Ended", transactionInfo = { transactionId = "${transaction_id}" } }
+timeout_ms = 30000
+
+[[cleanup]]
+name = "configuration restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "${tx_start_point}" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "${local_pre_authorize}" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "AuthorizeRemoteStart" }, attributeValue = "${authorize_remote_start}" },
+] }
+expect_payload = { setVariableResult = { "$size" = 3, "$every" = { attributeStatus = "Accepted" } } }

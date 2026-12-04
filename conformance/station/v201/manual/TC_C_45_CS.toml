@@ -1,0 +1,115 @@
+name = "TC_C_45_CS"
+ocpp_version = "2.0.1"
+description = "Authorization by GroupId - Master pass - Not able to start transaction + groupId"
+tags = ["station-check", "ocpp2.0.1", "manual"]
+check_schemas = true
+
+# Needs a station with the master pass feature and an idle EVSE evse_id. Configuration State:
+# TxCtrlr.TxStartPoint PowerPathClosed and AuthCtrlr.MasterPassGroupId master_pass_group_id
+# (read, set and restored). master_pass_id_token must be a token the central system answers
+# Accepted with that groupIdToken; the default is the test token that kirby-csms answers with
+# group PARENTTAG. The authorization cache is cleared first, so the token must be sent in an
+# Authorize. After the EV is connected, the station must not start charging (the check waits
+# 5 s); the EV is disconnected at the end.
+[vars]
+station = "CP-1"
+evse_id = 1
+connector_id = 1
+master_pass_id_token = "PARENTAUTH"
+id_token_type = "ISO14443"
+master_pass_group_id = "PARENTTAG"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "TxStartPoint read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { tx_start_point = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "MasterPassGroupId read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "MasterPassGroupId" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { old_master_pass_group_id = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "configuration set"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "PowerPathClosed" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "MasterPassGroupId" }, attributeValue = "${master_pass_group_id}" },
+] }
+expect_payload = { setVariableResult = { "$size" = 2, "$every" = { attributeStatus = "Accepted" } } }
+
+[[steps]]
+name = "authorization cache cleared"
+action = "call"
+station = "${station}"
+call = "ClearCache"
+expect_payload = { status = { "$in" = ["Accepted", "Rejected"] } }
+
+[[steps]]
+name = "master pass idToken presented"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${master_pass_id_token} (${id_token_type}) at EVSE ${evse_id}, with no EV connected."
+call = "Authorize"
+payload_contains = { idToken = { idToken = "${master_pass_id_token}", type = "${id_token_type}" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${master_pass_id_token}", type = "${id_token_type}" }
+
+[[steps]]
+name = "EV connected"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to EVSE ${evse_id}, connector ${connector_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Occupied" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Occupied", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "plug", evse = "${evse_id}" }
+
+[[steps]]
+name = "no charging for the master pass"
+action = "expect_no_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "master pass idToken presented"
+payload_contains = { triggerReason = "ChargingStateChanged", transactionInfo = { chargingState = "Charging" } }
+within_ms = 5000
+
+[[steps]]
+name = "EV disconnected"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from EVSE ${evse_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "unplug", evse = "${evse_id}" }
+
+[[cleanup]]
+name = "configuration restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "${tx_start_point}" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "MasterPassGroupId" }, attributeValue = "${old_master_pass_group_id}" },
+] }
+expect_payload = { setVariableResult = { "$size" = 2, "$every" = { attributeStatus = "Accepted" } } }

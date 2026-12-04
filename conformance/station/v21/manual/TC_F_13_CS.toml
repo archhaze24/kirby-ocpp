@@ -1,0 +1,103 @@
+name = "TC_F_13_CS"
+ocpp_version = "2.1"
+description = "Trigger message - TransactionEvent - Specific EVSE"
+tags = ["station-check", "ocpp2.1", "manual"]
+check_schemas = true
+
+# Needs a station that sends a TransactionEvent on a TriggerMessage, and an idle EVSE evse_id.
+# Reusable State EnergyTransferStarted is reached with id_token, the EV connected first. The
+# triggered TransactionEvent must have triggerReason Trigger, chargingState Charging, evse
+# evse_id or none, and meter values with a sampled value of context Trigger; the check accepts
+# that sampled value in any position, not only first. The transaction is stopped with the same
+# token and the EV disconnected at the end.
+[vars]
+station = "CP-1"
+evse_id = 1
+connector_id = 1
+id_token = "F13A0001"
+id_token_type = "ISO14443"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "EV connected"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to EVSE ${evse_id}, connector ${connector_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Occupied" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Occupied", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "plug", evse = "${evse_id}" }
+
+[[steps]]
+name = "idToken presented"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token} (${id_token_type}) at EVSE ${evse_id}."
+call = "TransactionEvent"
+payload_contains = { triggerReason = "Authorized", seqNo = { "$type" = "integer" }, idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+capture = { transaction_id = "/transactionInfo/transactionId", seq_started = "/seqNo" }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+
+[[steps]]
+name = "energy transfer started"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "EV connected"
+payload_contains = { eventType = "Updated", triggerReason = "ChargingStateChanged", seqNo = { "$gt" = "${seq_started}" }, transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging" } }
+timeout_ms = 30000
+
+[[steps]]
+name = "TransactionEvent of the EVSE triggered"
+action = "call"
+station = "${station}"
+call = "TriggerMessage"
+payload = { requestedMessage = "TransactionEvent", evse = { id = "${evse_id}" } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "triggered TransactionEvent sent"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "TransactionEvent of the EVSE triggered"
+payload_contains = { "$or" = [
+  { triggerReason = "Trigger", evse = { "$exists" = false }, transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging" }, meterValue = { "$contains" = [{ sampledValue = { "$contains" = [{ context = "Trigger" }] } }] } },
+  { triggerReason = "Trigger", evse = { id = "${evse_id}" }, transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging" }, meterValue = { "$contains" = [{ sampledValue = { "$contains" = [{ context = "Trigger" }] } }] } },
+] }
+timeout_ms = 30000
+
+[[steps]]
+name = "session stopped"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token} again to stop the charging session."
+call = "TransactionEvent"
+payload_contains = { triggerReason = { "$in" = ["StopAuthorized", "ChargingStateChanged"] }, transactionInfo = { transactionId = "${transaction_id}" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+
+[[steps]]
+name = "EV disconnected"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from EVSE ${evse_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "unplug", evse = "${evse_id}" }
+
+[[cleanup]]
+name = "transaction ended if it still runs"
+action = "call"
+station = "${station}"
+call = "RequestStopTransaction"
+payload = { transactionId = "${transaction_id}" }

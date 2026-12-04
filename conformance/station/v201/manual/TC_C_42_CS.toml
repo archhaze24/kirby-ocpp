@@ -1,0 +1,133 @@
+name = "TC_C_42_CS"
+ocpp_version = "2.0.1"
+description = "Authorization by GroupId - Not stopped by GroupId"
+tags = ["station-check", "ocpp2.0.1", "manual"]
+check_schemas = true
+
+# Needs an idle EVSE evse_id. id_token must be a token the central system answers Accepted
+# with the groupIdToken group_id_token; the default is the test token that kirby-csms answers
+# with group PARENTTAG. The central system answers the Authorize for invalid_id_token with
+# Invalid and the same group (an injected answer). The authorization cache is cleared first,
+# so neither token is cached. The EV is connected first and id_token starts the transaction.
+# After invalid_id_token is presented, the check waits 5 s: the transaction must not end, be
+# stopped or take that token. Then id_token stops it and the EV is disconnected.
+[vars]
+station = "CP-1"
+evse_id = 1
+connector_id = 1
+id_token = "PARENTAUTH"
+invalid_id_token = "C42B0001"
+id_token_type = "ISO14443"
+group_id_token = "PARENTTAG"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "authorization cache cleared"
+action = "call"
+station = "${station}"
+call = "ClearCache"
+expect_payload = { status = { "$in" = ["Accepted", "Rejected"] } }
+
+[[steps]]
+name = "EV connected"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to EVSE ${evse_id}, connector ${connector_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Occupied" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Occupied", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "plug", evse = "${evse_id}" }
+
+[[steps]]
+name = "idToken of the group presented"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token} (${id_token_type}) at EVSE ${evse_id}."
+call = "Authorize"
+payload_contains = { idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+
+[[steps]]
+name = "transaction authorized"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "EV connected"
+payload_contains = { eventType = { "$in" = ["Started", "Updated"] }, triggerReason = "Authorized", seqNo = { "$type" = "integer" }, idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+capture = { transaction_id = "/transactionInfo/transactionId", seq_started = "/seqNo" }
+timeout_ms = 30000
+
+[[steps]]
+name = "energy transfer started"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "EV connected"
+payload_contains = { eventType = "Updated", triggerReason = "ChargingStateChanged", seqNo = { "$gt" = "${seq_started}" }, transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging" } }
+timeout_ms = 30000
+
+[[steps]]
+name = "next Authorize answered Invalid with the group"
+action = "inject_fault"
+station = "${station}"
+call = "Authorize"
+kind = "result"
+payload = { idTokenInfo = { status = "Invalid", groupIdToken = { idToken = "${group_id_token}", type = "Central" } } }
+times = 1
+
+[[steps]]
+name = "invalid idToken of the group presented"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${invalid_id_token} (${id_token_type}) at EVSE ${evse_id}."
+call = "Authorize"
+payload_contains = { idToken = { idToken = "${invalid_id_token}", type = "${id_token_type}" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${invalid_id_token}", type = "${id_token_type}" }
+
+[[steps]]
+name = "transaction not stopped by the invalid idToken"
+action = "expect_no_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "invalid idToken of the group presented"
+payload_contains = { "$or" = [
+  { eventType = "Ended" },
+  { triggerReason = { "$in" = ["StopAuthorized", "Deauthorized"] } },
+  { idToken = { idToken = "${invalid_id_token}" } },
+] }
+within_ms = 5000
+
+[[steps]]
+name = "session stopped"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token} again to stop the charging session."
+call = "TransactionEvent"
+payload_contains = { triggerReason = { "$in" = ["StopAuthorized", "ChargingStateChanged"] }, transactionInfo = { transactionId = "${transaction_id}" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+
+[[steps]]
+name = "EV disconnected"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from EVSE ${evse_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "unplug", evse = "${evse_id}" }
+
+[[cleanup]]
+name = "transaction ended if it still runs"
+action = "call"
+station = "${station}"
+call = "RequestStopTransaction"
+payload = { transactionId = "${transaction_id}" }

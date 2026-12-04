@@ -1,0 +1,159 @@
+name = "TC_C_31_CS"
+ocpp_version = "2.1"
+description = "Online authorization through local authorization list - Invalid & Accepted"
+tags = ["station-check", "ocpp2.1", "manual"]
+check_schemas = true
+
+# Needs a station with a Local Authorization List and an idle EVSE evse_id. Configuration
+# State: LocalAuthListCtrlr.Enabled true and AuthCtrlr.LocalPreAuthorize true (read, set and
+# restored); LocalAuthListCtrlr.DisablePostAuthorize false is checked where implemented, not
+# set. Memory State: a full list of version list_version holds id_token as Invalid; the
+# cleanup leaves an empty list of that version, as TC_D_01_CS does. The central system
+# answers id_token Accepted, as if the list entry were out of date. The listed token must be
+# sent in an Authorize (C14.FR.03), and the session must start. The transaction is stopped
+# with the same token and the EV disconnected at the end.
+[vars]
+station = "CP-1"
+evse_id = 1
+connector_id = 1
+id_token = "C31A0001"
+id_token_type = "ISO14443"
+list_version = 7
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "list post-authorization not disabled where implemented"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "LocalAuthListCtrlr" }, variable = { name = "DisablePostAuthorize" } }] }
+expect_payload = { getVariableResult = [{ "$or" = [{ attributeStatus = "Accepted", attributeValue = "false" }, { attributeStatus = { "$in" = ["UnknownVariable", "UnknownComponent"] } }] }] }
+
+[[steps]]
+name = "LocalAuthListCtrlr.Enabled read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "LocalAuthListCtrlr" }, variable = { name = "Enabled" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { local_list_enabled = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "LocalPreAuthorize read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { local_pre_authorize = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "local list and pre-authorization enabled"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "LocalAuthListCtrlr" }, variable = { name = "Enabled" }, attributeValue = "true" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "true" },
+] }
+expect_payload = { setVariableResult = { "$size" = 2, "$every" = { attributeStatus = "Accepted" } } }
+
+[[steps]]
+name = "idToken stored in the local list as invalid"
+action = "call"
+station = "${station}"
+call = "SendLocalList"
+payload = { versionNumber = "${list_version}", updateType = "Full", localAuthorizationList = [{ idToken = { idToken = "${id_token}", type = "${id_token_type}" }, idTokenInfo = { status = "Invalid" } }] }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "listed idToken presented"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token} (${id_token_type}) at EVSE ${evse_id}, with no EV connected."
+call = "Authorize"
+payload_contains = { idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+
+[[steps]]
+name = "EV connected"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to EVSE ${evse_id}, connector ${connector_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Occupied" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Occupied", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "plug", evse = "${evse_id}" }
+
+[[steps]]
+name = "connection reported in the transaction"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "listed idToken presented"
+payload_contains = { eventType = { "$in" = ["Started", "Updated"] }, triggerReason = { "$in" = ["CablePluggedIn", "ChargingStateChanged", "RemoteStart"] }, seqNo = { "$type" = "integer" }, evse = { id = "${evse_id}", connectorId = "${connector_id}" }, transactionInfo = { chargingState = { "$in" = ["EVConnected", "SuspendedEVSE", "Charging"] } } }
+capture = { transaction_id = "/transactionInfo/transactionId", seq_connected = "/seqNo" }
+timeout_ms = 30000
+
+[[steps]]
+name = "energy transfer started"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "listed idToken presented"
+payload_contains = { eventType = "Updated", triggerReason = "ChargingStateChanged", seqNo = { "$gt" = "${seq_connected}" }, transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging" } }
+timeout_ms = 30000
+
+[[steps]]
+name = "session stopped"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token} again to stop the charging session."
+call = "TransactionEvent"
+payload_contains = { triggerReason = { "$in" = ["StopAuthorized", "ChargingStateChanged"] }, transactionInfo = { transactionId = "${transaction_id}" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+
+[[steps]]
+name = "EV disconnected"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from EVSE ${evse_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "unplug", evse = "${evse_id}" }
+
+[[cleanup]]
+name = "transaction ended if it still runs"
+action = "call"
+station = "${station}"
+call = "RequestStopTransaction"
+payload = { transactionId = "${transaction_id}" }
+
+[[cleanup]]
+name = "local list emptied"
+action = "call"
+station = "${station}"
+call = "SendLocalList"
+payload = { versionNumber = "${list_version}", updateType = "Full" }
+expect_payload = { status = "Accepted" }
+
+[[cleanup]]
+name = "local list and pre-authorization restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "LocalAuthListCtrlr" }, variable = { name = "Enabled" }, attributeValue = "${local_list_enabled}" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "${local_pre_authorize}" },
+] }
+expect_payload = { setVariableResult = { "$size" = 2, "$every" = { attributeStatus = "Accepted" } } }

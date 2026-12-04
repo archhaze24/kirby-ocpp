@@ -9,15 +9,15 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | Block | 2.0.1 cases | 2.0.1 checked | 2.1 cases | 2.1 checked |
 | --- | --- | --- | --- | --- |
 | [A Security](#a-security) | 16 | 0 | 16 | 0 |
-| [B Provisioning](#b-provisioning) | 48 | 28 | 61 | 28 |
-| [C Authorization](#c-authorization) | 55 | 1 | 78 | 1 |
+| [B Provisioning](#b-provisioning) | 48 | 31 | 61 | 34 |
+| [C Authorization](#c-authorization) | 55 | 33 | 78 | 33 |
 | [D Local authorization list management](#d-local-authorization-list-management) | 9 | 9 | 9 | 9 |
-| [E Transactions](#e-transactions) | 47 | 2 | 61 | 2 |
-| [F Remote control](#f-remote-control) | 24 | 11 | 25 | 11 |
-| [G Availability](#g-availability) | 21 | 15 | 21 | 15 |
+| [E Transactions](#e-transactions) | 47 | 30 | 61 | 32 |
+| [F Remote control](#f-remote-control) | 24 | 17 | 25 | 17 |
+| [G Availability](#g-availability) | 21 | 20 | 21 | 20 |
 | [H Reservation](#h-reservation) | 21 | 11 | 21 | 11 |
 | [I Tariff and cost](#i-tariff-and-cost) | 3 | 0 | 25 | 0 |
-| [J Meter values](#j-meter-values) | 10 | 1 | 10 | 1 |
+| [J Meter values](#j-meter-values) | 10 | 7 | 10 | 7 |
 | [K Smart charging](#k-smart-charging) | 44 | 25 | 76 | 34 |
 | [L Firmware management](#l-firmware-management) | 15 | 0 | 15 | 0 |
 | [M ISO 15118 certificate management](#m-iso-15118-certificate-management) | 25 | 14 | 27 | 14 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 25 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 8 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 3 | 0 |
-| All | 424 | 118 | 578 | 127 |
+| All | 424 | 198 | 578 | 212 |
 
 ## A Security
 
@@ -71,15 +71,15 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_B_18_CS` | Get Custom Report - with component criteria and component/variable | B08.FR.01, B08.FR.03, B08.FR.04, B08.FR.05, B08.FR.11, B08.FR.12, B08.FR.14, B08.FR.15 | [2.0.1](../conformance/station/v201/TC_B_18_CS.toml), [2.1](../conformance/station/v21/TC_B_18_CS.toml) |
 | `TC_B_19_CS` | Get Custom Report - for unknown component criteria | B08.FR.02 | Not checked: For a station that lacks a feature kirby-ocpp has (the SummaryInventory report, a component criterion, a trigger, EVSE-specific reservations only, one charging rate unit, an additional charging purpose), so the check could not be verified against the emulator. |
 | `TC_B_20_CS` | Reset Charging Station - Without ongoing transaction - OnIdle | B11.FR.01, B11.FR.03, B11.FR.04, B01.FR.03 | [2.0.1](../conformance/station/v201/TC_B_20_CS.toml), [2.1](../conformance/station/v21/TC_B_20_CS.toml) |
-| `TC_B_21_CS` | Reset Charging Station - With Ongoing Transaction - OnIdle | B12.FR.01, B12.FR.03 | Not checked yet |
-| `TC_B_22_CS` | Reset Charging Station - With Ongoing Transaction - Immediate | B12.FR.02, B12.FR.04, E07.FR.03, B01.FR.03 | Not checked yet |
+| `TC_B_21_CS` | Reset Charging Station - With Ongoing Transaction - OnIdle | B12.FR.01, B12.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_B_21_CS.toml), [2.1](../conformance/station/v21/manual/TC_B_21_CS.toml) |
+| `TC_B_22_CS` | Reset Charging Station - With Ongoing Transaction - Immediate | B12.FR.02, B12.FR.04, E07.FR.03, B01.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_B_22_CS.toml), [2.1](../conformance/station/v21/manual/TC_B_22_CS.toml) |
 | `TC_B_23_CS` | Reset Charging Station - Unavailable persists reset | B11.FR.01, B11.FR.02, B11.FR.03, B11.FR.04, B01.FR.03 | [2.0.1](../conformance/station/v201/TC_B_23_CS.toml), [2.1](../conformance/station/v21/TC_B_23_CS.toml) |
 | `TC_B_24_CS` | Reset Charging Station - Reserved persists reset | B11.FR.01, B11.FR.03, B11.FR.04, B11.FR.05, B01.FR.03 | [2.0.1](../conformance/station/v201/TC_B_24_CS.toml), [2.1](../conformance/station/v21/TC_B_24_CS.toml) |
 | `TC_B_25_CS` | Reset EVSE - Without ongoing transaction | B11.FR.01, B11.FR.08, B11.FR.10 | Not checked yet |
 | `TC_B_26_CS` | Reset EVSE - With Ongoing Transaction - OnIdle | B12.FR.01, B12.FR.07 | Not checked yet |
 | `TC_B_27_CS` | Reset EVSE - With Ongoing Transaction - Immediate | B12.FR.02, B12.FR.08, E07.FR.03 | Not checked yet |
 | `TC_B_28_CS` | Reset EVSE - Not Supported | B11.FR.01, B11.FR.09, B12.FR.01, B12.FR.09 | [2.0.1](../conformance/station/v201/TC_B_28_CS.toml), [2.1](../conformance/station/v21/TC_B_28_CS.toml) |
-| `TC_B_29_CS` | Reset EVSE - With ongoing transaction - Not Supported | B12.FR.01, B12.FR.09 | Not checked yet |
+| `TC_B_29_CS` | Reset EVSE - With ongoing transaction - Not Supported | B12.FR.01, B12.FR.09 | [2.0.1](../conformance/station/v201/manual/TC_B_29_CS.toml), [2.1](../conformance/station/v21/manual/TC_B_29_CS.toml) |
 | `TC_B_30_CS` | Cold Boot Charging Station - Pending/Rejected - SecurityError | B03.FR.08 | [2.0.1](../conformance/station/v201/TC_B_30_CS.toml), [2.1](../conformance/station/v21/TC_B_30_CS.toml) |
 | `TC_B_32_CS` | Get Variables - Unknown component | B06.FR.06 | [2.0.1](../conformance/station/v201/TC_B_32_CS.toml), [2.1](../conformance/station/v21/TC_B_32_CS.toml) |
 | `TC_B_33_CS` | Get Variables - Unknown variable | B06.FR.07 | [2.0.1](../conformance/station/v201/TC_B_33_CS.toml), [2.1](../conformance/station/v21/TC_B_33_CS.toml) |
@@ -103,9 +103,9 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_B_56_CS` | Get Custom Report - with component/variable, but no evseId | B08.FR.01, B08.FR.03, B08.FR.04, B08.FR.11, B08.FR.12, B08.FR.14 | [2.0.1](../conformance/station/v201/TC_B_56_CS.toml), [2.1](../conformance/station/v21/TC_B_56_CS.toml) |
 | `TC_B_57_CS` | Network Reconnection - After connection loss | none named | Not checked: Needs the connection to the station lost for a while; scripts have no step that drops or refuses it. |
 | `TC_B_100_CS` (2.1 only) | Set new NetworkConnectionProfile - Identity and password | B09.FR.01, B09.FR.08, B09.FR.09, B09.FR.11, B09.FR.12 | Not checked yet |
-| `TC_B_101_CS` (2.1 only) | Reset ImmediateAndResume - With Ongoing Transaction - TxResumptionTimeout 0 or <omitted> - Rejected | B13.FR.01 | Not checked yet |
-| `TC_B_102_CS` (2.1 only) | Reset ImmediateAndResume - With ongoing transaction - Energy Transfer Suspended | B13.FR.03, B13.FR.04, B13.FR.20, B13.FR.23, B13.FR.25, B13.FR.30 | Not checked yet |
-| `TC_B_103_CS` (2.1 only) | Reset ImmediateAndResume - With Ongoing Transaction - Resuming Energy Transfer | B13.FR.03, B13.FR.04, B13.FR.20, B13.FR.23, B13.FR.24, B13.FR.30 | Not checked yet |
+| `TC_B_101_CS` (2.1 only) | Reset ImmediateAndResume - With Ongoing Transaction - TxResumptionTimeout 0 or <omitted> - Rejected | B13.FR.01 | [2.1](../conformance/station/v21/manual/TC_B_101_CS.toml) |
+| `TC_B_102_CS` (2.1 only) | Reset ImmediateAndResume - With ongoing transaction - Energy Transfer Suspended | B13.FR.03, B13.FR.04, B13.FR.20, B13.FR.23, B13.FR.25, B13.FR.30 | [2.1](../conformance/station/v21/manual/TC_B_102_CS.toml) |
+| `TC_B_103_CS` (2.1 only) | Reset ImmediateAndResume - With Ongoing Transaction - Resuming Energy Transfer | B13.FR.03, B13.FR.04, B13.FR.20, B13.FR.23, B13.FR.24, B13.FR.30 | [2.1](../conformance/station/v21/manual/TC_B_103_CS.toml) |
 | `TC_B_104_CS` (2.1 only) | Reset ImmediateAndResume - Without ongoing transaction | B13.FR.02 | Not checked yet |
 | `TC_B_105_CS` (2.1 only) | Set new NetworkConnectionProfile - Add new NetworkConfiguration using SetVariables | B09.FR.10, B09.FR.23 | Not checked yet |
 | `TC_B_107_CS` (2.1 only) | Set new NetworkConnectionProfile - Add and remove slot from NetworkConfigurationPriority | B09.FR.20, B09.FR.33, B09.FR.34 | Not checked yet |
@@ -120,18 +120,18 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
-| `TC_C_02_CS` | Local start transaction - Authorization Invalid/Unknown | C01.FR.02, C06.FR.02 | Not checked yet |
-| `TC_C_04_CS` | Local Stop Transaction - Different idToken | C01.FR.02, C01.FR.03 | Not checked yet |
-| `TC_C_05_CS` | Local start transaction - Authorization invalid - Cable lock | C01.FR.02, C06.FR.02 | Not checked yet |
-| `TC_C_06_CS` | Local start transaction - Authorization Blocked | C01.FR.02 | Not checked yet |
-| `TC_C_07_CS` | Local start transaction - Authorization Expired | C01.FR.02 | Not checked yet |
-| `TC_C_08_CS` | Authorization through authorization cache - Accepted | C12.FR.02, C12.FR.04 | Not checked yet |
-| `TC_C_09_CS` | Authorization through authorization cache - Invalid & Not Accepted | C12.FR.05, C10.FR.03 | Not checked yet |
-| `TC_C_10_CS` | Authorization through authorization cache - Blocked | C12.FR.05, C10.FR.03 | Not checked yet |
-| `TC_C_11_CS` | Authorization through authorization cache - Expired | C12.FR.05, C10.FR.03 | Not checked yet |
-| `TC_C_12_CS` | Authorization through authorization cache - Invalid & Accepted | C12.FR.05, C10.FR.03 | Not checked yet |
-| `TC_C_13_CS` | Authorization through authorization cache - Accepted but cable not connected yet. | C12.FR.02, C12.FR.04 | Not checked yet |
-| `TC_C_14_CS` | Authorization through authorization cache - GroupID equal to MasterPassGroupId. | C16.FR.03, C12.FR.09 | Not checked yet |
+| `TC_C_02_CS` | Local start transaction - Authorization Invalid/Unknown | C01.FR.02, C06.FR.02 | [2.0.1](../conformance/station/v201/manual/TC_C_02_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_02_CS.toml) |
+| `TC_C_04_CS` | Local Stop Transaction - Different idToken | C01.FR.02, C01.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_C_04_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_04_CS.toml) |
+| `TC_C_05_CS` | Local start transaction - Authorization invalid - Cable lock | C01.FR.02, C06.FR.02 | [2.0.1](../conformance/station/v201/manual/TC_C_05_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_05_CS.toml) |
+| `TC_C_06_CS` | Local start transaction - Authorization Blocked | C01.FR.02 | [2.0.1](../conformance/station/v201/manual/TC_C_06_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_06_CS.toml) |
+| `TC_C_07_CS` | Local start transaction - Authorization Expired | C01.FR.02 | [2.0.1](../conformance/station/v201/manual/TC_C_07_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_07_CS.toml) |
+| `TC_C_08_CS` | Authorization through authorization cache - Accepted | C12.FR.02, C12.FR.04 | [2.0.1](../conformance/station/v201/manual/TC_C_08_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_08_CS.toml) |
+| `TC_C_09_CS` | Authorization through authorization cache - Invalid & Not Accepted | C12.FR.05, C10.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_C_09_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_09_CS.toml) |
+| `TC_C_10_CS` | Authorization through authorization cache - Blocked | C12.FR.05, C10.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_C_10_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_10_CS.toml) |
+| `TC_C_11_CS` | Authorization through authorization cache - Expired | C12.FR.05, C10.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_C_11_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_11_CS.toml) |
+| `TC_C_12_CS` | Authorization through authorization cache - Invalid & Accepted | C12.FR.05, C10.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_C_12_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_12_CS.toml) |
+| `TC_C_13_CS` | Authorization through authorization cache - Accepted but cable not connected yet. | C12.FR.02, C12.FR.04 | [2.0.1](../conformance/station/v201/manual/TC_C_13_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_13_CS.toml) |
+| `TC_C_14_CS` | Authorization through authorization cache - GroupID equal to MasterPassGroupId. | C16.FR.03, C12.FR.09 | [2.0.1](../conformance/station/v201/manual/TC_C_14_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_14_CS.toml) |
 | `TC_C_15_CS` | Authorization through authorization cache - StopTxOnInvalidId = false, MaxEnergyOnInvalidId > 0 | C12.FR.02, C12.FR.04 | Not checked yet |
 | `TC_C_16_CS` | Authorization through authorization cache - StopTxOnInvalidId = true | C12.FR.02, C12.FR.04, C15.FR.04 | Not checked yet |
 | `TC_C_17_CS` | Authorization through authorization cache - StopTxOnInvalidId = false | C12.FR.02, C12.FR.04, C15.FR.06 | Not checked yet |
@@ -142,38 +142,38 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_C_24_CS` | Offline authorization through local authorization list - Expired | C13.FR.02 | Not checked: Needs the connection to the station lost for a while; scripts have no step that drops or refuses it. |
 | `TC_C_25_CS` | Offline authorization through local authorization list - Local Authorization List > Authorization Cache | C13.FR.01, C14.FR.01 | Not checked: Needs the connection to the station lost for a while; scripts have no step that drops or refuses it. |
 | `TC_C_26_CS` | Offline Authorization - Unknown Id | C15.FR.02, C15.FR.06, C15.FR.08, C13.FR.04 | Not checked: Needs the connection to the station lost for a while; scripts have no step that drops or refuses it. |
-| `TC_C_27_CS` | Online authorization through local authorization list - Accepted | C14.FR.02 | Not checked yet |
-| `TC_C_28_CS` | Online authorization through local authorization list - Invalid & Not Accepted | C14.FR.03 | Not checked yet |
-| `TC_C_29_CS` | Online authorization through local authorization list - Blocked | C14.FR.03 | Not checked yet |
-| `TC_C_30_CS` | Online authorization through local authorization list - Expired | C14.FR.03 | Not checked yet |
-| `TC_C_31_CS` | Online authorization through local authorization list - Invalid & Accepted | C14.FR.03 | Not checked yet |
-| `TC_C_32_CS` | Store Authorization Data in the Authorization Cache - Persistent over reboot | C10.FR.02 | Not checked yet |
-| `TC_C_33_CS` | Store Authorization Data in the Authorization Cache - Update on AuthorizeResponse | C10.FR.04, C12.FR.06 | Not checked yet |
-| `TC_C_34_CS` | Store Authorization Data in the Authorization Cache - Update on TransactionResponse | C12.FR.06, C10.FR.05 | Not checked yet |
+| `TC_C_27_CS` | Online authorization through local authorization list - Accepted | C14.FR.02 | [2.0.1](../conformance/station/v201/manual/TC_C_27_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_27_CS.toml) |
+| `TC_C_28_CS` | Online authorization through local authorization list - Invalid & Not Accepted | C14.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_C_28_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_28_CS.toml) |
+| `TC_C_29_CS` | Online authorization through local authorization list - Blocked | C14.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_C_29_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_29_CS.toml) |
+| `TC_C_30_CS` | Online authorization through local authorization list - Expired | C14.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_C_30_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_30_CS.toml) |
+| `TC_C_31_CS` | Online authorization through local authorization list - Invalid & Accepted | C14.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_C_31_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_31_CS.toml) |
+| `TC_C_32_CS` | Store Authorization Data in the Authorization Cache - Persistent over reboot | C10.FR.02 | [2.0.1](../conformance/station/v201/manual/TC_C_32_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_32_CS.toml) |
+| `TC_C_33_CS` | Store Authorization Data in the Authorization Cache - Update on AuthorizeResponse | C10.FR.04, C12.FR.06 | [2.0.1](../conformance/station/v201/manual/TC_C_33_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_33_CS.toml) |
+| `TC_C_34_CS` | Store Authorization Data in the Authorization Cache - Update on TransactionResponse | C12.FR.06, C10.FR.05 | [2.0.1](../conformance/station/v201/manual/TC_C_34_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_34_CS.toml) |
 | `TC_C_36_CS` | Store Authorization Data in the Authorization Cache - AuthCacheCtrlr.LocalPreAuthorize = false | C10.FR.11 | Not checked yet |
-| `TC_C_37_CS` | Clear Authorization Data in Authorization Cache - Accepted | C11.FR.02, C11.FR.03, C11.FR.01 | Not checked yet |
+| `TC_C_37_CS` | Clear Authorization Data in Authorization Cache - Accepted | C11.FR.02, C11.FR.03, C11.FR.01 | [2.0.1](../conformance/station/v201/manual/TC_C_37_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_37_CS.toml) |
 | `TC_C_38_CS` | Clear Authorization Data in Authorization Cache - Rejected | C11.FR.02, C11.FR.04, C11.FR.01 | [2.0.1](../conformance/station/v201/TC_C_38_CS.toml), [2.1](../conformance/station/v21/TC_C_38_CS.toml) |
-| `TC_C_39_CS` | Authorization by GroupId - Success | C09.FR.02, C09.FR.03, C09.FR.05 | Not checked yet |
-| `TC_C_40_CS` | Authorization by GroupId - Success with Local Authorization List | C09.FR.02, C09.FR.03, C09.FR.07 | Not checked yet |
-| `TC_C_41_CS` | Authorization by GroupId - Success with Authorization Cache | C09.FR.02, C09.FR.03, C09.FR.07 | Not checked yet |
-| `TC_C_42_CS` | Authorization by GroupId - Not stopped by GroupId | C09.FR.11 | Not checked yet |
-| `TC_C_43_CS` | Authorization by GroupId - Invalid status with Local Authorization List | C09.FR.02, C09.FR.03, C09.FR.07 | Not checked yet |
-| `TC_C_44_CS` | Authorization by GroupId - Invalid status with Authorization Cache | C09.FR.02, C09.FR.03, C09.FR.07 | Not checked yet |
-| `TC_C_45_CS` | Authorization by GroupId - Master pass - Not able to start transaction + groupId | C16.FR.03 | Not checked yet |
-| `TC_C_46_CS` | Store Authorization Data in the Authorization Cache - AuthCacheLifeTime | C10.FR.08 | Not checked yet |
+| `TC_C_39_CS` | Authorization by GroupId - Success | C09.FR.02, C09.FR.03, C09.FR.05 | [2.0.1](../conformance/station/v201/manual/TC_C_39_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_39_CS.toml) |
+| `TC_C_40_CS` | Authorization by GroupId - Success with Local Authorization List | C09.FR.02, C09.FR.03, C09.FR.07 | [2.0.1](../conformance/station/v201/manual/TC_C_40_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_40_CS.toml) |
+| `TC_C_41_CS` | Authorization by GroupId - Success with Authorization Cache | C09.FR.02, C09.FR.03, C09.FR.07 | [2.0.1](../conformance/station/v201/manual/TC_C_41_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_41_CS.toml) |
+| `TC_C_42_CS` | Authorization by GroupId - Not stopped by GroupId | C09.FR.11 | [2.0.1](../conformance/station/v201/manual/TC_C_42_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_42_CS.toml) |
+| `TC_C_43_CS` | Authorization by GroupId - Invalid status with Local Authorization List | C09.FR.02, C09.FR.03, C09.FR.07 | [2.0.1](../conformance/station/v201/manual/TC_C_43_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_43_CS.toml) |
+| `TC_C_44_CS` | Authorization by GroupId - Invalid status with Authorization Cache | C09.FR.02, C09.FR.03, C09.FR.07 | [2.0.1](../conformance/station/v201/manual/TC_C_44_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_44_CS.toml) |
+| `TC_C_45_CS` | Authorization by GroupId - Master pass - Not able to start transaction + groupId | C16.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_C_45_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_45_CS.toml) |
+| `TC_C_46_CS` | Store Authorization Data in the Authorization Cache - AuthCacheLifeTime | C10.FR.08 | [2.0.1](../conformance/station/v201/manual/TC_C_46_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_46_CS.toml) |
 | `TC_C_47_CS` | Stop Transaction with a Master Pass - With UI - All transactions | C16.FR.01 | Not checked yet |
 | `TC_C_48_CS` | Stop Transaction with a Master Pass - With UI - With UI - Specific transactions | C16.FR.01 | Not checked yet |
-| `TC_C_49_CS` | Stop Transaction with a Master Pass - Without UI | C16.FR.02 | Not checked yet |
+| `TC_C_49_CS` | Stop Transaction with a Master Pass - Without UI | C16.FR.02 | [2.0.1](../conformance/station/v201/manual/TC_C_49_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_49_CS.toml) |
 | `TC_C_50_CS` | Authorization using Contract Certificates 15118 - Online - Local contract certificate validation - Accepted | C07.FR.01, C07.FR.02 | Not checked: Needs an EV that communicates with the station over ISO 15118. |
 | `TC_C_51_CS` | Authorization using Contract Certificates 15118 - Online - Local contract certificate validation - Rejected | C07.FR.01, C07.FR.02 | Not checked: Needs an EV that communicates with the station over ISO 15118. |
 | `TC_C_52_CS` | Authorization using Contract Certificates 15118 - Online - Central contract certificate validation - Accepted | C07.FR.01, C07.FR.02, C07.FR.06 | Not checked: Needs an EV that communicates with the station over ISO 15118. |
 | `TC_C_53_CS` | Authorization using Contract Certificates 15118 - Online - Central contract validation fails | use case C07 | Not checked: Needs an EV that communicates with the station over ISO 15118. |
 | `TC_C_54_CS` | Authorization using Contract Certificates 15118 - Offline - ContractValidationOffline is true | C07.FR.08, C07.FR.09, C07.FR.10, C07.FR.11, C07.FR.12 | Not checked: Needs an EV that communicates with the station over ISO 15118. |
 | `TC_C_55_CS` | Authorization using Contract Certificates 15118 - Offline - ContractValidationOffline is false | C07.FR.07 | Not checked: Needs an EV that communicates with the station over ISO 15118. |
-| `TC_C_56_CS` | Local start transaction - Authorization Unknown | C01.FR.02 | Not checked yet |
+| `TC_C_56_CS` | Local start transaction - Authorization Unknown | C01.FR.02 | [2.0.1](../conformance/station/v201/manual/TC_C_56_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_56_CS.toml) |
 | `TC_C_57_CS` | Authorization through authorization cache - AuthCacheDisablePostAuthorize | C12.FR.05, C10.FR.03 | Not checked yet |
 | `TC_C_58_CS` | Online authorization through local authorization list - LocalAuthListDisablePostAuthorize | C14.FR.03 | Not checked yet |
-| `TC_C_100_CS` | Local start transaction - Authorization first - Cable plugin timeout | C01.FR.26 | Not checked yet |
+| `TC_C_100_CS` | Local start transaction - Authorization first - Cable plugin timeout | C01.FR.26 | [2.0.1](../conformance/station/v201/manual/TC_C_100_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_100_CS.toml) |
 | `TC_C_103_CS` (2.1 only) | Authorization with prepaid card - success | C17.FR.04 | Not checked yet |
 | `TC_C_104_CS` (2.1 only) | Authorization with prepaid card - no credit | C17.FR.05 | Not checked yet |
 | `TC_C_105_CS` (2.1 only) | Integrated Payment Terminal - CSMS rejects authorization | C18.FR.01, C18.FR.02, C18.FR.04, C18.FR.07 | Not checked yet |
@@ -217,58 +217,58 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
-| `TC_E_01_CS` | Start transaction options - PowerPathClosed | E01.FR.05, E01.FR.07, E01.FR.10, E01.FR.15, E01.FR.16 | Not checked yet |
-| `TC_E_02_CS` | Start transaction options - EnergyTransfer | E01.FR.06, E01.FR.07, E01.FR.10, E01.FR.15, E01.FR.16 | Not checked yet |
-| `TC_E_03_CS` | Local start transaction - Cable plugin first - Success | E02.FR.01, E02.FR.05, E02.FR.06, E02.FR.07, E02.FR.13, E02.FR.15, E02.FR.16, E02.FR.17, E01.FR.16, C01.FR.02, C02.FR.01, C06.FR.02 | Not checked yet |
-| `TC_E_04_CS` | Local start transaction - Authorization first - Success | E03.FR.01, E03.FR.06, E03.FR.12, E01.FR.16, C01.FR.02, C02.FR.01, C06.FR.02 | Not checked yet |
-| `TC_E_05_CS` | Local start transaction - Authorization first - Cable plugin timeout | E03.FR.01, E03.FR.05, E03.FR.06, E03.FR.12, C01.FR.02, C02.FR.01, C06.FR.02 | Not checked yet |
-| `TC_E_06_CS` | Local Stop Transaction - Accepted | E07.FR.04, E06.FR.15, C01.FR.03 | Not checked yet |
-| `TC_E_07_CS` | Stop transaction options - PowerPathClosed - Local stop | E06.FR.06, E06.FR.15 | Not checked yet |
-| `TC_E_08_CS` | Stop transaction options - EnergyTransfer stopped - StopAuthorized | E06.FR.07, E06.FR.15 | Not checked yet |
-| `TC_E_09_CS` | Start transaction options - EVConnected | E01.FR.02, E01.FR.07, E01.FR.10, E01.FR.15, E01.FR.16 | Not checked yet |
-| `TC_E_10_CS` | Start transaction options - Authorized - Local | E01.FR.03, E01.FR.07, E01.FR.10, E01.FR.15, E01.FR.16, C01.FR.02, C02.FR.01, C06.FR.02 | Not checked yet |
+| `TC_E_01_CS` | Start transaction options - PowerPathClosed | E01.FR.05, E01.FR.07, E01.FR.10, E01.FR.15, E01.FR.16 | [2.0.1](../conformance/station/v201/manual/TC_E_01_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_01_CS.toml) |
+| `TC_E_02_CS` | Start transaction options - EnergyTransfer | E01.FR.06, E01.FR.07, E01.FR.10, E01.FR.15, E01.FR.16 | [2.0.1](../conformance/station/v201/manual/TC_E_02_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_02_CS.toml) |
+| `TC_E_03_CS` | Local start transaction - Cable plugin first - Success | E02.FR.01, E02.FR.05, E02.FR.06, E02.FR.07, E02.FR.13, E02.FR.15, E02.FR.16, E02.FR.17, E01.FR.16, C01.FR.02, C02.FR.01, C06.FR.02 | [2.0.1](../conformance/station/v201/manual/TC_E_03_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_03_CS.toml) |
+| `TC_E_04_CS` | Local start transaction - Authorization first - Success | E03.FR.01, E03.FR.06, E03.FR.12, E01.FR.16, C01.FR.02, C02.FR.01, C06.FR.02 | [2.0.1](../conformance/station/v201/manual/TC_E_04_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_04_CS.toml) |
+| `TC_E_05_CS` | Local start transaction - Authorization first - Cable plugin timeout | E03.FR.01, E03.FR.05, E03.FR.06, E03.FR.12, C01.FR.02, C02.FR.01, C06.FR.02 | [2.0.1](../conformance/station/v201/manual/TC_E_05_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_05_CS.toml) |
+| `TC_E_06_CS` | Local Stop Transaction - Accepted | E07.FR.04, E06.FR.15, C01.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_E_06_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_06_CS.toml) |
+| `TC_E_07_CS` | Stop transaction options - PowerPathClosed - Local stop | E06.FR.06, E06.FR.15 | [2.0.1](../conformance/station/v201/manual/TC_E_07_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_07_CS.toml) |
+| `TC_E_08_CS` | Stop transaction options - EnergyTransfer stopped - StopAuthorized | E06.FR.07, E06.FR.15 | [2.0.1](../conformance/station/v201/manual/TC_E_08_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_08_CS.toml) |
+| `TC_E_09_CS` | Start transaction options - EVConnected | E01.FR.02, E01.FR.07, E01.FR.10, E01.FR.15, E01.FR.16 | [2.0.1](../conformance/station/v201/manual/TC_E_09_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_09_CS.toml) |
+| `TC_E_10_CS` | Start transaction options - Authorized - Local | E01.FR.03, E01.FR.07, E01.FR.10, E01.FR.15, E01.FR.16, C01.FR.02, C02.FR.01, C06.FR.02 | [2.0.1](../conformance/station/v201/manual/TC_E_10_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_10_CS.toml) |
 | `TC_E_11_CS` | Start transaction options - DataSigned | E01.FR.04, E01.FR.07, E01.FR.10, E01.FR.15, E01.FR.16 | Not checked yet |
 | `TC_E_12_CS` | Start transaction options - ParkingBayOccupied | E01.FR.01, E01.FR.07, E01.FR.10, E01.FR.15, E01.FR.16 | Not checked yet |
-| `TC_E_13_CS` | Start transaction options - Authorized - Remote | E01.FR.03, F01.FR.03, F01.FR.04, F01.FR.06, F01.FR.19, F02.FR.01 | Not checked yet |
-| `TC_E_14_CS` | Stop transaction options - EVDisconnected - Charging Station side | E06.FR.02, E06.FR.15 | Not checked yet |
-| `TC_E_15_CS` | Stop transaction options - StopAuthorized - Local | E06.FR.03, E06.FR.15 | Not checked yet |
+| `TC_E_13_CS` | Start transaction options - Authorized - Remote | E01.FR.03, F01.FR.03, F01.FR.04, F01.FR.06, F01.FR.19, F02.FR.01 | [2.0.1](../conformance/station/v201/manual/TC_E_13_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_13_CS.toml) |
+| `TC_E_14_CS` | Stop transaction options - EVDisconnected - Charging Station side | E06.FR.02, E06.FR.15 | [2.0.1](../conformance/station/v201/manual/TC_E_14_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_14_CS.toml) |
+| `TC_E_15_CS` | Stop transaction options - StopAuthorized - Local | E06.FR.03, E06.FR.15 | [2.0.1](../conformance/station/v201/manual/TC_E_15_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_15_CS.toml) |
 | `TC_E_16_CS` | Stop transaction options - Deauthorized - Invalid idToken | E06.FR.04, E06.FR.15, C15.FR.04 | Not checked yet |
-| `TC_E_17_CS` | Stop transaction options - Deauthorized - EV side disconnect | E06.FR.04, E06.FR.15 | Not checked yet |
+| `TC_E_17_CS` | Stop transaction options - Deauthorized - EV side disconnect | E06.FR.04, E06.FR.15 | [2.0.1](../conformance/station/v201/manual/TC_E_17_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_17_CS.toml) |
 | `TC_E_19_CS` | Stop transaction options - ParkingBayUnoccupied | E06.FR.01, E06.FR.15 | Not checked yet |
-| `TC_E_20_CS` | Stop transaction options - EVDisconnected - EV side (able to charge IEC 61851-1 EV) | E06.FR.02, E06.FR.15 | Not checked yet |
-| `TC_E_21_CS` | Stop transaction options - StopAuthorized - Remote | E06.FR.03, E06.FR.15, F03.FR.09 | Not checked yet |
-| `TC_E_22_CS` | Stop transaction options - EnergyTransfer stopped - SuspendedEV | E06.FR.07, E06.FR.15 | Not checked yet |
+| `TC_E_20_CS` | Stop transaction options - EVDisconnected - EV side (able to charge IEC 61851-1 EV) | E06.FR.02, E06.FR.15 | [2.0.1](../conformance/station/v201/manual/TC_E_20_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_20_CS.toml) |
+| `TC_E_21_CS` | Stop transaction options - StopAuthorized - Remote | E06.FR.03, E06.FR.15, F03.FR.09 | [2.0.1](../conformance/station/v201/manual/TC_E_21_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_21_CS.toml) |
+| `TC_E_22_CS` | Stop transaction options - EnergyTransfer stopped - SuspendedEV | E06.FR.07, E06.FR.15 | [2.0.1](../conformance/station/v201/manual/TC_E_22_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_22_CS.toml) |
 | `TC_E_24_CS` | Disconnect cable on EV-side - Deauthorize transaction - UnlockOnEVSideDisconnect is true | E09.FR.01, E09.FR.02, E09.FR.04 | Not checked yet |
-| `TC_E_25_CS` | Disconnect cable on EV-side - Deauthorize transaction - UnlockOnEVSideDisconnect is false | E09.FR.01, E09.FR.03, E09.FR.04 | Not checked yet |
-| `TC_E_26_CS` | Disconnect cable on EV-side - Suspend transaction | E10.FR.01, E10.FR.03 | Not checked yet |
+| `TC_E_25_CS` | Disconnect cable on EV-side - Deauthorize transaction - UnlockOnEVSideDisconnect is false | E09.FR.01, E09.FR.03, E09.FR.04 | [2.0.1](../conformance/station/v201/manual/TC_E_25_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_25_CS.toml) |
+| `TC_E_26_CS` | Disconnect cable on EV-side - Suspend transaction | E10.FR.01, E10.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_E_26_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_26_CS.toml) |
 | `TC_E_27_CS` | Disconnect cable on EV-side - Suspend transaction - Fixed cable connection timeout | E10.FR.02, E10.FR.03 | Not checked yet |
 | `TC_E_28_CS` | Check Transaction status - TransactionId unknown | E14.FR.01 | [2.0.1](../conformance/station/v201/TC_E_28_CS.toml), [2.1](../conformance/station/v21/TC_E_28_CS.toml) |
 | `TC_E_29_CS` | Check Transaction status - Transaction with id ongoing - with message in queue | E14.FR.02, E14.FR.04 | Not checked yet |
-| `TC_E_30_CS` | Check Transaction status - Transaction with id ongoing - without message in queue | E14.FR.02, E14.FR.05 | Not checked yet |
+| `TC_E_30_CS` | Check Transaction status - Transaction with id ongoing - without message in queue | E14.FR.02, E14.FR.05 | [2.0.1](../conformance/station/v201/manual/TC_E_30_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_30_CS.toml) |
 | `TC_E_31_CS` | Check Transaction status - Transaction with id ended - with message in queue | E14.FR.03, E14.FR.04 | Not checked yet |
-| `TC_E_32_CS` | Check Transaction status - Transaction with id ended - without message in queue | E14.FR.03, E14.FR.05 | Not checked yet |
+| `TC_E_32_CS` | Check Transaction status - Transaction with id ended - without message in queue | E14.FR.03, E14.FR.05 | [2.0.1](../conformance/station/v201/manual/TC_E_32_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_32_CS.toml) |
 | `TC_E_33_CS` | Check Transaction status - Without transactionId - with message in queue | E14.FR.06, E14.FR.07 | Not checked yet |
 | `TC_E_34_CS` | Check Transaction status - Without transactionId - without message in queue | E14.FR.06, E14.FR.08 | [2.0.1](../conformance/station/v201/TC_E_34_CS.toml), [2.1](../conformance/station/v21/TC_E_34_CS.toml) |
-| `TC_E_35_CS` | Stop transaction options - PowerPathClosed - Remote stop | E06.FR.06, E06.FR.15 | Not checked yet |
-| `TC_E_37_CS` | Stop transaction options - PowerPathClosed - EV side disconnect | E06.FR.06, E06.FR.15 | Not checked yet |
+| `TC_E_35_CS` | Stop transaction options - PowerPathClosed - Remote stop | E06.FR.06, E06.FR.15 | [2.0.1](../conformance/station/v201/manual/TC_E_35_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_35_CS.toml) |
+| `TC_E_37_CS` | Stop transaction options - PowerPathClosed - EV side disconnect | E06.FR.06, E06.FR.15 | [2.0.1](../conformance/station/v201/manual/TC_E_37_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_37_CS.toml) |
 | `TC_E_38_CS` | Local start transaction - EV not ready | use case E03 | Not checked yet |
-| `TC_E_39_CS` | Stop transaction options - Deauthorized - timeout | E06.FR.04, E06.FR.15 | Not checked yet |
+| `TC_E_39_CS` | Stop transaction options - Deauthorized - timeout | E06.FR.04, E06.FR.15 | [2.0.1](../conformance/station/v201/manual/TC_E_39_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_39_CS.toml) |
 | `TC_E_40_CS` | Offline Behaviour - Connection loss during transaction | E11.FR.01, E11.FR.02, E11.FR.06 | Not checked: Needs the connection to the station lost for a while; scripts have no step that drops or refuses it. |
-| `TC_E_41_CS` | Retry sending transaction message when failed - Max retry count reached | E13.FR.01, E13.FR.02, E13.FR.03, E13.FR.04 | Not checked yet |
-| `TC_E_42_CS` | Retry sending transaction message when failed - Success before reaching the max retry count | E13.FR.01, E13.FR.02, E13.FR.03 | Not checked yet |
+| `TC_E_41_CS` | Retry sending transaction message when failed - Max retry count reached | E13.FR.01, E13.FR.02, E13.FR.03, E13.FR.04 | [2.0.1](../conformance/station/v201/manual/TC_E_41_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_41_CS.toml) |
+| `TC_E_42_CS` | Retry sending transaction message when failed - Success before reaching the max retry count | E13.FR.01, E13.FR.02, E13.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_E_42_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_42_CS.toml) |
 | `TC_E_43_CS` | Offline Behaviour - Transaction during offline period | E12.FR.01, E12.FR.02, E12.FR.06 | Not checked: Needs the connection to the station lost for a while; scripts have no step that drops or refuses it. |
 | `TC_E_44_CS` | Offline Behaviour - Stop transaction during offline period | E08.FR.01, E08.FR.04, E08.FR.05, E08.FR.06, E08.FR.07, E08.FR.08 | Not checked: Needs the connection to the station lost for a while; scripts have no step that drops or refuses it. |
 | `TC_E_45_CS` | Offline Behaviour - Stop transaction during offline period - Same GroupId | E08.FR.02, E08.FR.04, E08.FR.05, E08.FR.06, E08.FR.07, E08.FR.08 | Not checked: Needs the connection to the station lost for a while; scripts have no step that drops or refuses it. |
 | `TC_E_46_CS` | End of charging process 15118 | E15.FR.04, E15.FR.05 | Not checked: Needs an EV that communicates with the station over ISO 15118. |
-| `TC_E_50_CS` | Retry sending transaction message when failed - Max retry count reached - CallError | E13.FR.01, E13.FR.02, E13.FR.03, E13.FR.04 | Not checked yet |
-| `TC_E_51_CS` | Retry sending transaction message when failed - Success before reaching the max retry count - CallError | E13.FR.01, E13.FR.02, E13.FR.03 | Not checked yet |
+| `TC_E_50_CS` | Retry sending transaction message when failed - Max retry count reached - CallError | E13.FR.01, E13.FR.02, E13.FR.03, E13.FR.04 | [2.0.1](../conformance/station/v201/manual/TC_E_50_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_50_CS.toml) |
+| `TC_E_51_CS` | Retry sending transaction message when failed - Success before reaching the max retry count - CallError | E13.FR.01, E13.FR.02, E13.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_E_51_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_51_CS.toml) |
 | `TC_E_52_CS` | Local start transaction - Authorization first - DisableRemoteAuthorization | C01.FR.02, C01.FR.05 | Not checked yet |
 | `TC_E_54_CS` | Stop transaction options - EVDisconnected - EV side (not able to charge IEC 61851-1 EV) | E06.FR.02, E06.FR.15 | Not checked yet |
-| `TC_E_100_CS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS specifies energy limit | E16.FR.02, E16.FR.05, E16.FR.06, E16.FR.08 | Not checked yet |
+| `TC_E_100_CS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS specifies energy limit | E16.FR.02, E16.FR.05, E16.FR.06, E16.FR.08 | [2.1](../conformance/station/v21/manual/TC_E_100_CS.toml) |
 | `TC_E_101_CS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS calculates costs (through CostUpdatedRequest) and CS specifies limit | E16.FR.03, E16.FR.05, E16.FR.06, E16.FR.08, E16.FR.11 | Not checked yet |
 | `TC_E_102_CS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS and CS both specify limits | E16.FR.02, E16.FR.03, E16.FR.04, E16.FR.05, E16.FR.06, E16.FR.08 | Not checked yet |
 | `TC_E_103_CS` (2.1 only) | Transactions with fixed cost, energy or time - CS calculates costs and CSMS specifies limit | E16.FR.02, E16.FR.05, E16.FR.06, E16.FR.08, E16.FR.11 | Not checked yet |
-| `TC_E_104_CS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS calculates costs (through TransactionEventResponse) and specifies limit | E16.FR.02, E16.FR.05, E16.FR.06, E16.FR.07, E16.FR.08, E16.FR.11 | Not checked yet |
+| `TC_E_104_CS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS calculates costs (through TransactionEventResponse) and specifies limit | E16.FR.02, E16.FR.05, E16.FR.06, E16.FR.07, E16.FR.08, E16.FR.11 | [2.1](../conformance/station/v21/manual/TC_E_104_CS.toml) |
 | `TC_E_105_CS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS specifies time limit | E16.FR.02, E16.FR.05, E16.FR.06, E16.FR.08, E16.FR.09 | Not checked yet |
 | `TC_E_106_CS` (2.1 only) | Transactions with fixed cost, energy or time - CS specifies energy limit | E16.FR.01, E16.FR.05, E16.FR.06 | Not checked yet |
 | `TC_E_107_CS` (2.1 only) | Transactions with fixed cost, energy or time - CS specifies time limit | E16.FR.01, E16.FR.05, E16.FR.06 | Not checked yet |
@@ -283,19 +283,19 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
-| `TC_F_01_CS` | Remote start transaction - Cable plugin first | F01.FR.03, F01.FR.04, F01.FR.05, F01.FR.13, F01.FR.17, F01.FR.19, F02.FR.01 | Not checked yet |
+| `TC_F_01_CS` | Remote start transaction - Cable plugin first | F01.FR.03, F01.FR.04, F01.FR.05, F01.FR.13, F01.FR.17, F01.FR.19, F02.FR.01 | [2.0.1](../conformance/station/v201/manual/TC_F_01_CS.toml), [2.1](../conformance/station/v21/manual/TC_F_01_CS.toml) |
 | `TC_F_02_CS` | Remote start transaction - Remote start first - AuthorizeRemoteStart is true | F02.FR.01, F01.FR.01 | Not checked yet |
 | `TC_F_03_CS` | Remote start transaction - Remote start first - AuthorizeRemoteStart is false | F02.FR.01, F01.FR.02 | Not checked yet |
 | `TC_F_04_CS` | Remote start transaction - Remote start first - Cable plugin timeout | F02.FR.01, E03.FR.01, E03.FR.05 | Not checked yet |
-| `TC_F_05_CS` | Remote unlock Connector - With ongoing transaction | F05.FR.01, F05.FR.02 | Not checked yet |
+| `TC_F_05_CS` | Remote unlock Connector - With ongoing transaction | F05.FR.01, F05.FR.02 | [2.0.1](../conformance/station/v201/manual/TC_F_05_CS.toml), [2.1](../conformance/station/v21/manual/TC_F_05_CS.toml) |
 | `TC_F_06_CS` | Remote unlock Connector - Without ongoing transaction - Accepted | F05.FR.01, F05.FR.04 | [2.0.1](../conformance/station/v201/TC_F_06_CS.toml), [2.1](../conformance/station/v21/TC_F_06_CS.toml) |
 | `TC_F_07_CS` | Remote unlock Connector - Without ongoing transaction - No cable connected | F05.FR.01, F05.FR.06 | [2.0.1](../conformance/station/v201/TC_F_07_CS.toml), [2.1](../conformance/station/v21/TC_F_07_CS.toml) |
-| `TC_F_08_CS` | Remote stop transaction - Success | F03.FR.02, F03.FR.03, F03.FR.07, F03.FR.09 | Not checked yet |
-| `TC_F_09_CS` | Remote stop transaction - Rejected | F03.FR.08 | Not checked yet |
+| `TC_F_08_CS` | Remote stop transaction - Success | F03.FR.02, F03.FR.03, F03.FR.07, F03.FR.09 | [2.0.1](../conformance/station/v201/manual/TC_F_08_CS.toml), [2.1](../conformance/station/v21/manual/TC_F_08_CS.toml) |
+| `TC_F_09_CS` | Remote stop transaction - Rejected | F03.FR.08 | [2.0.1](../conformance/station/v201/manual/TC_F_09_CS.toml), [2.1](../conformance/station/v21/manual/TC_F_09_CS.toml) |
 | `TC_F_10_CS` | Remote unlock Connector - Without ongoing transaction - UnknownConnector | F05.FR.03 | [2.0.1](../conformance/station/v201/TC_F_10_CS.toml), [2.1](../conformance/station/v21/TC_F_10_CS.toml) |
 | `TC_F_11_CS` | Trigger message - MeterValues - Specific EVSE | F06.FR.02, F06.FR.04, F06.FR.05, F06.FR.06, F06.FR.10 | [2.0.1](../conformance/station/v201/TC_F_11_CS.toml), [2.1](../conformance/station/v21/TC_F_11_CS.toml) |
 | `TC_F_12_CS` | Trigger message - MeterValues - All EVSE | F06.FR.04, F06.FR.05, F06.FR.06, F06.FR.10, F06.FR.11 | [2.0.1](../conformance/station/v201/TC_F_12_CS.toml), [2.1](../conformance/station/v21/TC_F_12_CS.toml) |
-| `TC_F_13_CS` | Trigger message - TransactionEvent - Specific EVSE | F06.FR.02, F06.FR.04, F06.FR.05, F06.FR.07, F06.FR.10 | Not checked yet |
+| `TC_F_13_CS` | Trigger message - TransactionEvent - Specific EVSE | F06.FR.02, F06.FR.04, F06.FR.05, F06.FR.07, F06.FR.10 | [2.0.1](../conformance/station/v201/manual/TC_F_13_CS.toml), [2.1](../conformance/station/v21/manual/TC_F_13_CS.toml) |
 | `TC_F_14_CS` | Trigger message - TransactionEvent - All EVSE | F06.FR.04, F06.FR.05, F06.FR.07, F06.FR.10, F06.FR.11 | Not checked yet |
 | `TC_F_15_CS` | Trigger message - LogStatusNotification - Idle | F06.FR.04, F06.FR.05, F06.FR.10, F06.FR.15 | [2.0.1](../conformance/station/v201/TC_F_15_CS.toml), [2.1](../conformance/station/v21/TC_F_15_CS.toml) |
 | `TC_F_16_CS` | Trigger message - LogStatusNotification - Uploading | F06.FR.04, F06.FR.05, F06.FR.10, F06.FR.14 | Not checked yet |
@@ -304,7 +304,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_F_19_CS` | Trigger message - FirmwareStatusNotification - Downloading | F06.FR.04, F06.FR.05, F06.FR.10, L01.FR.26 | Not checked yet |
 | `TC_F_20_CS` | Trigger message - Heartbeat | F06.FR.04, F06.FR.05, F06.FR.10 | [2.0.1](../conformance/station/v201/TC_F_20_CS.toml), [2.1](../conformance/station/v21/TC_F_20_CS.toml) |
 | `TC_F_23_CS` | Trigger message - StatusNotification - Specific EVSE - Available | F06.FR.02, F06.FR.04, F06.FR.05, F06.FR.10 | [2.0.1](../conformance/station/v201/TC_F_23_CS.toml), [2.1](../conformance/station/v21/TC_F_23_CS.toml) |
-| `TC_F_24_CS` | Trigger message - StatusNotification - Specific EVSE - Occupied | F06.FR.02, F06.FR.04, F06.FR.05, F06.FR.10 | Not checked yet |
+| `TC_F_24_CS` | Trigger message - StatusNotification - Specific EVSE - Occupied | F06.FR.02, F06.FR.04, F06.FR.05, F06.FR.10 | [2.0.1](../conformance/station/v201/manual/TC_F_24_CS.toml), [2.1](../conformance/station/v21/manual/TC_F_24_CS.toml) |
 | `TC_F_26_CS` | Trigger message - BootNotification - Rejected | F06.FR.04, F06.FR.05, F06.FR.17 | [2.0.1](../conformance/station/v201/TC_F_26_CS.toml), [2.1](../conformance/station/v21/TC_F_26_CS.toml) |
 | `TC_F_27_CS` | Trigger message - NotImplemented | F06.FR.08 | Not checked: For a station that lacks a feature kirby-ocpp has (the SummaryInventory report, a component criterion, a trigger, EVSE-specific reservations only, one charging rate unit, an additional charging purpose), so the check could not be verified against the emulator. |
 | `TC_F_100_CS` (2.1 only) | Trigger message - CustomTrigger | F06.FR.04, F06.FR.10, F06.FR.18, F06.FR.19 | Not checked yet |
@@ -313,8 +313,8 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
-| `TC_G_01_CS` | Connector status Notification - Available to Occupied | G01.FR.01, N07.FR.19 | Not checked yet |
-| `TC_G_02_CS` | Connector status Notification - Occupied to Available | G01.FR.01, N07.FR.19 | Not checked yet |
+| `TC_G_01_CS` | Connector status Notification - Available to Occupied | G01.FR.01, N07.FR.19 | [2.0.1](../conformance/station/v201/manual/TC_G_01_CS.toml), [2.1](../conformance/station/v21/manual/TC_G_01_CS.toml) |
+| `TC_G_02_CS` | Connector status Notification - Occupied to Available | G01.FR.01, N07.FR.19 | [2.0.1](../conformance/station/v201/manual/TC_G_02_CS.toml), [2.1](../conformance/station/v21/manual/TC_G_02_CS.toml) |
 | `TC_G_03_CS` | Change Availability EVSE - Operative to inoperative | G03.FR.01, G03.FR.02, G03.FR.04, G03.FR.06 | [2.0.1](../conformance/station/v201/TC_G_03_CS.toml), [2.1](../conformance/station/v21/TC_G_03_CS.toml) |
 | `TC_G_04_CS` | Change Availability EVSE - Inoperative to operative | G03.FR.01, G03.FR.02, G03.FR.04, G03.FR.07 | [2.0.1](../conformance/station/v201/TC_G_04_CS.toml), [2.1](../conformance/station/v21/TC_G_04_CS.toml) |
 | `TC_G_05_CS` | Change Availability Charging Station - Operative to inoperative | G04.FR.01, G04.FR.02, G04.FR.03, G04.FR.05, G04.FR.07 | [2.0.1](../conformance/station/v201/TC_G_05_CS.toml), [2.1](../conformance/station/v21/TC_G_05_CS.toml) |
@@ -323,13 +323,13 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_G_08_CS` | Change Availability Connector - Inoperative to operative | G03.FR.01, G03.FR.02, G03.FR.04, G03.FR.07 | [2.0.1](../conformance/station/v201/TC_G_08_CS.toml), [2.1](../conformance/station/v21/TC_G_08_CS.toml) |
 | `TC_G_09_CS` | Change Availability EVSE - Operative to operative | G03.FR.01, G03.FR.02, G03.FR.03, G03.FR.04 | [2.0.1](../conformance/station/v201/TC_G_09_CS.toml), [2.1](../conformance/station/v21/TC_G_09_CS.toml) |
 | `TC_G_10_CS` | Change Availability EVSE - Inoperative to inoperative | G03.FR.01, G03.FR.02, G03.FR.03, G03.FR.04 | [2.0.1](../conformance/station/v201/TC_G_10_CS.toml), [2.1](../conformance/station/v21/TC_G_10_CS.toml) |
-| `TC_G_11_CS` | Change Availability EVSE - With ongoing transaction | G03.FR.01, G03.FR.02, G03.FR.04, G03.FR.05 | Not checked yet |
+| `TC_G_11_CS` | Change Availability EVSE - With ongoing transaction | G03.FR.01, G03.FR.02, G03.FR.04, G03.FR.05 | [2.0.1](../conformance/station/v201/manual/TC_G_11_CS.toml), [2.1](../conformance/station/v21/manual/TC_G_11_CS.toml) |
 | `TC_G_12_CS` | Change Availability Charging Station - Operative to operative | G04.FR.01, G04.FR.02, G04.FR.03, G04.FR.04, G04.FR.05 | [2.0.1](../conformance/station/v201/TC_G_12_CS.toml), [2.1](../conformance/station/v21/TC_G_12_CS.toml) |
 | `TC_G_13_CS` | Change Availability Charging Station - Inoperative to inoperative | G04.FR.01, G04.FR.02, G04.FR.03, G04.FR.04, G04.FR.05 | [2.0.1](../conformance/station/v201/TC_G_13_CS.toml), [2.1](../conformance/station/v21/TC_G_13_CS.toml) |
-| `TC_G_14_CS` | Change Availability Charging Station - With ongoing transaction | G04.FR.01, G04.FR.02, G04.FR.03, G04.FR.05, G04.FR.06 | Not checked yet |
+| `TC_G_14_CS` | Change Availability Charging Station - With ongoing transaction | G04.FR.01, G04.FR.02, G04.FR.03, G04.FR.05, G04.FR.06 | [2.0.1](../conformance/station/v201/manual/TC_G_14_CS.toml), [2.1](../conformance/station/v21/manual/TC_G_14_CS.toml) |
 | `TC_G_15_CS` | Change Availability Connector - Operative to operative | G03.FR.01, G03.FR.02, G03.FR.03, G03.FR.04 | [2.0.1](../conformance/station/v201/TC_G_15_CS.toml), [2.1](../conformance/station/v21/TC_G_15_CS.toml) |
 | `TC_G_16_CS` | Change Availability Connector - Inoperative to inoperative | G03.FR.01, G03.FR.02, G03.FR.03, G03.FR.04 | [2.0.1](../conformance/station/v201/TC_G_16_CS.toml), [2.1](../conformance/station/v21/TC_G_16_CS.toml) |
-| `TC_G_17_CS` | Change Availability Connector - With ongoing transaction | G03.FR.01, G03.FR.02, G03.FR.04, G03.FR.05 | Not checked yet |
+| `TC_G_17_CS` | Change Availability Connector - With ongoing transaction | G03.FR.01, G03.FR.02, G03.FR.04, G03.FR.05 | [2.0.1](../conformance/station/v201/manual/TC_G_17_CS.toml), [2.1](../conformance/station/v21/manual/TC_G_17_CS.toml) |
 | `TC_G_18_CS` | Change Availability EVSE - state persists across reboot | G03.FR.08, G01.FR.01 | [2.0.1](../conformance/station/v201/TC_G_18_CS.toml), [2.1](../conformance/station/v21/TC_G_18_CS.toml) |
 | `TC_G_19_CS` | Change Availability Connector - state persists across reboot | G03.FR.08 | [2.0.1](../conformance/station/v201/TC_G_19_CS.toml), [2.1](../conformance/station/v21/TC_G_19_CS.toml) |
 | `TC_G_20_CS` | Connector status Notification - Lock Failure | G05.FR.01, G05.FR.02 | Not checked yet |
@@ -396,14 +396,14 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
 | `TC_J_01_CS` | Clock-aligned Meter Values - No transaction ongoing | J01.FR.01, J01.FR.02, J01.FR.03, J01.FR.06, J01.FR.07, J01.FR.08, J01.FR.14, J01.FR.15 | [2.0.1](../conformance/station/v201/TC_J_01_CS.toml), [2.1](../conformance/station/v21/TC_J_01_CS.toml) |
-| `TC_J_02_CS` | Clock-aligned Meter Values - Transaction ongoing | J01.FR.01, J01.FR.02, J01.FR.03, J01.FR.06, J01.FR.07, J01.FR.08, J01.FR.14, J01.FR.15 | Not checked yet |
-| `TC_J_03_CS` | Clock-aligned Meter Values - EventType Ended | J01.FR.01, J01.FR.02, J01.FR.03, J01.FR.06, J01.FR.07, J01.FR.08, J01.FR.14, J01.FR.15, E06.FR.11, E06.FR.17, E07.FR.08, E07.FR.13, E08.FR.09, E09.FR.05, E10.FR.04, E12.FR.07 | Not checked yet |
+| `TC_J_02_CS` | Clock-aligned Meter Values - Transaction ongoing | J01.FR.01, J01.FR.02, J01.FR.03, J01.FR.06, J01.FR.07, J01.FR.08, J01.FR.14, J01.FR.15 | [2.0.1](../conformance/station/v201/manual/TC_J_02_CS.toml), [2.1](../conformance/station/v21/manual/TC_J_02_CS.toml) |
+| `TC_J_03_CS` | Clock-aligned Meter Values - EventType Ended | J01.FR.01, J01.FR.02, J01.FR.03, J01.FR.06, J01.FR.07, J01.FR.08, J01.FR.14, J01.FR.15, E06.FR.11, E06.FR.17, E07.FR.08, E07.FR.13, E08.FR.09, E09.FR.05, E10.FR.04, E12.FR.07 | [2.0.1](../conformance/station/v201/manual/TC_J_03_CS.toml), [2.1](../conformance/station/v21/manual/TC_J_03_CS.toml) |
 | `TC_J_04_CS` | Clock-aligned Meter Values - Signed | J01.FR.21 | Not checked yet |
 | `TC_J_06_CS` | Clock-aligned Meter Values - No Meter Values during transaction | use case J01 | Not checked yet |
-| `TC_J_07_CS` | Sampled Meter Values - EventType Started - EVSE known | J02.FR.01, J02.FR.02, J02.FR.03, J02.FR.04, J02.FR.10, E01.FR.09, E02.FR.09, E03.FR.07, E04.FR.05, E05.FR.05 | Not checked yet |
-| `TC_J_08_CS` | Sampled Meter Values - Context Transaction.Begin - EVSE not known | J02.FR.01, J02.FR.02, J02.FR.03, J02.FR.04, J02.FR.10, E01.FR.16, E01.FR.17, E03.FR.11, E04.FR.11, E05.FR.08 | Not checked yet |
-| `TC_J_09_CS` | Sampled Meter Values - EventType Updated | J02.FR.01, J02.FR.02, J02.FR.03, J02.FR.04, J02.FR.10, J02.FR.11, J02.FR.14, E02.FR.10, E02.FR.11, E03.FR.08, E03.FR.09, E04.FR.06, E04.FR.09, E11.FR.03, E11.FR.06, E12.FR.03, E12.FR.06 | Not checked yet |
-| `TC_J_10_CS` | Sampled Meter Values - EventType Ended | J02.FR.01, J02.FR.02, J02.FR.03, J02.FR.04, J02.FR.10, E06.FR.11, E07.FR.08, E08.FR.09, E09.FR.05, E10.FR.04, E12.FR.07 | Not checked yet |
+| `TC_J_07_CS` | Sampled Meter Values - EventType Started - EVSE known | J02.FR.01, J02.FR.02, J02.FR.03, J02.FR.04, J02.FR.10, E01.FR.09, E02.FR.09, E03.FR.07, E04.FR.05, E05.FR.05 | [2.0.1](../conformance/station/v201/manual/TC_J_07_CS.toml), [2.1](../conformance/station/v21/manual/TC_J_07_CS.toml) |
+| `TC_J_08_CS` | Sampled Meter Values - Context Transaction.Begin - EVSE not known | J02.FR.01, J02.FR.02, J02.FR.03, J02.FR.04, J02.FR.10, E01.FR.16, E01.FR.17, E03.FR.11, E04.FR.11, E05.FR.08 | [2.0.1](../conformance/station/v201/manual/TC_J_08_CS.toml), [2.1](../conformance/station/v21/manual/TC_J_08_CS.toml) |
+| `TC_J_09_CS` | Sampled Meter Values - EventType Updated | J02.FR.01, J02.FR.02, J02.FR.03, J02.FR.04, J02.FR.10, J02.FR.11, J02.FR.14, E02.FR.10, E02.FR.11, E03.FR.08, E03.FR.09, E04.FR.06, E04.FR.09, E11.FR.03, E11.FR.06, E12.FR.03, E12.FR.06 | [2.0.1](../conformance/station/v201/manual/TC_J_09_CS.toml), [2.1](../conformance/station/v21/manual/TC_J_09_CS.toml) |
+| `TC_J_10_CS` | Sampled Meter Values - EventType Ended | J02.FR.01, J02.FR.02, J02.FR.03, J02.FR.04, J02.FR.10, E06.FR.11, E07.FR.08, E08.FR.09, E09.FR.05, E10.FR.04, E12.FR.07 | [2.0.1](../conformance/station/v201/manual/TC_J_10_CS.toml), [2.1](../conformance/station/v21/manual/TC_J_10_CS.toml) |
 | `TC_J_11_CS` | Sampled Meter Values - Signed | J02.FR.21 | Not checked yet |
 
 ## K Smart charging

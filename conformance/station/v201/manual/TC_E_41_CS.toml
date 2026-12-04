@@ -1,0 +1,190 @@
+name = "TC_E_41_CS"
+ocpp_version = "2.0.1"
+description = "Retry sending transaction message when failed - Max retry count reached"
+tags = ["station-check", "ocpp2.0.1", "manual"]
+check_schemas = true
+
+# Needs a station with a local authorization method, without a transaction. Configuration State:
+# OCPPCommCtrlr.MessageAttempts[TransactionEvent] 2, OCPPCommCtrlr.MessageAttemptInterval
+# [TransactionEvent] 1. TxStartPoint is pinned to PowerPathClosed and AuthCtrlr.LocalPreAuthorize
+# to false; the idToken is presented before the EV is connected, so the unanswered
+# TransactionEvent is the one that starts the transaction. The central system leaves every
+# transmission unanswered. The check counts the transmissions of that message (same seqNo) and
+# then checks that no further one follows within `retry_window_ms` (35 s: the next interval plus
+# a MessageTimeout of 30 s; pass `--var retry_window_ms=<ms>` for another
+# OCPPCommCtrlr.MessageTimeout). Each retry comes after the MessageTimeout, so the check needs a
+# `--timeout` of at least 120 s. The intervals
+# between the transmissions are not checked. The check clears the authorization cache first, so
+# that the station asks for the idToken with an Authorize. Each pinned variable is read, set and
+# restored. The cleanup ends the transaction with RequestStopTransaction and asks to disconnect
+# the EV, also after a failed step.
+[vars]
+station = "CP-1"
+evse_id = 1
+connector_id = 1
+id_token = "E41A0001"
+id_token_type = "ISO14443"
+retry_window_ms = 35000
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "TxStartPoint read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { tx_start_point = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "LocalPreAuthorize read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { local_pre_authorize = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "MessageAttempts[TransactionEvent] read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "MessageAttempts", instance = "TransactionEvent" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { message_attempts = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "MessageAttemptInterval[TransactionEvent] read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "MessageAttemptInterval", instance = "TransactionEvent" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { message_attempt_interval = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "configuration set"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "PowerPathClosed" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "false" },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "MessageAttempts", instance = "TransactionEvent" }, attributeValue = "2" },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "MessageAttemptInterval", instance = "TransactionEvent" }, attributeValue = "1" },
+] }
+expect_payload = { setVariableResult = { "$size" = 4, "$every" = { attributeStatus = "Accepted" } } }
+
+[[steps]]
+name = "authorization cache cleared"
+action = "call"
+station = "${station}"
+call = "ClearCache"
+expect_payload = { status = { "$in" = ["Accepted", "Rejected"] } }
+
+[[steps]]
+name = "idToken presented"
+action = "manual_action"
+station = "${station}"
+text = "Without connecting an EV, present idToken ${id_token} (${id_token_type}) at EVSE ${evse_id}."
+call = "Authorize"
+payload_contains = { idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "transaction messages left unanswered"
+action = "inject_fault"
+station = "${station}"
+call = "TransactionEvent"
+kind = "silence"
+times = 2
+
+[[steps]]
+name = "EV connected"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to EVSE ${evse_id}, connector ${connector_id}."
+call = "TransactionEvent"
+payload_contains = { eventType = "Started", idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+capture = { transaction_id = "/transactionInfo/transactionId", retried_seq_no = "/seqNo" }
+example = { action = "plug", evse = "${evse_id}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "transaction message sent again"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "EV connected"
+payload_contains = { eventType = "Started", seqNo = "${retried_seq_no}", transactionInfo = { transactionId = "${transaction_id}" } }
+timeout_ms = 90000
+
+[[steps]]
+name = "no further transmission of the message"
+action = "expect_no_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "transaction message sent again"
+payload_contains = { eventType = "Started", seqNo = "${retried_seq_no}", transactionInfo = { transactionId = "${transaction_id}" } }
+within_ms = "${retry_window_ms}"
+
+[[steps]]
+name = "connector reported occupied"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "idToken presented"
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Occupied" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Occupied", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000
+
+[[cleanup]]
+name = "transaction stopped remotely"
+action = "call"
+station = "${station}"
+call = "RequestStopTransaction"
+payload = { transactionId = "${transaction_id}" }
+
+[[cleanup]]
+name = "EV disconnected"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from EVSE ${evse_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}", connectorId = "${connector_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "unplug", evse = "${evse_id}" }
+timeout_ms = 300000
+
+[[cleanup]]
+name = "transaction ended"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "transaction stopped remotely"
+payload_contains = { eventType = "Ended", transactionInfo = { transactionId = "${transaction_id}" } }
+timeout_ms = 30000
+
+[[cleanup]]
+name = "configuration restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "${tx_start_point}" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "${local_pre_authorize}" },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "MessageAttempts", instance = "TransactionEvent" }, attributeValue = "${message_attempts}" },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "MessageAttemptInterval", instance = "TransactionEvent" }, attributeValue = "${message_attempt_interval}" },
+] }
+expect_payload = { setVariableResult = { "$size" = 4, "$every" = { attributeStatus = "Accepted" } } }
