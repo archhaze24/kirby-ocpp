@@ -1,0 +1,25 @@
+name = "TC_B_28_CS"
+ocpp_version = "2.1"
+description = "Reset EVSE - Not Supported"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# For a station that cannot reset a single EVSE (EVSE.AllowReset false or absent). Needs a
+# station without a transaction.
+[vars]
+station = "CP-1"
+evse_id = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "EVSE reset rejected"
+action = "call"
+station = "${station}"
+call = "Reset"
+payload = { type = "OnIdle", evseId = "${evse_id}" }
+expect_payload = { status = "Rejected" }
