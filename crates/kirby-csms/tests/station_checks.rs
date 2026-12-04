@@ -297,19 +297,72 @@ struct Run {
     report: Value,
     /// The last lines `kirby-csms` printed.
     output: String,
+    /// The station's last log lines and the frames it sent or received, for a failure.
+    station_log: String,
     elapsed: Duration,
 }
 
 impl Run {
     fn describe(&self) -> String {
         format!(
-            "exit {:?} after {:?}\nreport: {}\n{}",
+            "exit {:?} after {:?}\nreport: {}\n{}\nstation:\n{}",
             self.status.code(),
             self.elapsed,
             failures(&self.report),
-            self.output
+            self.output,
+            self.station_log
         )
     }
+}
+
+/// Most station lines kept for a failure message.
+const STATION_LOG_LINES: usize = 120;
+
+/// Collects the station's log lines and a one-line summary of each frame, the newest
+/// [`STATION_LOG_LINES`] of them.
+fn collect_station_log(
+    mut events: tokio::sync::broadcast::Receiver<kirby_ocpp_core::station::Event>,
+) -> (
+    Arc<Mutex<std::collections::VecDeque<String>>>,
+    tokio::task::JoinHandle<()>,
+) {
+    use kirby_ocpp_core::station::Event;
+    use tokio::sync::broadcast::error::RecvError;
+    let lines = Arc::new(Mutex::new(std::collections::VecDeque::new()));
+    let sink = Arc::clone(&lines);
+    let task = tokio::spawn(async move {
+        loop {
+            let line = match events.recv().await {
+                Ok(Event::Log(record)) => format!(
+                    "{} {:?} {}",
+                    record.ts.format("%H:%M:%S%.3f"),
+                    record.level,
+                    record.text
+                ),
+                Ok(Event::Frame(frame)) => format!(
+                    "{} {:?} {} {}",
+                    frame.ts.format("%H:%M:%S%.3f"),
+                    frame.direction,
+                    frame.action.as_deref().unwrap_or("-"),
+                    frame
+                        .frame
+                        .to_string()
+                        .chars()
+                        .take(160)
+                        .collect::<String>()
+                ),
+                Ok(Event::StateChanged) => continue,
+                Err(RecvError::Lagged(lost)) => format!("({lost} events lost)"),
+                Err(RecvError::Closed) => break,
+            };
+            let mut lines = sink.lock().unwrap();
+            if lines.len() == STATION_LOG_LINES {
+                lines.pop_front();
+            }
+            lines.push_back(line);
+        }
+    });
+    (lines, task)
 }
 
 /// Starts `kirby-csms` with `args` (and `--var station=<id> --report <report>`), prepares a
@@ -334,6 +387,7 @@ async fn run_checks(
     all.extend(args.iter().cloned());
     let (mut csms, addr) = Csms::start(&all).await;
     let (handle, join) = Station2::spawn(config(&addr, protocol, id), Arc::new(SystemClock));
+    let (station_lines, station_task) = collect_station_log(handle.subscribe());
     let cancel = CancelToken::new();
     let (booted, early): (Vec<&Prep>, Vec<&Prep>) = before
         .iter()
@@ -381,6 +435,14 @@ async fn run_checks(
     let elapsed = started.elapsed();
     handle.shutdown().await.ok();
     join.await.ok();
+    station_task.abort();
+    let station_log = station_lines
+        .lock()
+        .unwrap()
+        .iter()
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n");
     let report = std::fs::read_to_string(report)
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
@@ -389,6 +451,7 @@ async fn run_checks(
         status,
         report,
         output: csms.dump(),
+        station_log,
         elapsed,
     }
 }
