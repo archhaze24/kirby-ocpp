@@ -879,9 +879,18 @@ fn lint(
         wrong.push("a check in `manual/` without `manual_action`".to_owned());
     }
     // After a Reset the station is still known as booted: the next command must wait for the
-    // BootNotification that follows that Reset.
+    // BootNotification that follows that Reset. A Reset the check expects to be refused
+    // (`status` other than Accepted or Scheduled) reboots nothing and needs no barrier.
     for (at, step) in all.iter().enumerate() {
         if str_of(step, "action") != Some("call") || calls_of(step) != ["Reset"] {
+            continue;
+        }
+        let refused = step
+            .get("expect_payload")
+            .and_then(|payload| payload.get("status"))
+            .and_then(|status| status.as_str())
+            .is_some_and(|status| status != "Accepted" && status != "Scheduled");
+        if refused {
             continue;
         }
         let reset = str_of(step, "name").unwrap_or_default();
