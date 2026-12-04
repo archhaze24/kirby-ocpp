@@ -1,0 +1,19 @@
+name = "TC_I_101_CSMS"
+ocpp_version = "2.1"
+description = "Set Default Tariff - startTimeOfDay, endTimeOfDay"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the station will accept the tariff"
+action = "reply"
+call = "SetDefaultTariff"
+result = { status = "Accepted" }
+must_fire = true
+
+[[steps]]
+name = "the CSMS sets a default tariff with an energy price for a time of day"
+action = "manual_action"
+text = "At the CSMS, set a default tariff on EVSE 0 of station ${station_id} with validFrom and an energy price limited to a time of day (startTimeOfDay and endTimeOfDay, hh:mm)."
+call = "SetDefaultTariff"
+match = { evseId = 0, tariff = { tariffId = { "$type" = "string" }, validFrom = { "$datetime" = true }, energy = { prices = { "$contains" = [{ priceKwh = { "$type" = "number" }, conditions = { startTimeOfDay = { "$type" = "string" }, endTimeOfDay = { "$type" = "string" } } }] } } } }
+example = { evseId = 0, tariff = { tariffId = "TARIFF-DAY", currency = "EUR", validFrom = "2026-01-01T00:00:00Z", energy = { prices = [{ priceKwh = 0.25, conditions = { startTimeOfDay = "07:00", endTimeOfDay = "23:00" } }] } } }

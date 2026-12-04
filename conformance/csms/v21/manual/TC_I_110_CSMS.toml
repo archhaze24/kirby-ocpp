@@ -1,0 +1,50 @@
+name = "TC_I_110_CSMS"
+ocpp_version = "2.1"
+description = "Clear Tariffs - DefaultTariff"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the station will accept the tariff"
+action = "reply"
+call = "SetDefaultTariff"
+result = { status = "Accepted" }
+must_fire = true
+
+[[steps]]
+name = "the CSMS sets a default tariff on EVSE 0"
+action = "manual_action"
+text = "At the CSMS, set a default tariff on EVSE 0 of station ${station_id}."
+call = "SetDefaultTariff"
+match = { evseId = 0, tariff = { tariffId = { "$type" = "string" } } }
+example = { evseId = 0, tariff = { tariffId = "TARIFF-CLEAR", currency = "EUR", energy = { prices = [{ priceKwh = 0.25 }] } } }
+capture = { tariff_id = "/tariff/tariffId" }
+
+[[steps]]
+name = "the station will clear that tariff"
+action = "reply"
+call = "ClearTariffs"
+result = { clearTariffsResult = [{ tariffId = "${tariff_id}", status = "Accepted" }] }
+must_fire = true
+
+[[steps]]
+name = "the CSMS clears only that tariff"
+action = "manual_action"
+text = "At the CSMS, clear only tariff ${tariff_id} on station ${station_id}."
+call = "ClearTariffs"
+match = { tariffIds = ["${tariff_id}"] }
+example = { tariffIds = ["${tariff_id}"] }
+
+[[steps]]
+name = "the station will answer that no tariff is left"
+action = "reply"
+call = "ClearTariffs"
+result = { clearTariffsResult = [{ status = "NoTariff" }] }
+must_fire = true
+
+[[steps]]
+name = "the CSMS clears all tariffs"
+action = "manual_action"
+text = "At the CSMS, clear all tariffs on station ${station_id}."
+call = "ClearTariffs"
+match = { tariffIds = { "$exists" = false } }
+example = {}

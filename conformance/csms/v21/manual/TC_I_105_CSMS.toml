@@ -1,0 +1,19 @@
+name = "TC_I_105_CSMS"
+ocpp_version = "2.1"
+description = "Set Default Tariff - TariffConditionsSupported is false"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the station will answer that it does not support tariff conditions"
+action = "reply"
+call = "SetDefaultTariff"
+result = { status = "ConditionNotSupported" }
+must_fire = true
+
+[[steps]]
+name = "the CSMS sets a default tariff with peak and off-peak energy prices"
+action = "manual_action"
+text = "At the CSMS, set a default tariff on EVSE 0 of station ${station_id} with validFrom, an energy price for peak hours and one for the other hours (startTimeOfDay and endTimeOfDay, hh:mm). The station answers ConditionNotSupported."
+call = "SetDefaultTariff"
+match = { evseId = 0, tariff = { tariffId = { "$type" = "string" }, validFrom = { "$datetime" = true }, energy = { prices = { "$contains" = [{ priceKwh = { "$type" = "number" }, conditions = { startTimeOfDay = { "$type" = "string" }, endTimeOfDay = { "$type" = "string" } } }, { priceKwh = { "$type" = "number" }, conditions = { startTimeOfDay = { "$type" = "string" }, endTimeOfDay = { "$type" = "string" } } }] } } } }
+example = { evseId = 0, tariff = { tariffId = "TARIFF-PEAK", currency = "EUR", validFrom = "2026-01-01T00:00:00Z", energy = { prices = [{ priceKwh = 0.35, conditions = { startTimeOfDay = "17:00", endTimeOfDay = "21:00" } }, { priceKwh = 0.2, conditions = { startTimeOfDay = "21:00", endTimeOfDay = "17:00" } }] } } }
