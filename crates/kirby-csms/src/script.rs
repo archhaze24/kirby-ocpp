@@ -39,7 +39,8 @@
 //! payload) and `wait_call` (from the matched CALL payload). `${name}` is substituted at run
 //! time in `station`, `expect_status` and the JSON of `payload`, `payload_contains`,
 //! `expect_payload` and `respond`/`inject_fault` payloads. Action names (`call`) and typed
-//! fields (`ms`, `times`, `timeout_ms`, `count`, `booted`) are never substituted. `call` also
+//! fields (`ms`, `times`, `timeout_ms`, `count`, `booted`) are never substituted; `within_ms`
+//! may be one whole `"${name}"`, read when the step runs. `call` also
 //! takes `expect_payload = { ... }`: a JSON subset the CALLRESULT payload must contain.
 //! `payload_contains` and `expect_payload` take the match operators of emulator scenarios
 //! (`$exists`, `$in`, `$or`, ...), checked when the script loads.
@@ -133,6 +134,37 @@ fn call_names<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>,
     }
 }
 
+/// `within_ms` of `expect_no_call`: milliseconds, or one `${name}` read when the step runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WindowMs {
+    Ms(u64),
+    Var(String),
+}
+
+fn window_ms<'de, D: Deserializer<'de>>(deserializer: D) -> Result<WindowMs, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Raw {
+        Ms(u64),
+        Text(String),
+    }
+    let wrong = || {
+        serde::de::Error::custom(
+            "`within_ms` must be a number of milliseconds or one variable such as \"${window_ms}\"",
+        )
+    };
+    match Raw::deserialize(deserializer) {
+        Ok(Raw::Ms(ms)) => Ok(WindowMs::Ms(ms)),
+        Ok(Raw::Text(text)) => text
+            .strip_prefix("${")
+            .and_then(|rest| rest.strip_suffix('}'))
+            .filter(|name| vars::is_valid_name(name))
+            .map(|name| WindowMs::Var(name.to_owned()))
+            .ok_or_else(wrong),
+        Err(_) => Err(wrong()),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Script {
     pub name: String,
@@ -208,7 +240,8 @@ pub enum Action {
         payload_contains: Option<Value>,
         #[serde(default)]
         after: Option<String>,
-        within_ms: u64,
+        #[serde(deserialize_with = "window_ms")]
+        within_ms: WindowMs,
     },
     /// Send a CALL and check its answer.
     Call {
@@ -705,8 +738,8 @@ fn validate(action: &Action) -> Result<(), String> {
             within_ms,
         } => {
             match *within_ms {
-                0 => return bad("`within_ms` must be positive"),
-                ms if ms > MAX_WAIT_MS => {
+                WindowMs::Ms(0) => return bad("`within_ms` must be positive"),
+                WindowMs::Ms(ms) if ms > MAX_WAIT_MS => {
                     return bad("`within_ms` must be at most 86400000 (one day)");
                 }
                 _ => {}
@@ -2341,6 +2374,7 @@ impl Runner<'_> {
                 after,
                 within_ms,
             } => {
+                let within_ms = self.window_ms(within_ms)?;
                 let station = self.sub_opt(station.as_deref())?;
                 let contains = self.pattern("payload_contains", payload_contains.as_ref())?;
                 let mark = self.since(after.as_deref(), start);
@@ -2353,7 +2387,7 @@ impl Runner<'_> {
                 let call = calls.join(" or ");
                 let failed = match self
                     .backlog
-                    .expect_none(&want, mark, Duration::from_millis(*within_ms))
+                    .expect_none(&want, mark, Duration::from_millis(within_ms))
                     .await
                 {
                     Ok(()) => return Ok(()),
@@ -2661,6 +2695,30 @@ impl Runner<'_> {
 
     fn sub_opt(&self, station: Option<&str>) -> Result<Option<String>, String> {
         station.map(|s| self.sub_str("station", s)).transpose()
+    }
+
+    /// The milliseconds of `within_ms`: as written, or the value of its variable (a number,
+    /// or a string of digits as `--var` gives it).
+    fn window_ms(&self, window: &WindowMs) -> Result<u64, String> {
+        let name = match window {
+            WindowMs::Ms(ms) => return Ok(*ms),
+            WindowMs::Var(name) => name,
+        };
+        let value = self
+            .vars
+            .get(name)
+            .ok_or_else(|| format!("`within_ms`: unknown variable `{name}`"))?;
+        let ms = match value {
+            Value::Number(number) => number.as_u64(),
+            Value::String(text) => text.parse::<u64>().ok(),
+            _ => None,
+        };
+        ms.filter(|ms| (1..=MAX_WAIT_MS).contains(ms)).ok_or_else(|| {
+            format!(
+                "`within_ms`: variable `{name}` is {}, not a number of milliseconds from 1 to 86400000",
+                vars::clip_json(value)
+            )
+        })
     }
 
     /// Stores the values of `payload` at the pointers as variables.
@@ -3393,6 +3451,23 @@ call = "Heartbeat"
         assert!(e.contains("`station` must not be empty"), "{e}");
         let e = step("within_ms = 5\nafter = \"\"\n").unwrap_err();
         assert!(e.contains("`after` must not be empty"), "{e}");
+        // One variable, read when the step runs.
+        let script = step("within_ms = \"${window_ms}\"\n").unwrap();
+        assert!(matches!(
+            &script.steps[0].action,
+            Action::ExpectNoCall { within_ms: WindowMs::Var(name), .. } if name == "window_ms"
+        ));
+        for bad in [
+            "\"5000\"",
+            "\"${a}${b}\"",
+            "\"x${a}\"",
+            "\"${}\"",
+            "-1",
+            "true",
+        ] {
+            let e = step(&format!("within_ms = {bad}\n")).unwrap_err();
+            assert!(e.contains("one variable such as"), "{bad}: {e}");
+        }
     }
 
     #[test]

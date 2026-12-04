@@ -384,6 +384,51 @@ timeout_ms = 2000
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn expect_no_call_reads_its_window_from_a_variable() {
+    let report = run_with_station(
+        r#"
+name = "window from a variable"
+[vars]
+number_ms = 200
+text_ms = "150"
+bad_ms = "soon"
+[[steps]]
+action = "wait_station"
+station = "CP-1"
+booted = true
+[[steps]]
+action = "expect_no_call"
+call = "DataTransfer"
+within_ms = "${number_ms}"
+[[steps]]
+action = "expect_no_call"
+call = "DataTransfer"
+within_ms = "${text_ms}"
+[[steps]]
+action = "expect_no_call"
+call = "DataTransfer"
+within_ms = "${bad_ms}"
+[[cleanup]]
+action = "expect_no_call"
+call = "DataTransfer"
+within_ms = "${unset_ms}"
+"#,
+        |station| async move { station },
+    )
+    .await;
+    assert!(!report.passed, "{report:#?}");
+    assert_eq!(status(&report, 1), &StepStatus::Passed, "{report:#?}");
+    assert_eq!(status(&report, 2), &StepStatus::Passed, "{report:#?}");
+    let reason = reason(&report, 3);
+    assert!(
+        reason.contains("variable `bad_ms` is \"soon\", not a number of milliseconds"),
+        "{reason}"
+    );
+    // An unset variable skips a cleanup step, as in any other field.
+    assert_eq!(status(&report, 4), &StepStatus::Skipped, "{report:#?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn expect_no_call_passes_quietly_and_fails_naming_the_call() {
     let started = Instant::now();
     let report = run_with_station(
