@@ -16,18 +16,18 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [F Remote control](#f-remote-control) | 15 | 15 | 16 | 16 |
 | [G Availability](#g-availability) | 10 | 10 | 10 | 10 |
 | [H Reservation](#h-reservation) | 9 | 8 | 9 | 8 |
-| [I Tariff and cost](#i-tariff-and-cost) | 2 | 0 | 12 | 0 |
+| [I Tariff and cost](#i-tariff-and-cost) | 2 | 0 | 12 | 3 |
 | [J Meter values](#j-meter-values) | 9 | 7 | 9 | 7 |
 | [K Smart charging](#k-smart-charging) | 32 | 27 | 45 | 31 |
 | [L Firmware management](#l-firmware-management) | 19 | 0 | 19 | 0 |
-| [M ISO 15118 certificate management](#m-iso-15118-certificate-management) | 18 | 15 | 20 | 15 |
+| [M ISO 15118 certificate management](#m-iso-15118-certificate-management) | 18 | 15 | 20 | 16 |
 | [N Diagnostics](#n-diagnostics) | 30 | 0 | 36 | 0 |
 | [O Display message](#o-display-message) | 21 | 0 | 23 | 0 |
 | [P Data transfer](#p-data-transfer) | 2 | 2 | 2 | 2 |
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 13 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 2 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 2 | 0 |
-| All | 251 | 144 | 329 | 149 |
+| All | 251 | 144 | 329 | 153 |
 
 ## A Security
 
@@ -221,12 +221,12 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | --- | --- | --- | --- |
 | `TC_I_01_CSMS` | Show EV Driver running total cost during charging - costUpdatedRequest | I02.FR.01 | Not checked yet |
 | `TC_I_02_CSMS` | Show EV Driver Final Total Cost After Charging | I03.FR.02 | Not checked yet |
-| `TC_I_101_CSMS` (2.1 only) | Set Default Tariff - startTimeOfDay, endTimeOfDay | use case I07, I12 | Not checked yet |
+| `TC_I_101_CSMS` (2.1 only) | Set Default Tariff - startTimeOfDay, endTimeOfDay | use case I07, I12 | [2.1](../conformance/csms/v21/manual/TC_I_101_CSMS.toml) |
 | `TC_I_102_CSMS` (2.1 only) | Set Default Tariff - TariffMaxElements | use case I07, I11 | Not checked yet |
-| `TC_I_105_CSMS` (2.1 only) | Set Default Tariff - TariffConditionsSupported is false | use case I07 | Not checked yet |
+| `TC_I_105_CSMS` (2.1 only) | Set Default Tariff - TariffConditionsSupported is false | use case I07 | [2.1](../conformance/csms/v21/manual/TC_I_105_CSMS.toml) |
 | `TC_I_106_CSMS` (2.1 only) | Set Default Tariff - validations | use case I07, I09 | Not checked yet |
 | `TC_I_109_CSMS` (2.1 only) | Receive Driver Tariff - Goodflow | I08.FR.01 | Not checked yet |
-| `TC_I_110_CSMS` (2.1 only) | Clear Tariffs - DefaultTariff | use case I10 | Not checked yet |
+| `TC_I_110_CSMS` (2.1 only) | Clear Tariffs - DefaultTariff | use case I10 | [2.1](../conformance/csms/v21/manual/TC_I_110_CSMS.toml) |
 | `TC_I_113_CSMS` (2.1 only) | Local Cost Calculation - Change transaction tariff - TariffMaxElements | use case I11 | Not checked yet |
 | `TC_I_114_CSMS` (2.1 only) | Local Cost Calculation - Change transaction tariff - TariffConditionsSupported is false | use case I11 | Not checked yet |
 | `TC_I_115_CSMS` (2.1 only) | Local Cost Calculation - Change transaction tariff - TariffConditionsSupported is true | use case I11 | Not checked yet |
@@ -343,7 +343,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_M_26_CSMS` | Certificate Installation EV - Success | M01.FR.01 | Not checked yet |
 | `TC_M_28_CSMS` | Certificate Update EV - Success | M02.FR.01 | Not checked yet |
 | `TC_M_100_CSMS` (2.1 only) | Certificate Installation EV - ISO 15118-20 - Success | M01.FR.02, M01.FR.05 | Not checked yet |
-| `TC_M_101_CSMS` (2.1 only) | Install CA certificate - OEMRootCertificate | M05.FR.01 | Not checked yet |
+| `TC_M_101_CSMS` (2.1 only) | Install CA certificate - OEMRootCertificate | M05.FR.01 | [2.1](../conformance/csms/v21/manual/TC_M_101_CSMS.toml) |
 
 ## N Diagnostics
 
