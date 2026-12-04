@@ -1,0 +1,12 @@
+name = "TC_K_100_CSMS"
+ocpp_version = "2.1"
+description = "Set Charging Profile - maxOfflineDuration"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the CSMS sets a TxDefaultProfile that is invalid after a time offline"
+action = "manual_action"
+text = "At the CSMS, set a TxDefaultProfile on station ${station_id} with a maxOfflineDuration and invalidAfterOfflineDuration true."
+call = "SetChargingProfile"
+match = { chargingProfile = { chargingProfilePurpose = "TxDefaultProfile", maxOfflineDuration = { "$type" = "integer" }, invalidAfterOfflineDuration = true } }
+example = { evseId = 1, chargingProfile = { id = 1001, stackLevel = 0, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Relative", maxOfflineDuration = 600, invalidAfterOfflineDuration = true, chargingSchedule = [{ id = 1, chargingRateUnit = "A", chargingSchedulePeriod = [{ startPeriod = 0, limit = 6.0 }] }] } }

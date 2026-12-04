@@ -1,0 +1,12 @@
+name = "TC_K_104_CSMS"
+ocpp_version = "2.1"
+description = "Set Charging Profile - PriorityCharging"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the CSMS sets a PriorityCharging profile"
+action = "manual_action"
+text = "At the CSMS, set a PriorityCharging charging profile on station ${station_id}, without a schedule duration."
+call = "SetChargingProfile"
+match = { chargingProfile = { chargingProfilePurpose = "PriorityCharging", chargingSchedule = { "$every" = { duration = { "$exists" = false } } } } }
+example = { evseId = 1, chargingProfile = { id = 1041, stackLevel = 0, chargingProfilePurpose = "PriorityCharging", chargingProfileKind = "Relative", chargingSchedule = [{ id = 1, chargingRateUnit = "A", chargingSchedulePeriod = [{ startPeriod = 0, limit = 32.0 }] }] } }

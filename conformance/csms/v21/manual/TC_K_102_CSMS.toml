@@ -1,0 +1,12 @@
+name = "TC_K_102_CSMS"
+ocpp_version = "2.1"
+description = "Set Charging Profile - limitAtSoc"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the CSMS sets a TxDefaultProfile with a limit at a state of charge"
+action = "manual_action"
+text = "At the CSMS, set a TxDefaultProfile on station ${station_id} whose charging schedule has a limitAtSoC (a state of charge and the limit above it)."
+call = "SetChargingProfile"
+match = { chargingProfile = { chargingProfilePurpose = "TxDefaultProfile", chargingSchedule = { "$every" = { limitAtSoC = { soc = { "$type" = "integer" }, limit = { "$type" = "number" } } } } } }
+example = { evseId = 1, chargingProfile = { id = 1021, stackLevel = 0, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Relative", chargingSchedule = [{ id = 1, chargingRateUnit = "A", limitAtSoC = { soc = 80, limit = 10.0 }, chargingSchedulePeriod = [{ startPeriod = 0, limit = 32.0 }] }] } }

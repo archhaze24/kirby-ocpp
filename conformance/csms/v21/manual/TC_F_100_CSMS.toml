@@ -1,0 +1,12 @@
+name = "TC_F_100_CSMS"
+ocpp_version = "2.1"
+description = "Trigger message - CustomTrigger"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the CSMS triggers the custom trigger Custom2 on EVSE 1"
+action = "manual_action"
+text = "At the CSMS, trigger the custom trigger Custom2 for EVSE 1 of station ${station_id} (TriggerMessage CustomTrigger)."
+call = "TriggerMessage"
+match = { requestedMessage = "CustomTrigger", customTrigger = "Custom2", evse = { id = 1 } }
+example = { requestedMessage = "CustomTrigger", customTrigger = "Custom2", evse = { id = 1 } }

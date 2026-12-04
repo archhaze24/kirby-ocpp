@@ -1,0 +1,12 @@
+name = "TC_K_106_CSMS"
+ocpp_version = "2.1"
+description = "Set Charging Profile - randomizedDelay"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+[[steps]]
+name = "the CSMS sets a TxDefaultProfile in local time with a randomized delay"
+action = "manual_action"
+text = "At the CSMS, set a TxDefaultProfile on station ${station_id} whose charging schedule uses local time (useLocalTime true) with a randomizedDelay above 0."
+call = "SetChargingProfile"
+match = { chargingProfile = { chargingProfilePurpose = "TxDefaultProfile", chargingSchedule = { "$every" = { useLocalTime = true, randomizedDelay = { "$type" = "integer", "$gt" = 0 } } } } }
+example = { evseId = 1, chargingProfile = { id = 1061, stackLevel = 0, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Recurring", recurrencyKind = "Daily", chargingSchedule = [{ id = 1, startSchedule = "2026-01-01T00:00:00Z", duration = 86400, useLocalTime = true, randomizedDelay = 300, chargingRateUnit = "A", chargingSchedulePeriod = [{ startPeriod = 0, limit = 16.0 }] }] } }
