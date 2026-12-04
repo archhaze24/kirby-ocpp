@@ -1,0 +1,44 @@
+name = "TC_J_01_CSMS"
+ocpp_version = "2.0.1"
+description = "Clock-aligned Meter Values - No transaction ongoing"
+tags = ["csms-check", "ocpp2.0.1"]
+
+# The station sends clock-aligned MeterValues every second for evseId 0 (the main meter) and
+# EVSE 1; the check ends after three of them.
+[[steps]]
+name = "send clock-aligned meter values every second"
+action = "set_variable"
+component = "AlignedDataCtrlr"
+variable = "Interval"
+value = "1"
+
+# Main.
+[[steps]]
+name = "the CSMS answers MeterValues of evseId 0 (Sample.Clock)"
+action = "expect_reply"
+call = "MeterValues"
+request = { evseId = 0, meterValue = [{ sampledValue = { "$every" = { context = "Sample.Clock" } } }] }
+
+[[steps]]
+name = "the CSMS answers MeterValues of EVSE 1 (Sample.Clock)"
+action = "expect_reply"
+call = "MeterValues"
+request = { evseId = 1, meterValue = [{ sampledValue = { "$every" = { context = "Sample.Clock" } } }] }
+
+[[steps]]
+name = "the CSMS answers the next MeterValues of evseId 0"
+action = "expect_reply"
+call = "MeterValues"
+request = { evseId = 0, meterValue = [{ sampledValue = { "$every" = { context = "Sample.Clock" } } }] }
+
+[[steps]]
+name = "clean up: stop the clock-aligned meter values"
+action = "set_variable"
+component = "AlignedDataCtrlr"
+variable = "Interval"
+value = "0"
+
+[[steps]]
+name = "clean up: the CSMS took every message"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }
