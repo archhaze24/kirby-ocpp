@@ -1051,6 +1051,7 @@ kirby-ocpp --url wss://csms.example.com/ocpp --id CP-CHECK --protocol ocpp2.0.1 
 | `TC_D_08`, `TC_D_09` | GetLocalListVersion | The CALL arrives |
 | `TC_E_21` | RequestStopTransaction | The id of the running transaction; the `Ended` event (`RemoteStop`) is answered |
 | `TC_E_30`, `TC_E_34` | GetTransactionStatus with and without a transaction id | The id of the running transaction / no id |
+| `TC_E_29`, `TC_E_31`, `TC_E_33` | GetTransactionStatus after the station was offline (the transaction ongoing / ended offline / without an id); the station answers `messagesInQueue` `true` | The transaction id / no id; the offline events (`Updated` with meter values, or `Ended`) are answered |
 | `TC_F_01` to `TC_F_04` | RequestStartTransaction (cable first, remote first with and without `AuthorizeRemoteStart`, cable timeout) | `valid_token` and `token_type`; the `RemoteStart` events, the Authorize answer `Accepted` |
 | `TC_F_06` | UnlockConnector | EVSE 1, connector 1 |
 | `TC_F_11` to `TC_F_27` | TriggerMessage of MeterValues, TransactionEvent, LogStatusNotification, FirmwareStatusNotification, Heartbeat, StatusNotification | The requested message (and EVSE); the triggered message is answered |

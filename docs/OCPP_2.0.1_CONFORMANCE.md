@@ -343,6 +343,7 @@ The scenarios in `conformance/csms/v201/` (with `manual/` for the cases that nee
 | `TC_B_12_CSMS`, `TC_B_13_CSMS`, `TC_B_14_CSMS` | The answer to the last NotifyReport of the request is checked; whether the central system shows the report is not |
 | `TC_B_20_CSMS`, `TC_B_21_CSMS`, `TC_B_22_CSMS` | Connector states after the reboot are reported with `StatusNotification` only (no `NotifyEvent`); `TC_B_21_CSMS` stops the transaction with the token (`Ended` with `StopAuthorized`) |
 | `TC_D_01_CSMS`, `TC_D_02_CSMS` | The optional GetLocalListVersion is answered with version 1 by a `reply` step |
+| `TC_E_29_CSMS`, `TC_E_31_CSMS`, `TC_E_33_CSMS` | The station delivers its queued events as soon as it is back online, before the central system asks; the GetTransactionStatus answer (`messagesInQueue` `true`) comes from a `reply` step. `TC_E_29_CSMS` and `TC_E_33_CSMS` set `TxUpdatedInterval` to 1 s so that periodic events queue while offline; `TC_E_31_CSMS` ends the transaction by unplugging offline (an `Ended` event, no `StopAuthorized` events) and checks no StatusNotification |
 | `TC_F_04_CSMS` | `EVConnectionTimeOut` is set to 3 s; the station ends the transaction with an `Ended` event (trigger `EVConnectTimeout`) where the test case shows `Updated` |
 | `TC_F_23_CSMS`, `TC_F_24_CSMS` | No `NotifyEvent` next to the StatusNotification |
 | `TC_G_04_CSMS`, `TC_G_06_CSMS`, `TC_G_08_CSMS`, `TC_K_05_CSMS` | The starting state (inoperative, a profile on the station) is set by the operator in a first `manual_action` |
