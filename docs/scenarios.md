@@ -1291,6 +1291,7 @@ Every step takes an optional `name`. `timeout_ms` must be between 1 and 86400000
 | `expect_no_call` | `call`, `within_ms`, optional `station`, `payload_contains`, `after` | Pass when no matching inbound CALL arrives within `within_ms` (1 to 86400000) from the start of this step, or of the `after` step. Fails as soon as one arrives, naming it. `call` as in `wait_call` |
 | `manual_action` | `text`, `call`, optional `station`, `payload_contains`, `capture`, `example`, `timeout_ms` (default 300000) | Ask for an action at the station (`text`), then wait for the CALL it causes; only CALLs received after the step started count. See [Manual actions](#manual-actions) |
 | `sleep` | `ms` | Wait (at most 86400000) |
+| `set_time` | `var`, optional `offset_s` (seconds, may be negative, within 10 years), `base` | Set the variable `var` to a date-time: `base` plus `offset_s`, or the central system's clock plus `offset_s` without `base`. `base` is an RFC 3339 date-time and is substituted, so `base = "${station_time}"` counts from a time captured from the station. The result is an RFC 3339 UTC string such as `2026-12-04T12:01:00Z` (with milliseconds when the clock is used), ready for `expiryDateTime`, `startSchedule` or `validTo`. A bad `base` fails the step |
 
 **Sending commands**
 
