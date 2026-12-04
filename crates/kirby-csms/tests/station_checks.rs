@@ -661,8 +661,14 @@ async fn an_invalid_station_call_fails_under_check_schemas() {
     std::fs::write(&script, data_transfer_script(true)).unwrap();
     let run = single_run(&script, "CP-INVALID-CALL", &[invalid()]).await;
     assert_eq!(run.status.code(), Some(1), "{}", run.describe());
+    // A violation fails the step that is running when it arrives: the CALL may come while
+    // the first step still waits for the boot.
     let (step, reason) = first_failure(&run.report);
-    assert_eq!(step, "data transfer received", "{}", run.describe());
+    assert!(
+        ["station connected and booted", "data transfer received"].contains(&step.as_str()),
+        "{}",
+        run.describe()
+    );
     assert!(
         reason.contains("schema") && reason.contains("DataTransfer"),
         "{}",
