@@ -1,0 +1,47 @@
+name = "TC_B_16_CS"
+ocpp_version = "2.1"
+description = "Get Custom Report - with component criteria"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Asks for the components that are Enabled (B08.FR.09). Every reported variable carries its
+# characteristics (B08.FR.12) and every reported Enabled variable holds "true". The report
+# parts that arrive within 5 s are checked; the first part has seqNo 0.
+[vars]
+station = "CP-1"
+request_id = 1601
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "custom report requested"
+action = "call"
+station = "${station}"
+call = "GetReport"
+payload = { requestId = "${request_id}", componentCriteria = ["Enabled"] }
+expect_payload = { status = "Accepted", statusInfo = { "$or" = [{ "$exists" = false }, { reasonCode = "NoError" }] } }
+
+[[steps]]
+name = "only enabled components reported"
+action = "expect_no_call"
+station = "${station}"
+call = "NotifyReport"
+after = "custom report requested"
+payload_contains = { requestId = "${request_id}", reportData = { "$contains" = [{ "$or" = [
+  { variableCharacteristics = { "$exists" = false } },
+  { variable = { name = "Enabled" }, variableAttribute = { "$contains" = [{ value = { "$ne" = "true" } }] } },
+] }] } }
+within_ms = 5000
+
+[[steps]]
+name = "first report part"
+action = "wait_call"
+station = "${station}"
+call = "NotifyReport"
+after = "custom report requested"
+payload_contains = { requestId = "${request_id}", seqNo = 0, generatedAt = { "$datetime" = true }, reportData = { "$size" = { "$gt" = 0 }, "$every" = { variableCharacteristics = { "$exists" = true } } } }
+timeout_ms = 30000
