@@ -13,21 +13,21 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | [C Authorization](#c-authorization) | 55 | 1 | 78 | 1 |
 | [D Local authorization list management](#d-local-authorization-list-management) | 9 | 9 | 9 | 9 |
 | [E Transactions](#e-transactions) | 47 | 2 | 61 | 2 |
-| [F Remote control](#f-remote-control) | 24 | 0 | 25 | 0 |
+| [F Remote control](#f-remote-control) | 24 | 11 | 25 | 11 |
 | [G Availability](#g-availability) | 21 | 15 | 21 | 15 |
-| [H Reservation](#h-reservation) | 21 | 0 | 21 | 0 |
+| [H Reservation](#h-reservation) | 21 | 11 | 21 | 11 |
 | [I Tariff and cost](#i-tariff-and-cost) | 3 | 0 | 25 | 0 |
 | [J Meter values](#j-meter-values) | 10 | 1 | 10 | 1 |
-| [K Smart charging](#k-smart-charging) | 44 | 0 | 76 | 0 |
+| [K Smart charging](#k-smart-charging) | 44 | 22 | 76 | 31 |
 | [L Firmware management](#l-firmware-management) | 15 | 0 | 15 | 0 |
-| [M ISO 15118 certificate management](#m-iso-15118-certificate-management) | 25 | 0 | 27 | 0 |
+| [M ISO 15118 certificate management](#m-iso-15118-certificate-management) | 25 | 14 | 27 | 14 |
 | [N Diagnostics](#n-diagnostics) | 52 | 0 | 61 | 0 |
 | [O Display message](#o-display-message) | 31 | 0 | 33 | 0 |
 | [P Data transfer](#p-data-transfer) | 3 | 1 | 3 | 1 |
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 25 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 8 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 3 | 0 |
-| All | 424 | 57 | 578 | 57 |
+| All | 424 | 115 | 578 | 124 |
 
 ## A Security
 
@@ -65,11 +65,11 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_B_12_CS` | Get Base Report - ConfigurationInventory | B07.FR.01, B07.FR.03, B07.FR.04, B07.FR.07, B07.FR.10, B07.FR.12 | [2.0.1](../conformance/station/v201/TC_B_12_CS.toml), [2.1](../conformance/station/v21/TC_B_12_CS.toml) |
 | `TC_B_13_CS` | Get Base Report - FullInventory | B07.FR.01, B07.FR.03, B07.FR.04, B07.FR.08, B07.FR.10, B07.FR.12 | [2.0.1](../conformance/station/v201/TC_B_13_CS.toml), [2.1](../conformance/station/v21/TC_B_13_CS.toml) |
 | `TC_B_14_CS` | Get Base Report - SummaryInventory | B07.FR.01, B07.FR.03, B07.FR.04, B07.FR.09, B07.FR.10, B07.FR.12 | [2.0.1](../conformance/station/v201/TC_B_14_CS.toml), [2.1](../conformance/station/v21/TC_B_14_CS.toml) |
-| `TC_B_15_CS` | Get Base Report - Not Supported base report | B07.FR.02 | Not checked: For a station that lacks a feature (the SummaryInventory report, a component criterion) that kirby-ocpp has, so the check could not be verified against the emulator. |
+| `TC_B_15_CS` | Get Base Report - Not Supported base report | B07.FR.02 | Not checked: For a station that lacks a feature kirby-ocpp has (the SummaryInventory report, a component criterion, a trigger, EVSE-specific reservations only, one charging rate unit, an additional charging purpose), so the check could not be verified against the emulator. |
 | `TC_B_16_CS` | Get Custom Report - with component criteria | B08.FR.01, B08.FR.03, B08.FR.04, B08.FR.07, B08.FR.09, B08.FR.10, B08.FR.12, B08.FR.13, B08.FR.14, B06.FR.09 | [2.0.1](../conformance/station/v201/TC_B_16_CS.toml), [2.1](../conformance/station/v21/TC_B_16_CS.toml) |
 | `TC_B_17_CS` | Get Custom Report - with component/variable | B08.FR.01, B08.FR.03, B08.FR.04, B08.FR.11, B08.FR.12, B08.FR.14 | [2.0.1](../conformance/station/v201/TC_B_17_CS.toml), [2.1](../conformance/station/v21/TC_B_17_CS.toml) |
 | `TC_B_18_CS` | Get Custom Report - with component criteria and component/variable | B08.FR.01, B08.FR.03, B08.FR.04, B08.FR.05, B08.FR.11, B08.FR.12, B08.FR.14, B08.FR.15 | [2.0.1](../conformance/station/v201/TC_B_18_CS.toml), [2.1](../conformance/station/v21/TC_B_18_CS.toml) |
-| `TC_B_19_CS` | Get Custom Report - for unknown component criteria | B08.FR.02 | Not checked: For a station that lacks a feature (the SummaryInventory report, a component criterion) that kirby-ocpp has, so the check could not be verified against the emulator. |
+| `TC_B_19_CS` | Get Custom Report - for unknown component criteria | B08.FR.02 | Not checked: For a station that lacks a feature kirby-ocpp has (the SummaryInventory report, a component criterion, a trigger, EVSE-specific reservations only, one charging rate unit, an additional charging purpose), so the check could not be verified against the emulator. |
 | `TC_B_20_CS` | Reset Charging Station - Without ongoing transaction - OnIdle | B11.FR.01, B11.FR.03, B11.FR.04, B01.FR.03 | [2.0.1](../conformance/station/v201/TC_B_20_CS.toml), [2.1](../conformance/station/v21/TC_B_20_CS.toml) |
 | `TC_B_21_CS` | Reset Charging Station - With Ongoing Transaction - OnIdle | B12.FR.01, B12.FR.03 | Not checked yet |
 | `TC_B_22_CS` | Reset Charging Station - With Ongoing Transaction - Immediate | B12.FR.02, B12.FR.04, E07.FR.03, B01.FR.03 | Not checked yet |
@@ -288,25 +288,25 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_F_03_CS` | Remote start transaction - Remote start first - AuthorizeRemoteStart is false | F02.FR.01, F01.FR.02 | Not checked yet |
 | `TC_F_04_CS` | Remote start transaction - Remote start first - Cable plugin timeout | F02.FR.01, E03.FR.01, E03.FR.05 | Not checked yet |
 | `TC_F_05_CS` | Remote unlock Connector - With ongoing transaction | F05.FR.01, F05.FR.02 | Not checked yet |
-| `TC_F_06_CS` | Remote unlock Connector - Without ongoing transaction - Accepted | F05.FR.01, F05.FR.04 | Not checked yet |
-| `TC_F_07_CS` | Remote unlock Connector - Without ongoing transaction - No cable connected | F05.FR.01, F05.FR.06 | Not checked yet |
+| `TC_F_06_CS` | Remote unlock Connector - Without ongoing transaction - Accepted | F05.FR.01, F05.FR.04 | [2.0.1](../conformance/station/v201/TC_F_06_CS.toml), [2.1](../conformance/station/v21/TC_F_06_CS.toml) |
+| `TC_F_07_CS` | Remote unlock Connector - Without ongoing transaction - No cable connected | F05.FR.01, F05.FR.06 | [2.0.1](../conformance/station/v201/TC_F_07_CS.toml), [2.1](../conformance/station/v21/TC_F_07_CS.toml) |
 | `TC_F_08_CS` | Remote stop transaction - Success | F03.FR.02, F03.FR.03, F03.FR.07, F03.FR.09 | Not checked yet |
 | `TC_F_09_CS` | Remote stop transaction - Rejected | F03.FR.08 | Not checked yet |
-| `TC_F_10_CS` | Remote unlock Connector - Without ongoing transaction - UnknownConnector | F05.FR.03 | Not checked yet |
-| `TC_F_11_CS` | Trigger message - MeterValues - Specific EVSE | F06.FR.02, F06.FR.04, F06.FR.05, F06.FR.06, F06.FR.10 | Not checked yet |
-| `TC_F_12_CS` | Trigger message - MeterValues - All EVSE | F06.FR.04, F06.FR.05, F06.FR.06, F06.FR.10, F06.FR.11 | Not checked yet |
+| `TC_F_10_CS` | Remote unlock Connector - Without ongoing transaction - UnknownConnector | F05.FR.03 | [2.0.1](../conformance/station/v201/TC_F_10_CS.toml), [2.1](../conformance/station/v21/TC_F_10_CS.toml) |
+| `TC_F_11_CS` | Trigger message - MeterValues - Specific EVSE | F06.FR.02, F06.FR.04, F06.FR.05, F06.FR.06, F06.FR.10 | [2.0.1](../conformance/station/v201/TC_F_11_CS.toml), [2.1](../conformance/station/v21/TC_F_11_CS.toml) |
+| `TC_F_12_CS` | Trigger message - MeterValues - All EVSE | F06.FR.04, F06.FR.05, F06.FR.06, F06.FR.10, F06.FR.11 | [2.0.1](../conformance/station/v201/TC_F_12_CS.toml), [2.1](../conformance/station/v21/TC_F_12_CS.toml) |
 | `TC_F_13_CS` | Trigger message - TransactionEvent - Specific EVSE | F06.FR.02, F06.FR.04, F06.FR.05, F06.FR.07, F06.FR.10 | Not checked yet |
 | `TC_F_14_CS` | Trigger message - TransactionEvent - All EVSE | F06.FR.04, F06.FR.05, F06.FR.07, F06.FR.10, F06.FR.11 | Not checked yet |
-| `TC_F_15_CS` | Trigger message - LogStatusNotification - Idle | F06.FR.04, F06.FR.05, F06.FR.10, F06.FR.15 | Not checked yet |
+| `TC_F_15_CS` | Trigger message - LogStatusNotification - Idle | F06.FR.04, F06.FR.05, F06.FR.10, F06.FR.15 | [2.0.1](../conformance/station/v201/TC_F_15_CS.toml), [2.1](../conformance/station/v21/TC_F_15_CS.toml) |
 | `TC_F_16_CS` | Trigger message - LogStatusNotification - Uploading | F06.FR.04, F06.FR.05, F06.FR.10, F06.FR.14 | Not checked yet |
-| `TC_F_17_CS` | Trigger message - FirmwareStatusNotification - Specific EVSE not relevant | F06.FR.03, F06.FR.04, F06.FR.05, F06.FR.10 | Not checked yet |
-| `TC_F_18_CS` | Trigger message - FirmwareStatusNotification - Idle | F06.FR.04, F06.FR.05, F06.FR.10, F06.FR.16, L01.FR.25 | Not checked yet |
+| `TC_F_17_CS` | Trigger message - FirmwareStatusNotification - Specific EVSE not relevant | F06.FR.03, F06.FR.04, F06.FR.05, F06.FR.10 | [2.0.1](../conformance/station/v201/TC_F_17_CS.toml), [2.1](../conformance/station/v21/TC_F_17_CS.toml) |
+| `TC_F_18_CS` | Trigger message - FirmwareStatusNotification - Idle | F06.FR.04, F06.FR.05, F06.FR.10, F06.FR.16, L01.FR.25 | [2.0.1](../conformance/station/v201/TC_F_18_CS.toml), [2.1](../conformance/station/v21/TC_F_18_CS.toml) |
 | `TC_F_19_CS` | Trigger message - FirmwareStatusNotification - Downloading | F06.FR.04, F06.FR.05, F06.FR.10, L01.FR.26 | Not checked yet |
-| `TC_F_20_CS` | Trigger message - Heartbeat | F06.FR.04, F06.FR.05, F06.FR.10 | Not checked yet |
-| `TC_F_23_CS` | Trigger message - StatusNotification - Specific EVSE - Available | F06.FR.02, F06.FR.04, F06.FR.05, F06.FR.10 | Not checked yet |
+| `TC_F_20_CS` | Trigger message - Heartbeat | F06.FR.04, F06.FR.05, F06.FR.10 | [2.0.1](../conformance/station/v201/TC_F_20_CS.toml), [2.1](../conformance/station/v21/TC_F_20_CS.toml) |
+| `TC_F_23_CS` | Trigger message - StatusNotification - Specific EVSE - Available | F06.FR.02, F06.FR.04, F06.FR.05, F06.FR.10 | [2.0.1](../conformance/station/v201/TC_F_23_CS.toml), [2.1](../conformance/station/v21/TC_F_23_CS.toml) |
 | `TC_F_24_CS` | Trigger message - StatusNotification - Specific EVSE - Occupied | F06.FR.02, F06.FR.04, F06.FR.05, F06.FR.10 | Not checked yet |
-| `TC_F_26_CS` | Trigger message - BootNotification - Rejected | F06.FR.04, F06.FR.05, F06.FR.17 | Not checked yet |
-| `TC_F_27_CS` | Trigger message - NotImplemented | F06.FR.08 | Not checked yet |
+| `TC_F_26_CS` | Trigger message - BootNotification - Rejected | F06.FR.04, F06.FR.05, F06.FR.17 | [2.0.1](../conformance/station/v201/TC_F_26_CS.toml), [2.1](../conformance/station/v21/TC_F_26_CS.toml) |
+| `TC_F_27_CS` | Trigger message - NotImplemented | F06.FR.08 | Not checked: For a station that lacks a feature kirby-ocpp has (the SummaryInventory report, a component criterion, a trigger, EVSE-specific reservations only, one charging rate unit, an additional charging purpose), so the check could not be verified against the emulator. |
 | `TC_F_100_CS` (2.1 only) | Trigger message - CustomTrigger | F06.FR.04, F06.FR.10, F06.FR.18, F06.FR.19 | Not checked yet |
 
 ## G Availability
@@ -341,24 +341,24 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | --- | --- | --- | --- |
 | `TC_H_01_CS` | Reserve a specific EVSE - Accepted - Valid idToken | H01.FR.15, H03.FR.01, H03.FR.09, H03.FR.10 | Not checked yet |
 | `TC_H_02_CS` | Reserve a specific EVSE - Accepted - Different idToken | H03.FR.01, F01.FR.22 | Not checked yet |
-| `TC_H_03_CS` | Reserve a specific EVSE - Occupied - EVSE Reserved | H01.FR.11 | Not checked yet |
+| `TC_H_03_CS` | Reserve a specific EVSE - Occupied - EVSE Reserved | H01.FR.11 | [2.0.1](../conformance/station/v201/TC_H_03_CS.toml), [2.1](../conformance/station/v21/TC_H_03_CS.toml) |
 | `TC_H_04_CS` | Reserve a specific EVSE - Occupied - EVSE Occupied | H01.FR.13 | Not checked yet |
-| `TC_H_06_CS` | Reserve a specific EVSE - Unavailable | H01.FR.14 | Not checked yet |
+| `TC_H_06_CS` | Reserve a specific EVSE - Unavailable | H01.FR.14 | [2.0.1](../conformance/station/v201/TC_H_06_CS.toml), [2.1](../conformance/station/v21/TC_H_06_CS.toml) |
 | `TC_H_07_CS` | Reserve a specific EVSE - Reservation Ended / not used | H04.FR.01, H04.FR.02, H04.FR.03 | Not checked yet |
-| `TC_H_08_CS` | Reserve an unspecified EVSE - Accepted | H01.FR.04, H01.FR.07, H01.FR.15, H03.FR.03 | Not checked yet |
+| `TC_H_08_CS` | Reserve an unspecified EVSE - Accepted | H01.FR.04, H01.FR.07, H01.FR.15, H03.FR.03 | [2.0.1](../conformance/station/v201/TC_H_08_CS.toml), [2.1](../conformance/station/v21/TC_H_08_CS.toml) |
 | `TC_H_09_CS` | Reserve an unspecified EVSE - Occupied - EVSE Reserved | H01.FR.11 | Not checked yet |
 | `TC_H_10_CS` | Reserve an unspecified EVSE - Occupied - EVSE Occupied | H01.FR.13 | Not checked yet |
-| `TC_H_12_CS` | Reserve an unspecified EVSE - Unavailable | H01.FR.14 | Not checked yet |
-| `TC_H_13_CS` | Reserve an unspecified EVSE - Rejected | H01.FR.19 | Not checked yet |
+| `TC_H_12_CS` | Reserve an unspecified EVSE - Unavailable | H01.FR.14 | [2.0.1](../conformance/station/v201/TC_H_12_CS.toml), [2.1](../conformance/station/v21/TC_H_12_CS.toml) |
+| `TC_H_13_CS` | Reserve an unspecified EVSE - Rejected | H01.FR.19 | Not checked: For a station that lacks a feature kirby-ocpp has (the SummaryInventory report, a component criterion, a trigger, EVSE-specific reservations only, one charging rate unit, an additional charging purpose), so the check could not be verified against the emulator. |
 | `TC_H_14_CS` | Reserve an unspecified EVSE - Amount of EVSEs available equals the amount of reservations | H01.FR.20 | Not checked yet |
-| `TC_H_15_CS` | Reserve a connector with a specific type - Success | H01.FR.06, H01.FR.09, H01.FR.15, H03.FR.02 | Not checked yet |
+| `TC_H_15_CS` | Reserve a connector with a specific type - Success | H01.FR.06, H01.FR.09, H01.FR.15, H03.FR.02 | [2.0.1](../conformance/station/v201/TC_H_15_CS.toml), [2.1](../conformance/station/v21/TC_H_15_CS.toml) |
 | `TC_H_16_CS` | Reserve a connector with a specific type - Amount of available connectors of a type equals the amount of reservations | H01.FR.11 | Not checked yet |
-| `TC_H_17_CS` | Cancel reservation of an EVSE - Success | H02.FR.02 | Not checked yet |
-| `TC_H_18_CS` | Cancel reservation of an EVSE - Rejected | H02.FR.01 | Not checked yet |
-| `TC_H_19_CS` | Reserve a specific EVSE - Use a reserved EVSE with GroupId | H01.FR.15, H03.FR.04, H03.FR.08 | Not checked yet |
-| `TC_H_21_CS` | Charging Station cancels reservation when Unavailable | H01.FR.17 | Not checked yet |
-| `TC_H_22_CS` | Reserve a specific EVSE - Configured to Reject | H01.FR.01 | Not checked yet |
-| `TC_H_23_CS` | Reserve a specific EVSE - Replace reservation | H01.FR.02 | Not checked yet |
+| `TC_H_17_CS` | Cancel reservation of an EVSE - Success | H02.FR.02 | [2.0.1](../conformance/station/v201/TC_H_17_CS.toml), [2.1](../conformance/station/v21/TC_H_17_CS.toml) |
+| `TC_H_18_CS` | Cancel reservation of an EVSE - Rejected | H02.FR.01 | [2.0.1](../conformance/station/v201/TC_H_18_CS.toml), [2.1](../conformance/station/v21/TC_H_18_CS.toml) |
+| `TC_H_19_CS` | Reserve a specific EVSE - Use a reserved EVSE with GroupId | H01.FR.15, H03.FR.04, H03.FR.08 | [2.0.1](../conformance/station/v201/TC_H_19_CS.toml), [2.1](../conformance/station/v21/TC_H_19_CS.toml) |
+| `TC_H_21_CS` | Charging Station cancels reservation when Unavailable | H01.FR.17 | [2.0.1](../conformance/station/v201/TC_H_21_CS.toml), [2.1](../conformance/station/v21/TC_H_21_CS.toml) |
+| `TC_H_22_CS` | Reserve a specific EVSE - Configured to Reject | H01.FR.01 | [2.0.1](../conformance/station/v201/TC_H_22_CS.toml), [2.1](../conformance/station/v21/TC_H_22_CS.toml) |
+| `TC_H_23_CS` | Reserve a specific EVSE - Replace reservation | H01.FR.02 | [2.0.1](../conformance/station/v201/TC_H_23_CS.toml), [2.1](../conformance/station/v21/TC_H_23_CS.toml) |
 | `TC_H_24_CS` | Reserve an unspecified EVSE - GroupIdToken | H03.FR.06 | Not checked yet |
 
 ## I Tariff and cost
@@ -410,43 +410,43 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
-| `TC_K_01_CS` | Set Charging Profile - TxDefaultProfile - Specific EVSE | K01.FR.07, K01.FR.15 | Not checked yet |
-| `TC_K_02_CS` | Set Charging Profile - TxProfile without ongoing transaction on the specified EVSE | K01.FR.04, K01.FR.07, K01.FR.09 | Not checked yet |
-| `TC_K_03_CS` | Set Charging Profile - ChargingStationMaxProfile | use case K01 | Not checked yet |
-| `TC_K_04_CS` | Replace charging profile - With chargingProfileId | K01.FR.05 | Not checked yet |
-| `TC_K_05_CS` | Clear Charging Profile - With chargingProfileId | K10.FR.03 | Not checked yet |
+| `TC_K_01_CS` | Set Charging Profile - TxDefaultProfile - Specific EVSE | K01.FR.07, K01.FR.15 | [2.0.1](../conformance/station/v201/TC_K_01_CS.toml), [2.1](../conformance/station/v21/TC_K_01_CS.toml) |
+| `TC_K_02_CS` | Set Charging Profile - TxProfile without ongoing transaction on the specified EVSE | K01.FR.04, K01.FR.07, K01.FR.09 | [2.0.1](../conformance/station/v201/TC_K_02_CS.toml), [2.1](../conformance/station/v21/TC_K_02_CS.toml) |
+| `TC_K_03_CS` | Set Charging Profile - ChargingStationMaxProfile | use case K01 | [2.0.1](../conformance/station/v201/TC_K_03_CS.toml), [2.1](../conformance/station/v21/TC_K_03_CS.toml) |
+| `TC_K_04_CS` | Replace charging profile - With chargingProfileId | K01.FR.05 | [2.0.1](../conformance/station/v201/TC_K_04_CS.toml), [2.1](../conformance/station/v21/TC_K_04_CS.toml) |
+| `TC_K_05_CS` | Clear Charging Profile - With chargingProfileId | K10.FR.03 | [2.0.1](../conformance/station/v201/TC_K_05_CS.toml), [2.1](../conformance/station/v21/TC_K_05_CS.toml) |
 | `TC_K_06_CS` | Clear Charging Profile - With stackLevel/purpose combination for one profile | K10.FR.04 | Not checked yet |
-| `TC_K_07_CS` | Clear Charging Profile - With unknown stackLevel/purpose combination | K10.FR.01 | Not checked yet |
-| `TC_K_08_CS` | Clear Charging Profile - Without previous charging profile | K10.FR.01 | Not checked yet |
+| `TC_K_07_CS` | Clear Charging Profile - With unknown stackLevel/purpose combination | K10.FR.01 | [2.0.1](../conformance/station/v201/TC_K_07_CS.toml), [2.1](../conformance/station/v21/TC_K_07_CS.toml) |
+| `TC_K_08_CS` | Clear Charging Profile - Without previous charging profile | K10.FR.01 | [2.0.1](../conformance/station/v201/TC_K_08_CS.toml), [2.1](../conformance/station/v21/TC_K_08_CS.toml) |
 | `TC_K_09_CS` | Clear Charging Profile - Clearing a TxDefaultProfile - With ongoing transaction | K10.FR.07 | Not checked yet |
-| `TC_K_10_CS` | Set Charging Profile - TxDefaultProfile - All EVSE | K01.FR.07, K01.FR.14 | Not checked yet |
-| `TC_K_11_CS` | Set Charging Profile - Unable to set TxProfile on all EVSE at once | K01.FR.04, K01.FR.16 | Not checked yet |
-| `TC_K_12_CS` | Set Charging Profile - ChargerRateUnit Rejected | K01.FR.26 | Not checked yet |
-| `TC_K_13_CS` | Set Charging Profile - Persistent over reboot | K01.FR.27 | Not checked yet |
-| `TC_K_14_CS` | Set Charging Profile - Unexisting EVSEid | K01.FR.28 | Not checked yet |
+| `TC_K_10_CS` | Set Charging Profile - TxDefaultProfile - All EVSE | K01.FR.07, K01.FR.14 | [2.0.1](../conformance/station/v201/TC_K_10_CS.toml), [2.1](../conformance/station/v21/TC_K_10_CS.toml) |
+| `TC_K_11_CS` | Set Charging Profile - Unable to set TxProfile on all EVSE at once | K01.FR.04, K01.FR.16 | [2.0.1](../conformance/station/v201/TC_K_11_CS.toml), [2.1](../conformance/station/v21/TC_K_11_CS.toml) |
+| `TC_K_12_CS` | Set Charging Profile - ChargerRateUnit Rejected | K01.FR.26 | Not checked: For a station that lacks a feature kirby-ocpp has (the SummaryInventory report, a component criterion, a trigger, EVSE-specific reservations only, one charging rate unit, an additional charging purpose), so the check could not be verified against the emulator. |
+| `TC_K_13_CS` | Set Charging Profile - Persistent over reboot | K01.FR.27 | [2.0.1](../conformance/station/v201/TC_K_13_CS.toml), [2.1](../conformance/station/v21/TC_K_13_CS.toml) |
+| `TC_K_14_CS` | Set Charging Profile - Unexisting EVSEid | K01.FR.28 | [2.0.1](../conformance/station/v201/TC_K_14_CS.toml), [2.1](../conformance/station/v21/TC_K_14_CS.toml) |
 | `TC_K_15_CS` | Set Charging Profile - Not Supported | K01.FR.29 | Not checked yet |
 | `TC_K_16_CS` | Set Charging Profile - Unknown transactionId | K01.FR.33 | Not checked yet |
-| `TC_K_19_CS` | Set Charging Profile - ChargingProfileKind is Recurring | K01.FR.40 | Not checked yet |
+| `TC_K_19_CS` | Set Charging Profile - ChargingProfileKind is Recurring | K01.FR.40 | [2.0.1](../conformance/station/v201/TC_K_19_CS.toml), [2.1](../conformance/station/v21/TC_K_19_CS.toml) |
 | `TC_K_21_CS` | Set Charging Profile - ValidFrom | K01.FR.36 | Not checked yet |
 | `TC_K_22_CS` | Set Charging Profile - ValidTo | K01.FR.37 | Not checked yet |
 | `TC_K_23_CS` | Set Charging Profile - StartSchedule | K01.FR.30 | Not checked yet |
 | `TC_K_24_CS` | Clear Charging Profile - With stackLevel/purpose combination for multiple profiles | K10.FR.04 | Not checked yet |
 | `TC_K_28_CS` | Set Charging Profile - TxDefaultProfile with transaction ongoing | K01.FR.32 | Not checked yet |
-| `TC_K_29_CS` | Get Charging Profile - EvseId 0 | K09.FR.02, K09.FR.05 | Not checked yet |
-| `TC_K_30_CS` | Get Charging Profile - EvseId > 0 | K09.FR.02, K09.FR.04 | Not checked yet |
-| `TC_K_31_CS` | Get Charging Profile - No EvseId | K09.FR.02, K09.FR.06 | Not checked yet |
-| `TC_K_32_CS` | Get Charging Profile - chargingProfileId | K09.FR.01, K09.FR.02 | Not checked yet |
-| `TC_K_33_CS` | Get Charging Profile - EvseId > 0 + stackLevel | K09.FR.02, K09.FR.04 | Not checked yet |
-| `TC_K_34_CS` | Get Charging Profile - EvseId > 0 + chargingLimitSource | K09.FR.02, K09.FR.04 | Not checked yet |
+| `TC_K_29_CS` | Get Charging Profile - EvseId 0 | K09.FR.02, K09.FR.05 | [2.0.1](../conformance/station/v201/TC_K_29_CS.toml), [2.1](../conformance/station/v21/TC_K_29_CS.toml) |
+| `TC_K_30_CS` | Get Charging Profile - EvseId > 0 | K09.FR.02, K09.FR.04 | [2.0.1](../conformance/station/v201/TC_K_30_CS.toml), [2.1](../conformance/station/v21/TC_K_30_CS.toml) |
+| `TC_K_31_CS` | Get Charging Profile - No EvseId | K09.FR.02, K09.FR.06 | [2.0.1](../conformance/station/v201/TC_K_31_CS.toml), [2.1](../conformance/station/v21/TC_K_31_CS.toml) |
+| `TC_K_32_CS` | Get Charging Profile - chargingProfileId | K09.FR.01, K09.FR.02 | [2.0.1](../conformance/station/v201/TC_K_32_CS.toml), [2.1](../conformance/station/v21/TC_K_32_CS.toml) |
+| `TC_K_33_CS` | Get Charging Profile - EvseId > 0 + stackLevel | K09.FR.02, K09.FR.04 | [2.0.1](../conformance/station/v201/TC_K_33_CS.toml), [2.1](../conformance/station/v21/TC_K_33_CS.toml) |
+| `TC_K_34_CS` | Get Charging Profile - EvseId > 0 + chargingLimitSource | K09.FR.02, K09.FR.04 | [2.0.1](../conformance/station/v201/TC_K_34_CS.toml), [2.1](../conformance/station/v21/TC_K_34_CS.toml) |
 | `TC_K_35_CS` | Get Charging Profile - EvseId > 0 + chargingProfilePurpose | K09.FR.02, K09.FR.04 | Not checked yet |
-| `TC_K_36_CS` | Get Charging Profile - EvseId > 0 + chargingProfilePurpose + stackLevel | K09.FR.02, K09.FR.04 | Not checked yet |
+| `TC_K_36_CS` | Get Charging Profile - EvseId > 0 + chargingProfilePurpose + stackLevel | K09.FR.02, K09.FR.04 | [2.0.1](../conformance/station/v201/TC_K_36_CS.toml), [2.1](../conformance/station/v21/TC_K_36_CS.toml) |
 | `TC_K_37_CS` | Remote start transaction with charging profile - Success | K05.FR.03, E01.FR.02, F01.FR.10, F01.FR.13 | Not checked yet |
 | `TC_K_38_CS` | Remote start transaction with charging profile - Ignore chargingProfile | F01.FR.12, F01.FR.13 | Not checked yet |
-| `TC_K_39_CS` | Get Composite Schedule - No ChargingProfile installed on Charging Station | K08.FR.02, K08.FR.03, K08.FR.06 | Not checked yet |
-| `TC_K_40_CS` | Get Composite Schedule - Stacking ChargingProfiles | K08.FR.02, K08.FR.06 | Not checked yet |
+| `TC_K_39_CS` | Get Composite Schedule - No ChargingProfile installed on Charging Station | K08.FR.02, K08.FR.03, K08.FR.06 | [2.0.1](../conformance/station/v201/TC_K_39_CS.toml), [2.1](../conformance/station/v21/TC_K_39_CS.toml) |
+| `TC_K_40_CS` | Get Composite Schedule - Stacking ChargingProfiles | K08.FR.02, K08.FR.06 | [2.0.1](../conformance/station/v201/TC_K_40_CS.toml), [2.1](../conformance/station/v21/TC_K_40_CS.toml) |
 | `TC_K_41_CS` | Get Composite Schedule - Combining chargingProfilePurposes | K08.FR.02, K08.FR.04 | Not checked yet |
-| `TC_K_42_CS` | Get Composite Schedule - chargingRateUnit not supported | K08.FR.07 | Not checked yet |
-| `TC_K_47_CS` | Get Composite Schedule - Unknown EVSEId | K08.FR.05 | Not checked yet |
+| `TC_K_42_CS` | Get Composite Schedule - chargingRateUnit not supported | K08.FR.07 | Not checked: For a station that lacks a feature kirby-ocpp has (the SummaryInventory report, a component criterion, a trigger, EVSE-specific reservations only, one charging rate unit, an additional charging purpose), so the check could not be verified against the emulator. |
+| `TC_K_47_CS` | Get Composite Schedule - Unknown EVSEId | K08.FR.05 | [2.0.1](../conformance/station/v201/TC_K_47_CS.toml), [2.1](../conformance/station/v21/TC_K_47_CS.toml) |
 | `TC_K_52_CS` | EMS Control - Set / Update External Charging Limit (not on a transaction) - ChargingStationExternalConstraints in report | K12.FR.05 | Not checked yet |
 | `TC_K_53_CS` | Charging with load leveling based on High Level Communication - Success | K15.FR.01, K15.FR.06, K15.FR.09, K15.FR.10 | Not checked yet |
 | `TC_K_54_CS` | Charging with load leveling based on High Level Communication - No SASchedule (rejected) | K15.FR.01, K17.FR.04 | Not checked yet |
@@ -458,10 +458,10 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_K_101_CS` (2.1 only) | Set Charging Profile - Change operation mode | K01.FR.110 | Not checked yet |
 | `TC_K_102_CS` (2.1 only) | Set Charging Profile - limitAtSoc | K01.FR.100 | Not checked yet |
 | `TC_K_103_CS` (2.1 only) | Set Charging Profile - Local time - TimeOffset | K01.FR.90 | Not checked yet |
-| `TC_K_104_CS` (2.1 only) | Set Charging Profile - PriorityCharging | K01.FR.70, K01.FR.71 | Not checked yet |
-| `TC_K_105_CS` (2.1 only) | Set Charging Profile - ChargingStationMaxProfile persistent over reboot | K01.FR.27 | Not checked yet |
+| `TC_K_104_CS` (2.1 only) | Set Charging Profile - PriorityCharging | K01.FR.70, K01.FR.71 | [2.1](../conformance/station/v21/TC_K_104_CS.toml) |
+| `TC_K_105_CS` (2.1 only) | Set Charging Profile - ChargingStationMaxProfile persistent over reboot | K01.FR.27 | [2.1](../conformance/station/v21/TC_K_105_CS.toml) |
 | `TC_K_106_CS` (2.1 only) | Set Charging Profile - randomizedDelay | K01.FR.92, K01.FR.93 | Not checked yet |
-| `TC_K_107_CS` (2.1 only) | Set Charging Profile - randomizedDelay - validations | K01.FR.95 | Not checked yet |
+| `TC_K_107_CS` (2.1 only) | Set Charging Profile - randomizedDelay - validations | K01.FR.95 | [2.1](../conformance/station/v21/TC_K_107_CS.toml) |
 | `TC_K_108_CS` (2.1 only) | Set Charging Profile - randomizedDelay - random for each tx | K01.FR.92, K01.FR.93 | Not checked yet |
 | `TC_K_109_CS` (2.1 only) | EMS Control - Set Charging Profile - MaxExternalConstraintsId | use case K01 | Not checked yet |
 | `TC_K_110_CS` (2.1 only) | EMS Control - Set Charging Profile - MaxExternalConstraintsId - validations | K01.FR.81 | Not checked yet |
@@ -475,16 +475,16 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_K_120_CS` (2.1 only) | EMS Control - Smart Charging with EMS and LocalGeneration | K27.FR.01, K27.FR.02, K27.FR.03, K27.FR.04, K27.FR.05 | Not checked yet |
 | `TC_K_121_CS` (2.1 only) | Dynamic charging profiles from CSMS - Pull | K28.FR.08, K28.FR.09, K28.FR.10 | Not checked yet |
 | `TC_K_122_CS` (2.1 only) | Dynamic charging profiles from CSMS - Push | K28.FR.05, K28.FR.06, K28.FR.09, K28.FR.13, K28.FR.14 | Not checked yet |
-| `TC_K_123_CS` (2.1 only) | Dynamic charging profiles from CSMS - validations | K28.FR.01, K28.FR.02, K28.FR.03, K28.FR.04, K28.FR.11 | Not checked yet |
+| `TC_K_123_CS` (2.1 only) | Dynamic charging profiles from CSMS - validations | K28.FR.01, K28.FR.02, K28.FR.03, K28.FR.04, K28.FR.11 | [2.1](../conformance/station/v21/TC_K_123_CS.toml) |
 | `TC_K_124_CS` (2.1 only) | Dynamic charging profiles by external system - No Dynamic charging profile configured | K29.FR.01, K29.FR.02, K29.FR.04, K29.FR.05, K29.FR.06, K11.FR.06 | Not checked yet |
 | `TC_K_125_CS` (2.1 only) | Dynamic charging profiles by external system - Dynamic charging profile configured | K29.FR.01, K29.FR.02, K29.FR.03, K29.FR.05, K29.FR.06 | Not checked yet |
-| `TC_K_129_CS` (2.1 only) | Set Charging Profile - PriorityCharging persistent over reboot | K01.FR.27 | Not checked yet |
-| `TC_K_130_CS` (2.1 only) | Set Charging Profile - PriorityCharging unsupported | K01.FR.120 | Not checked yet |
-| `TC_K_131_CS` (2.1 only) | Set Charging Profile - LocalGeneration unsupported | K01.FR.120 | Not checked yet |
-| `TC_K_132_CS` (2.1 only) | Set Charging Profile - useLocalTime unsupported | K01.FR.123 | Not checked yet |
-| `TC_K_133_CS` (2.1 only) | Set Charging Profile - RandomizedDelay unsupported | K01.FR.124 | Not checked yet |
-| `TC_K_134_CS` (2.1 only) | Set Charging Profile - LimitAtSoC unsupported | K01.FR.125 | Not checked yet |
-| `TC_K_135_CS` (2.1 only) | Idle operationMode - Set Charging Profile - EvseSleep unsupported | K01.FR.126 | Not checked yet |
+| `TC_K_129_CS` (2.1 only) | Set Charging Profile - PriorityCharging persistent over reboot | K01.FR.27 | [2.1](../conformance/station/v21/TC_K_129_CS.toml) |
+| `TC_K_130_CS` (2.1 only) | Set Charging Profile - PriorityCharging unsupported | K01.FR.120 | Not checked: For a station that lacks a feature kirby-ocpp has (the SummaryInventory report, a component criterion, a trigger, EVSE-specific reservations only, one charging rate unit, an additional charging purpose), so the check could not be verified against the emulator. |
+| `TC_K_131_CS` (2.1 only) | Set Charging Profile - LocalGeneration unsupported | K01.FR.120 | Not checked: For a station that lacks a feature kirby-ocpp has (the SummaryInventory report, a component criterion, a trigger, EVSE-specific reservations only, one charging rate unit, an additional charging purpose), so the check could not be verified against the emulator. |
+| `TC_K_132_CS` (2.1 only) | Set Charging Profile - useLocalTime unsupported | K01.FR.123 | [2.1](../conformance/station/v21/TC_K_132_CS.toml) |
+| `TC_K_133_CS` (2.1 only) | Set Charging Profile - RandomizedDelay unsupported | K01.FR.124 | [2.1](../conformance/station/v21/TC_K_133_CS.toml) |
+| `TC_K_134_CS` (2.1 only) | Set Charging Profile - LimitAtSoC unsupported | K01.FR.125 | [2.1](../conformance/station/v21/TC_K_134_CS.toml) |
+| `TC_K_135_CS` (2.1 only) | Idle operationMode - Set Charging Profile - EvseSleep unsupported | K01.FR.126 | [2.1](../conformance/station/v21/TC_K_135_CS.toml) |
 | `TC_K_136_CS` (2.1 only) | Set Charging Profile - Local time - TimeZone | K01.FR.90 | Not checked yet |
 
 ## L Firmware management
@@ -511,22 +511,22 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
-| `TC_M_01_CS` | Install CA certificate - CSMSRootCertificate | M05.FR.01, M05.FR.02 | Not checked yet |
-| `TC_M_02_CS` | Install CA certificate - ManufacturerRootCertificate | M05.FR.01, M05.FR.02 | Not checked yet |
-| `TC_M_03_CS` | Install CA certificate - V2GRootCertificate | M05.FR.01, M05.FR.02 | Not checked yet |
-| `TC_M_04_CS` | Install CA certificate - MORootCertificate | M05.FR.01, M05.FR.02 | Not checked yet |
-| `TC_M_07_CS` | Install CA certificate - Rejected - Certificate invalid | M05.FR.01, M05.FR.07 | Not checked yet |
+| `TC_M_01_CS` | Install CA certificate - CSMSRootCertificate | M05.FR.01, M05.FR.02 | [2.0.1](../conformance/station/v201/TC_M_01_CS.toml), [2.1](../conformance/station/v21/TC_M_01_CS.toml) |
+| `TC_M_02_CS` | Install CA certificate - ManufacturerRootCertificate | M05.FR.01, M05.FR.02 | [2.0.1](../conformance/station/v201/TC_M_02_CS.toml), [2.1](../conformance/station/v21/TC_M_02_CS.toml) |
+| `TC_M_03_CS` | Install CA certificate - V2GRootCertificate | M05.FR.01, M05.FR.02 | [2.0.1](../conformance/station/v201/TC_M_03_CS.toml), [2.1](../conformance/station/v21/TC_M_03_CS.toml) |
+| `TC_M_04_CS` | Install CA certificate - MORootCertificate | M05.FR.01, M05.FR.02 | [2.0.1](../conformance/station/v201/TC_M_04_CS.toml), [2.1](../conformance/station/v21/TC_M_04_CS.toml) |
+| `TC_M_07_CS` | Install CA certificate - Rejected - Certificate invalid | M05.FR.01, M05.FR.07 | [2.0.1](../conformance/station/v201/TC_M_07_CS.toml), [2.1](../conformance/station/v21/TC_M_07_CS.toml) |
 | `TC_M_09_CS` | Install CA certificate - AdditionalRootCertificateCheck - Rejected | M05.FR.10, M05.FR.11 | Not checked yet |
-| `TC_M_12_CS` | Retrieve certificates from Charging Station - CSMSRootCertificate | M03.FR.01, M03.FR.03, M03.FR.04 | Not checked yet |
-| `TC_M_13_CS` | Retrieve certificates from Charging Station - ManufacturerRootCertificate | M03.FR.01, M03.FR.03, M03.FR.04 | Not checked yet |
-| `TC_M_14_CS` | Retrieve certificates from Charging Station - V2GRootCertificate | M03.FR.01, M03.FR.03, M03.FR.04 | Not checked yet |
+| `TC_M_12_CS` | Retrieve certificates from Charging Station - CSMSRootCertificate | M03.FR.01, M03.FR.03, M03.FR.04 | [2.0.1](../conformance/station/v201/TC_M_12_CS.toml), [2.1](../conformance/station/v21/TC_M_12_CS.toml) |
+| `TC_M_13_CS` | Retrieve certificates from Charging Station - ManufacturerRootCertificate | M03.FR.01, M03.FR.03, M03.FR.04 | [2.0.1](../conformance/station/v201/TC_M_13_CS.toml), [2.1](../conformance/station/v21/TC_M_13_CS.toml) |
+| `TC_M_14_CS` | Retrieve certificates from Charging Station - V2GRootCertificate | M03.FR.01, M03.FR.03, M03.FR.04 | [2.0.1](../conformance/station/v201/TC_M_14_CS.toml), [2.1](../conformance/station/v21/TC_M_14_CS.toml) |
 | `TC_M_15_CS` | Retrieve certificates from Charging Station - V2GCertificateChain | M03.FR.01, M03.FR.03, M03.FR.04, M03.FR.05 | Not checked yet |
-| `TC_M_16_CS` | Retrieve certificates from Charging Station - MORootCertificate | M03.FR.01, M03.FR.03, M03.FR.04 | Not checked yet |
-| `TC_M_17_CS` | Retrieve certificates from Charging Station - CSMSRootCertificate & ManufacturerRootCertificate | M03.FR.01, M03.FR.03, M03.FR.04 | Not checked yet |
-| `TC_M_18_CS` | Retrieve certificates from Charging Station - All certificateTypes | M03.FR.01, M03.FR.03, M03.FR.04 | Not checked yet |
-| `TC_M_19_CS` | Retrieve certificates from Charging Station - No matching certificate found | M03.FR.01, M03.FR.02 | Not checked yet |
-| `TC_M_20_CS` | Delete a certificate from a Charging Station - Success | M04.FR.01, M04.FR.02 | Not checked yet |
-| `TC_M_22_CS` | Delete a certificate from a Charging Station - No matching certificate found | M04.FR.01, M04.FR.04 | Not checked yet |
+| `TC_M_16_CS` | Retrieve certificates from Charging Station - MORootCertificate | M03.FR.01, M03.FR.03, M03.FR.04 | [2.0.1](../conformance/station/v201/TC_M_16_CS.toml), [2.1](../conformance/station/v21/TC_M_16_CS.toml) |
+| `TC_M_17_CS` | Retrieve certificates from Charging Station - CSMSRootCertificate & ManufacturerRootCertificate | M03.FR.01, M03.FR.03, M03.FR.04 | [2.0.1](../conformance/station/v201/TC_M_17_CS.toml), [2.1](../conformance/station/v21/TC_M_17_CS.toml) |
+| `TC_M_18_CS` | Retrieve certificates from Charging Station - All certificateTypes | M03.FR.01, M03.FR.03, M03.FR.04 | [2.0.1](../conformance/station/v201/TC_M_18_CS.toml), [2.1](../conformance/station/v21/TC_M_18_CS.toml) |
+| `TC_M_19_CS` | Retrieve certificates from Charging Station - No matching certificate found | M03.FR.01, M03.FR.02 | [2.0.1](../conformance/station/v201/TC_M_19_CS.toml), [2.1](../conformance/station/v21/TC_M_19_CS.toml) |
+| `TC_M_20_CS` | Delete a certificate from a Charging Station - Success | M04.FR.01, M04.FR.02 | [2.0.1](../conformance/station/v201/TC_M_20_CS.toml), [2.1](../conformance/station/v21/TC_M_20_CS.toml) |
+| `TC_M_22_CS` | Delete a certificate from a Charging Station - No matching certificate found | M04.FR.01, M04.FR.04 | [2.0.1](../conformance/station/v201/TC_M_22_CS.toml), [2.1](../conformance/station/v21/TC_M_22_CS.toml) |
 | `TC_M_23_CS` | Delete a certificate from a Charging Station - Unable to delete the Charging Station Certificate | M04.FR.01, M04.FR.06 | Not checked yet |
 | `TC_M_24_CS` | Get Charging Station Certificate status - Success | M06.FR.06, M06.FR.07 | Not checked yet |
 | `TC_M_25_CS` | Get Charging Station Certificate status - Rejected | M06.FR.04 | Not checked yet |
