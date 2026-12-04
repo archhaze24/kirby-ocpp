@@ -209,7 +209,8 @@ async fn priority_charging_replaces_tx_profile_only_during_its_schedule() {
     let mut priority = absolute(&clock, 2, "PriorityCharging", 2000.0);
     priority["chargingSchedule"][0]["startSchedule"] =
         json!(clock.now_utc() + Duration::seconds(60));
-    priority["chargingSchedule"][0]["duration"] = json!(30);
+    // A PriorityCharging schedule has no duration (K01.FR.70): the profile ends at validTo.
+    priority["validTo"] = json!(clock.now_utc() + Duration::seconds(90));
     set_profile(&csms, 0, &priority).await;
     let mark = csms.mark();
     assert_eq!(use_priority(&csms, &tx, true).await["status"], "Accepted");
@@ -258,13 +259,12 @@ async fn priority_charging_replaces_tx_profile_only_during_its_schedule() {
         json!({"evseId": 1, "duration": 86460, "chargingRateUnit": "W"}),
     )
     .await;
+    // Without a duration the daily schedule covers the whole day, from validFrom to validTo.
     assert_eq!(
         composite["schedule"]["chargingSchedulePeriod"],
         json!([
             {"startPeriod": 0, "limit": 500.0},
             {"startPeriod": 5, "limit": 2000.0},
-            {"startPeriod": 30, "limit": 500.0},
-            {"startPeriod": 86_400, "limit": 2000.0},
             {"startPeriod": 86_410, "limit": 500.0}
         ])
     );
@@ -325,6 +325,32 @@ async fn priority_charging_command_queues_offline_and_survives_transaction_resum
     notice(&csms, mark, &tx, false).await;
     expect_offered(&station, 1000.0).await;
     stop(&station, task).await;
+}
+
+/// K01.FR.70: a PriorityCharging profile lasts until the transaction ends, so a schedule with
+/// a duration is rejected (TC_K_104_CS).
+#[tokio::test]
+async fn a_priority_charging_profile_with_a_duration_is_rejected() {
+    let csms = v21_csms().await;
+    let dir = tempfile::tempdir().expect("state directory");
+    let clock = ManualClock::new(Utc::now());
+    let (station, task) = boot(&csms, Protocol::V21, dir.path(), Arc::new(clock.clone())).await;
+    let mut profile = absolute(&clock, 2, "PriorityCharging", 7000.0);
+    profile["chargingSchedule"][0]["duration"] = json!(3600);
+    let reply = call(
+        &csms,
+        "SetChargingProfile",
+        json!({"evseId": 0, "chargingProfile": profile}),
+    )
+    .await;
+    assert_eq!(reply["status"], "Rejected", "{reply}");
+    assert_eq!(
+        reply["statusInfo"]["reasonCode"], "InvalidSchedule",
+        "{reply}"
+    );
+    let _ = station.shutdown().await;
+    let _ = task.await;
+    csms.shutdown().await;
 }
 
 #[tokio::test]

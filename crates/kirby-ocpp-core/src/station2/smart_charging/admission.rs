@@ -320,6 +320,15 @@ fn check_schedules(typed: &ChargingProfile, limits: &Limits) -> Result<(), Rejec
             },
         ));
     }
+    if typed.charging_profile_purpose == ChargingProfilePurpose::PriorityCharging
+        && schedules.iter().any(|schedule| schedule.duration.is_some())
+    {
+        // K01.FR.70: it lasts until the transaction ends.
+        return Err(reject(
+            "InvalidSchedule",
+            "a PriorityCharging schedule has no duration",
+        ));
+    }
     for (index, schedule) in schedules.iter().enumerate() {
         if schedules
             .iter()

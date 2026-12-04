@@ -2430,18 +2430,19 @@ mod tests {
         let now = t0() + TimeDelta::milliseconds(250);
         priority["chargingProfileKind"] = json!("Dynamic");
         priority["dynUpdateTime"] = json!(now);
-        priority["chargingSchedule"][0]["duration"] = json!(2);
+        // A PriorityCharging schedule has no duration (K01.FR.70): the profile ends at validTo.
+        priority["validTo"] = json!(now + TimeDelta::seconds(2));
         put(&mut entries, 0, &priority).expect("dynamic priority profile");
         let eval = eval(&entries);
         let tx = Some(TxView {
             priority_charging: true,
             ..view("T1")
         });
-        close(eval.limit_w(1, tx, 1, now + TimeDelta::seconds(2)), 2000.0);
         close(
-            eval.limit_w(1, tx, 1, now + TimeDelta::seconds(2) + NS),
-            1000.0,
+            eval.limit_w(1, tx, 1, now + TimeDelta::seconds(2) - NS),
+            2000.0,
         );
+        close(eval.limit_w(1, tx, 1, now + TimeDelta::seconds(2)), 1000.0);
         let energy = eval.energy_wh(1, tx, 1, now, now + TimeDelta::seconds(4));
         assert!((energy - 6000.0 / 3600.0).abs() < 1e-8, "{energy}");
         let composite = eval
@@ -2452,7 +2453,8 @@ mod tests {
         assert_eq!(periods.len(), 2);
         assert_eq!(periods[0].limit.to_bits(), 2000.0_f64.to_bits());
         assert_eq!(periods[1].limit.to_bits(), 1000.0_f64.to_bits());
-        assert_eq!(periods[1].start_period, 3);
+        // validTo ends the profile exactly 2 s after the composite starts.
+        assert_eq!(periods[1].start_period, 2);
     }
 
     #[test]
