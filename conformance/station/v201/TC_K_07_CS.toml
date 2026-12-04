@@ -1,0 +1,48 @@
+name = "TC_K_07_CS"
+ocpp_version = "2.0.1"
+description = "Clear Charging Profile - With unknown stackLevel/purpose combination"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Needs a station without a ChargingStationMaxProfile at stack level 0. Memory State: a
+# Relative TxDefaultProfile at stack level 1 on EVSE evse_id. The clear request names
+# ChargingStationMaxProfile at stack level 0, which no profile has. Limits are in rate_unit:
+# with W, set limit_6 to 6 A times 230 V per phase. The cleanup clears the profile.
+[vars]
+station = "CP-1"
+evse_id = 1
+profile_id = 701
+duration = 3600
+rate_unit = "A"
+limit_6 = 6.0
+number_phases = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "TxDefaultProfile set at stack level 1"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = "${evse_id}", chargingProfile = { id = "${profile_id}", stackLevel = 1, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Relative", chargingSchedule = [{ id = 1, duration = "${duration}", chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}", numberPhases = "${number_phases}" }] }] } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "unknown combination not cleared"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileCriteria = { chargingProfilePurpose = "ChargingStationMaxProfile", stackLevel = 0 } }
+expect_payload = { status = "Unknown" }
+
+[[cleanup]]
+name = "profile cleared"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }

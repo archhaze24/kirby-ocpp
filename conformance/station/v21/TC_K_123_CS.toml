@@ -1,0 +1,130 @@
+name = "TC_K_123_CS"
+ocpp_version = "2.1"
+description = "Dynamic charging profiles from CSMS - validations"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# For a station with SmartChargingCtrlr.SupportsFeature[DynamicProfiles] true. Four
+# ChargingStationMaxProfiles on EVSE 0 that break K28.FR.01, K28.FR.02 or K28.FR.04 are
+# rejected. The profile without dynUpdateInterval that follows is Absolute and starts at the
+# station's current time (read first from the scheduleStart of a GetCompositeSchedule for
+# EVSE 0) instead of Relative: a Relative ChargingStationMaxProfile is not allowed
+# (K01.FR.38). An UpdateDynamicSchedule for that profile, which is not Dynamic, is rejected.
+# Limits are in rate_unit: with W, set limit_4, limit_6, limit_8 and limit_16 to that many A
+# times 230 V per phase. The cleanup clears every profile the station may have taken.
+[vars]
+station = "CP-1"
+profile_id_periods = 12301
+profile_id_schedules = 12302
+profile_id_start = 12303
+profile_id_interval = 12304
+profile_id = 123
+duration = 3600
+rate_unit = "A"
+limit_4 = 4.0
+limit_6 = 6.0
+limit_8 = 8.0
+limit_16 = 16.0
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "Dynamic profile with two periods rejected"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = 0, chargingProfile = { id = "${profile_id_periods}", stackLevel = 0, chargingProfilePurpose = "ChargingStationMaxProfile", chargingProfileKind = "Dynamic", chargingSchedule = [{ id = 1, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_8}" }, { startPeriod = 900, limit = "${limit_4}" }] }] } }
+expect_payload = { status = "Rejected" }
+
+[[steps]]
+name = "Dynamic profile with two schedules rejected"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = 0, chargingProfile = { id = "${profile_id_schedules}", stackLevel = 0, chargingProfilePurpose = "ChargingStationMaxProfile", chargingProfileKind = "Dynamic", chargingSchedule = [{ id = 1, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_8}" }] }, { id = 2, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_16}" }] }] } }
+expect_payload = { status = "Rejected" }
+
+[[steps]]
+name = "Dynamic profile with a period after 0 rejected"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = 0, chargingProfile = { id = "${profile_id_start}", stackLevel = 0, chargingProfilePurpose = "ChargingStationMaxProfile", chargingProfileKind = "Dynamic", chargingSchedule = [{ id = 1, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 1, limit = "${limit_8}" }] }] } }
+expect_payload = { status = "Rejected" }
+
+[[steps]]
+name = "dynUpdateInterval in a Relative profile rejected"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = 0, chargingProfile = { id = "${profile_id_interval}", stackLevel = 0, chargingProfilePurpose = "ChargingStationMaxProfile", chargingProfileKind = "Relative", dynUpdateInterval = 10, chargingSchedule = [{ id = 1, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}" }] }] } }
+expect_payload = { status = "Rejected" }
+
+[[steps]]
+name = "station time read"
+action = "call"
+station = "${station}"
+call = "GetCompositeSchedule"
+payload = { evseId = 0, duration = 60, chargingRateUnit = "${rate_unit}" }
+expect_payload = { status = "Accepted" }
+capture = { now = "/schedule/scheduleStart" }
+
+[[steps]]
+name = "profile that is not Dynamic accepted"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = 0, chargingProfile = { id = "${profile_id}", stackLevel = 0, chargingProfilePurpose = "ChargingStationMaxProfile", chargingProfileKind = "Absolute", chargingSchedule = [{ id = 1, startSchedule = "${now}", duration = "${duration}", chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}" }] }] } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "update of a profile that is not Dynamic rejected"
+action = "call"
+station = "${station}"
+call = "UpdateDynamicSchedule"
+payload = { chargingProfileId = "${profile_id}", scheduleUpdate = { limit = "${limit_8}" } }
+expect_payload = { status = "Rejected" }
+
+[[cleanup]]
+name = "profile that is not Dynamic cleared"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }
+
+[[cleanup]]
+name = "profile with two periods cleared if it exists"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id_periods}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }
+
+[[cleanup]]
+name = "profile with two schedules cleared if it exists"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id_schedules}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }
+
+[[cleanup]]
+name = "profile with a late period cleared if it exists"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id_start}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }
+
+[[cleanup]]
+name = "Relative profile cleared if it exists"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id_interval}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }

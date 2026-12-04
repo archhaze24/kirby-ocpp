@@ -1,0 +1,37 @@
+name = "TC_M_22_CS"
+ocpp_version = "2.0.1"
+description = "Delete a certificate from a Charging Station - No matching certificate found"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Needs a station that supports security profile 2 or 3. The installed CSMS roots are asked
+# for as in the case; that answer is not checked. The unknown hash vars are the hash data of
+# a self-signed test certificate no check installs, so the station answers NotFound
+# (M04.FR.04). They are SHA256 values; hash_algorithm names the algorithm the station uses.
+[vars]
+station = "CP-1"
+hash_algorithm = "SHA256"
+unknown_issuer_name_hash = "61a82b477a8b50e76a13db29fe6aeb6ff5fba5275659bfef02b54ea24f7815a2"
+unknown_issuer_key_hash = "ad2c5dd16dff8301fb5fd64ae0c1d46e8a89e08b2dc328593b9aecb18d9d94c7"
+unknown_serial_number = "70ef50d37af8f127c981969e83711c1edc3fc430"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "CSMS root certificates asked for"
+action = "call"
+station = "${station}"
+call = "GetInstalledCertificateIds"
+payload = { certificateType = ["CSMSRootCertificate"] }
+
+[[steps]]
+name = "unknown certificate not found"
+action = "call"
+station = "${station}"
+call = "DeleteCertificate"
+payload = { certificateHashData = { hashAlgorithm = "${hash_algorithm}", issuerNameHash = "${unknown_issuer_name_hash}", issuerKeyHash = "${unknown_issuer_key_hash}", serialNumber = "${unknown_serial_number}" } }
+expect_payload = { status = "NotFound" }

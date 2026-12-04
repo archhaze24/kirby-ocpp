@@ -1,0 +1,27 @@
+name = "TC_F_07_CS"
+ocpp_version = "2.0.1"
+description = "Remote unlock Connector - Without ongoing transaction - No cable connected"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Needs a station with a connector lock, without a transaction on evse_id and without a
+# cable at connector_id (Reusable State: no cable connected); the check cannot see the cable.
+# The station answers Unlocked (F05.FR.06).
+[vars]
+station = "CP-1"
+evse_id = 1
+connector_id = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "connector without a cable unlocked"
+action = "call"
+station = "${station}"
+call = "UnlockConnector"
+payload = { evseId = "${evse_id}", connectorId = "${connector_id}" }
+expect_payload = { status = "Unlocked" }

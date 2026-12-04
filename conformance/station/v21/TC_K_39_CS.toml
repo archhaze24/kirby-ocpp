@@ -1,0 +1,25 @@
+name = "TC_K_39_CS"
+ocpp_version = "2.1"
+description = "Get Composite Schedule - No ChargingProfile installed on Charging Station"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Needs a station without charging profiles. The schedule starts at a valid time and its
+# periods start at 0; the time itself and the local limits are not checked.
+[vars]
+station = "CP-1"
+rate_unit = "A"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "composite schedule of EVSE 0"
+action = "call"
+station = "${station}"
+call = "GetCompositeSchedule"
+payload = { evseId = 0, duration = 300, chargingRateUnit = "${rate_unit}" }
+expect_payload = { status = "Accepted", schedule = { evseId = 0, duration = 300, scheduleStart = { "$datetime" = true }, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = { "$contains" = [{ startPeriod = 0 }] } } }

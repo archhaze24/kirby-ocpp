@@ -1,0 +1,33 @@
+name = "TC_F_15_CS"
+ocpp_version = "2.1"
+description = "Trigger message - LogStatusNotification - Idle"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Needs a station that sends LogStatusNotification on a TriggerMessage and is not uploading
+# a log file, so the triggered notification says Idle (F06.FR.15).
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "log status requested"
+action = "call"
+station = "${station}"
+call = "TriggerMessage"
+payload = { requestedMessage = "LogStatusNotification" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "log status Idle"
+action = "wait_call"
+station = "${station}"
+call = "LogStatusNotification"
+after = "log status requested"
+payload_contains = { status = "Idle" }
+timeout_ms = 30000

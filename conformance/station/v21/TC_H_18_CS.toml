@@ -1,0 +1,25 @@
+name = "TC_H_18_CS"
+ocpp_version = "2.1"
+description = "Cancel reservation of an EVSE - Rejected"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Needs a station with ReservationCtrlr.ReservationAvailable true (and ReservationEnabled true
+# where it exists) that holds no reservation with id reservation_id.
+[vars]
+station = "CP-1"
+reservation_id = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "unknown reservation not cancelled"
+action = "call"
+station = "${station}"
+call = "CancelReservation"
+payload = { reservationId = "${reservation_id}" }
+expect_payload = { status = "Rejected" }

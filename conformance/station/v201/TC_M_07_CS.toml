@@ -1,0 +1,67 @@
+name = "TC_M_07_CS"
+ocpp_version = "2.0.1"
+description = "Install CA certificate - Rejected - Certificate invalid"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Needs a station that supports security profile 2 or 3. expired_certificate is a
+# self-signed test certificate that expired on 2021-01-01: the station rejects it
+# (M05.FR.07) and does not list it as a CSMS root afterwards (checked by its serial number).
+# The cleanup deletes it in case the station installed it anyway; the hash vars are its hash
+# data as the station reports it: SHA256 in lower-case hex by default; for a station that
+# reports another hash algorithm, set hash_algorithm and the hash vars to its form
+# (M04.FR.07).
+[vars]
+station = "CP-1"
+hash_algorithm = "SHA256"
+expired_certificate = """-----BEGIN CERTIFICATE-----
+MIIBhTCCASygAwIBAgIUICYSBAAAAAAAAAAAAAAAAAAABwEwCgYIKoZIzj0EAwIw
+KTEnMCUGA1UEAwwea2lyYnktb2NwcCBjb25mb3JtYW5jZSBleHBpcmVkMB4XDTIw
+MDEwMTAwMDAwMFoXDTIxMDEwMTAwMDAwMFowKTEnMCUGA1UEAwwea2lyYnktb2Nw
+cCBjb25mb3JtYW5jZSBleHBpcmVkMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE
+3Ns1w5/4RVqN+b6YkrJvDcIG2zlYgl+mX+5yFg3c2hpupAVCvOdBrMtKvndYmMJt
+uE5Z0CPcoWbSNb1K1kaUEqMyMDAwHQYDVR0OBBYEFCdvBybZ6/vkDNJ0ou17Rerv
+B8BdMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDRwAwRAIgD7PQDjM3X084
+5noDUPCSG0cBNzQ593j7AYdPjngW3b8CIB3wkFvG8AtHXJJtYY8TMZDi482+/TN/
+PqXSEKvDII9A
+-----END CERTIFICATE-----
+"""
+expired_issuer_name_hash = "fd22b476196687b4a2a54fe41486e5b5d5c4b98f8b7fbf12824ccc2494073fcb"
+expired_issuer_key_hash = "4e7bfe36a1ab2a280b44585a056a6fbcb47fcf73a6b0d02794a23c1c19de861f"
+expired_serial_number = "2026120400000000000000000000000000000701"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "expired certificate rejected"
+action = "call"
+station = "${station}"
+call = "InstallCertificate"
+payload = { certificateType = "CSMSRootCertificate", certificate = "${expired_certificate}" }
+expect_payload = { status = "Rejected" }
+
+[[steps]]
+name = "expired certificate not listed"
+action = "call"
+station = "${station}"
+call = "GetInstalledCertificateIds"
+payload = { certificateType = ["CSMSRootCertificate"] }
+expect_payload = { "$or" = [
+  { status = "NotFound" },
+  { status = "Accepted", certificateHashDataChain = { "$every" = { "$or" = [
+    { certificateType = { "$ne" = "CSMSRootCertificate" } },
+    { certificateHashData = { serialNumber = { "$ne" = "${expired_serial_number}" } } },
+  ] } } },
+] }
+
+[[cleanup]]
+name = "expired certificate deleted if installed"
+action = "call"
+station = "${station}"
+call = "DeleteCertificate"
+payload = { certificateHashData = { hashAlgorithm = "${hash_algorithm}", issuerNameHash = "${expired_issuer_name_hash}", issuerKeyHash = "${expired_issuer_key_hash}", serialNumber = "${expired_serial_number}" } }
+expect_payload = { status = { "$in" = ["Accepted", "NotFound"] } }

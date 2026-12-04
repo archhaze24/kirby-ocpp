@@ -1,0 +1,35 @@
+name = "TC_F_17_CS"
+ocpp_version = "2.1"
+description = "Trigger message - FirmwareStatusNotification - Specific EVSE not relevant"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Needs a station that sends FirmwareStatusNotification on a TriggerMessage and is not busy
+# with a firmware update. The request names evse_id, which does not matter for this message:
+# the station ignores it and still sends the notification (F06.FR.03), with status Idle.
+[vars]
+station = "CP-1"
+evse_id = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "firmware status requested for an EVSE"
+action = "call"
+station = "${station}"
+call = "TriggerMessage"
+payload = { requestedMessage = "FirmwareStatusNotification", evse = { id = "${evse_id}" } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "firmware status Idle"
+action = "wait_call"
+station = "${station}"
+call = "FirmwareStatusNotification"
+after = "firmware status requested for an EVSE"
+payload_contains = { status = "Idle" }
+timeout_ms = 30000

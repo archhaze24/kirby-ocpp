@@ -1,0 +1,39 @@
+name = "TC_K_132_CS"
+ocpp_version = "2.1"
+description = "Set Charging Profile - useLocalTime unsupported"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# For a station whose SmartChargingCtrlr.SupportsFeature[UseLocalTime] is false or absent.
+# The schedule has useLocalTime true (K01.FR.123). The profile is a Relative TxDefaultProfile
+# on EVSE 0, not the Absolute TxProfile without a startSchedule of the test case, which a
+# station rejects for other reasons (K01.FR.16, K01.FR.40). Limits are in rate_unit: with W,
+# set limit_6 to 6 A times 230 V per phase. The cleanup clears the profile if the station
+# took it.
+[vars]
+station = "CP-1"
+profile_id = 1
+rate_unit = "A"
+limit_6 = 6.0
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "profile with local time rejected"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = 0, chargingProfile = { id = "${profile_id}", stackLevel = 0, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Relative", chargingSchedule = [{ id = 1, chargingRateUnit = "${rate_unit}", useLocalTime = true, chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}" }] }] } }
+expect_payload = { status = "Rejected", statusInfo = { "$or" = [{ "$exists" = false }, { reasonCode = "InvalidSchedule" }] } }
+
+[[cleanup]]
+name = "profile cleared if it exists"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }

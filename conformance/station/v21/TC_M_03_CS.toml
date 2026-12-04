@@ -1,0 +1,62 @@
+name = "TC_M_03_CS"
+ocpp_version = "2.1"
+description = "Install CA certificate - V2GRootCertificate"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Needs a station that supports ISO 15118. Reusable State CertificateInstalled for
+# v2g_root_certificate (a self-signed test certificate by default), then Reusable State
+# GetInstalledCertificates. The hash vars are the certificate's hash data as the station
+# reports it: SHA256 in lower-case hex by default; for a station that reports another hash
+# algorithm or upper-case hex, set hash_algorithm and the hash vars to its form (the cleanup
+# deletes the certificate with them, M04.FR.07).
+[vars]
+station = "CP-1"
+hash_algorithm = "SHA256"
+v2g_root_certificate = """-----BEGIN CERTIFICATE-----
+MIIBfzCCASagAwIBAgIUcBBdpwwfHEhiiys4WHpbCJxGHqcwCgYIKoZIzj0EAwIw
+JTEjMCEGA1UEAwwaa2lyYnktb2NwcCBjb25mb3JtYW5jZSB2MmcwIBcNMjYxMjAx
+MDczMzM2WhgPMjEyNjExMDcwNzMzMzZaMCUxIzAhBgNVBAMMGmtpcmJ5LW9jcHAg
+Y29uZm9ybWFuY2UgdjJnMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEMXmcF99K
+Cgx0BtDi4QqRVgGr5c/Y2NOyG9B6b8fSHnnbjTwvKNWwwNAU8SDBTw7dm/dZ/Z44
+dCioIyhgK/YBVKMyMDAwHQYDVR0OBBYEFNgTlVlBoFZEl+j678yalAC/QzVsMA8G
+A1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDRwAwRAIgKg+YLaRuitbpPbTkeS/P
+taTVyV8G7tP+EcfJa3MVmc0CIGdf+TmYRzhjIU6tONQGCuw+KRyrqCsxps/iBjB4
+HV0x
+-----END CERTIFICATE-----
+"""
+v2g_root_issuer_name_hash = "6c1d0e1e0f020bcd3d0e9719794ae5314d18d9077981ccab3f7d0ccaffdab078"
+v2g_root_issuer_key_hash = "b9f3856bc002ae948e9bf37a82e34f249aaa30576331f537e19a5ce0adce006a"
+v2g_root_serial_number = "70105da70c1f1c48628b2b38587a5b089c461ea7"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "V2G root certificate installed"
+action = "call"
+station = "${station}"
+call = "InstallCertificate"
+payload = { certificateType = "V2GRootCertificate", certificate = "${v2g_root_certificate}" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "V2G root certificate listed"
+action = "call"
+station = "${station}"
+call = "GetInstalledCertificateIds"
+payload = { certificateType = ["V2GRootCertificate"] }
+expect_payload = { status = "Accepted", certificateHashDataChain = { "$contains" = [
+  { certificateType = "V2GRootCertificate", certificateHashData = { hashAlgorithm = "${hash_algorithm}", issuerNameHash = "${v2g_root_issuer_name_hash}", issuerKeyHash = "${v2g_root_issuer_key_hash}", serialNumber = "${v2g_root_serial_number}" } },
+] } }
+
+[[cleanup]]
+name = "V2G root certificate deleted"
+action = "call"
+station = "${station}"
+call = "DeleteCertificate"
+payload = { certificateHashData = { hashAlgorithm = "${hash_algorithm}", issuerNameHash = "${v2g_root_issuer_name_hash}", issuerKeyHash = "${v2g_root_issuer_key_hash}", serialNumber = "${v2g_root_serial_number}" } }
+expect_payload = { status = { "$in" = ["Accepted", "NotFound"] } }

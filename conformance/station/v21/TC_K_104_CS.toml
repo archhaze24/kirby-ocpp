@@ -1,0 +1,61 @@
+name = "TC_K_104_CS"
+ocpp_version = "2.1"
+description = "Set Charging Profile - PriorityCharging"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Needs a station whose SmartChargingCtrlr.SupportedAdditionalPurposes holds PriorityCharging.
+# A PriorityCharging profile with a duration is rejected (K01.FR.70), and so is one with an
+# operationMode other than ChargingOnly (K01.FR.71). For the second, K01.FR.114 names the
+# reasonCode InvalidOperationMode where K01.FR.71 suggests InvalidSchedule: either is
+# accepted. operation_mode is a mode other than ChargingOnly. Limits are in rate_unit: with W,
+# set limit_6 to 6 A times 230 V per phase. The cleanup clears both profiles if the station
+# took them.
+[vars]
+station = "CP-1"
+evse_id = 1
+profile_id = 10401
+profile_id2 = 10402
+operation_mode = "CentralSetpoint"
+duration = 3600
+rate_unit = "A"
+limit_6 = 6.0
+number_phases = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "PriorityCharging with a duration rejected"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = 0, chargingProfile = { id = "${profile_id}", stackLevel = 0, chargingProfilePurpose = "PriorityCharging", chargingProfileKind = "Relative", chargingSchedule = [{ id = 1, duration = "${duration}", chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}", numberPhases = "${number_phases}" }] }] } }
+expect_payload = { status = "Rejected", statusInfo = { "$or" = [{ "$exists" = false }, { reasonCode = "InvalidSchedule" }] } }
+
+[[steps]]
+name = "PriorityCharging with another operation mode rejected"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = "${evse_id}", chargingProfile = { id = "${profile_id2}", stackLevel = 0, chargingProfilePurpose = "PriorityCharging", chargingProfileKind = "Relative", chargingSchedule = [{ id = 1, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}", numberPhases = "${number_phases}", operationMode = "${operation_mode}" }] }] } }
+expect_payload = { status = "Rejected", statusInfo = { reasonCode = { "$in" = ["InvalidSchedule", "InvalidOperationMode"] } } }
+
+[[cleanup]]
+name = "first profile cleared if it exists"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }
+
+[[cleanup]]
+name = "second profile cleared if it exists"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id2}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }

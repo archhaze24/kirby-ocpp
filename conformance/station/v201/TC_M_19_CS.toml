@@ -1,0 +1,24 @@
+name = "TC_M_19_CS"
+ocpp_version = "2.0.1"
+description = "Retrieve certificates from Charging Station - No matching certificate found"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Needs a station without an MORootCertificate: the check does not delete one, since it
+# could not put it back. The station answers NotFound without hash data (M03.FR.02).
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "no MO root certificate found"
+action = "call"
+station = "${station}"
+call = "GetInstalledCertificateIds"
+payload = { certificateType = ["MORootCertificate"] }
+expect_payload = { status = "NotFound", certificateHashDataChain = { "$exists" = false } }

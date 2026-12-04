@@ -1,0 +1,76 @@
+name = "TC_H_23_CS"
+ocpp_version = "2.1"
+description = "Reserve a specific EVSE - Replace reservation"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Needs a station with ReservationCtrlr.ReservationAvailable true (and ReservationEnabled true
+# where it exists) and without a transaction. Memory State: reservation reservation_id holds
+# EVSE evse_id for id_token. The same reservation id then asks for the same EVSE for
+# id_token2: a station that replaced the reservation answers Accepted (H01.FR.02), one that
+# did not finds the EVSE reserved. A connector may report its state with a StatusNotification
+# or a NotifyEvent; one Reserved report is checked. The authorization with id_token2 and the
+# transaction that use the reservation need a person and an EV and are not run. The cleanup
+# cancels the reservation.
+[vars]
+station = "CP-1"
+evse_id = 1
+reservation_id = 2301
+reservation_expiry = "2099-01-01T00:00:00Z"
+id_token = "H23A0001"
+id_token2 = "H23A0002"
+id_token_type = "ISO14443"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "EVSE reserved for the first token"
+action = "call"
+station = "${station}"
+call = "ReserveNow"
+payload = { id = "${reservation_id}", expiryDateTime = "${reservation_expiry}", evseId = "${evse_id}", idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "connector reported reserved"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "EVSE reserved for the first token"
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = { "$ne" = 0 }, connectorStatus = "Reserved" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Reserved", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000
+
+[[steps]]
+name = "reservation replaced for the second token"
+action = "call"
+station = "${station}"
+call = "ReserveNow"
+payload = { id = "${reservation_id}", expiryDateTime = "${reservation_expiry}", evseId = "${evse_id}", idToken = { idToken = "${id_token2}", type = "${id_token_type}" } }
+expect_payload = { status = "Accepted" }
+
+[[cleanup]]
+name = "reservation cancelled"
+action = "call"
+station = "${station}"
+call = "CancelReservation"
+payload = { reservationId = "${reservation_id}" }
+expect_payload = { status = "Accepted" }
+
+[[cleanup]]
+name = "connector reported available"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "reservation cancelled"
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000

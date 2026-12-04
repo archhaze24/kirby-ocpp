@@ -1,0 +1,26 @@
+name = "TC_F_10_CS"
+ocpp_version = "2.0.1"
+description = "Remote unlock Connector - Without ongoing transaction - UnknownConnector"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Needs a station with a connector lock. Connector unknown_connector_id of evse_id does not
+# exist, so the station answers UnknownConnector (F05.FR.03).
+[vars]
+station = "CP-1"
+evse_id = 1
+unknown_connector_id = 999
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "unknown connector refused"
+action = "call"
+station = "${station}"
+call = "UnlockConnector"
+payload = { evseId = "${evse_id}", connectorId = "${unknown_connector_id}" }
+expect_payload = { status = "UnknownConnector" }

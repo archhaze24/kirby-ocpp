@@ -1,0 +1,62 @@
+name = "TC_M_04_CS"
+ocpp_version = "2.1"
+description = "Install CA certificate - MORootCertificate"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Needs a station that supports ISO 15118. Reusable State CertificateInstalled for
+# mo_root_certificate (a self-signed test certificate by default), then Reusable State
+# GetInstalledCertificates. The hash vars are the certificate's hash data as the station
+# reports it: SHA256 in lower-case hex by default; for a station that reports another hash
+# algorithm or upper-case hex, set hash_algorithm and the hash vars to its form (the cleanup
+# deletes the certificate with them, M04.FR.07).
+[vars]
+station = "CP-1"
+hash_algorithm = "SHA256"
+mo_root_certificate = """-----BEGIN CERTIFICATE-----
+MIIBfjCCASSgAwIBAgIUJYPBFfOJ4B+jB94VNGzBWhadyD4wCgYIKoZIzj0EAwIw
+JDEiMCAGA1UEAwwZa2lyYnktb2NwcCBjb25mb3JtYW5jZSBtbzAgFw0yNjEyMDEw
+NzMzMzZaGA8yMTI2MTEwNzA3MzMzNlowJDEiMCAGA1UEAwwZa2lyYnktb2NwcCBj
+b25mb3JtYW5jZSBtbzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABI0RafFfGkXw
+aiYuqGtQ5q7OTUPqJzH12t7IzXvRVPR4li26Vzh09sBObrbpBSjuYsrP9tryzMSj
+Htt6F90NPAejMjAwMB0GA1UdDgQWBBR5LWQR/xLDoxWhSCEk5gkxmiISOzAPBgNV
+HRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIQCnuzXz4KFRbSoT7W3OiO8W
+v/YcfpgpCvlcItm0rKpwnAIgXKqTtfGfNceHyexlqPfdclJnqY7bSFhRfO9uv8qh
+UtI=
+-----END CERTIFICATE-----
+"""
+mo_root_issuer_name_hash = "19786ea9e1b5fd4046b81c39f4e2ab2d5e8220721cd18fea2b2bc37ef9f95075"
+mo_root_issuer_key_hash = "051db980550bf03833d93c9245125bcb598cc94da5164fa16ba62673fe737d6f"
+mo_root_serial_number = "2583c115f389e01fa307de15346cc15a169dc83e"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "MO root certificate installed"
+action = "call"
+station = "${station}"
+call = "InstallCertificate"
+payload = { certificateType = "MORootCertificate", certificate = "${mo_root_certificate}" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "MO root certificate listed"
+action = "call"
+station = "${station}"
+call = "GetInstalledCertificateIds"
+payload = { certificateType = ["MORootCertificate"] }
+expect_payload = { status = "Accepted", certificateHashDataChain = { "$contains" = [
+  { certificateType = "MORootCertificate", certificateHashData = { hashAlgorithm = "${hash_algorithm}", issuerNameHash = "${mo_root_issuer_name_hash}", issuerKeyHash = "${mo_root_issuer_key_hash}", serialNumber = "${mo_root_serial_number}" } },
+] } }
+
+[[cleanup]]
+name = "MO root certificate deleted"
+action = "call"
+station = "${station}"
+call = "DeleteCertificate"
+payload = { certificateHashData = { hashAlgorithm = "${hash_algorithm}", issuerNameHash = "${mo_root_issuer_name_hash}", issuerKeyHash = "${mo_root_issuer_key_hash}", serialNumber = "${mo_root_serial_number}" } }
+expect_payload = { status = { "$in" = ["Accepted", "NotFound"] } }

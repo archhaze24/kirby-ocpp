@@ -1,0 +1,39 @@
+name = "TC_F_23_CS"
+ocpp_version = "2.0.1"
+description = "Trigger message - StatusNotification - Specific EVSE - Available"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Needs a station that sends its connector state on a TriggerMessage, with connector_id of
+# evse_id available. The station may report the state with a StatusNotification or a
+# NotifyEvent.
+[vars]
+station = "CP-1"
+evse_id = 1
+connector_id = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "connector state requested"
+action = "call"
+station = "${station}"
+call = "TriggerMessage"
+payload = { requestedMessage = "StatusNotification", evse = { id = "${evse_id}", connectorId = "${connector_id}" } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "connector reported available"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "connector state requested"
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000

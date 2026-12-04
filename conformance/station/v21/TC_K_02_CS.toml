@@ -1,0 +1,39 @@
+name = "TC_K_02_CS"
+ocpp_version = "2.1"
+description = "Set Charging Profile - TxProfile without ongoing transaction on the specified EVSE"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Needs a station without a transaction on EVSE evse_id. The TxProfile names a transaction id
+# the station does not know. Limits are in rate_unit: with W, set limit_6 to 6 A times 230 V
+# per phase. The cleanup clears the profile if the station took it.
+[vars]
+station = "CP-1"
+evse_id = 1
+profile_id = 201
+transaction_id = "UNKNOWN-TRANSACTION-ID"
+rate_unit = "A"
+limit_6 = 6.0
+number_phases = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "TxProfile without a transaction rejected"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = "${evse_id}", chargingProfile = { id = "${profile_id}", stackLevel = 0, chargingProfilePurpose = "TxProfile", chargingProfileKind = "Relative", transactionId = "${transaction_id}", chargingSchedule = [{ id = 1, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}", numberPhases = "${number_phases}" }] }] } }
+expect_payload = { status = "Rejected" }
+
+[[cleanup]]
+name = "profile cleared if it exists"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }

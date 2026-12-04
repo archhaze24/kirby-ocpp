@@ -1,0 +1,39 @@
+name = "TC_K_14_CS"
+ocpp_version = "2.0.1"
+description = "Set Charging Profile - Unexisting EVSEid"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# unknown_evse_id must be the number of EVSEs of the station plus one. Limits are in
+# rate_unit: with W, set limit_6 to 6 A times 230 V per phase. The cleanup clears the profile
+# if the station took it.
+[vars]
+station = "CP-1"
+unknown_evse_id = 2
+profile_id = 1401
+duration = 3600
+rate_unit = "A"
+limit_6 = 6.0
+number_phases = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "profile for an unknown EVSE rejected"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = "${unknown_evse_id}", chargingProfile = { id = "${profile_id}", stackLevel = 0, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Relative", chargingSchedule = [{ id = 1, duration = "${duration}", chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}", numberPhases = "${number_phases}" }] }] } }
+expect_payload = { status = "Rejected" }
+
+[[cleanup]]
+name = "profile cleared if it exists"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }

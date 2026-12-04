@@ -1,0 +1,87 @@
+name = "TC_K_32_CS"
+ocpp_version = "2.1"
+description = "Get Charging Profile - chargingProfileId"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Memory State: an Absolute ChargingStationMaxProfile profile_id on EVSE 0 (its schedule
+# starts at the station's current time, read from the scheduleStart of a GetCompositeSchedule
+# for EVSE 0) and a Relative TxDefaultProfile profile_id2 on EVSE evse_id. The request names
+# profile_id: one ReportChargingProfiles of the request must hold it. Limits are in
+# rate_unit: with W, set limit_10 and limit_6 to 10 A and 6 A times 230 V per phase. The
+# cleanup clears both profiles.
+[vars]
+station = "CP-1"
+evse_id = 1
+profile_id = 3201
+profile_id2 = 3202
+request_id = 13201
+duration = 3600
+rate_unit = "A"
+limit_10 = 10.0
+limit_6 = 6.0
+number_phases = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "station time read"
+action = "call"
+station = "${station}"
+call = "GetCompositeSchedule"
+payload = { evseId = 0, duration = 60, chargingRateUnit = "${rate_unit}" }
+expect_payload = { status = "Accepted" }
+capture = { now = "/schedule/scheduleStart" }
+
+[[steps]]
+name = "ChargingStationMaxProfile set"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = 0, chargingProfile = { id = "${profile_id}", stackLevel = 0, chargingProfilePurpose = "ChargingStationMaxProfile", chargingProfileKind = "Absolute", chargingSchedule = [{ id = 1, startSchedule = "${now}", duration = "${duration}", chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_10}", numberPhases = "${number_phases}" }] }] } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "TxDefaultProfile set on the EVSE"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = "${evse_id}", chargingProfile = { id = "${profile_id2}", stackLevel = 0, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Relative", chargingSchedule = [{ id = 1, duration = "${duration}", chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}", numberPhases = "${number_phases}" }] }] } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "profile requested by id"
+action = "call"
+station = "${station}"
+call = "GetChargingProfiles"
+payload = { requestId = "${request_id}", chargingProfile = { chargingProfileId = ["${profile_id}"] } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "profile reported"
+action = "wait_call"
+station = "${station}"
+call = "ReportChargingProfiles"
+after = "profile requested by id"
+payload_contains = { requestId = "${request_id}", chargingProfile = { "$contains" = [{ id = "${profile_id}", chargingProfilePurpose = "ChargingStationMaxProfile" }] } }
+timeout_ms = 30000
+
+[[cleanup]]
+name = "ChargingStationMaxProfile cleared"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }
+
+[[cleanup]]
+name = "TxDefaultProfile cleared"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id2}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }

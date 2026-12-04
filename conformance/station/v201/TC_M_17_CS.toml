@@ -1,0 +1,97 @@
+name = "TC_M_17_CS"
+ocpp_version = "2.0.1"
+description = "Retrieve certificates from Charging Station - CSMSRootCertificate & ManufacturerRootCertificate"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Needs a station that supports security profile 2 or 3 and signed firmware updates. Memory
+# State CertificateInstalled for csms_root_certificate and manufacturer_root_certificate
+# (self-signed test certificates by default; a station with AdditionalRootCertificateCheck
+# true needs a CSMS root signed by its installed one), then Reusable State
+# GetInstalledCertificates for both types in one request: the hash data of both certificates
+# is among the listed ones (M03.FR.04). The hash vars are the certificates' hash data as the
+# station reports it: SHA256 in lower-case hex by default; for a station that reports another
+# hash algorithm or upper-case hex, set hash_algorithm and the hash vars to its form (the
+# cleanup deletes the certificates with them, M04.FR.07).
+[vars]
+station = "CP-1"
+hash_algorithm = "SHA256"
+csms_root_certificate = """-----BEGIN CERTIFICATE-----
+MIIBgTCCASigAwIBAgIUQjHQ7aEnLeGA6y7QRsMdNz4NNEYwCgYIKoZIzj0EAwIw
+JjEkMCIGA1UEAwwba2lyYnktb2NwcCBjb25mb3JtYW5jZSBjc21zMCAXDTI2MTIw
+MTA3MzMzNloYDzIxMjYxMTA3MDczMzM2WjAmMSQwIgYDVQQDDBtraXJieS1vY3Bw
+IGNvbmZvcm1hbmNlIGNzbXMwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASubcYl
+ZtEwzFFgkZ3Lx7mi1lnHS7LLoV/UXiZRTLjIaMM0HWJvU90KBizwImtxbZBd/PiL
+m9UcC/oX+0/JfWFpozIwMDAdBgNVHQ4EFgQUA/jjOU0s00geB1EdU1Ep0NeEbOMw
+DwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNHADBEAiBxh/E1SuP0Np3NQy5/
+DW1ZXakwMiGd57YUJ3WkIHhSrwIge47sC1R31PKCaynzYhhwON+WjObwQzYYt3qn
+y2PBsWw=
+-----END CERTIFICATE-----
+"""
+csms_root_issuer_name_hash = "0b184e9b4b172cb71894ec3e8374d9997a8a36caddd3dfeeb7e64b9f53cc001a"
+csms_root_issuer_key_hash = "4d3a5125e5251a8547fa0b6f934b5844b7b180c8c815916a1856293126a3d847"
+csms_root_serial_number = "4231d0eda1272de180eb2ed046c31d373e0d3446"
+manufacturer_root_certificate = """-----BEGIN CERTIFICATE-----
+MIIBkjCCATigAwIBAgIUWKN0rh3USwqb007a3qDnu6lhF2AwCgYIKoZIzj0EAwIw
+LjEsMCoGA1UEAwwja2lyYnktb2NwcCBjb25mb3JtYW5jZSBtYW51ZmFjdHVyZXIw
+IBcNMjYxMjAxMDczMzM2WhgPMjEyNjExMDcwNzMzMzZaMC4xLDAqBgNVBAMMI2tp
+cmJ5LW9jcHAgY29uZm9ybWFuY2UgbWFudWZhY3R1cmVyMFkwEwYHKoZIzj0CAQYI
+KoZIzj0DAQcDQgAEwQvap0uwusS9H39KWIykEbb+dLyvy+8qsG0JfHecOERrSArJ
+dvM1R32L1dkL7bhJZ374TjfFAHtCXCQBvN+Xy6MyMDAwHQYDVR0OBBYEFLcwZfeQ
+AvG7uqOPJPXBK7xRJTFOMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSAAw
+RQIhAJshjGJ9VwpEeqipZSm2b/o4RcSq6/umtsXZGQSA8rnlAiABfqX5E6MDjQ6O
+uOA2PSwcBBUNm5obDVSnsOZ7pvBIyQ==
+-----END CERTIFICATE-----
+"""
+manufacturer_root_issuer_name_hash = "b000b4e12ba8613036e81ca743e10329841d524567f30328694f1b5e81b3f004"
+manufacturer_root_issuer_key_hash = "3e888f6d1e84ab62bcf2cd1fc2107cd5860a4e27ba3fad501d518ffd4207438e"
+manufacturer_root_serial_number = "58a374ae1dd44b0a9bd34edadea0e7bba9611760"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "CSMS root certificate installed"
+action = "call"
+station = "${station}"
+call = "InstallCertificate"
+payload = { certificateType = "CSMSRootCertificate", certificate = "${csms_root_certificate}" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "manufacturer root certificate installed"
+action = "call"
+station = "${station}"
+call = "InstallCertificate"
+payload = { certificateType = "ManufacturerRootCertificate", certificate = "${manufacturer_root_certificate}" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "CSMS and manufacturer root certificates listed"
+action = "call"
+station = "${station}"
+call = "GetInstalledCertificateIds"
+payload = { certificateType = ["CSMSRootCertificate", "ManufacturerRootCertificate"] }
+expect_payload = { status = "Accepted", certificateHashDataChain = { "$contains" = [
+  { certificateType = "CSMSRootCertificate", certificateHashData = { hashAlgorithm = "${hash_algorithm}", issuerNameHash = "${csms_root_issuer_name_hash}", issuerKeyHash = "${csms_root_issuer_key_hash}", serialNumber = "${csms_root_serial_number}" } },
+  { certificateType = "ManufacturerRootCertificate", certificateHashData = { hashAlgorithm = "${hash_algorithm}", issuerNameHash = "${manufacturer_root_issuer_name_hash}", issuerKeyHash = "${manufacturer_root_issuer_key_hash}", serialNumber = "${manufacturer_root_serial_number}" } },
+] } }
+
+[[cleanup]]
+name = "CSMS root certificate deleted"
+action = "call"
+station = "${station}"
+call = "DeleteCertificate"
+payload = { certificateHashData = { hashAlgorithm = "${hash_algorithm}", issuerNameHash = "${csms_root_issuer_name_hash}", issuerKeyHash = "${csms_root_issuer_key_hash}", serialNumber = "${csms_root_serial_number}" } }
+expect_payload = { status = { "$in" = ["Accepted", "NotFound"] } }
+
+[[cleanup]]
+name = "manufacturer root certificate deleted"
+action = "call"
+station = "${station}"
+call = "DeleteCertificate"
+payload = { certificateHashData = { hashAlgorithm = "${hash_algorithm}", issuerNameHash = "${manufacturer_root_issuer_name_hash}", issuerKeyHash = "${manufacturer_root_issuer_key_hash}", serialNumber = "${manufacturer_root_serial_number}" } }
+expect_payload = { status = { "$in" = ["Accepted", "NotFound"] } }

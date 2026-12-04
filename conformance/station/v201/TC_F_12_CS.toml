@@ -1,0 +1,36 @@
+name = "TC_F_12_CS"
+ocpp_version = "2.0.1"
+description = "Trigger message - MeterValues - All EVSE"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Needs a station that sends MeterValues on a TriggerMessage. Without an EVSE the station
+# sends MeterValues for every EVSE (F06.FR.11); the one of evse_id is checked and must carry
+# a sampled value with context Trigger (in any position, not only first). The other EVSEs
+# and the measurands are not checked.
+[vars]
+station = "CP-1"
+evse_id = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "meter values requested for all EVSEs"
+action = "call"
+station = "${station}"
+call = "TriggerMessage"
+payload = { requestedMessage = "MeterValues" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "triggered meter values of the EVSE"
+action = "wait_call"
+station = "${station}"
+call = "MeterValues"
+after = "meter values requested for all EVSEs"
+payload_contains = { evseId = "${evse_id}", meterValue = { "$contains" = [{ sampledValue = { "$contains" = [{ context = "Trigger" }] } }] } }
+timeout_ms = 30000

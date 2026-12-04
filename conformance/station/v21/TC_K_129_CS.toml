@@ -1,0 +1,77 @@
+name = "TC_K_129_CS"
+ocpp_version = "2.1"
+description = "Set Charging Profile - PriorityCharging persistent over reboot"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Needs a station whose SmartChargingCtrlr.SupportedAdditionalPurposes holds PriorityCharging,
+# without a transaction. Sets a Relative PriorityCharging profile on EVSE 0, then Reusable
+# State Booted is reached with a Reset and the profile is read back with GetChargingProfiles
+# for profile_id and profile_id2 (which the station does not hold). The schedule has no
+# duration: a PriorityCharging profile with a duration is rejected (K01.FR.70, K01.FR.73).
+# Limits are in rate_unit: with W, set limit_6 to 6 A times 230 V per phase. number_phases is
+# the number of phases the station charges with. The report for EVSE 0 must hold the profile
+# as it was sent. The cleanup clears the profile.
+[vars]
+station = "CP-1"
+profile_id = 12901
+profile_id2 = 12902
+request_id = 112901
+rate_unit = "A"
+limit_6 = 6.0
+number_phases = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "PriorityCharging profile set"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = 0, chargingProfile = { id = "${profile_id}", stackLevel = 0, chargingProfilePurpose = "PriorityCharging", chargingProfileKind = "Relative", chargingSchedule = [{ id = 1, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}", numberPhases = "${number_phases}" }] }] } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "station reset"
+action = "call"
+station = "${station}"
+call = "Reset"
+payload = { type = "Immediate" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "station booted again"
+action = "wait_call"
+station = "${station}"
+call = "BootNotification"
+after = "station reset"
+timeout_ms = 300000
+
+[[steps]]
+name = "profiles requested"
+action = "call"
+station = "${station}"
+call = "GetChargingProfiles"
+payload = { requestId = "${request_id}", chargingProfile = { chargingProfileId = ["${profile_id}", "${profile_id2}"] } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "profile reported as sent for EVSE 0"
+action = "wait_call"
+station = "${station}"
+call = "ReportChargingProfiles"
+after = "profiles requested"
+payload_contains = { requestId = "${request_id}", evseId = 0, chargingProfile = { "$contains" = [{ id = "${profile_id}", stackLevel = 0, chargingProfilePurpose = "PriorityCharging", chargingProfileKind = "Relative", chargingSchedule = [{ id = 1, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = { "$gte" = "${limit_6}", "$lte" = "${limit_6}" }, numberPhases = "${number_phases}" }] }] }] } }
+timeout_ms = 30000
+
+[[cleanup]]
+name = "profile cleared"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }

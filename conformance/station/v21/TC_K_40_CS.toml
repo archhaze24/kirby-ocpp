@@ -1,0 +1,95 @@
+name = "TC_K_40_CS"
+ocpp_version = "2.1"
+description = "Get Composite Schedule - Stacking ChargingProfiles"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Needs a station without charging profiles and without a transaction on EVSE evse_id, with
+# room for two profiles, a ProfileStackLevel above 0 and more than two periods per schedule,
+# and local limits above limit_10. Memory State: two Absolute TxDefaultProfiles on EVSE
+# evse_id that start at the station's current time, read first from the scheduleStart of a
+# GetCompositeSchedule: stack level 0 (400 s: limit_6, limit_8 from 100 s, limit_10 from
+# 200 s) and stack level 1 (150 s: limit_7, limit_9 from 100 s). The composite schedule then
+# follows stack level 1 until 150 s and stack level 0 after it. Its periods start up to 10 s
+# earlier than in the profiles, the time x that passed since they started. Limits are in
+# rate_unit: with W, set limit_6 to limit_10 to that many A times 230 V per phase. The cleanup
+# clears both profiles.
+[vars]
+station = "CP-1"
+evse_id = 1
+profile_id = 4001
+profile_id2 = 4002
+rate_unit = "A"
+limit_6 = 6.0
+limit_7 = 7.0
+limit_8 = 8.0
+limit_9 = 9.0
+limit_10 = 10.0
+number_phases = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "station time read"
+action = "call"
+station = "${station}"
+call = "GetCompositeSchedule"
+payload = { evseId = "${evse_id}", duration = 60, chargingRateUnit = "${rate_unit}" }
+expect_payload = { status = "Accepted" }
+capture = { start = "/schedule/scheduleStart" }
+
+[[steps]]
+name = "profile at stack level 0 set"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = "${evse_id}", chargingProfile = { id = "${profile_id}", stackLevel = 0, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Absolute", chargingSchedule = [{ id = 1, startSchedule = "${start}", duration = 400, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [
+  { startPeriod = 0, limit = "${limit_6}", numberPhases = "${number_phases}" },
+  { startPeriod = 100, limit = "${limit_8}", numberPhases = "${number_phases}" },
+  { startPeriod = 200, limit = "${limit_10}", numberPhases = "${number_phases}" },
+] }] } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "profile at stack level 1 set"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = "${evse_id}", chargingProfile = { id = "${profile_id2}", stackLevel = 1, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Absolute", chargingSchedule = [{ id = 1, startSchedule = "${start}", duration = 150, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [
+  { startPeriod = 0, limit = "${limit_7}", numberPhases = "${number_phases}" },
+  { startPeriod = 100, limit = "${limit_9}", numberPhases = "${number_phases}" },
+] }] } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "stacked composite schedule"
+action = "call"
+station = "${station}"
+call = "GetCompositeSchedule"
+payload = { evseId = "${evse_id}", duration = 350, chargingRateUnit = "${rate_unit}" }
+expect_payload = { status = "Accepted", schedule = { evseId = "${evse_id}", duration = 350, scheduleStart = { "$datetime" = true }, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [
+  { startPeriod = 0, limit = { "$gte" = "${limit_7}", "$lte" = "${limit_7}" } },
+  { startPeriod = { "$gte" = 90, "$lte" = 100 }, limit = { "$gte" = "${limit_9}", "$lte" = "${limit_9}" } },
+  { startPeriod = { "$gte" = 140, "$lte" = 150 }, limit = { "$gte" = "${limit_8}", "$lte" = "${limit_8}" } },
+  { startPeriod = { "$gte" = 190, "$lte" = 200 }, limit = { "$gte" = "${limit_10}", "$lte" = "${limit_10}" } },
+] } }
+
+[[cleanup]]
+name = "profile at stack level 1 cleared"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id2}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }
+
+[[cleanup]]
+name = "profile at stack level 0 cleared"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }

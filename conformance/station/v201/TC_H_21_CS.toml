@@ -1,0 +1,111 @@
+name = "TC_H_21_CS"
+ocpp_version = "2.0.1"
+description = "Charging Station cancels reservation when Unavailable"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Needs a station with ReservationCtrlr.ReservationAvailable true (and ReservationEnabled true
+# where it exists) and without a transaction. Memory State: EVSE evse_id is reserved for
+# id_token (reservation reservation_id until reservation_expiry). A connector may report its
+# state with a StatusNotification or a NotifyEvent; one report is checked after each change
+# (the other connectors of the EVSE are not). The authorization with another token and the
+# transaction that follow need a person and an EV and are not run. The cleanup cancels the
+# reservation if it is still there and makes the EVSE operative.
+[vars]
+station = "CP-1"
+evse_id = 1
+reservation_id = 2101
+reservation_expiry = "2099-01-01T00:00:00Z"
+id_token = "H21A0001"
+id_token_type = "ISO14443"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "EVSE reserved"
+action = "call"
+station = "${station}"
+call = "ReserveNow"
+payload = { id = "${reservation_id}", expiryDateTime = "${reservation_expiry}", evseId = "${evse_id}", idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "connector reported reserved"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "EVSE reserved"
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = { "$ne" = 0 }, connectorStatus = "Reserved" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Reserved", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000
+
+[[steps]]
+name = "EVSE made inoperative"
+action = "call"
+station = "${station}"
+call = "ChangeAvailability"
+payload = { operationalStatus = "Inoperative", evse = { id = "${evse_id}" } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "connector reported unavailable"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "EVSE made inoperative"
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = { "$ne" = 0 }, connectorStatus = "Unavailable" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Unavailable", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000
+
+[[steps]]
+name = "reservation reported removed"
+action = "wait_call"
+station = "${station}"
+call = "ReservationStatusUpdate"
+after = "EVSE made inoperative"
+payload_contains = { reservationId = "${reservation_id}", reservationUpdateStatus = "Removed" }
+timeout_ms = 30000
+
+[[steps]]
+name = "EVSE made operative"
+action = "call"
+station = "${station}"
+call = "ChangeAvailability"
+payload = { operationalStatus = "Operative", evse = { id = "${evse_id}" } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "connector reported available"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "EVSE made operative"
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = { "$ne" = 0 }, connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000
+
+[[cleanup]]
+name = "reservation cancelled if it still exists"
+action = "call"
+station = "${station}"
+call = "CancelReservation"
+payload = { reservationId = "${reservation_id}" }
+expect_payload = { status = { "$in" = ["Accepted", "Rejected"] } }
+
+[[cleanup]]
+name = "EVSE operative in any case"
+action = "call"
+station = "${station}"
+call = "ChangeAvailability"
+payload = { operationalStatus = "Operative", evse = { id = "${evse_id}" } }
+expect_payload = { status = "Accepted" }

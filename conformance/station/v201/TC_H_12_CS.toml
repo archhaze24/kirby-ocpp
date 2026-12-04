@@ -1,0 +1,79 @@
+name = "TC_H_12_CS"
+ocpp_version = "2.0.1"
+description = "Reserve an unspecified EVSE - Unavailable"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Needs a station with ReservationCtrlr.ReservationAvailable and ReservationNonEvseSpecific
+# true (and ReservationEnabled true where it exists) and without a transaction. Memory State:
+# the whole station is Unavailable, set with ChangeAvailability. A connector may report its
+# state with a StatusNotification or a NotifyEvent; one report is checked. The cleanup
+# cancels the reservation if the station took it and makes the station operative again.
+[vars]
+station = "CP-1"
+reservation_id = 1201
+reservation_expiry = "2099-01-01T00:00:00Z"
+id_token = "H12A0001"
+id_token_type = "ISO14443"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "station made inoperative"
+action = "call"
+station = "${station}"
+call = "ChangeAvailability"
+payload = { operationalStatus = "Inoperative" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "connector reported unavailable"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "station made inoperative"
+payload_contains = { "$or" = [
+  { connectorStatus = "Unavailable" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Unavailable", component = { name = { "$in" = ["ChargingStation", "EVSE", "Connector"] } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000
+
+[[steps]]
+name = "unspecified EVSE refused as unavailable"
+action = "call"
+station = "${station}"
+call = "ReserveNow"
+payload = { id = "${reservation_id}", expiryDateTime = "${reservation_expiry}", idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+expect_payload = { status = "Unavailable" }
+
+[[cleanup]]
+name = "reservation cancelled if it exists"
+action = "call"
+station = "${station}"
+call = "CancelReservation"
+payload = { reservationId = "${reservation_id}" }
+expect_payload = { status = { "$in" = ["Accepted", "Rejected"] } }
+
+[[cleanup]]
+name = "station operative again"
+action = "call"
+station = "${station}"
+call = "ChangeAvailability"
+payload = { operationalStatus = "Operative" }
+expect_payload = { status = "Accepted" }
+
+[[cleanup]]
+name = "connector reported available"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "station operative again"
+payload_contains = { "$or" = [
+  { connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ actualValue = "Available", component = { name = { "$in" = ["ChargingStation", "EVSE", "Connector"] } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000

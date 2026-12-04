@@ -1,0 +1,69 @@
+name = "TC_K_34_CS"
+ocpp_version = "2.1"
+description = "Get Charging Profile - EvseId > 0 + chargingLimitSource"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Memory State: a Relative TxDefaultProfile profile_id at stack level stack_level on EVSE
+# evse_id, set by the CSMS (chargingLimitSource CSO). Needs a station with no profile of
+# limit source other_limit_source on EVSE evse_id. Limits are in rate_unit: with W, set
+# limit_6 to 6 A times 230 V per phase. The cleanup clears the profile.
+[vars]
+station = "CP-1"
+evse_id = 1
+stack_level = 1
+profile_id = 3401
+request_id = 13401
+request_id2 = 13402
+other_limit_source = "SO"
+duration = 3600
+rate_unit = "A"
+limit_6 = 6.0
+number_phases = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "TxDefaultProfile set on the EVSE"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = "${evse_id}", chargingProfile = { id = "${profile_id}", stackLevel = "${stack_level}", chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Relative", chargingSchedule = [{ id = 1, duration = "${duration}", chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}", numberPhases = "${number_phases}" }] }] } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "CSO profiles of the EVSE requested"
+action = "call"
+station = "${station}"
+call = "GetChargingProfiles"
+payload = { requestId = "${request_id}", evseId = "${evse_id}", chargingProfile = { chargingLimitSource = ["CSO"] } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "CSO profile reported"
+action = "wait_call"
+station = "${station}"
+call = "ReportChargingProfiles"
+after = "CSO profiles of the EVSE requested"
+payload_contains = { requestId = "${request_id}", evseId = "${evse_id}", chargingProfile = { "$contains" = [{ id = "${profile_id}", chargingProfilePurpose = "TxDefaultProfile" }] } }
+timeout_ms = 30000
+
+[[steps]]
+name = "no profile of the other limit source"
+action = "call"
+station = "${station}"
+call = "GetChargingProfiles"
+payload = { requestId = "${request_id2}", evseId = "${evse_id}", chargingProfile = { chargingLimitSource = ["${other_limit_source}"] } }
+expect_payload = { status = "NoProfiles" }
+
+[[cleanup]]
+name = "profile cleared"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }

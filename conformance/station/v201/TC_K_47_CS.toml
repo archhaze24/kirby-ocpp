@@ -1,0 +1,25 @@
+name = "TC_K_47_CS"
+ocpp_version = "2.0.1"
+description = "Get Composite Schedule - Unknown EVSEId"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# unknown_evse_id must be the number of EVSEs of the station plus one.
+[vars]
+station = "CP-1"
+unknown_evse_id = 2
+rate_unit = "A"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "composite schedule of an unknown EVSE rejected"
+action = "call"
+station = "${station}"
+call = "GetCompositeSchedule"
+payload = { evseId = "${unknown_evse_id}", duration = 300, chargingRateUnit = "${rate_unit}" }
+expect_payload = { status = "Rejected", schedule = { "$exists" = false } }

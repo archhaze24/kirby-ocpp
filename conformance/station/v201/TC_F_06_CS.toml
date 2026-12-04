@@ -1,0 +1,26 @@
+name = "TC_F_06_CS"
+ocpp_version = "2.0.1"
+description = "Remote unlock Connector - Without ongoing transaction - Accepted"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Needs a station with a connector lock and without a transaction on evse_id. The station
+# unlocks connector_id of evse_id and answers Unlocked (F05.FR.04).
+[vars]
+station = "CP-1"
+evse_id = 1
+connector_id = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "connector unlocked"
+action = "call"
+station = "${station}"
+call = "UnlockConnector"
+payload = { evseId = "${evse_id}", connectorId = "${connector_id}" }
+expect_payload = { status = "Unlocked" }

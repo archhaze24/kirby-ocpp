@@ -1,0 +1,25 @@
+name = "TC_K_08_CS"
+ocpp_version = "2.1"
+description = "Clear Charging Profile - Without previous charging profile"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Needs a station that holds no charging profile with id profile_id (the test case expects no
+# charging profile at all).
+[vars]
+station = "CP-1"
+profile_id = 801
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "unknown profile not cleared"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id}" }
+expect_payload = { status = "Unknown" }

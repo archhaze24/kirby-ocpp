@@ -1,0 +1,41 @@
+name = "TC_K_19_CS"
+ocpp_version = "2.0.1"
+description = "Set Charging Profile - ChargingProfileKind is Recurring"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# A Recurring TxDefaultProfile on EVSE evse_id that repeats with recurrency_kind from
+# schedule_start (K01.FR.40: a Recurring profile has a startSchedule). Limits are in
+# rate_unit: with W, set limit_6 to 6 A times 230 V per phase. The cleanup clears the profile.
+[vars]
+station = "CP-1"
+evse_id = 1
+profile_id = 1901
+recurrency_kind = "Daily"
+schedule_start = "2024-01-01T00:00:00Z"
+duration = 3600
+rate_unit = "A"
+limit_6 = 6.0
+number_phases = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "Recurring profile accepted"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = "${evse_id}", chargingProfile = { id = "${profile_id}", stackLevel = 0, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Recurring", recurrencyKind = "${recurrency_kind}", chargingSchedule = [{ id = 1, startSchedule = "${schedule_start}", duration = "${duration}", chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}", numberPhases = "${number_phases}" }] }] } }
+expect_payload = { status = "Accepted" }
+
+[[cleanup]]
+name = "profile cleared"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }

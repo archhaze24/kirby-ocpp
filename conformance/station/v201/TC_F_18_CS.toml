@@ -1,0 +1,33 @@
+name = "TC_F_18_CS"
+ocpp_version = "2.0.1"
+description = "Trigger message - FirmwareStatusNotification - Idle"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Needs a station that sends FirmwareStatusNotification on a TriggerMessage and is not busy
+# with a firmware update, so the triggered notification says Idle (F06.FR.16, L01.FR.25).
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "firmware status requested"
+action = "call"
+station = "${station}"
+call = "TriggerMessage"
+payload = { requestedMessage = "FirmwareStatusNotification" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "firmware status Idle"
+action = "wait_call"
+station = "${station}"
+call = "FirmwareStatusNotification"
+after = "firmware status requested"
+payload_contains = { status = "Idle" }
+timeout_ms = 30000

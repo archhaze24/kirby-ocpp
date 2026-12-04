@@ -1,0 +1,39 @@
+name = "TC_H_08_CS"
+ocpp_version = "2.1"
+description = "Reserve an unspecified EVSE - Accepted"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Needs a station with ReservationCtrlr.ReservationAvailable and ReservationNonEvseSpecific
+# true (and ReservationEnabled true where it exists), with an available EVSE and without a
+# transaction. The status reports that may follow the reservation are optional in the test
+# case and are not checked. The authorization and the transaction that use the reservation
+# need a person and an EV and are not run. The cleanup cancels the reservation.
+[vars]
+station = "CP-1"
+reservation_id = 801
+reservation_expiry = "2099-01-01T00:00:00Z"
+id_token = "H08A0001"
+id_token_type = "ISO14443"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "unspecified EVSE reserved"
+action = "call"
+station = "${station}"
+call = "ReserveNow"
+payload = { id = "${reservation_id}", expiryDateTime = "${reservation_expiry}", idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+expect_payload = { status = "Accepted" }
+
+[[cleanup]]
+name = "reservation cancelled"
+action = "call"
+station = "${station}"
+call = "CancelReservation"
+payload = { reservationId = "${reservation_id}" }
+expect_payload = { status = "Accepted" }

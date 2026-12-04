@@ -1,0 +1,110 @@
+name = "TC_K_107_CS"
+ocpp_version = "2.1"
+description = "Set Charging Profile - randomizedDelay - validations"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# For a station with SmartChargingCtrlr.SupportsFeature[RandomizedDelay] true whose
+# SupportedAdditionalPurposes holds PriorityCharging and LocalGeneration. Only a TxProfile or
+# a TxDefaultProfile may have a randomizedDelay above 0 (K01.FR.95): each other purpose is
+# sent with 900 (rejected) and with 0 (accepted). The ChargingStationMaxProfile and the
+# LocalGeneration profile are Absolute on EVSE 0 and start at the station's current time,
+# read first from the scheduleStart of a GetCompositeSchedule for EVSE 0; the PriorityCharging
+# profile is Relative on EVSE 0 without a duration (K01.FR.70). Limits are in rate_unit: with
+# W, set limit_6 to 6 A times 230 V per phase. The cleanup clears the three profiles.
+[vars]
+station = "CP-1"
+max_profile_id = 10701
+priority_profile_id = 10702
+generation_profile_id = 10703
+duration = 3600
+rate_unit = "A"
+limit_6 = 6.0
+number_phases = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "station time read"
+action = "call"
+station = "${station}"
+call = "GetCompositeSchedule"
+payload = { evseId = 0, duration = 60, chargingRateUnit = "${rate_unit}" }
+expect_payload = { status = "Accepted" }
+capture = { now = "/schedule/scheduleStart" }
+
+[[steps]]
+name = "ChargingStationMaxProfile with a delay rejected"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = 0, chargingProfile = { id = "${max_profile_id}", stackLevel = 0, chargingProfilePurpose = "ChargingStationMaxProfile", chargingProfileKind = "Absolute", chargingSchedule = [{ id = 1, startSchedule = "${now}", duration = "${duration}", chargingRateUnit = "${rate_unit}", randomizedDelay = 900, chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}", numberPhases = "${number_phases}" }] }] } }
+expect_payload = { status = "Rejected", statusInfo = { reasonCode = "InvalidSchedule" } }
+
+[[steps]]
+name = "ChargingStationMaxProfile without a delay accepted"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = 0, chargingProfile = { id = "${max_profile_id}", stackLevel = 0, chargingProfilePurpose = "ChargingStationMaxProfile", chargingProfileKind = "Absolute", chargingSchedule = [{ id = 1, startSchedule = "${now}", duration = "${duration}", chargingRateUnit = "${rate_unit}", randomizedDelay = 0, chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}", numberPhases = "${number_phases}" }] }] } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "PriorityCharging with a delay rejected"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = 0, chargingProfile = { id = "${priority_profile_id}", stackLevel = 0, chargingProfilePurpose = "PriorityCharging", chargingProfileKind = "Relative", chargingSchedule = [{ id = 1, chargingRateUnit = "${rate_unit}", randomizedDelay = 900, chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}", numberPhases = "${number_phases}" }] }] } }
+expect_payload = { status = "Rejected", statusInfo = { reasonCode = "InvalidSchedule" } }
+
+[[steps]]
+name = "PriorityCharging without a delay accepted"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = 0, chargingProfile = { id = "${priority_profile_id}", stackLevel = 0, chargingProfilePurpose = "PriorityCharging", chargingProfileKind = "Relative", chargingSchedule = [{ id = 1, chargingRateUnit = "${rate_unit}", randomizedDelay = 0, chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}", numberPhases = "${number_phases}" }] }] } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "LocalGeneration with a delay rejected"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = 0, chargingProfile = { id = "${generation_profile_id}", stackLevel = 0, chargingProfilePurpose = "LocalGeneration", chargingProfileKind = "Absolute", chargingSchedule = [{ id = 1, startSchedule = "${now}", duration = "${duration}", chargingRateUnit = "${rate_unit}", randomizedDelay = 900, chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}", numberPhases = "${number_phases}" }] }] } }
+expect_payload = { status = "Rejected", statusInfo = { reasonCode = "InvalidSchedule" } }
+
+[[steps]]
+name = "LocalGeneration without a delay accepted"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = 0, chargingProfile = { id = "${generation_profile_id}", stackLevel = 0, chargingProfilePurpose = "LocalGeneration", chargingProfileKind = "Absolute", chargingSchedule = [{ id = 1, startSchedule = "${now}", duration = "${duration}", chargingRateUnit = "${rate_unit}", randomizedDelay = 0, chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}", numberPhases = "${number_phases}" }] }] } }
+expect_payload = { status = "Accepted" }
+
+[[cleanup]]
+name = "ChargingStationMaxProfile cleared"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${max_profile_id}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }
+
+[[cleanup]]
+name = "PriorityCharging profile cleared"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${priority_profile_id}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }
+
+[[cleanup]]
+name = "LocalGeneration profile cleared"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${generation_profile_id}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }

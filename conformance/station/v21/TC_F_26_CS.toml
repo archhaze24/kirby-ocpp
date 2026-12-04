@@ -1,0 +1,24 @@
+name = "TC_F_26_CS"
+ocpp_version = "2.1"
+description = "Trigger message - BootNotification - Rejected"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# The station's last BootNotification was accepted, so it refuses to send another one on
+# request (F06.FR.17).
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "boot notification request refused"
+action = "call"
+station = "${station}"
+call = "TriggerMessage"
+payload = { requestedMessage = "BootNotification" }
+expect_payload = { status = "Rejected" }

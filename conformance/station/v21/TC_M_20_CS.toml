@@ -1,0 +1,86 @@
+name = "TC_M_20_CS"
+ocpp_version = "2.1"
+description = "Delete a certificate from a Charging Station - Success"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Needs a station that supports security profile 2 or 3. The check always installs
+# csms_root_certificate first (Reusable State CertificateInstalled; a self-signed test
+# certificate by default, a station with AdditionalRootCertificateCheck true needs one signed
+# by its installed CSMS root) and deletes that one, never a CSMS root the station already
+# holds. After the deletion it is no longer listed (checked by its serial number). The hash
+# vars are the certificate's hash data as the station reports it: SHA256 in lower-case hex by
+# default; for a station that reports another hash algorithm or upper-case hex, set
+# hash_algorithm and the hash vars to its form (the deletion uses them, M04.FR.07).
+[vars]
+station = "CP-1"
+hash_algorithm = "SHA256"
+csms_root_certificate = """-----BEGIN CERTIFICATE-----
+MIIBgTCCASigAwIBAgIUQjHQ7aEnLeGA6y7QRsMdNz4NNEYwCgYIKoZIzj0EAwIw
+JjEkMCIGA1UEAwwba2lyYnktb2NwcCBjb25mb3JtYW5jZSBjc21zMCAXDTI2MTIw
+MTA3MzMzNloYDzIxMjYxMTA3MDczMzM2WjAmMSQwIgYDVQQDDBtraXJieS1vY3Bw
+IGNvbmZvcm1hbmNlIGNzbXMwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASubcYl
+ZtEwzFFgkZ3Lx7mi1lnHS7LLoV/UXiZRTLjIaMM0HWJvU90KBizwImtxbZBd/PiL
+m9UcC/oX+0/JfWFpozIwMDAdBgNVHQ4EFgQUA/jjOU0s00geB1EdU1Ep0NeEbOMw
+DwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNHADBEAiBxh/E1SuP0Np3NQy5/
+DW1ZXakwMiGd57YUJ3WkIHhSrwIge47sC1R31PKCaynzYhhwON+WjObwQzYYt3qn
+y2PBsWw=
+-----END CERTIFICATE-----
+"""
+csms_root_issuer_name_hash = "0b184e9b4b172cb71894ec3e8374d9997a8a36caddd3dfeeb7e64b9f53cc001a"
+csms_root_issuer_key_hash = "4d3a5125e5251a8547fa0b6f934b5844b7b180c8c815916a1856293126a3d847"
+csms_root_serial_number = "4231d0eda1272de180eb2ed046c31d373e0d3446"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "CSMS root certificate installed"
+action = "call"
+station = "${station}"
+call = "InstallCertificate"
+payload = { certificateType = "CSMSRootCertificate", certificate = "${csms_root_certificate}" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "CSMS root certificate present"
+action = "call"
+station = "${station}"
+call = "GetInstalledCertificateIds"
+payload = { certificateType = ["CSMSRootCertificate"] }
+expect_payload = { status = "Accepted", certificateHashDataChain = { "$contains" = [
+  { certificateType = "CSMSRootCertificate", certificateHashData = { hashAlgorithm = "${hash_algorithm}", issuerNameHash = "${csms_root_issuer_name_hash}", issuerKeyHash = "${csms_root_issuer_key_hash}", serialNumber = "${csms_root_serial_number}" } },
+] } }
+
+[[steps]]
+name = "CSMS root certificate deleted"
+action = "call"
+station = "${station}"
+call = "DeleteCertificate"
+payload = { certificateHashData = { hashAlgorithm = "${hash_algorithm}", issuerNameHash = "${csms_root_issuer_name_hash}", issuerKeyHash = "${csms_root_issuer_key_hash}", serialNumber = "${csms_root_serial_number}" } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "CSMS root certificate no longer present"
+action = "call"
+station = "${station}"
+call = "GetInstalledCertificateIds"
+payload = { certificateType = ["CSMSRootCertificate"] }
+expect_payload = { "$or" = [
+  { status = "NotFound" },
+  { status = "Accepted", certificateHashDataChain = { "$every" = { "$or" = [
+    { certificateType = { "$ne" = "CSMSRootCertificate" } },
+    { certificateHashData = { serialNumber = { "$ne" = "${csms_root_serial_number}" } } },
+  ] } } },
+] }
+
+[[cleanup]]
+name = "CSMS root certificate deleted if still installed"
+action = "call"
+station = "${station}"
+call = "DeleteCertificate"
+payload = { certificateHashData = { hashAlgorithm = "${hash_algorithm}", issuerNameHash = "${csms_root_issuer_name_hash}", issuerKeyHash = "${csms_root_issuer_key_hash}", serialNumber = "${csms_root_serial_number}" } }
+expect_payload = { status = { "$in" = ["Accepted", "NotFound"] } }
