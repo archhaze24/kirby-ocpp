@@ -22,6 +22,7 @@ tag as the GitHub release notes.
 - CSMS checks `TC_E_12_CSMS` and `TC_E_19_CSMS` (a transaction started and ended by the parking bay sensor, sent raw) in the 2.0.1 and 2.1 sets.
 - `kirby-csms`: the idTag and token `PARENTAUTH2` is answered like `PARENTAUTH` (`Accepted` with the parent idTag or group `PARENTTAG`), so two tokens share a group.
 - CSMS checks for authorization by group in the 2.0.1 and 2.1 sets: `TC_C_39_CSMS` (a second token of the same group stops the transaction), `TC_C_40_CSMS` and `TC_C_43_CSMS` (tokens from the local authorization list, sent raw), with the variables `group_token`, `group_token2` and `group_id`.
+- CSMS checks for clock-aligned meter values in the 2.0.1 and 2.1 sets: `TC_J_01_CSMS` (without a transaction), `TC_J_02_CSMS` (during a transaction) and `TC_J_03_CSMS` (clock-aligned samples in the `Ended` event).
 
 ### Changed
 
@@ -31,6 +32,7 @@ tag as the GitHub release notes.
 
 ### Fixed
 
+- OCPP 2.x: with `AlignedDataCtrlr.Interval` above 0 the station sends clock-aligned `MeterValues` for evseId 0 (the main meter) and every EVSE without a transaction (J01.FR.14); it sent clock-aligned values only in the events of running transactions. The clock-aligned samples are stamped with the clock boundary.
 - OCPP 2.x: unplugging the cable of a transaction that survives it (`StopTxOnEVSideDisconnect` `false` and no stop point lost) reports charging state `Idle` in the `EVCommunicationLost` event (E10); it reported `SuspendedEV`, and sent no event at all when the EV had already suspended charging.
 - The step runner of the emulator web UI offers the OCPP 2.1 token types (`DirectPayment`, `EVCCID`, `NEVI`, `VIN` and the rest) on a 2.1 station; it offered the 2.0.1 list.
 - `kirby-csms --print-config` prints the top-level `protocol` the configuration file declares and leaves it out without one (`null` in JSON); it always printed `ocpp1.6`, although `kirby-csms` serves every protocol its `subprotocol` policy allows.
