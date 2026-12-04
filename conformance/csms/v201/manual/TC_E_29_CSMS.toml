@@ -1,0 +1,135 @@
+name = "TC_E_29_CSMS"
+ocpp_version = "2.0.1"
+description = "Check Transaction status - Transaction with id ongoing - with message in queue"
+tags = ["csms-check", "ocpp2.0.1", "manual"]
+
+# valid_token must be an ISO14443 token the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+# Reusable state EnergyTransferStarted, cable first.
+[[steps]]
+name = "before: plug in the cable"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "before: present the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "before: the CSMS accepts the token"
+action = "expect_reply"
+call = "Authorize"
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "before: energy transfer starts"
+action = "wait_for"
+condition = { kind = "charging_state", evse = 1, state = "Charging" }
+
+[[steps]]
+name = "before: the transaction started"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Started" }
+capture = { transaction_id = "/transactionInfo/transactionId" }
+
+[[steps]]
+name = "before: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }
+
+# Main: a periodic sample every second queues events while the station is offline. They are
+# delivered as soon as the station is back, before the CSMS asks; the station's answer that
+# messages are still queued is scripted.
+[[steps]]
+name = "sample the meter every second"
+action = "set_variable"
+component = "SampledDataCtrlr"
+variable = "TxUpdatedInterval"
+value = "1"
+
+[[steps]]
+name = "the station closes the connection"
+action = "disconnect"
+
+[[steps]]
+name = "the station is offline"
+action = "wait_for"
+condition = { kind = "disconnected" }
+timeout_ms = 3000
+
+[[steps]]
+name = "the transaction goes on offline"
+action = "sleep"
+ms = 2500
+
+[[steps]]
+name = "the station reconnects"
+action = "connect"
+
+[[steps]]
+name = "the station is online"
+action = "wait_for"
+condition = { kind = "connected" }
+timeout_ms = 5000
+
+[[steps]]
+name = "TransactionEvent Updated (offline) with meter values was sent"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Updated", offline = true, meterValue = { "$exists" = true } }
+
+[[steps]]
+name = "the CSMS answers the offline TransactionEvent"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Updated", offline = true }
+
+[[steps]]
+name = "the station will answer that messages are queued for the ongoing transaction"
+action = "reply"
+call = "GetTransactionStatus"
+result = { ongoingIndicator = true, messagesInQueue = true }
+must_fire = true
+
+[[steps]]
+name = "the CSMS asks for the status of the transaction"
+action = "manual_action"
+text = "At the CSMS, request the status of transaction ${transaction_id} from station ${station_id}."
+call = "GetTransactionStatus"
+match = { transactionId = "${transaction_id}" }
+example = { transactionId = "${transaction_id}" }
+
+[[steps]]
+name = "clean up: sample the meter at the default interval"
+action = "set_variable"
+component = "SampledDataCtrlr"
+variable = "TxUpdatedInterval"
+value = "30"
+
+[[steps]]
+name = "clean up: stop the transaction with the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "clean up: unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "clean up: the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "clean up: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }
