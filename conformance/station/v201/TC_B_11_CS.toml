@@ -1,0 +1,171 @@
+name = "TC_B_11_CS"
+ocpp_version = "2.0.1"
+description = "Set Variables - invalidly formatted values"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# The values offline_threshold, offline_threshold_fraction, true, current_time and abc are
+# sent to each variable. A value that does not fit the data type is Rejected (B05.FR.07);
+# OCPPCommCtrlr.OfflineThreshold (integer) accepts offline_threshold, and the other values
+# that fit a data type are not sent. OCPPCommCtrlr.OfflineThreshold and
+# AuthCtrlr.AuthorizeRemoteStart (boolean) are required variables. The optional
+# SmartChargingCtrlr.LimitChangeSignificance (decimal) and
+# ClockCtrlr.NextTimeOffsetTransitionDateTime (dateTime) only must not accept a value: a
+# station without them answers UnknownComponent or UnknownVariable. The cleanup puts
+# OfflineThreshold back.
+[vars]
+station = "CP-1"
+offline_threshold = "300"
+offline_threshold_fraction = "300.1"
+current_time = "2026-01-01T00:00:00Z"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "OfflineThreshold read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { offline_threshold_before = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "OfflineThreshold an integer accepted"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeValue = "${offline_threshold}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted", attributeType = "Actual", component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" } }] }
+
+[[steps]]
+name = "OfflineThreshold a fraction rejected"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeValue = "${offline_threshold_fraction}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Rejected", attributeType = "Actual", component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" } }] }
+
+[[steps]]
+name = "OfflineThreshold true rejected"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeValue = "true" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Rejected", attributeType = "Actual", component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" } }] }
+
+[[steps]]
+name = "OfflineThreshold a date rejected"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeValue = "${current_time}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Rejected", attributeType = "Actual", component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" } }] }
+
+[[steps]]
+name = "OfflineThreshold text rejected"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeValue = "abc" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Rejected", attributeType = "Actual", component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" } }] }
+
+[[steps]]
+name = "AuthorizeRemoteStart an integer rejected"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "AuthorizeRemoteStart" }, attributeValue = "${offline_threshold}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Rejected", attributeType = "Actual", component = { name = "AuthCtrlr" }, variable = { name = "AuthorizeRemoteStart" } }] }
+
+[[steps]]
+name = "AuthorizeRemoteStart a fraction rejected"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "AuthorizeRemoteStart" }, attributeValue = "${offline_threshold_fraction}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Rejected", attributeType = "Actual", component = { name = "AuthCtrlr" }, variable = { name = "AuthorizeRemoteStart" } }] }
+
+[[steps]]
+name = "AuthorizeRemoteStart a date rejected"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "AuthorizeRemoteStart" }, attributeValue = "${current_time}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Rejected", attributeType = "Actual", component = { name = "AuthCtrlr" }, variable = { name = "AuthorizeRemoteStart" } }] }
+
+[[steps]]
+name = "AuthorizeRemoteStart text rejected"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "AuthorizeRemoteStart" }, attributeValue = "abc" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Rejected", attributeType = "Actual", component = { name = "AuthCtrlr" }, variable = { name = "AuthorizeRemoteStart" } }] }
+
+[[steps]]
+name = "LimitChangeSignificance true not accepted"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "SmartChargingCtrlr" }, variable = { name = "LimitChangeSignificance" }, attributeValue = "true" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = { "$ne" = "Accepted" }, attributeType = "Actual", component = { name = "SmartChargingCtrlr" }, variable = { name = "LimitChangeSignificance" } }] }
+
+[[steps]]
+name = "LimitChangeSignificance a date not accepted"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "SmartChargingCtrlr" }, variable = { name = "LimitChangeSignificance" }, attributeValue = "${current_time}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = { "$ne" = "Accepted" }, attributeType = "Actual", component = { name = "SmartChargingCtrlr" }, variable = { name = "LimitChangeSignificance" } }] }
+
+[[steps]]
+name = "LimitChangeSignificance text not accepted"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "SmartChargingCtrlr" }, variable = { name = "LimitChangeSignificance" }, attributeValue = "abc" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = { "$ne" = "Accepted" }, attributeType = "Actual", component = { name = "SmartChargingCtrlr" }, variable = { name = "LimitChangeSignificance" } }] }
+
+[[steps]]
+name = "NextTimeOffsetTransitionDateTime an integer not accepted"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "ClockCtrlr" }, variable = { name = "NextTimeOffsetTransitionDateTime" }, attributeValue = "${offline_threshold}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = { "$ne" = "Accepted" }, attributeType = "Actual", component = { name = "ClockCtrlr" }, variable = { name = "NextTimeOffsetTransitionDateTime" } }] }
+
+[[steps]]
+name = "NextTimeOffsetTransitionDateTime a fraction not accepted"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "ClockCtrlr" }, variable = { name = "NextTimeOffsetTransitionDateTime" }, attributeValue = "${offline_threshold_fraction}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = { "$ne" = "Accepted" }, attributeType = "Actual", component = { name = "ClockCtrlr" }, variable = { name = "NextTimeOffsetTransitionDateTime" } }] }
+
+[[steps]]
+name = "NextTimeOffsetTransitionDateTime true not accepted"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "ClockCtrlr" }, variable = { name = "NextTimeOffsetTransitionDateTime" }, attributeValue = "true" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = { "$ne" = "Accepted" }, attributeType = "Actual", component = { name = "ClockCtrlr" }, variable = { name = "NextTimeOffsetTransitionDateTime" } }] }
+
+[[steps]]
+name = "NextTimeOffsetTransitionDateTime text not accepted"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "ClockCtrlr" }, variable = { name = "NextTimeOffsetTransitionDateTime" }, attributeValue = "abc" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = { "$ne" = "Accepted" }, attributeType = "Actual", component = { name = "ClockCtrlr" }, variable = { name = "NextTimeOffsetTransitionDateTime" } }] }
+
+[[cleanup]]
+name = "OfflineThreshold restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeValue = "${offline_threshold_before}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }

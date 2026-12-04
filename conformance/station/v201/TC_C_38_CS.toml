@@ -1,0 +1,49 @@
+name = "TC_C_38_CS"
+ocpp_version = "2.0.1"
+description = "Clear Authorization Data in Authorization Cache - Rejected"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Needs a station with an authorization cache. Configuration State: AuthCacheCtrlr.Enabled is
+# false (read, set and restored). Memory State IdTokenCached is not set up: it needs a
+# charging session, and a disabled cache refuses the request whatever it holds (C11.FR.04).
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "cache setting read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AuthCacheCtrlr" }, variable = { name = "Enabled" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { cache_enabled = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "cache disabled"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "AuthCacheCtrlr" }, variable = { name = "Enabled" }, attributeValue = "false" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }
+
+[[steps]]
+name = "clearing the disabled cache refused"
+action = "call"
+station = "${station}"
+call = "ClearCache"
+expect_payload = { status = "Rejected" }
+
+[[cleanup]]
+name = "cache setting restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "AuthCacheCtrlr" }, variable = { name = "Enabled" }, attributeValue = "${cache_enabled}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }

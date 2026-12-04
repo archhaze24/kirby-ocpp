@@ -1,0 +1,33 @@
+name = "TC_B_39_CS"
+ocpp_version = "2.0.1"
+description = "Set Variables - Read-only"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Sets the read-only OCPPCommCtrlr.MessageTimeout (instance Default). The check writes the
+# value the station reports, so a station that wrongly accepts it keeps its setting.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "MessageTimeout read"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "MessageTimeout", instance = "Default" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { message_timeout = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "read-only variable rejected"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "MessageTimeout", instance = "Default" }, attributeValue = "${message_timeout}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Rejected", component = { name = "OCPPCommCtrlr" }, variable = { name = "MessageTimeout", instance = "Default" } }] }

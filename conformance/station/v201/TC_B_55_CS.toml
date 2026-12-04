@@ -1,0 +1,34 @@
+name = "TC_B_55_CS"
+ocpp_version = "2.0.1"
+description = "Get Custom Report - with component/variable/instance"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Asks for DeviceDataCtrlr.ItemsPerMessage instance GetReport: the report holds only that
+# instance (B08.FR.11).
+[vars]
+station = "CP-1"
+request_id = 5501
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "custom report requested"
+action = "call"
+station = "${station}"
+call = "GetReport"
+payload = { requestId = "${request_id}", componentVariable = [{ component = { name = "DeviceDataCtrlr" }, variable = { name = "ItemsPerMessage", instance = "GetReport" } }] }
+expect_payload = { status = "Accepted", statusInfo = { "$or" = [{ "$exists" = false }, { reasonCode = "NoError" }] } }
+
+[[steps]]
+name = "the instance reported"
+action = "wait_call"
+station = "${station}"
+call = "NotifyReport"
+after = "custom report requested"
+payload_contains = { requestId = "${request_id}", seqNo = 0, reportData = { "$size" = { "$gt" = 0 }, "$every" = { component = { name = "DeviceDataCtrlr" }, variable = { name = "ItemsPerMessage", instance = "GetReport" } } } }
+timeout_ms = 30000

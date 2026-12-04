@@ -1,0 +1,23 @@
+name = "TC_B_35_CS"
+ocpp_version = "2.0.1"
+description = "Set Variables - Unknown component"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Sets a variable of a component the station does not have.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "unknown component reported"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "UnknownComponent" }, variable = { name = "OfflineThreshold" }, attributeValue = "300" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "UnknownComponent", component = { name = "UnknownComponent" }, variable = { name = "OfflineThreshold" } }] }

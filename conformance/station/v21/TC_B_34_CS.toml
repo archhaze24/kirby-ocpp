@@ -1,0 +1,24 @@
+name = "TC_B_34_CS"
+ocpp_version = "2.1"
+description = "Get Variables - Not supported attribute type"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Asks for the Target attribute of OCPPCommCtrlr.OfflineThreshold, which has only an Actual
+# value; the result carries no value (B06.FR.08).
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "attribute type not supported"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeType = "Target" }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "NotSupportedAttributeType", attributeType = "Target", component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeValue = { "$exists" = false } }] }

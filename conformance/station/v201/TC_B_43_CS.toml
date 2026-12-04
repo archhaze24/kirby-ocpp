@@ -1,0 +1,29 @@
+name = "TC_B_43_CS"
+ocpp_version = "2.0.1"
+description = "Set new NetworkConnectionProfile - Rejected"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Sends a connection profile for configuration slot 999, which no station lists in the
+# valuesList of OCPPCommCtrlr.NetworkConfigurationPriority (B09.FR.02). The profile holds
+# the configured connection values (vars).
+[vars]
+station = "CP-1"
+csms_url = "ws://127.0.0.1:9000/ocpp"
+ocpp_interface = "Wired0"
+security_profile = 1
+message_timeout = 30
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "profile for an unknown slot rejected"
+action = "call"
+station = "${station}"
+call = "SetNetworkProfile"
+payload = { configurationSlot = 999, connectionData = { messageTimeout = "${message_timeout}", ocppCsmsUrl = "${csms_url}", ocppInterface = "${ocpp_interface}", ocppVersion = "OCPP20", ocppTransport = "JSON", securityProfile = "${security_profile}" } }
+expect_payload = { status = "Rejected" }

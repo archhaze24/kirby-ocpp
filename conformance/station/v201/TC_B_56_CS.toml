@@ -1,0 +1,36 @@
+name = "TC_B_56_CS"
+ocpp_version = "2.0.1"
+description = "Get Custom Report - with component/variable, but no evseId"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Asks for EVSE.AvailabilityState without an EVSE id: the report holds it for every EVSE
+# (B08.FR.23). EVSE ids run from 1 to evse_count; the check wants only ids in that range and
+# the id evse_count among them.
+[vars]
+station = "CP-1"
+request_id = 5601
+evse_count = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "custom report requested"
+action = "call"
+station = "${station}"
+call = "GetReport"
+payload = { requestId = "${request_id}", componentVariable = [{ component = { name = "EVSE" }, variable = { name = "AvailabilityState" } }] }
+expect_payload = { status = "Accepted", statusInfo = { "$or" = [{ "$exists" = false }, { reasonCode = "NoError" }] } }
+
+[[steps]]
+name = "every EVSE reported"
+action = "wait_call"
+station = "${station}"
+call = "NotifyReport"
+after = "custom report requested"
+payload_contains = { requestId = "${request_id}", seqNo = 0, reportData = { "$every" = { component = { name = "EVSE", evse = { id = { "$gte" = 1, "$lte" = "${evse_count}" } } }, variable = { name = "AvailabilityState" } }, "$contains" = [{ component = { evse = { id = "${evse_count}" } } }] } }
+timeout_ms = 30000

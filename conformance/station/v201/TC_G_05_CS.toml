@@ -1,0 +1,57 @@
+name = "TC_G_05_CS"
+ocpp_version = "2.0.1"
+description = "Change Availability Charging Station - Operative to inoperative"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Needs a station without a transaction. Reusable State Unavailable for the whole station.
+# Each connector may report its state with a StatusNotification or a NotifyEvent; one report
+# is checked. The cleanup makes the station operative again.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "station made inoperative"
+action = "call"
+station = "${station}"
+call = "ChangeAvailability"
+payload = { operationalStatus = "Inoperative" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "connector reported unavailable"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "station made inoperative"
+payload_contains = { "$or" = [
+  { connectorStatus = "Unavailable" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Unavailable", component = { name = { "$in" = ["ChargingStation", "EVSE", "Connector"] } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000
+
+[[cleanup]]
+name = "station operative again"
+action = "call"
+station = "${station}"
+call = "ChangeAvailability"
+payload = { operationalStatus = "Operative" }
+expect_payload = { status = "Accepted" }
+
+[[cleanup]]
+name = "connector reported available"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "station operative again"
+payload_contains = { "$or" = [
+  { connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ actualValue = "Available", component = { name = { "$in" = ["ChargingStation", "EVSE", "Connector"] } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000

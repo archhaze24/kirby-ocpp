@@ -1,0 +1,26 @@
+name = "TC_P_01_CS"
+ocpp_version = "2.0.1"
+description = "Data Transfer to the Charging Station - Rejected / Unknown VendorId / Unknown MessageId"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# vendor_id must be a vendor id the station does not implement and message_id a message id
+# it does not use.
+[vars]
+station = "CP-1"
+vendor_id = "org.openchargealliance.TestSystem"
+message_id = "TestMessage"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "unknown data transfer not accepted"
+action = "call"
+station = "${station}"
+call = "DataTransfer"
+payload = { vendorId = "${vendor_id}", messageId = "${message_id}" }
+expect_payload = { status = { "$in" = ["UnknownVendorId", "UnknownMessageId", "Rejected"] } }

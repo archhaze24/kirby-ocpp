@@ -1,0 +1,93 @@
+name = "TC_B_24_CS"
+ocpp_version = "2.1"
+description = "Reset Charging Station - Reserved persists reset"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Memory State: EVSE evse_id is reserved for id_token (Reusable State Reserved, reservation
+# reservation_id until reservation_expiry). Needs a station without a transaction. A
+# connector may report its state with a StatusNotification or a NotifyEvent; after the reboot
+# one report of a connector of EVSE evse_id is checked (the other EVSEs are not). The cleanup
+# cancels the reservation.
+[vars]
+station = "CP-1"
+evse_id = 1
+reservation_id = 2401
+reservation_expiry = "2099-01-01T00:00:00Z"
+id_token = "B24A0001"
+id_token_type = "ISO14443"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "EVSE reserved"
+action = "call"
+station = "${station}"
+call = "ReserveNow"
+payload = { id = "${reservation_id}", expiryDateTime = "${reservation_expiry}", evseId = "${evse_id}", idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "connector reported reserved"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "EVSE reserved"
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = { "$ne" = 0 }, connectorStatus = "Reserved" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Reserved", component = { name = "Connector", evse = { id = "${evse_id}", connectorId = { "$ne" = 0 } } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000
+
+[[steps]]
+name = "station reset"
+action = "call"
+station = "${station}"
+call = "Reset"
+payload = { type = "Immediate" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "station booted again"
+action = "wait_call"
+station = "${station}"
+call = "BootNotification"
+after = "station reset"
+payload_contains = { reason = "RemoteReset" }
+timeout_ms = 300000
+
+[[steps]]
+name = "connector still reserved after the reboot"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "station booted again"
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = { "$ne" = 0 }, connectorStatus = "Reserved" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Reserved", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 60000
+
+[[cleanup]]
+name = "reservation cancelled"
+action = "call"
+station = "${station}"
+call = "CancelReservation"
+payload = { reservationId = "${reservation_id}" }
+expect_payload = { status = "Accepted" }
+
+[[cleanup]]
+name = "connector reported available"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "reservation cancelled"
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000

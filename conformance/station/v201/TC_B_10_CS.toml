@@ -1,0 +1,65 @@
+name = "TC_B_10_CS"
+ocpp_version = "2.0.1"
+description = "Set Variables - multiple values"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Sets OCPPCommCtrlr.OfflineThreshold to 300 and AuthCtrlr.LocalAuthorizeOffline to true in one
+# request. The check reads both values the station holds first and puts them back in the
+# cleanup. The results may come in any order.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "OfflineThreshold read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { offline_threshold = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "LocalAuthorizeOffline read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "LocalAuthorizeOffline" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { local_authorize_offline = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "both values set"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeValue = "300", attributeType = "Actual" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalAuthorizeOffline" }, attributeValue = "true", attributeType = "Actual" },
+] }
+expect_payload = { setVariableResult = { "$size" = 2, "$contains" = [
+  { attributeStatus = "Accepted", attributeType = "Actual", component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeStatusInfo = { "$or" = [{ "$exists" = false }, { reasonCode = "NoError" }] } },
+  { attributeStatus = "Accepted", attributeType = "Actual", component = { name = "AuthCtrlr" }, variable = { name = "LocalAuthorizeOffline" }, attributeStatusInfo = { "$or" = [{ "$exists" = false }, { reasonCode = "NoError" }] } },
+] } }
+
+[[cleanup]]
+name = "OfflineThreshold restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeValue = "${offline_threshold}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }
+
+[[cleanup]]
+name = "LocalAuthorizeOffline restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "LocalAuthorizeOffline" }, attributeValue = "${local_authorize_offline}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }

@@ -1,0 +1,59 @@
+name = "TC_G_07_CS"
+ocpp_version = "2.0.1"
+description = "Change Availability Connector - Operative to inoperative"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Reusable State Unavailable for connector_id of evse_id. The connector may report its state
+# with a StatusNotification or a NotifyEvent. The cleanup makes the connector operative
+# again.
+[vars]
+station = "CP-1"
+evse_id = 1
+connector_id = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "connector made inoperative"
+action = "call"
+station = "${station}"
+call = "ChangeAvailability"
+payload = { operationalStatus = "Inoperative", evse = { id = "${evse_id}", connectorId = "${connector_id}" } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "connector reported unavailable"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "connector made inoperative"
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Unavailable" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Unavailable", component = { name = "Connector", evse = { id = "${evse_id}", connectorId = "${connector_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000
+
+[[cleanup]]
+name = "connector operative again"
+action = "call"
+station = "${station}"
+call = "ChangeAvailability"
+payload = { operationalStatus = "Operative", evse = { id = "${evse_id}", connectorId = "${connector_id}" } }
+expect_payload = { status = "Accepted" }
+
+[[cleanup]]
+name = "connector reported available"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "connector operative again"
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}", connectorId = "${connector_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000

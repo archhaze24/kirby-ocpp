@@ -1,0 +1,47 @@
+name = "TC_D_10_CS"
+ocpp_version = "2.1"
+description = "Get Local List Version - Function disabled"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Configuration State: LocalAuthListCtrlr.Enabled is false (read, set and restored).
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "local list setting read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "LocalAuthListCtrlr" }, variable = { name = "Enabled" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { local_list_enabled = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "local list disabled"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "LocalAuthListCtrlr" }, variable = { name = "Enabled" }, attributeValue = "false" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }
+
+[[steps]]
+name = "local list version reported as 0"
+action = "call"
+station = "${station}"
+call = "GetLocalListVersion"
+expect_payload = { versionNumber = 0 }
+
+[[cleanup]]
+name = "local list setting restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "LocalAuthListCtrlr" }, variable = { name = "Enabled" }, attributeValue = "${local_list_enabled}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }

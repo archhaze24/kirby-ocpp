@@ -1,0 +1,24 @@
+name = "TC_G_09_CS"
+ocpp_version = "2.0.1"
+description = "Change Availability EVSE - Operative to operative"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Needs evse_id to be operative (not Faulted, not Unavailable). The request changes nothing.
+[vars]
+station = "CP-1"
+evse_id = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "operative EVSE made operative"
+action = "call"
+station = "${station}"
+call = "ChangeAvailability"
+payload = { operationalStatus = "Operative", evse = { id = "${evse_id}" } }
+expect_payload = { status = "Accepted" }

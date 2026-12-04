@@ -1,0 +1,22 @@
+name = "TC_E_34_CS"
+ocpp_version = "2.0.1"
+description = "Check Transaction status - Without transactionId - without message in queue"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Needs a station that holds no undelivered transaction-related message.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "status without a transaction reports no queued message"
+action = "call"
+station = "${station}"
+call = "GetTransactionStatus"
+expect_payload = { ongoingIndicator = { "$exists" = false }, messagesInQueue = false }

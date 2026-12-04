@@ -1,0 +1,96 @@
+name = "TC_G_18_CS"
+ocpp_version = "2.1"
+description = "Change Availability EVSE - state persists across reboot"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Needs a station without a transaction. Reusable State Unavailable for evse_id, then
+# Reusable State Booted reached with a Reset. Each connector may report its state with a
+# StatusNotification or a NotifyEvent; one report of evse_id is checked before and one after
+# the reboot. The cleanup makes the EVSE operative again.
+[vars]
+station = "CP-1"
+evse_id = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "EVSE made inoperative"
+action = "call"
+station = "${station}"
+call = "ChangeAvailability"
+payload = { operationalStatus = "Inoperative", evse = { id = "${evse_id}" } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "EVSE reported unavailable"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "EVSE made inoperative"
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = { "$ne" = 0 }, connectorStatus = "Unavailable" },
+  { eventData = { "$contains" = [{ actualValue = "Unavailable", component = { name = { "$in" = ["EVSE", "Connector"] }, evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000
+
+[[steps]]
+name = "station reset"
+action = "call"
+station = "${station}"
+call = "Reset"
+payload = { type = "Immediate" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "station booted again"
+action = "wait_call"
+station = "${station}"
+call = "BootNotification"
+after = "station reset"
+timeout_ms = 300000
+
+[[steps]]
+name = "EVSE still unavailable after the reboot"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "station booted again"
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = { "$ne" = 0 }, connectorStatus = "Unavailable" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Unavailable", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 60000
+
+[[steps]]
+name = "reboot reported as a security event"
+action = "wait_call"
+station = "${station}"
+call = "SecurityEventNotification"
+after = "station booted again"
+payload_contains = { type = { "$in" = ["StartupOfTheDevice", "ResetOrReboot"] } }
+timeout_ms = 60000
+
+[[cleanup]]
+name = "EVSE operative again"
+action = "call"
+station = "${station}"
+call = "ChangeAvailability"
+payload = { operationalStatus = "Operative", evse = { id = "${evse_id}" } }
+expect_payload = { status = "Accepted" }
+
+[[cleanup]]
+name = "EVSE reported available"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "EVSE operative again"
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ actualValue = "Available", component = { name = { "$in" = ["EVSE", "Connector"] }, evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000

@@ -1,0 +1,63 @@
+name = "TC_B_30_CS"
+ocpp_version = "2.0.1"
+description = "Cold Boot Charging Station - Pending/Rejected - SecurityError"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# The station boots (after a Reset) and the server answers its BootNotification with Rejected
+# once (retry after boot_retry_interval seconds, the clock in the answer is current_time).
+# While rejected, the station answers a request of the server with a CALLERROR (B03.FR.08);
+# the check wants a CALLERROR and does not read its code, SecurityError. A station that
+# closes the connection while rejected fails the check. The station boots again after the
+# interval and is accepted.
+[vars]
+station = "CP-1"
+request_id = 3001
+boot_retry_interval = 2
+current_time = "2026-01-01T00:00:00Z"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "next boot answered Rejected"
+action = "inject_fault"
+call = "BootNotification"
+kind = "result"
+payload = { status = "Rejected", interval = "${boot_retry_interval}", currentTime = "${current_time}" }
+station = "${station}"
+
+[[steps]]
+name = "station reset"
+action = "call"
+station = "${station}"
+call = "Reset"
+payload = { type = "Immediate" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "station booted and rejected"
+action = "wait_call"
+station = "${station}"
+call = "BootNotification"
+after = "station reset"
+timeout_ms = 300000
+
+[[steps]]
+name = "request refused while rejected"
+action = "call"
+station = "${station}"
+call = "GetBaseReport"
+payload = { requestId = "${request_id}", reportBase = "FullInventory" }
+expect_error = true
+
+[[cleanup]]
+name = "station booted again and accepted"
+action = "wait_call"
+station = "${station}"
+call = "BootNotification"
+after = "station booted and rejected"
+timeout_ms = 300000

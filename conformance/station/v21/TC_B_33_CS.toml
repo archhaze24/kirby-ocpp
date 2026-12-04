@@ -1,0 +1,24 @@
+name = "TC_B_33_CS"
+ocpp_version = "2.1"
+description = "Get Variables - Unknown variable"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Asks for a variable that OCPPCommCtrlr does not have; the result carries no value
+# (B06.FR.07).
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "unknown variable reported"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "UnknownVariable" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "UnknownVariable", component = { name = "OCPPCommCtrlr" }, variable = { name = "UnknownVariable" }, attributeValue = { "$exists" = false } }] }

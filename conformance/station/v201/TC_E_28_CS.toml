@@ -1,0 +1,25 @@
+name = "TC_E_28_CS"
+ocpp_version = "2.0.1"
+description = "Check Transaction status - TransactionId unknown"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# unknown_transaction_id must name no transaction the station ever had; pass a fresh random
+# value with --var when the default could be known to the station.
+[vars]
+station = "CP-1"
+unknown_transaction_id = "e28-8c1d4f7a-unknown-transaction"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "unknown transaction reported as not ongoing and not queued"
+action = "call"
+station = "${station}"
+call = "GetTransactionStatus"
+payload = { transactionId = "${unknown_transaction_id}" }
+expect_payload = { ongoingIndicator = false, messagesInQueue = false }

@@ -1,0 +1,69 @@
+name = "TC_D_08_CS"
+ocpp_version = "2.0.1"
+description = "Get Local List Version - Success"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Configuration State: LocalAuthListCtrlr.Enabled is true (read, set and restored); the list
+# version is list_version (above 0). Memory State: a local list of version list_version that
+# holds id_token. The cleanup empties the list (the station keeps version list_version) and
+# restores LocalAuthListCtrlr.Enabled.
+[vars]
+station = "CP-1"
+list_version = 7
+id_token = "D08A0001"
+id_token_type = "ISO14443"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "local list setting read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "LocalAuthListCtrlr" }, variable = { name = "Enabled" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { local_list_enabled = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "local list enabled"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "LocalAuthListCtrlr" }, variable = { name = "Enabled" }, attributeValue = "true" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }
+
+[[steps]]
+name = "local list sent"
+action = "call"
+station = "${station}"
+call = "SendLocalList"
+payload = { versionNumber = "${list_version}", updateType = "Full", localAuthorizationList = [{ idToken = { idToken = "${id_token}", type = "${id_token_type}" }, idTokenInfo = { status = "Accepted" } }] }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "local list version reported"
+action = "call"
+station = "${station}"
+call = "GetLocalListVersion"
+expect_payload = { versionNumber = "${list_version}" }
+
+[[cleanup]]
+name = "local list emptied"
+action = "call"
+station = "${station}"
+call = "SendLocalList"
+payload = { versionNumber = "${list_version}", updateType = "Full" }
+expect_payload = { status = "Accepted" }
+
+[[cleanup]]
+name = "local list setting restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "LocalAuthListCtrlr" }, variable = { name = "Enabled" }, attributeValue = "${local_list_enabled}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }
