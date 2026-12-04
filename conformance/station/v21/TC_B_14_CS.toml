@@ -1,0 +1,51 @@
+name = "TC_B_14_CS"
+ocpp_version = "2.1"
+description = "Get Base Report - SummaryInventory"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# For a station that supports the SummaryInventory report. Every reported variable carries
+# its characteristics and a list of values when its data type is OptionList, SequenceList or
+# MemberList; the report parts that arrive within 5 s are checked. The first part has seqNo
+# 0 and holds the AvailabilityState of the charging station and of an EVSE (B07.FR.09).
+[vars]
+station = "CP-1"
+request_id = 1401
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "base report requested"
+action = "call"
+station = "${station}"
+call = "GetBaseReport"
+payload = { requestId = "${request_id}", reportBase = "SummaryInventory" }
+expect_payload = { status = "Accepted", statusInfo = { "$or" = [{ "$exists" = false }, { reasonCode = "NoError" }] } }
+
+[[steps]]
+name = "every variable reported with characteristics"
+action = "expect_no_call"
+station = "${station}"
+call = "NotifyReport"
+after = "base report requested"
+payload_contains = { requestId = "${request_id}", reportData = { "$contains" = [{ "$or" = [
+  { variableCharacteristics = { "$exists" = false } },
+  { variableCharacteristics = { dataType = { "$in" = ["OptionList", "SequenceList", "MemberList"] }, valuesList = { "$exists" = false } } },
+] }] } }
+within_ms = 5000
+
+[[steps]]
+name = "first report part"
+action = "wait_call"
+station = "${station}"
+call = "NotifyReport"
+after = "base report requested"
+payload_contains = { requestId = "${request_id}", seqNo = 0, generatedAt = { "$datetime" = true }, reportData = { "$contains" = [
+  { component = { name = "ChargingStation" }, variable = { name = "AvailabilityState" } },
+  { component = { name = "EVSE" }, variable = { name = "AvailabilityState" } },
+] } }
+timeout_ms = 30000
