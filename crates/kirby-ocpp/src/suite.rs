@@ -17,15 +17,18 @@ use kirby_ocpp_core::StationConfig;
 use kirby_ocpp_core::ids::ConnectorId;
 use kirby_ocpp_core::ocpp::Protocol;
 use kirby_ocpp_core::scenario::{
-    CancelToken, JunitRetries, JunitRun, JunitSuite, SCHEMA_VERSION, Scenario, ScenarioReport,
-    StepStatus, TOOL_VERSION, Vars, builtin, junit_xml_retried_for, now_rfc3339,
+    CancelToken, JunitRetries, JunitRun, JunitSuite, Scenario, ScenarioReport, Vars, builtin,
+    junit_xml_retried_for, now_rfc3339,
 };
-use serde_json::{Value, json};
+pub(crate) use kirby_ocpp_core::suite_report::toml_files_noting;
+use kirby_ocpp_core::suite_report::{
+    self, CiRow, Earlier, Outcome, Row, Selection, SummaryLabels, failure_reason, names_with,
+    outcome_status, summary_json, toml_files,
+};
 
 use crate::cli::SuiteArgs;
 use crate::headless::stdout_line;
 use crate::operator::{Prompt, RunWatch, jobs_warning};
-use crate::suite_ci::{self, CiRow, Selection};
 use crate::{
     AnyStation, EXIT_INTERRUPTED, Shutdown, check_output_paths, names_a_path, override_vars,
     print_report, protocol_mismatch, retarget_for, unknown_scenario_message, usage_error,
@@ -41,169 +44,6 @@ pub(crate) struct Entry {
     pub(crate) scenario: Scenario,
     /// Built-in name or file path, used to tell apart equal scenario names.
     pub(crate) source: String,
-}
-
-/// How one scenario ended.
-enum Outcome {
-    /// The scenario ran to a report (which may be a failure or a timeout).
-    Done(ScenarioReport),
-    /// The station never connected or booted, or the run was cut short.
-    Error(String),
-    /// Not started (`--fail-fast` or a SIGTERM).
-    Skipped,
-}
-
-struct Row {
-    name: String,
-    /// File path or `builtin:NAME` of the scenario.
-    source: Option<String>,
-    outcome: Outcome,
-    /// RFC 3339 UTC start time of the first attempt; `None` for a scenario that never started.
-    started_at: Option<String>,
-    /// Duration of the final attempt.
-    duration_ms: u64,
-    /// The failed attempts that a retry followed, oldest first.
-    earlier: Vec<Earlier>,
-}
-
-/// A failed attempt of a scenario that was run again.
-struct Earlier {
-    outcome: Outcome,
-    duration_ms: u64,
-}
-
-fn outcome_status(outcome: &Outcome) -> &'static str {
-    match outcome {
-        Outcome::Done(report) if report.passed => "passed",
-        Outcome::Done(_) => "failed",
-        Outcome::Error(_) => "error",
-        Outcome::Skipped => "skipped",
-    }
-}
-
-/// Why an attempt failed, in one line; `None` for a pass or a scenario that did not run.
-fn failure_reason(outcome: &Outcome) -> Option<String> {
-    match outcome {
-        Outcome::Done(report) if !report.passed => Some(
-            report
-                .steps
-                .iter()
-                .find_map(|step| match &step.status {
-                    StepStatus::Failed(reason) => {
-                        // A reason that starts with the step's own name says it once.
-                        let rest = reason
-                            .strip_prefix(step.name.as_str())
-                            .and_then(|rest| rest.strip_prefix(": "))
-                            .unwrap_or(reason);
-                        Some(format!("step {} {}: {rest}", step.index + 1, step.name))
-                    }
-                    _ => None,
-                })
-                .unwrap_or_else(|| {
-                    if report.cancelled {
-                        "timed out or cancelled".to_owned()
-                    } else {
-                        "failed".to_owned()
-                    }
-                }),
-        ),
-        Outcome::Error(error) => Some(error.clone()),
-        _ => None,
-    }
-}
-
-/// The line of the scenario file where the first failed step starts, when the file can be
-/// read and its `[[steps]]` headers match the steps of the report one to one.
-fn failed_step_line(file: &str, outcome: &Outcome) -> Option<usize> {
-    use std::io::Read as _;
-    let Outcome::Done(report) = outcome else {
-        return None;
-    };
-    let index = report
-        .steps
-        .iter()
-        .position(|step| matches!(step.status, StepStatus::Failed(_)))?;
-    let mut text = String::new();
-    std::fs::File::open(file)
-        .ok()?
-        .take(suite_ci::MAX_SCAN_BYTES)
-        .read_to_string(&mut text)
-        .ok()?;
-    let lines = suite_ci::step_header_lines(&text);
-    (lines.len() == report.steps.len())
-        .then(|| lines.get(index).copied())
-        .flatten()
-}
-
-impl Row {
-    /// A row for a scenario that never started.
-    fn skipped(name: &str, source: Option<String>) -> Self {
-        Self {
-            name: name.to_owned(),
-            source,
-            outcome: Outcome::Skipped,
-            started_at: None,
-            duration_ms: 0,
-            earlier: Vec::new(),
-        }
-    }
-
-    /// Attempts made: 0 for a scenario that never started.
-    fn attempts(&self) -> u32 {
-        if matches!(self.outcome, Outcome::Skipped) {
-            0
-        } else {
-            u32::try_from(self.earlier.len())
-                .unwrap_or(u32::MAX)
-                .saturating_add(1)
-        }
-    }
-
-    /// Passed after at least one failed attempt.
-    fn flaky(&self) -> bool {
-        self.status() == "passed" && !self.earlier.is_empty()
-    }
-
-    fn ci(&self) -> CiRow {
-        let file = self
-            .source
-            .as_deref()
-            .filter(|source| !source.starts_with("builtin:"))
-            .map(str::to_owned);
-        // A flaky pass explains its first failure; a failure explains itself.
-        let explained = if failure_reason(&self.outcome).is_some() {
-            Some(&self.outcome)
-        } else {
-            self.earlier.first().map(|earlier| &earlier.outcome)
-        };
-        let message = explained.and_then(failure_reason);
-        let line = file
-            .as_deref()
-            .zip(explained)
-            .and_then(|(file, outcome)| failed_step_line(file, outcome));
-        CiRow {
-            name: self.name.clone(),
-            file,
-            line,
-            status: self.status(),
-            duration_ms: self.duration_ms,
-            attempts: self.attempts(),
-            flaky: self.flaky(),
-            message,
-        }
-    }
-
-    fn failed(&self) -> bool {
-        match &self.outcome {
-            Outcome::Done(report) => !report.passed,
-            Outcome::Error(_) => true,
-            Outcome::Skipped => false,
-        }
-    }
-
-    fn status(&self) -> &'static str {
-        outcome_status(&self.outcome)
-    }
 }
 
 /// Expands the SOURCE arguments into scenarios (files of a directory sorted by name).
@@ -279,36 +119,6 @@ pub(crate) fn load_entries(
         }
     }
     Ok(entries)
-}
-
-/// The `*.toml` files directly inside `dir`, sorted by file name.
-pub(crate) fn toml_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
-    toml_files_noting(dir).map(|(files, _)| files)
-}
-
-/// The `*.toml` files of a directory, plus the `*.toml` entries that are not regular files
-/// (dangling symlinks, directories) and were skipped.
-pub(crate) fn toml_files_noting(dir: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), String> {
-    let read =
-        std::fs::read_dir(dir).map_err(|e| format!("cannot read `{}`: {e}", dir.display()))?;
-    let mut files = Vec::new();
-    let mut skipped = Vec::new();
-    for item in read {
-        let path = item
-            .map_err(|e| format!("cannot read `{}`: {e}", dir.display()))?
-            .path();
-        let is_toml = path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"));
-        if is_toml && path.is_file() {
-            files.push(path);
-        } else if is_toml {
-            skipped.push(path);
-        }
-    }
-    files.sort();
-    skipped.sort();
-    Ok((files, skipped))
 }
 
 /// Row names: the scenario name, with the source appended when two scenarios share a name.
@@ -642,13 +452,15 @@ pub async fn run(
             eprintln!("error: cannot write the JUnit report: {error}");
             write_failed = true;
         }
-        write_failed |= write_summary_md(args, &suite_ci::summary_markdown(&ci_rows, total_ms));
+        let markdown =
+            suite_report::summary_markdown(&SummaryLabels::SCENARIOS, &ci_rows, total_ms);
+        write_failed |= write_summary_md(args, &markdown);
     }
     if json {
         stdout_line(&summary.to_string(), true);
     } else {
         if args.github_annotations {
-            for line in suite_ci::annotations(&ci_rows) {
+            for line in suite_report::annotations(&ci_rows) {
                 stdout_line(&line, false);
             }
         }
@@ -809,13 +621,6 @@ fn human_line(row: &Row) -> String {
     }
 }
 
-fn names_with(rows: &[Row], keep: impl Fn(&Row) -> bool) -> Vec<&str> {
-    rows.iter()
-        .filter(|row| keep(row))
-        .map(|row| row.name.as_str())
-        .collect()
-}
-
 fn summary_line(rows: &[Row]) -> String {
     let passed = rows.iter().filter(|r| r.status() == "passed").count();
     let mut line = format!("suite: {passed}/{} scenarios passed", rows.len());
@@ -832,116 +637,6 @@ fn summary_line(rows: &[Row]) -> String {
         let _ = write!(line, ", SKIPPED: {}", skipped.join(", "));
     }
     line
-}
-
-/// The `attempt_results` of a scenario: every attempt, oldest first.
-fn attempt_results(row: &Row) -> Vec<Value> {
-    let last =
-        (!matches!(row.outcome, Outcome::Skipped)).then_some((&row.outcome, row.duration_ms));
-    row.earlier
-        .iter()
-        .map(|attempt| (&attempt.outcome, attempt.duration_ms))
-        .chain(last)
-        .enumerate()
-        .map(|(position, (outcome, duration_ms))| {
-            let mut value = json!({
-                "attempt": position + 1,
-                "status": outcome_status(outcome),
-                "duration_ms": duration_ms,
-            });
-            if let Some(message) = failure_reason(outcome) {
-                value["message"] = json!(message);
-            }
-            value
-        })
-        .collect()
-}
-
-fn summary_json(
-    rows: &[Row],
-    ocpp_version: &str,
-    duration_ms: u64,
-    started_at: &str,
-    retries: u32,
-) -> Value {
-    let passed_count = rows.iter().filter(|r| r.status() == "passed").count();
-    let failed = names_with(rows, Row::failed);
-    let failed_names = names_with(rows, |r| r.status() == "failed");
-    let error_names = names_with(rows, |r| r.status() == "error");
-    let skipped = names_with(rows, |r| matches!(r.outcome, Outcome::Skipped));
-    let flaky_names = names_with(rows, Row::flaky);
-    let scenarios: Vec<Value> = rows
-        .iter()
-        .map(|row| {
-            let ocpp_version = match &row.outcome {
-                Outcome::Done(report) => report.ocpp_version.as_str(),
-                _ => ocpp_version,
-            };
-            let mut value = json!({
-                "name": row.name,
-                "scenario": row.name,
-                "status": row.status(),
-                "ocpp_version": ocpp_version,
-                "duration_ms": row.duration_ms,
-                "attempts": row.attempts(),
-                "flaky": row.flaky(),
-                "attempt_results": attempt_results(row),
-            });
-            let started_at = match &row.outcome {
-                Outcome::Done(report) if row.earlier.is_empty() => Some(&report.started_at),
-                _ => row.started_at.as_ref(),
-            };
-            if let Some(started_at) = started_at {
-                value["started_at"] = json!(started_at);
-            }
-            if let Some(source) = &row.source {
-                value["source"] = json!(source);
-            }
-            match &row.outcome {
-                Outcome::Done(report) => {
-                    value["station"] = json!(report.station);
-                    value["report"] = serde_json::to_value(report).unwrap_or_default();
-                }
-                Outcome::Error(error) => value["error"] = json!(error),
-                Outcome::Skipped => {}
-            }
-            value
-        })
-        .collect();
-    let count = |status: &str| rows.iter().filter(|r| r.status() == status).count();
-    let passed = failed.is_empty() && skipped.is_empty();
-    let status = if passed {
-        "passed"
-    } else if failed.is_empty() {
-        "skipped"
-    } else {
-        "failed"
-    };
-    json!({
-        "type": "suite_report",
-        "schema": SCHEMA_VERSION,
-        "ocpp_version": ocpp_version,
-        "tool_version": TOOL_VERSION,
-        "started_at": started_at,
-        "status": status,
-        "counts": {
-            "passed": count("passed"),
-            "failed": count("failed"),
-            "error": count("error"),
-            "skipped": count("skipped"),
-        },
-        "passed": passed,
-        "total": rows.len(),
-        "passed_count": passed_count,
-        "failed": failed,
-        "failed_names": failed_names,
-        "error_names": error_names,
-        "skipped": skipped,
-        "flaky_names": flaky_names,
-        "retries": retries,
-        "scenarios": scenarios,
-        "duration_ms": duration_ms,
-    })
 }
 
 #[cfg(test)]
@@ -980,46 +675,7 @@ mod tests {
     }
 
     #[test]
-    fn summary_arrays_agree_with_the_counts() {
-        let rows = vec![
-            row("p", done("p", true)),
-            row("f", done("f", false)),
-            row("e", Outcome::Error("no boot".to_owned())),
-            row("s", Outcome::Skipped),
-        ];
-        let summary = summary_json(&rows, "1.6", 5, "2026-01-01T00:00:00Z", 0);
-        let names = |key: &str| -> Vec<String> {
-            summary[key]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| v.as_str().unwrap().to_owned())
-                .collect()
-        };
-        assert_eq!(names("failed"), ["f", "e"]);
-        assert_eq!(names("failed_names"), ["f"]);
-        assert_eq!(names("error_names"), ["e"]);
-        assert_eq!(names("skipped"), ["s"]);
-        assert_eq!(summary["flaky_names"], json!([]));
-        let counts = &summary["counts"];
-        assert_eq!(counts["failed"], 1);
-        assert_eq!(counts["error"], 1);
-        assert_eq!(counts["skipped"], 1);
-        assert_eq!(
-            summary["failed"].as_array().unwrap().len() as u64,
-            counts["failed"].as_u64().unwrap() + counts["error"].as_u64().unwrap()
-        );
-        for entry in summary["scenarios"].as_array().unwrap() {
-            assert_eq!(entry["scenario"], entry["name"]);
-            assert_eq!(
-                entry["started_at"].is_string(),
-                entry["status"] != "skipped"
-            );
-        }
-    }
-
-    #[test]
-    fn retry_bookkeeping_marks_a_pass_after_a_failure_as_flaky() {
+    fn retried_rows_print_flaky_and_attempt_counts() {
         let mut flaky = row("w", done("w", true));
         flaky.earlier = vec![
             Earlier {
@@ -1038,36 +694,7 @@ mod tests {
         }];
         let plain = row("p", done("p", true));
         let skipped = row("k", Outcome::Skipped);
-        assert_eq!(flaky.attempts(), 3);
-        assert!(flaky.flaky() && !flaky.failed());
-        assert_eq!(flaky.status(), "passed", "status is the last attempt's");
-        assert!(!stubborn.flaky() && stubborn.failed());
-        assert_eq!(stubborn.attempts(), 2);
-        assert!(!plain.flaky());
-        assert_eq!((plain.attempts(), skipped.attempts()), (1, 0));
-        assert_eq!(flaky.ci().message.as_deref(), Some("no boot"));
-
         let rows = vec![flaky, stubborn, plain, skipped];
-        let summary = summary_json(&rows, "1.6", 5, "2026-01-01T00:00:00Z", 2);
-        assert_eq!(summary["flaky_names"], json!(["w"]));
-        assert_eq!(summary["retries"], 2);
-        assert_eq!(
-            summary["counts"]["passed"], 2,
-            "a flaky pass counts as passed"
-        );
-        let scenarios = summary["scenarios"].as_array().unwrap();
-        assert_eq!(scenarios[0]["attempts"], 3);
-        assert_eq!(scenarios[0]["flaky"], true);
-        let results = scenarios[0]["attempt_results"].as_array().unwrap();
-        let statuses: Vec<&str> = results
-            .iter()
-            .map(|r| r["status"].as_str().unwrap())
-            .collect();
-        assert_eq!(statuses, ["error", "failed", "passed"]);
-        assert_eq!(results[0]["message"], "no boot");
-        assert_eq!(results[2].get("message"), None);
-        assert_eq!(scenarios[1]["flaky"], false);
-        assert_eq!(scenarios[3]["attempt_results"], json!([]));
         let line = summary_line(&rows);
         assert!(line.contains(", FAILED: s, FLAKY: w, SKIPPED: k"), "{line}");
         assert_eq!(
