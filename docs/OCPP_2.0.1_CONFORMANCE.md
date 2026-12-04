@@ -363,7 +363,7 @@ Not in the set yet (every case with its status: [CSMS check coverage](csms-cover
 
 ## Station checks
 
-The scripts in `conformance/station/v201/` test a charging station: `kirby-csms` runs each one as the central system of a charging-station test case of OCPP 2.0.1 Edition 4 Part 6, named after it (`TC_B_06_CS`). There are 115 of them, in blocks B, C, D, E, F, G, H, J, K, M and P; [Station check coverage](station-coverage.md) lists every test case with its check, the reason why it has none, or "Not checked yet". How to run them: [Station checks](scenarios.md#station-checks). Passing them is not a certification. `kirby-ocpp --protocol ocpp2.0.1` passes every check; the tests of `kirby-csms` run them against its station core, in process.
+The scripts in `conformance/station/v201/` test a charging station: `kirby-csms` runs each one as the central system of a charging-station test case of OCPP 2.0.1 Edition 4 Part 6, named after it (`TC_B_06_CS`). There are 198 of them, in blocks B, C, D, E, F, G, H, J, K, M and P: 118 that run without anyone at the station and 80 in `conformance/station/v201/manual/` that need a person to present an idToken or connect the EV; [Station check coverage](station-coverage.md) lists every test case with its check, the reason why it has none, or "Not checked yet". How to run them: [Station checks](scenarios.md#station-checks). Passing them is not a certification. `kirby-ocpp --protocol ocpp2.0.1` passes every check; the tests of `kirby-csms` run them against its station core, in process.
 
 Each check follows the tool validations of its test case where a central system can observe them, and takes the configured values of the case from variables. The header comment of each file states its prerequisites and differences; the deliberate ones:
 
@@ -374,7 +374,17 @@ Each check follows the tool validations of its test case where a central system 
 | `TC_B_11_CS` | The optional `SmartChargingCtrlr.LimitChangeSignificance` and `ClockCtrlr.NextTimeOffsetTransitionDateTime` only must not take the invalid value: a station without them may answer `UnknownComponent` or `UnknownVariable` instead of `Rejected` | B05.FR.07 |
 | `TC_B_12_CS`, `TC_B_13_CS`, `TC_B_14_CS`, `TC_B_16_CS` | The report parts that arrive within 5 s of the request are checked, not every part | B07.FR.07, B07.FR.08, B07.FR.09, B08.FR.12 |
 | `TC_B_30_CS` | The command sent while the station is rejected must get a CALLERROR; its code (`SecurityError`) is not compared | B03.FR.08 |
+| `TC_C_08_CS`, `TC_C_13_CS` | TxStartPoint is set to Authorized, so that presenting the cached idToken before the EV is connected starts the transaction with a TransactionEvent the check can wait for | C12.FR.02 |
+| `TC_C_39_CS` to `TC_C_44_CS` | That no Authorize is sent for a token of the same group is not checked: the station may send one | C09.FR.07 |
+| `TC_C_40_CS` | TxStopPoint is set to EVConnected, so the stop by the second idToken comes as an `Updated` event, as the test case wants, and disconnecting the EV ends the transaction | C09.FR.03 |
+| `TC_C_43_CS` | The tool validation the test case gives for a step 6 belongs to no step and is left out; that the transaction does not stop is checked | C09.FR.11 |
 | `TC_C_38_CS` | The Memory State IdTokenCached is not set up, because it needs a charging session: with the cache disabled the station must refuse the request whatever the cache holds | C11.FR.04 |
+| `TC_E_05_CS` | Instead of turning the authorization cache off (`AuthCacheCtrlr.Enabled` false), the check clears it before each presentation, so the idToken is never cached | use case E03 |
+| `TC_E_06_CS` to `TC_E_08_CS`, `TC_E_26_CS`, and the C checks that stop a transaction with an idToken | The stop may come as one `Ended` event with the trigger `StopAuthorized` (or `RemoteStop`) or as that event and one with `ChargingStateChanged`. `TC_E_15_CS` wants the single `Ended` event | E06.FR.15 |
+| `TC_E_26_CS` | Written for a station with a permanently attached cable: the connector is reported available after the EV side disconnects | use case E10 |
+| `TC_E_35_CS` | Only the last TransactionEvent is checked (`Ended`, `stoppedReason` `Remote`): its trigger may be `RemoteStop` or, after an earlier `RemoteStop` event, `ChargingStateChanged` | E06.FR.06 |
+| `TC_E_39_CS` | The `Ended` event the test case expects when the EV is connected after the transaction ended is not required (the test case calls it optional); for 5 s after the connection no event may report `chargingState` `Charging` | E06.FR.04 |
+| `TC_E_41_CS`, `TC_E_42_CS`, `TC_E_50_CS`, `TC_E_51_CS` | The retried message is the `Started` event at the EV connection; the number of transmissions is checked, not the intervals between them | E13.FR.01, E13.FR.03 |
 | `TC_F_07_CS` | The check cannot see that no cable is connected; the station must be in that state before the check | F05.FR.06 |
 | `TC_F_11_CS`, `TC_F_12_CS` | The sampled value with context `Trigger` may be at any position of the triggered MeterValues, not only first; the measurands are not checked. `TC_F_12_CS` checks the MeterValues of `evse_id` only | F06.FR.11 |
 | `TC_F_20_CS` | A regular Heartbeat that the station sends while the check waits counts as the triggered one | F06.FR.10 |
@@ -382,6 +392,7 @@ Each check follows the tool validations of its test case where a central system 
 | `TC_H_08_CS`, `TC_H_15_CS`, `TC_H_19_CS`, `TC_H_21_CS`, `TC_H_23_CS` | Partial: the reservation, the answers and the connector reports are checked; the authorization and the transaction that follow need a person and an EV and are not run. `TC_H_08_CS` does not check the optional status reports | H01.FR.02, H01.FR.04, H01.FR.06, H01.FR.17, H03.FR.04 |
 | `TC_H_22_CS` | The test case is for a station without reservations (`ReservationCtrlr.ReservationAvailable` false). The check sets `ReservationCtrlr.Enabled` (ReservationEnabled) to false instead, read, set and restored, so it needs a station that has that variable; for a station without it, remove the three steps that read, set and restore it | H01.FR.01 |
 | `TC_J_01_CS` | `AlignedDataCtrlr.Interval` is `aligned_interval` (10 s by default); the intervals between the timestamps are not compared | use case J01 |
+| `TC_J_02_CS`, `TC_J_03_CS`, `TC_J_09_CS`, `TC_J_10_CS` | One clock-aligned or sampled value is checked; `TC_J_03_CS` and `TC_J_10_CS` charge for 3 s with an interval of 1 s. The intervals between the timestamps are not compared | use cases J01, J02 |
 | `TC_K_33_CS` | Both profiles get the same stack level, so the EVSE has a profile at the stack level the request names | K09.FR.02, K09.FR.04 |
 | `TC_K_39_CS` | The time of the composite schedule and the station's local limits are not compared; its periods must start at 0 | use case K08 |
 | `TC_K_40_CS` | The periods of the composite schedule may start up to 10 s earlier than in the profiles, the time that passed since the profiles started | use case K08 |

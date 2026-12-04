@@ -15,7 +15,7 @@ Contents: [Quick commands](#quick-commands) · [Layout](#layout) · [Mock CSMS](
 | Loop a new async test | repeat the run 10 times, for example `for i in $(seq 10); do cargo test -p kirby-ocpp-core --test it <name> || break; done` |
 | Regenerate `docs/csms-coverage.md` after adding a CSMS check or editing `conformance/csms/coverage.toml` | `CSMS_COVERAGE_UPDATE=1 cargo test -p kirby-csms --test csms_checks coverage` |
 | Regenerate `docs/station-coverage.md` after adding a station check or editing `conformance/station/coverage.toml` | `STATION_COVERAGE_UPDATE=1 cargo test -p kirby-csms --test station_checks coverage` |
-| Run the station checks of one Part 6 block against the emulator | `cargo nextest run -p kirby-csms --test station_checks -E 'test(the_b_checks)'` |
+| Run the station checks of one Part 6 block against the emulator | `cargo nextest run -p kirby-csms --test station_checks -E 'test(/_b_(operator_)?checks/)'` |
 
 ## Layout
 
@@ -57,8 +57,9 @@ Dev-only crate (`publish = false`). `MockCsms::start(CsmsOptions)` runs a WebSoc
 
 `crates/kirby-csms/tests/station_checks.rs` runs the station checks of `conformance/station/` with the real `kirby-csms` binary against an in-process OCPP 2.0.1 station (`v201/`) and an OCPP 2.1 station (`v21/`), at the same time.
 
-* One test per Part 6 block (`the_b_checks_pass_in_both_orders`, ...). It runs the block's checks in file order and then in reverse order on one long-lived station, all in one `kirby-csms` process (`--script DIR --filter 'TC_B_*'`, then the files again in reverse), and wants exit 0 and every check `passed` in the suite report. One process matters: a 2.x station that reconnects to a new server sends no new BootNotification. Both orders catch a check that leaves the station changed or passes only after another check.
-* A `manual_action` prompt (the JSON line of `--json`) is acted on by running its `example` on the station, so the checks in `manual/` run unattended too.
+* One test per Part 6 block (`the_b_checks_pass_in_both_orders`, ...). It runs the block's checks in file order and then in reverse order on one long-lived station, all in one `kirby-csms` process (the block's files of the set and of its `manual/` directory, each as a `--script`, then again in reverse), and wants exit 0 and every check `passed` in the suite report. One process matters: a 2.x station that reconnects to a new server sends no new BootNotification. Both orders catch a check that leaves the station changed or passes only after another check.
+* A `manual_action` prompt (the JSON line of `--json`) is acted on by running its `example` on the station, so the checks in `manual/` run unattended too. Blocks C and E run their checks without an operator in one test and their `manual/` checks in a few more tests at the same time, every second or third file each, so that no test comes close to the time limit (see The `ci` nextest profile).
+* The station has a MessageTimeout of 5 s and the run sets `retry_window_ms` to 8000, so `TC_E_41_CS` and `TC_E_42_CS` wait seconds for the retries instead of a minute.
 * Negative runs show that a check can fail: a station that reports another value fails `TC_B_06_CS`, an answer or a CALL that breaks the schema fails under `check_schemas`, and a CALL that an `expect_no_call` forbids fails it.
 * A lint without network checks every file: `name` and file name are a Part 6 id of `conformance/station/test-cases.toml` for that edition, `description` is its title, the tags hold `station-check` and `ocpp<version>` (and `manual` in `manual/`), `check_schemas = true`, the first step is `wait_station` with `booted = true`, a main step checks the station, every `Reset` the station is expected to accept is followed by a `wait_call` BootNotification with `after` naming it, and a 2.1 file is its 2.0.1 twin with the version swapped. A check of a block without a test fails the lint until the block gets one.
 * The coverage page test regenerates `docs/station-coverage.md` from the test cases, `conformance/station/coverage.toml` and the checks, and fails when the page is out of date (see Quick commands).
@@ -124,7 +125,7 @@ Defined in `.config/nextest.toml`:
 * `retries = 0`: a flaky test fails the build instead of passing on a retry.
 * `slow-timeout = { period = "20s", terminate-after = 3 }`: a test that runs for 60 s is treated as hung and terminated, so a hang fails the job in a minute instead of at the job timeout.
 * Two tests of `kirby-csms::api` wait for the 10 s HTTP head timeout on purpose (`slow_clients_and_connection_flood_are_cut`, `head_timer_only_stops_for_a_real_request`); they get `period = "45s", terminate-after = 2`.
-* The station check block runs of `kirby-csms::station_checks` (`the_b_checks_pass_in_both_orders`, ...) run a whole Part 6 block twice on one station, and a base report check watches the report for 5 s; they get `period = "60s", terminate-after = 3` and start first.
+* The station check block runs of `kirby-csms::station_checks` (`the_b_checks_pass_in_both_orders`, ...) run a whole Part 6 block twice on one station, and a base report check watches the report for 5 s; they get `period = "60s", terminate-after = 3` and start first. A block that would come close to that limit runs its `manual/` checks in parts (`the_first_c_operator_checks_pass_in_both_orders`, ...).
 
 Run it locally the way CI does:
 

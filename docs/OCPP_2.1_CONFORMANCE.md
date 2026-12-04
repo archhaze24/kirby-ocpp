@@ -174,12 +174,15 @@ A 2.1 session is handled by the same listener as 1.6 and 2.0.1 and like a 2.0.1 
 
 ## Station checks
 
-`conformance/station/v21/` holds the station checks for a charging station on OCPP 2.1: every file of `conformance/station/v201/` with `ocpp_version = "2.1"` and the tag `ocpp2.1` (a test keeps the two sets equal), plus nine smart charging test cases that exist only in OCPP 2.1 Edition 2 Part 6, 124 checks in all. The names are the charging-station test case ids of that edition. [Station check coverage](station-coverage.md) lists every test case with its check, the reason why it has none, or "Not checked yet"; how to run them is in [Station checks](scenarios.md#station-checks). Passing them is not a certification. `kirby-ocpp --protocol ocpp2.1` passes every check.
+`conformance/station/v21/` holds the station checks for a charging station on OCPP 2.1: every file of `conformance/station/v201/` with `ocpp_version = "2.1"` and the tag `ocpp2.1` (a test keeps the two sets equal), plus nine smart charging test cases that exist only in OCPP 2.1 Edition 2 Part 6, 127 checks in all. `conformance/station/v21/manual/` holds the same for the checks that need a person at the station, plus five test cases that exist only in OCPP 2.1 (`TC_B_101_CS` to `TC_B_103_CS`, `TC_E_100_CS`, `TC_E_104_CS`), 85 checks. The names are the charging-station test case ids of that edition. [Station check coverage](station-coverage.md) lists every test case with its check, the reason why it has none, or "Not checked yet"; how to run them is in [Station checks](scenarios.md#station-checks). Passing them is not a certification. `kirby-ocpp --protocol ocpp2.1` passes every check.
 
 The differences of the shared checks are listed in [OCPP 2.0.1 conformance notes](OCPP_2.0.1_CONFORMANCE.md#station-checks); `TC_K_105_CS` and `TC_K_129_CS` also reach the Reusable State Booted with a `Reset`. The 2.1-only checks differ from their test cases where the test case conflicts with Part 2:
 
 | Test case | Difference from the test case | Requirements |
 | --- | --- | --- |
+| `TC_B_101_CS` | The test case names no Reusable State, but its title wants an ongoing transaction, without which the station would accept the reset: the check starts one. `TxCtrlr.TxResumptionTimeout` is only checked to be 0 or unknown | B13.FR.01 |
+| `TC_B_102_CS`, `TC_B_103_CS` | The connector state `Available` of the Reusable State Booted is not checked: the EV is still connected after the reset | use case B13 |
+| `TC_E_100_CS` | The `transactionLimit` of the `EnergyLimitReached` event is not checked: the limit is reported once, when it is set, and `TC_E_104_CS` wants it left out at that point | use case E16 |
 | `TC_K_104_CS` | For the PriorityCharging profile with an `operationMode` other than `ChargingOnly`, the rejection may carry the reason code `InvalidOperationMode` (K01.FR.114) or `InvalidSchedule` (K01.FR.71) | K01.FR.71, K01.FR.114 |
 | `TC_K_123_CS` | The profile without `dynUpdateInterval` is an Absolute ChargingStationMaxProfile that starts at the station's current time, because a Relative ChargingStationMaxProfile is not allowed | K01.FR.38 |
 | `TC_K_129_CS` | The PriorityCharging profile has no `duration`: a station rejects a PriorityCharging profile with one | K01.FR.70, K01.FR.73 |
