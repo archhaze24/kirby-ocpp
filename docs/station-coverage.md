@@ -9,12 +9,12 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | Block | 2.0.1 cases | 2.0.1 checked | 2.1 cases | 2.1 checked |
 | --- | --- | --- | --- | --- |
 | [A Security](#a-security) | 16 | 0 | 16 | 0 |
-| [B Provisioning](#b-provisioning) | 48 | 2 | 61 | 2 |
-| [C Authorization](#c-authorization) | 55 | 0 | 78 | 0 |
-| [D Local authorization list management](#d-local-authorization-list-management) | 9 | 1 | 9 | 1 |
-| [E Transactions](#e-transactions) | 47 | 0 | 61 | 0 |
+| [B Provisioning](#b-provisioning) | 48 | 21 | 61 | 21 |
+| [C Authorization](#c-authorization) | 55 | 1 | 78 | 1 |
+| [D Local authorization list management](#d-local-authorization-list-management) | 9 | 9 | 9 | 9 |
+| [E Transactions](#e-transactions) | 47 | 2 | 61 | 2 |
 | [F Remote control](#f-remote-control) | 24 | 0 | 25 | 0 |
-| [G Availability](#g-availability) | 21 | 1 | 21 | 1 |
+| [G Availability](#g-availability) | 21 | 15 | 21 | 15 |
 | [H Reservation](#h-reservation) | 21 | 0 | 21 | 0 |
 | [I Tariff and cost](#i-tariff-and-cost) | 3 | 0 | 25 | 0 |
 | [J Meter values](#j-meter-values) | 10 | 1 | 10 | 1 |
@@ -23,11 +23,11 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | [M ISO 15118 certificate management](#m-iso-15118-certificate-management) | 25 | 0 | 27 | 0 |
 | [N Diagnostics](#n-diagnostics) | 52 | 0 | 61 | 0 |
 | [O Display message](#o-display-message) | 31 | 0 | 33 | 0 |
-| [P Data transfer](#p-data-transfer) | 3 | 0 | 3 | 0 |
+| [P Data transfer](#p-data-transfer) | 3 | 1 | 3 | 1 |
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 25 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 8 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 3 | 0 |
-| All | 424 | 5 | 578 | 5 |
+| All | 424 | 50 | 578 | 50 |
 
 ## A Security
 
@@ -54,14 +54,14 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
-| `TC_B_01_CS` | Cold Boot Charging Station - Accepted | B01.FR.01, B01.FR.05, B01.FR.09 | Not checked yet |
+| `TC_B_01_CS` | Cold Boot Charging Station - Accepted | B01.FR.01, B01.FR.05, B01.FR.09 | [2.0.1](../conformance/station/v201/TC_B_01_CS.toml), [2.1](../conformance/station/v21/TC_B_01_CS.toml) |
 | `TC_B_02_CS` | Cold Boot Charging Station - Pending | B02.FR.01, B02.FR.02, B02.FR.04, B02.FR.05, B02.FR.06, B02.FR.08, F06.FR.17 | Not checked yet |
 | `TC_B_03_CS` | Cold Boot Charging Station - Rejected | B03.FR.02, B03.FR.04, B03.FR.06 | Not checked yet |
 | `TC_B_06_CS` | Get Variables - single value | B06.FR.01, B06.FR.02, B06.FR.03, B06.FR.04, B06.FR.10, B06.FR.11 | [2.0.1](../conformance/station/v201/TC_B_06_CS.toml), [2.1](../conformance/station/v21/TC_B_06_CS.toml) |
-| `TC_B_07_CS` | Get Variables - multiple values | B06.FR.01, B06.FR.02, B06.FR.03, B06.FR.04, B06.FR.10 | Not checked yet |
-| `TC_B_09_CS` | Set Variables - single value | B05.FR.01, B05.FR.02, B05.FR.03, B05.FR.10, B05.FR.12 | Not checked yet |
-| `TC_B_10_CS` | Set Variables - multiple values | B05.FR.01, B05.FR.02, B05.FR.03, B05.FR.10, B05.FR.12 | Not checked yet |
-| `TC_B_11_CS` | Set Variables - invalidly formatted values | B05.FR.07 | Not checked yet |
+| `TC_B_07_CS` | Get Variables - multiple values | B06.FR.01, B06.FR.02, B06.FR.03, B06.FR.04, B06.FR.10 | [2.0.1](../conformance/station/v201/TC_B_07_CS.toml), [2.1](../conformance/station/v21/TC_B_07_CS.toml) |
+| `TC_B_09_CS` | Set Variables - single value | B05.FR.01, B05.FR.02, B05.FR.03, B05.FR.10, B05.FR.12 | [2.0.1](../conformance/station/v201/TC_B_09_CS.toml), [2.1](../conformance/station/v21/TC_B_09_CS.toml) |
+| `TC_B_10_CS` | Set Variables - multiple values | B05.FR.01, B05.FR.02, B05.FR.03, B05.FR.10, B05.FR.12 | [2.0.1](../conformance/station/v201/TC_B_10_CS.toml), [2.1](../conformance/station/v21/TC_B_10_CS.toml) |
+| `TC_B_11_CS` | Set Variables - invalidly formatted values | B05.FR.07 | [2.0.1](../conformance/station/v201/TC_B_11_CS.toml), [2.1](../conformance/station/v21/TC_B_11_CS.toml) |
 | `TC_B_12_CS` | Get Base Report - ConfigurationInventory | B07.FR.01, B07.FR.03, B07.FR.04, B07.FR.07, B07.FR.10, B07.FR.12 | Not checked yet |
 | `TC_B_13_CS` | Get Base Report - FullInventory | B07.FR.01, B07.FR.03, B07.FR.04, B07.FR.08, B07.FR.10, B07.FR.12 | Not checked yet |
 | `TC_B_14_CS` | Get Base Report - SummaryInventory | B07.FR.01, B07.FR.03, B07.FR.04, B07.FR.09, B07.FR.10, B07.FR.12 | Not checked yet |
@@ -73,23 +73,23 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_B_20_CS` | Reset Charging Station - Without ongoing transaction - OnIdle | B11.FR.01, B11.FR.03, B11.FR.04, B01.FR.03 | [2.0.1](../conformance/station/v201/TC_B_20_CS.toml), [2.1](../conformance/station/v21/TC_B_20_CS.toml) |
 | `TC_B_21_CS` | Reset Charging Station - With Ongoing Transaction - OnIdle | B12.FR.01, B12.FR.03 | Not checked yet |
 | `TC_B_22_CS` | Reset Charging Station - With Ongoing Transaction - Immediate | B12.FR.02, B12.FR.04, E07.FR.03, B01.FR.03 | Not checked yet |
-| `TC_B_23_CS` | Reset Charging Station - Unavailable persists reset | B11.FR.01, B11.FR.02, B11.FR.03, B11.FR.04, B01.FR.03 | Not checked yet |
-| `TC_B_24_CS` | Reset Charging Station - Reserved persists reset | B11.FR.01, B11.FR.03, B11.FR.04, B11.FR.05, B01.FR.03 | Not checked yet |
+| `TC_B_23_CS` | Reset Charging Station - Unavailable persists reset | B11.FR.01, B11.FR.02, B11.FR.03, B11.FR.04, B01.FR.03 | [2.0.1](../conformance/station/v201/TC_B_23_CS.toml), [2.1](../conformance/station/v21/TC_B_23_CS.toml) |
+| `TC_B_24_CS` | Reset Charging Station - Reserved persists reset | B11.FR.01, B11.FR.03, B11.FR.04, B11.FR.05, B01.FR.03 | [2.0.1](../conformance/station/v201/TC_B_24_CS.toml), [2.1](../conformance/station/v21/TC_B_24_CS.toml) |
 | `TC_B_25_CS` | Reset EVSE - Without ongoing transaction | B11.FR.01, B11.FR.08, B11.FR.10 | Not checked yet |
 | `TC_B_26_CS` | Reset EVSE - With Ongoing Transaction - OnIdle | B12.FR.01, B12.FR.07 | Not checked yet |
 | `TC_B_27_CS` | Reset EVSE - With Ongoing Transaction - Immediate | B12.FR.02, B12.FR.08, E07.FR.03 | Not checked yet |
 | `TC_B_28_CS` | Reset EVSE - Not Supported | B11.FR.01, B11.FR.09, B12.FR.01, B12.FR.09 | Not checked yet |
 | `TC_B_29_CS` | Reset EVSE - With ongoing transaction - Not Supported | B12.FR.01, B12.FR.09 | Not checked yet |
-| `TC_B_30_CS` | Cold Boot Charging Station - Pending/Rejected - SecurityError | B03.FR.08 | Not checked yet |
-| `TC_B_32_CS` | Get Variables - Unknown component | B06.FR.06 | Not checked yet |
-| `TC_B_33_CS` | Get Variables - Unknown variable | B06.FR.07 | Not checked yet |
-| `TC_B_34_CS` | Get Variables - Not supported attribute type | B06.FR.08 | Not checked yet |
-| `TC_B_35_CS` | Set Variables - Unknown component | B05.FR.04 | Not checked yet |
-| `TC_B_36_CS` | Set Variables - Unknown variable | B05.FR.05 | Not checked yet |
-| `TC_B_37_CS` | Set Variables - Not supported attribute type | B05.FR.06 | Not checked yet |
-| `TC_B_39_CS` | Set Variables - Read-only | B05.FR.09 | Not checked yet |
+| `TC_B_30_CS` | Cold Boot Charging Station - Pending/Rejected - SecurityError | B03.FR.08 | [2.0.1](../conformance/station/v201/TC_B_30_CS.toml), [2.1](../conformance/station/v21/TC_B_30_CS.toml) |
+| `TC_B_32_CS` | Get Variables - Unknown component | B06.FR.06 | [2.0.1](../conformance/station/v201/TC_B_32_CS.toml), [2.1](../conformance/station/v21/TC_B_32_CS.toml) |
+| `TC_B_33_CS` | Get Variables - Unknown variable | B06.FR.07 | [2.0.1](../conformance/station/v201/TC_B_33_CS.toml), [2.1](../conformance/station/v21/TC_B_33_CS.toml) |
+| `TC_B_34_CS` | Get Variables - Not supported attribute type | B06.FR.08 | [2.0.1](../conformance/station/v201/TC_B_34_CS.toml), [2.1](../conformance/station/v21/TC_B_34_CS.toml) |
+| `TC_B_35_CS` | Set Variables - Unknown component | B05.FR.04 | [2.0.1](../conformance/station/v201/TC_B_35_CS.toml), [2.1](../conformance/station/v21/TC_B_35_CS.toml) |
+| `TC_B_36_CS` | Set Variables - Unknown variable | B05.FR.05 | [2.0.1](../conformance/station/v201/TC_B_36_CS.toml), [2.1](../conformance/station/v21/TC_B_36_CS.toml) |
+| `TC_B_37_CS` | Set Variables - Not supported attribute type | B05.FR.06 | [2.0.1](../conformance/station/v201/TC_B_37_CS.toml), [2.1](../conformance/station/v21/TC_B_37_CS.toml) |
+| `TC_B_39_CS` | Set Variables - Read-only | B05.FR.09 | [2.0.1](../conformance/station/v201/TC_B_39_CS.toml), [2.1](../conformance/station/v21/TC_B_39_CS.toml) |
 | `TC_B_41_CS` | Reset Charging Station - With multiple ongoing transactions - OnIdle | B12.FR.01, B12.FR.03, E07.FR.03 | Not checked yet |
-| `TC_B_43_CS` | Set new NetworkConnectionProfile - Rejected | B09.FR.02 | Not checked yet |
+| `TC_B_43_CS` | Set new NetworkConnectionProfile - Rejected | B09.FR.02 | [2.0.1](../conformance/station/v201/TC_B_43_CS.toml), [2.1](../conformance/station/v21/TC_B_43_CS.toml) |
 | `TC_B_45_CS` | Migrate to new ConnectionProfile - Success - Same CSMS Root | B09.FR.01, B10.FR.01, B10.FR.04, B10.FR.06 | Not checked yet |
 | `TC_B_46_CS` | Migrate to new ConnectionProfile - Fallback mechanism - Same CSMS Root | B10.FR.03, B10.FR.04 | Not checked yet |
 | `TC_B_47_CS` | Migrate to new ConnectionProfile - Fallback after NetworkProfileConnectionAttempts per NetworkConfigurationPriority failed - New CSMS Root - New CSMS | B10.FR.07, M05.FR.15, M05.FR.16 | Not checked yet |
@@ -98,9 +98,9 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_B_51_CS` | Status change during offline period - > Offline Threshold | B04.FR.01 | Not checked: Needs the connection to the station lost for a while; scripts have no step that drops or refuses it. |
 | `TC_B_52_CS` | Status change during offline period - < Offline Threshold | B04.FR.02 | Not checked: Needs the connection to the station lost for a while; scripts have no step that drops or refuses it. |
 | `TC_B_53_CS` | Get Base Report - Test mandatory DM variables via FullInventory | use case B07 | Not checked yet |
-| `TC_B_54_CS` | Get Custom Report - with component/variable, but no instance | B08.FR.01, B08.FR.03, B08.FR.04, B08.FR.11, B08.FR.12, B08.FR.14 | Not checked yet |
-| `TC_B_55_CS` | Get Custom Report - with component/variable/instance | B08.FR.01, B08.FR.03, B08.FR.04, B08.FR.11, B08.FR.12, B08.FR.14 | Not checked yet |
-| `TC_B_56_CS` | Get Custom Report - with component/variable, but no evseId | B08.FR.01, B08.FR.03, B08.FR.04, B08.FR.11, B08.FR.12, B08.FR.14 | Not checked yet |
+| `TC_B_54_CS` | Get Custom Report - with component/variable, but no instance | B08.FR.01, B08.FR.03, B08.FR.04, B08.FR.11, B08.FR.12, B08.FR.14 | [2.0.1](../conformance/station/v201/TC_B_54_CS.toml), [2.1](../conformance/station/v21/TC_B_54_CS.toml) |
+| `TC_B_55_CS` | Get Custom Report - with component/variable/instance | B08.FR.01, B08.FR.03, B08.FR.04, B08.FR.11, B08.FR.12, B08.FR.14 | [2.0.1](../conformance/station/v201/TC_B_55_CS.toml), [2.1](../conformance/station/v21/TC_B_55_CS.toml) |
+| `TC_B_56_CS` | Get Custom Report - with component/variable, but no evseId | B08.FR.01, B08.FR.03, B08.FR.04, B08.FR.11, B08.FR.12, B08.FR.14 | [2.0.1](../conformance/station/v201/TC_B_56_CS.toml), [2.1](../conformance/station/v21/TC_B_56_CS.toml) |
 | `TC_B_57_CS` | Network Reconnection - After connection loss | none named | Not checked: Needs the connection to the station lost for a while; scripts have no step that drops or refuses it. |
 | `TC_B_100_CS` (2.1 only) | Set new NetworkConnectionProfile - Identity and password | B09.FR.01, B09.FR.08, B09.FR.09, B09.FR.11, B09.FR.12 | Not checked yet |
 | `TC_B_101_CS` (2.1 only) | Reset ImmediateAndResume - With Ongoing Transaction - TxResumptionTimeout 0 or <omitted> - Rejected | B13.FR.01 | Not checked yet |
@@ -152,7 +152,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_C_34_CS` | Store Authorization Data in the Authorization Cache - Update on TransactionResponse | C12.FR.06, C10.FR.05 | Not checked yet |
 | `TC_C_36_CS` | Store Authorization Data in the Authorization Cache - AuthCacheCtrlr.LocalPreAuthorize = false | C10.FR.11 | Not checked yet |
 | `TC_C_37_CS` | Clear Authorization Data in Authorization Cache - Accepted | C11.FR.02, C11.FR.03, C11.FR.01 | Not checked yet |
-| `TC_C_38_CS` | Clear Authorization Data in Authorization Cache - Rejected | C11.FR.02, C11.FR.04, C11.FR.01 | Not checked yet |
+| `TC_C_38_CS` | Clear Authorization Data in Authorization Cache - Rejected | C11.FR.02, C11.FR.04, C11.FR.01 | [2.0.1](../conformance/station/v201/TC_C_38_CS.toml), [2.1](../conformance/station/v21/TC_C_38_CS.toml) |
 | `TC_C_39_CS` | Authorization by GroupId - Success | C09.FR.02, C09.FR.03, C09.FR.05 | Not checked yet |
 | `TC_C_40_CS` | Authorization by GroupId - Success with Local Authorization List | C09.FR.02, C09.FR.03, C09.FR.07 | Not checked yet |
 | `TC_C_41_CS` | Authorization by GroupId - Success with Authorization Cache | C09.FR.02, C09.FR.03, C09.FR.07 | Not checked yet |
@@ -203,15 +203,15 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
-| `TC_D_01_CS` | Send Local Authorization List - Full | D01.FR.02, D01.FR.15 | Not checked yet |
-| `TC_D_02_CS` | Send Local Authorization List - Differential Update | D01.FR.02, D01.FR.16 | Not checked yet |
-| `TC_D_03_CS` | Send Local Authorization List - Differential Remove | D01.FR.02, D01.FR.17 | Not checked yet |
-| `TC_D_04_CS` | Send Local Authorization List - Full with empy list | D01.FR.02, D01.FR.04 | Not checked yet |
-| `TC_D_05_CS` | Send Local Authorization List - Differential with empty list | D01.FR.02, D01.FR.05 | Not checked yet |
-| `TC_D_06_CS` | Send Local Authorization List - VersionMismatch | D01.FR.19 | Not checked yet |
+| `TC_D_01_CS` | Send Local Authorization List - Full | D01.FR.02, D01.FR.15 | [2.0.1](../conformance/station/v201/TC_D_01_CS.toml), [2.1](../conformance/station/v21/TC_D_01_CS.toml) |
+| `TC_D_02_CS` | Send Local Authorization List - Differential Update | D01.FR.02, D01.FR.16 | [2.0.1](../conformance/station/v201/TC_D_02_CS.toml), [2.1](../conformance/station/v21/TC_D_02_CS.toml) |
+| `TC_D_03_CS` | Send Local Authorization List - Differential Remove | D01.FR.02, D01.FR.17 | [2.0.1](../conformance/station/v201/TC_D_03_CS.toml), [2.1](../conformance/station/v21/TC_D_03_CS.toml) |
+| `TC_D_04_CS` | Send Local Authorization List - Full with empy list | D01.FR.02, D01.FR.04 | [2.0.1](../conformance/station/v201/TC_D_04_CS.toml), [2.1](../conformance/station/v21/TC_D_04_CS.toml) |
+| `TC_D_05_CS` | Send Local Authorization List - Differential with empty list | D01.FR.02, D01.FR.05 | [2.0.1](../conformance/station/v201/TC_D_05_CS.toml), [2.1](../conformance/station/v21/TC_D_05_CS.toml) |
+| `TC_D_06_CS` | Send Local Authorization List - VersionMismatch | D01.FR.19 | [2.0.1](../conformance/station/v201/TC_D_06_CS.toml), [2.1](../conformance/station/v21/TC_D_06_CS.toml) |
 | `TC_D_07_CS` | Send Local Authorization List - Persistent over reboot | D01.FR.10 | [2.0.1](../conformance/station/v201/TC_D_07_CS.toml), [2.1](../conformance/station/v21/TC_D_07_CS.toml) |
-| `TC_D_08_CS` | Get Local List Version - Success | D02.FR.01 | Not checked yet |
-| `TC_D_10_CS` | Get Local List Version - Function disabled | D02.FR.03 | Not checked yet |
+| `TC_D_08_CS` | Get Local List Version - Success | D02.FR.01 | [2.0.1](../conformance/station/v201/TC_D_08_CS.toml), [2.1](../conformance/station/v21/TC_D_08_CS.toml) |
+| `TC_D_10_CS` | Get Local List Version - Function disabled | D02.FR.03 | [2.0.1](../conformance/station/v201/TC_D_10_CS.toml), [2.1](../conformance/station/v21/TC_D_10_CS.toml) |
 
 ## E Transactions
 
@@ -242,13 +242,13 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_E_25_CS` | Disconnect cable on EV-side - Deauthorize transaction - UnlockOnEVSideDisconnect is false | E09.FR.01, E09.FR.03, E09.FR.04 | Not checked yet |
 | `TC_E_26_CS` | Disconnect cable on EV-side - Suspend transaction | E10.FR.01, E10.FR.03 | Not checked yet |
 | `TC_E_27_CS` | Disconnect cable on EV-side - Suspend transaction - Fixed cable connection timeout | E10.FR.02, E10.FR.03 | Not checked yet |
-| `TC_E_28_CS` | Check Transaction status - TransactionId unknown | E14.FR.01 | Not checked yet |
+| `TC_E_28_CS` | Check Transaction status - TransactionId unknown | E14.FR.01 | [2.0.1](../conformance/station/v201/TC_E_28_CS.toml), [2.1](../conformance/station/v21/TC_E_28_CS.toml) |
 | `TC_E_29_CS` | Check Transaction status - Transaction with id ongoing - with message in queue | E14.FR.02, E14.FR.04 | Not checked yet |
 | `TC_E_30_CS` | Check Transaction status - Transaction with id ongoing - without message in queue | E14.FR.02, E14.FR.05 | Not checked yet |
 | `TC_E_31_CS` | Check Transaction status - Transaction with id ended - with message in queue | E14.FR.03, E14.FR.04 | Not checked yet |
 | `TC_E_32_CS` | Check Transaction status - Transaction with id ended - without message in queue | E14.FR.03, E14.FR.05 | Not checked yet |
 | `TC_E_33_CS` | Check Transaction status - Without transactionId - with message in queue | E14.FR.06, E14.FR.07 | Not checked yet |
-| `TC_E_34_CS` | Check Transaction status - Without transactionId - without message in queue | E14.FR.06, E14.FR.08 | Not checked yet |
+| `TC_E_34_CS` | Check Transaction status - Without transactionId - without message in queue | E14.FR.06, E14.FR.08 | [2.0.1](../conformance/station/v201/TC_E_34_CS.toml), [2.1](../conformance/station/v21/TC_E_34_CS.toml) |
 | `TC_E_35_CS` | Stop transaction options - PowerPathClosed - Remote stop | E06.FR.06, E06.FR.15 | Not checked yet |
 | `TC_E_37_CS` | Stop transaction options - PowerPathClosed - EV side disconnect | E06.FR.06, E06.FR.15 | Not checked yet |
 | `TC_E_38_CS` | Local start transaction - EV not ready | use case E03 | Not checked yet |
@@ -316,24 +316,24 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_G_01_CS` | Connector status Notification - Available to Occupied | G01.FR.01, N07.FR.19 | Not checked yet |
 | `TC_G_02_CS` | Connector status Notification - Occupied to Available | G01.FR.01, N07.FR.19 | Not checked yet |
 | `TC_G_03_CS` | Change Availability EVSE - Operative to inoperative | G03.FR.01, G03.FR.02, G03.FR.04, G03.FR.06 | [2.0.1](../conformance/station/v201/TC_G_03_CS.toml), [2.1](../conformance/station/v21/TC_G_03_CS.toml) |
-| `TC_G_04_CS` | Change Availability EVSE - Inoperative to operative | G03.FR.01, G03.FR.02, G03.FR.04, G03.FR.07 | Not checked yet |
-| `TC_G_05_CS` | Change Availability Charging Station - Operative to inoperative | G04.FR.01, G04.FR.02, G04.FR.03, G04.FR.05, G04.FR.07 | Not checked yet |
-| `TC_G_06_CS` | Change Availability Charging Station - Inoperative to operative | G04.FR.01, G04.FR.02, G04.FR.03, G04.FR.05, G04.FR.08 | Not checked yet |
-| `TC_G_07_CS` | Change Availability Connector - Operative to inoperative | G03.FR.01, G03.FR.02, G03.FR.04, G03.FR.06 | Not checked yet |
-| `TC_G_08_CS` | Change Availability Connector - Inoperative to operative | G03.FR.01, G03.FR.02, G03.FR.04, G03.FR.07 | Not checked yet |
-| `TC_G_09_CS` | Change Availability EVSE - Operative to operative | G03.FR.01, G03.FR.02, G03.FR.03, G03.FR.04 | Not checked yet |
-| `TC_G_10_CS` | Change Availability EVSE - Inoperative to inoperative | G03.FR.01, G03.FR.02, G03.FR.03, G03.FR.04 | Not checked yet |
+| `TC_G_04_CS` | Change Availability EVSE - Inoperative to operative | G03.FR.01, G03.FR.02, G03.FR.04, G03.FR.07 | [2.0.1](../conformance/station/v201/TC_G_04_CS.toml), [2.1](../conformance/station/v21/TC_G_04_CS.toml) |
+| `TC_G_05_CS` | Change Availability Charging Station - Operative to inoperative | G04.FR.01, G04.FR.02, G04.FR.03, G04.FR.05, G04.FR.07 | [2.0.1](../conformance/station/v201/TC_G_05_CS.toml), [2.1](../conformance/station/v21/TC_G_05_CS.toml) |
+| `TC_G_06_CS` | Change Availability Charging Station - Inoperative to operative | G04.FR.01, G04.FR.02, G04.FR.03, G04.FR.05, G04.FR.08 | [2.0.1](../conformance/station/v201/TC_G_06_CS.toml), [2.1](../conformance/station/v21/TC_G_06_CS.toml) |
+| `TC_G_07_CS` | Change Availability Connector - Operative to inoperative | G03.FR.01, G03.FR.02, G03.FR.04, G03.FR.06 | [2.0.1](../conformance/station/v201/TC_G_07_CS.toml), [2.1](../conformance/station/v21/TC_G_07_CS.toml) |
+| `TC_G_08_CS` | Change Availability Connector - Inoperative to operative | G03.FR.01, G03.FR.02, G03.FR.04, G03.FR.07 | [2.0.1](../conformance/station/v201/TC_G_08_CS.toml), [2.1](../conformance/station/v21/TC_G_08_CS.toml) |
+| `TC_G_09_CS` | Change Availability EVSE - Operative to operative | G03.FR.01, G03.FR.02, G03.FR.03, G03.FR.04 | [2.0.1](../conformance/station/v201/TC_G_09_CS.toml), [2.1](../conformance/station/v21/TC_G_09_CS.toml) |
+| `TC_G_10_CS` | Change Availability EVSE - Inoperative to inoperative | G03.FR.01, G03.FR.02, G03.FR.03, G03.FR.04 | [2.0.1](../conformance/station/v201/TC_G_10_CS.toml), [2.1](../conformance/station/v21/TC_G_10_CS.toml) |
 | `TC_G_11_CS` | Change Availability EVSE - With ongoing transaction | G03.FR.01, G03.FR.02, G03.FR.04, G03.FR.05 | Not checked yet |
-| `TC_G_12_CS` | Change Availability Charging Station - Operative to operative | G04.FR.01, G04.FR.02, G04.FR.03, G04.FR.04, G04.FR.05 | Not checked yet |
-| `TC_G_13_CS` | Change Availability Charging Station - Inoperative to inoperative | G04.FR.01, G04.FR.02, G04.FR.03, G04.FR.04, G04.FR.05 | Not checked yet |
+| `TC_G_12_CS` | Change Availability Charging Station - Operative to operative | G04.FR.01, G04.FR.02, G04.FR.03, G04.FR.04, G04.FR.05 | [2.0.1](../conformance/station/v201/TC_G_12_CS.toml), [2.1](../conformance/station/v21/TC_G_12_CS.toml) |
+| `TC_G_13_CS` | Change Availability Charging Station - Inoperative to inoperative | G04.FR.01, G04.FR.02, G04.FR.03, G04.FR.04, G04.FR.05 | [2.0.1](../conformance/station/v201/TC_G_13_CS.toml), [2.1](../conformance/station/v21/TC_G_13_CS.toml) |
 | `TC_G_14_CS` | Change Availability Charging Station - With ongoing transaction | G04.FR.01, G04.FR.02, G04.FR.03, G04.FR.05, G04.FR.06 | Not checked yet |
-| `TC_G_15_CS` | Change Availability Connector - Operative to operative | G03.FR.01, G03.FR.02, G03.FR.03, G03.FR.04 | Not checked yet |
-| `TC_G_16_CS` | Change Availability Connector - Inoperative to inoperative | G03.FR.01, G03.FR.02, G03.FR.03, G03.FR.04 | Not checked yet |
+| `TC_G_15_CS` | Change Availability Connector - Operative to operative | G03.FR.01, G03.FR.02, G03.FR.03, G03.FR.04 | [2.0.1](../conformance/station/v201/TC_G_15_CS.toml), [2.1](../conformance/station/v21/TC_G_15_CS.toml) |
+| `TC_G_16_CS` | Change Availability Connector - Inoperative to inoperative | G03.FR.01, G03.FR.02, G03.FR.03, G03.FR.04 | [2.0.1](../conformance/station/v201/TC_G_16_CS.toml), [2.1](../conformance/station/v21/TC_G_16_CS.toml) |
 | `TC_G_17_CS` | Change Availability Connector - With ongoing transaction | G03.FR.01, G03.FR.02, G03.FR.04, G03.FR.05 | Not checked yet |
-| `TC_G_18_CS` | Change Availability EVSE - state persists across reboot | G03.FR.08, G01.FR.01 | Not checked yet |
-| `TC_G_19_CS` | Change Availability Connector - state persists across reboot | G03.FR.08 | Not checked yet |
+| `TC_G_18_CS` | Change Availability EVSE - state persists across reboot | G03.FR.08, G01.FR.01 | [2.0.1](../conformance/station/v201/TC_G_18_CS.toml), [2.1](../conformance/station/v21/TC_G_18_CS.toml) |
+| `TC_G_19_CS` | Change Availability Connector - state persists across reboot | G03.FR.08 | [2.0.1](../conformance/station/v201/TC_G_19_CS.toml), [2.1](../conformance/station/v21/TC_G_19_CS.toml) |
 | `TC_G_20_CS` | Connector status Notification - Lock Failure | G05.FR.01, G05.FR.02 | Not checked yet |
-| `TC_G_21_CS` | Change Availability Charging Station - state persists across reboot | G04.FR.09 | Not checked yet |
+| `TC_G_21_CS` | Change Availability Charging Station - state persists across reboot | G04.FR.09 | [2.0.1](../conformance/station/v201/TC_G_21_CS.toml), [2.1](../conformance/station/v21/TC_G_21_CS.toml) |
 
 ## H Reservation
 
@@ -647,7 +647,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
-| `TC_P_01_CS` | Data Transfer to the Charging Station - Rejected / Unknown VendorId / Unknown MessageId | P01.FR.05, P01.FR.06 | Not checked yet |
+| `TC_P_01_CS` | Data Transfer to the Charging Station - Rejected / Unknown VendorId / Unknown MessageId | P01.FR.05, P01.FR.06 | [2.0.1](../conformance/station/v201/TC_P_01_CS.toml), [2.1](../conformance/station/v21/TC_P_01_CS.toml) |
 | `TC_P_03_CS` | CustomData - Receive custom data | none named | Not checked yet |
 | `TC_P_04_CS` | Able to receive customData - ChargingProfile | none named | Not checked yet |
 
