@@ -23,6 +23,7 @@ pub use self::junit::{
     JunitRetries, JunitRun, JunitSuite, junit_xml, junit_xml_retried, junit_xml_retried_for,
     junit_xml_runs, junit_xml_runs_for,
 };
+pub use self::matcher::{match_json, validate_match};
 pub use self::model::parse_json_step;
 pub use self::model::{
     Action, Condition, DEFAULT_MANUAL_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, Expect,

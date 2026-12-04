@@ -35,6 +35,31 @@ pub(super) fn validate_patterns(
         .try_for_each(|pattern| validate_at(pattern, false, allow_references))
 }
 
+/// Checks a match pattern (the `match` of a scenario step, `expect.payload`, a CSMS script's
+/// `payload_contains` or `expect_payload`) the way a scenario file is checked when it loads:
+/// every `$` operator must be known and have an operand of the right kind, and an object
+/// must not mix operators and plain keys.
+///
+/// With `allow_references`, an operand of `$gt`, `$gte`, `$lt`, `$lte`, `$in` or `$type` may
+/// be a variable written as exactly `"${name}"` (check the pattern again with `false` after
+/// the variables are substituted). The pattern is the value matched against a whole payload,
+/// so `$exists` is refused at its top level.
+///
+/// # Errors
+/// A message naming the operator and what it needs.
+pub fn validate_match(pattern: &Value, allow_references: bool) -> Result<(), String> {
+    validate_at(pattern, false, allow_references)
+}
+
+/// Does `actual` match `pattern`? Objects match by key (more keys allowed), arrays element by
+/// element at equal length, other values by equality, and an object whose keys all start
+/// with `$` holds match operators (see [`validate_match`]). The rule of scenario `match` and
+/// `expect.payload`; variables must already be substituted.
+#[must_use]
+pub fn match_json(pattern: &Value, actual: &Value) -> bool {
+    json_subset(pattern, actual)
+}
+
 fn validate_at(pattern: &Value, object_value: bool, allow_references: bool) -> Result<(), String> {
     match pattern {
         Value::Array(items) => items
@@ -328,6 +353,43 @@ mod tests {
 
     fn check(pattern: &Value) -> Result<(), String> {
         validate_at(pattern, false, true)
+    }
+
+    #[test]
+    fn the_public_entry_points_match_and_validate_like_scenarios() {
+        let pattern = json!({"status": {"$in": ["Accepted", "Pending"]}, "interval": {"$gte": 10}});
+        assert!(match_json(
+            &pattern,
+            &json!({"status": "Pending", "interval": 10, "extra": 1})
+        ));
+        assert!(!match_json(
+            &pattern,
+            &json!({"status": "Rejected", "interval": 10})
+        ));
+        // Plain patterns keep the subset rule: arrays element by element at equal length.
+        assert!(match_json(
+            &json!({"a": [1, {"b": 2}]}),
+            &json!({"a": [1, {"b": 2, "c": 3}]})
+        ));
+        assert!(!match_json(&json!({"a": [1]}), &json!({"a": [1, 2]})));
+        // A variable operand is accepted before substitution and refused after it.
+        let referenced = json!({"interval": {"$gte": "${min}"}});
+        validate_match(&referenced, true).unwrap();
+        assert!(
+            validate_match(&referenced, false)
+                .unwrap_err()
+                .contains("`$gte` needs a number")
+        );
+        assert!(
+            validate_match(&json!({"$exists": true}), true)
+                .unwrap_err()
+                .contains("only allowed as the value of an object key")
+        );
+        assert!(
+            validate_match(&json!({"a": {"$bogus": 1}}), true)
+                .unwrap_err()
+                .contains("unknown match operator `$bogus`")
+        );
     }
 
     #[test]

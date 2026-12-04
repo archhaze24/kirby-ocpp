@@ -29,6 +29,7 @@ pub mod station;
 pub mod station2;
 pub mod stats;
 pub mod store;
+pub mod suite_report;
 pub mod text;
 pub mod ticket;
 pub mod timefmt;
