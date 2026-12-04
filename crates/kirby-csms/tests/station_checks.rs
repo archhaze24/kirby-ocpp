@@ -711,14 +711,6 @@ action = "wait_station"
 station = "${station}"
 booted = true
 
-# The station sends this after it processed the boot answer; a TriggerMessage sent sooner
-# can overtake that answer in the station (see the station's frame ordering).
-[[steps]]
-name = "startup status sent"
-action = "wait_call"
-station = "${station}"
-call = "StatusNotification"
-
 [[steps]]
 name = "heartbeat triggered"
 action = "call"
