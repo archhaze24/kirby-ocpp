@@ -345,6 +345,44 @@ expect_status = "Accepted"
     assert_eq!(indexes, [0, 1, 2, 3, 4, 5]);
 }
 
+/// A station can send its next CALL before the step that waits for the first one starts (a
+/// fast reboot: BootNotification, then StatusNotification). `after` a `wait_call` counts from
+/// when its CALL arrived, not from when the step started.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn after_a_wait_call_counts_from_the_call_it_took() {
+    let report = run_with_station(
+        r#"
+name = "fast"
+[[steps]]
+action = "wait_station"
+station = "CP-1"
+booted = true
+[[steps]]
+name = "both sent meanwhile"
+action = "sleep"
+ms = 800
+[[steps]]
+name = "first received"
+action = "wait_call"
+call = "Authorize"
+payload_contains = { idTag = "FIRST" }
+[[steps]]
+action = "wait_call"
+call = "Authorize"
+payload_contains = { idTag = "SECOND" }
+after = "first received"
+timeout_ms = 2000
+"#,
+        |station| async move {
+            authorize(&station, "FIRST").await;
+            authorize(&station, "SECOND").await;
+            station
+        },
+    )
+    .await;
+    assert!(report.passed, "{report:#?}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn expect_no_call_passes_quietly_and_fails_naming_the_call() {
     let started = Instant::now();

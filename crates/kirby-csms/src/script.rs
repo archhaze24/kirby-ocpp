@@ -1406,7 +1406,7 @@ impl Backlog {
             contains: payload_contains,
             since: None,
         };
-        self.wait_for(&want, end).await
+        self.wait_for(&want, end).await.map(|(payload, _)| payload)
     }
 
     /// [`Backlog::wait_call`] for any of several actions, optionally only CALLs received
@@ -1415,11 +1415,11 @@ impl Backlog {
         &self,
         want: &Want<'_>,
         end: tokio::time::Instant,
-    ) -> Result<Value, WaitLost> {
+    ) -> Result<(Value, DateTime<Utc>), WaitLost> {
         let started_at = self.losses.load(Ordering::Relaxed);
         loop {
-            if let Some(payload) = self.take(want) {
-                return Ok(payload);
+            if let Some(found) = self.take(want) {
+                return Ok(found);
             }
             if let Some(bytes) = self.take_truncated(want) {
                 return Err(WaitLost::Truncated(bytes));
@@ -1660,10 +1660,12 @@ impl Backlog {
             contains,
             since: None,
         })
+        .map(|(payload, _)| payload)
     }
 
-    /// Consumes the oldest unconsumed CALL that fits `want` and returns its kept payload.
-    fn take(&self, want: &Want<'_>) -> Option<Value> {
+    /// Consumes the oldest unconsumed CALL that fits `want` and returns its kept payload and
+    /// when the server received it.
+    fn take(&self, want: &Want<'_>) -> Option<(Value, DateTime<Utc>)> {
         let mut store = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         let found = store.calls.iter_mut().find(|seen| {
             seen.truncated.is_none()
@@ -1674,7 +1676,7 @@ impl Backlog {
         });
         found.map(|seen| {
             seen.consumed = true;
-            seen.payload.clone()
+            (seen.payload.clone(), seen.at)
         })
     }
 }
@@ -1704,6 +1706,8 @@ struct Runner<'a> {
     output: Option<Arc<Output>>,
     /// The step that is running: its report index and name.
     current: (usize, String),
+    /// When the CALL the running `wait_call` or `manual_action` took was received.
+    matched_at: Option<DateTime<Utc>>,
     /// Every station id a station-scoped step that ran resolved to.
     stations: BTreeSet<String>,
     /// Response rules the script set and did not clear, oldest first.
@@ -1827,6 +1831,7 @@ pub async fn run_with(
         operator: options.operator,
         output: options.output,
         current: (0, String::new()),
+        matched_at: None,
         stations: BTreeSet::new(),
         rules: Vec::new(),
         faults: Vec::new(),
@@ -1985,6 +1990,7 @@ impl Runner<'_> {
                 if let Some(name) = &step.name {
                     self.marks.insert(name.clone(), start);
                 }
+                self.matched_at = None;
                 self.current = (index, name.clone());
                 self.note_station(step);
                 let backlog = Arc::clone(&self.backlog);
@@ -2015,6 +2021,25 @@ impl Runner<'_> {
                     Ok(Ok(Ok(()))) => backlog.take_finding().map_or(Ok(Ok(Ok(()))), Err),
                     other => other,
                 };
+                // A step that took a CALL marks when that CALL arrived: a station can send the
+                // next message before the step even started (a fast reboot), and "after the
+                // BootNotification" must still mean after it.
+                if let (Ok(Ok(Ok(()))), Some(name), Some(at)) =
+                    (&outcome, &step.name, self.matched_at.take())
+                {
+                    let ago = (Utc::now() - at).to_std().unwrap_or_default();
+                    let instant = tokio::time::Instant::now()
+                        .checked_sub(ago)
+                        .unwrap_or(start.instant);
+                    self.marks.insert(
+                        name.clone(),
+                        Mark {
+                            at,
+                            instant,
+                            losses: start.losses,
+                        },
+                    );
+                }
                 match outcome {
                     Ok(Ok(Ok(()))) => StepStatus::Passed,
                     Ok(Ok(Err(reason))) => StepStatus::Failed(reason),
@@ -2134,7 +2159,10 @@ impl Runner<'_> {
     ) -> Result<Value, String> {
         let call = want.calls.join(" or ");
         let lost = match self.backlog.wait_for(want, end).await {
-            Ok(payload) => return Ok(payload),
+            Ok((payload, at)) => {
+                self.matched_at = Some(at);
+                return Ok(payload);
+            }
             Err(lost) => lost,
         };
         match lost {
@@ -3522,8 +3550,10 @@ call = "Heartbeat"
                 .find_unwanted(&want(Some(21)), at(21), at(25))
                 .is_none()
         );
-        assert_eq!(backlog.take(&want(Some(15))).unwrap()["n"], 2);
-        assert_eq!(backlog.take(&want(Some(15))).unwrap()["n"], 3);
+        let (second, received) = backlog.take(&want(Some(15))).unwrap();
+        assert_eq!(second["n"], 2);
+        assert_eq!(received, at(20));
+        assert_eq!(backlog.take(&want(Some(15))).unwrap().0["n"], 3);
         assert!(backlog.take(&want(Some(15))).is_none());
         // Taken CALLs do not count for `expect_no_call`; the first one is still there.
         assert!(
@@ -3531,7 +3561,7 @@ call = "Heartbeat"
                 .find_unwanted(&want(Some(15)), at(15), at(99))
                 .is_none()
         );
-        assert_eq!(backlog.take(&want(None)).unwrap()["n"], 1);
+        assert_eq!(backlog.take(&want(None)).unwrap().0["n"], 1);
     }
 
     #[test]
