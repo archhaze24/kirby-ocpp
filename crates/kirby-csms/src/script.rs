@@ -20,6 +20,7 @@
 //!
 //! Other steps: `wait_call {station?, call, payload_contains?, after?, timeout_ms}`,
 //! `expect_no_call {station?, call, payload_contains?, after?, within_ms}`, `sleep {ms}`,
+//! `set_time {var, offset_s?, base?}`,
 //! `respond {call, payload, station?, protocol?}`, `clear_respond {call, station?, protocol?}`,
 //! `inject_fault {call, kind = "call_error"|"silence"|"close"|"invalid_payload"|"result", payload?, times,
 //! station?, protocol?, capture_id?}`, `remove_fault {id}`, `forget {station}`,
@@ -84,6 +85,8 @@ pub use self::manual::{ManualPrompt, Operator};
 
 /// Longest accepted wait or sleep: one day.
 const MAX_WAIT_MS: u64 = 86_400_000;
+/// Largest `offset_s` of `set_time`: ten years.
+const MAX_TIME_OFFSET_S: u64 = 315_360_000;
 /// Inbound CALLs remembered for `wait_call`; the oldest are forgotten beyond this.
 const SEEN_CAP: usize = 10_000;
 /// Approximate bytes of remembered CALLs (names plus kept payloads); the oldest go first.
@@ -245,6 +248,16 @@ pub enum Action {
     },
     Sleep {
         ms: u64,
+    },
+    /// Set the variable `var` to a date-time: `base` (an RFC 3339 date-time, usually a
+    /// `${name}` captured from the station; the central system's clock when absent) plus
+    /// `offset_s` seconds, which may be negative.
+    SetTime {
+        var: String,
+        #[serde(default)]
+        offset_s: i64,
+        #[serde(default)]
+        base: Option<String>,
     },
     /// Answer every inbound `call` with this CALLRESULT payload.
     Respond {
@@ -752,6 +765,16 @@ fn validate(action: &Action) -> Result<(), String> {
         Action::Sleep { ms } if *ms > MAX_WAIT_MS => {
             return bad("`ms` must be at most 86400000 (one day)");
         }
+        Action::SetTime { var, offset_s, .. } => {
+            if !vars::is_valid_name(var) {
+                return bad(
+                    "`var` must be a variable name (letters, digits and `_`, not starting with a digit)",
+                );
+            }
+            if offset_s.unsigned_abs() > MAX_TIME_OFFSET_S {
+                return bad("`offset_s` must be within 10 years (315360000 s) either way");
+            }
+        }
         Action::Respond { call, .. } | Action::ClearRespond { call, .. } if call.is_empty() => {
             return bad("`call` must not be empty");
         }
@@ -986,6 +1009,7 @@ impl Step {
             Action::Call { .. } => "call",
             Action::SignCertificate { .. } => "sign_certificate",
             Action::Sleep { .. } => "sleep",
+            Action::SetTime { .. } => "set_time",
             Action::Respond { .. } => "respond",
             Action::ClearRespond { .. } => "clear_respond",
             Action::InjectFault { .. } => "inject_fault",
@@ -1020,6 +1044,7 @@ impl Step {
             Action::Call { station, call, .. } => format!("call {station} {call}"),
             Action::SignCertificate { station, .. } => format!("sign_certificate {station}"),
             Action::Sleep { ms } => format!("sleep {ms} ms"),
+            Action::SetTime { var, offset_s, .. } => format!("set_time {var} {offset_s:+} s"),
             Action::Respond { call, .. } => format!("respond {call}"),
             Action::ClearRespond { call, .. } => format!("clear_respond {call}"),
             Action::InjectFault { call, kind, .. } => {
@@ -2416,6 +2441,35 @@ impl Runner<'_> {
                 tokio::time::sleep(Duration::from_millis(*ms)).await;
                 Ok(())
             }
+            Action::SetTime {
+                var,
+                offset_s,
+                base,
+            } => {
+                let start = if let Some(text) = base {
+                    let text = self.sub_str("base", text)?;
+                    DateTime::parse_from_rfc3339(&text)
+                        .map_err(|e| {
+                            format!(
+                                "`base` {:?} is not an RFC 3339 date-time: {e}",
+                                vars::clip_text(&text)
+                            )
+                        })?
+                        .with_timezone(&Utc)
+                } else {
+                    // Whole milliseconds, as the central system writes `currentTime`.
+                    let now = Utc::now();
+                    now - TimeDelta::nanoseconds(i64::from(
+                        now.timestamp_subsec_nanos() % 1_000_000,
+                    ))
+                };
+                let at = start
+                    .checked_add_signed(TimeDelta::seconds(*offset_s))
+                    .ok_or_else(|| "the date-time is out of range".to_owned())?;
+                let text = at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
+                self.vars.insert(var, Value::String(text))?;
+                Ok(())
+            }
             Action::Respond {
                 call,
                 payload,
@@ -2843,6 +2897,25 @@ times = 2
         assert_eq!(script.vars.get("n"), Some(&json!(1.5)));
         assert_eq!(script.vars.written_text("n"), Some("1.50"));
         assert_eq!(script.vars.get("fresh"), Some(&json!(true)));
+    }
+
+    #[test]
+    fn set_time_needs_a_variable_name_and_a_bounded_offset() {
+        let load = |step: &str| {
+            Script::from_toml(&format!(
+                "name = \"t\"\n[[steps]]\naction = \"set_time\"\n{step}\n"
+            ))
+        };
+        assert!(load("var = \"expiry\"\noffset_s = -60").is_ok());
+        let error = load("var = \"1st\"").unwrap_err();
+        assert!(error.contains("`var` must be a variable name"), "{error}");
+        let error = load("var = \"t\"\noffset_s = 315360001").unwrap_err();
+        assert!(
+            error.contains("`offset_s` must be within 10 years"),
+            "{error}"
+        );
+        let error = load("offset_s = 1").unwrap_err();
+        assert!(error.contains("var"), "{error}");
     }
 
     #[test]

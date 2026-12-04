@@ -102,6 +102,46 @@ async fn authorize(station: &StationHandle, tag: &str) {
     station.authorize(IdTag::new(tag).unwrap()).await.unwrap();
 }
 
+/// The value a `set_time` step set, read back from the reason of a later `set_time` whose
+/// `base` is that value prefixed with `x` (not a date-time).
+fn shown_time(report: &ScenarioReport, index: usize) -> chrono::DateTime<chrono::Utc> {
+    let reason = reason(report, index);
+    let quoted = reason.split('"').nth(1).unwrap_or_default();
+    chrono::DateTime::parse_from_rfc3339(quoted.trim_start_matches('x'))
+        .unwrap_or_else(|e| panic!("{reason}: {e}"))
+        .with_timezone(&chrono::Utc)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn set_time_adds_seconds_to_the_clock_or_to_a_given_time() {
+    let script = |steps: &str| Script::from_toml(&format!("name = \"t\"\n{steps}")).unwrap();
+    let (csms, _) = server().await;
+    let from_clock = script(
+        "[[steps]]\naction = \"set_time\"\nvar = \"t\"\noffset_s = 3600\n\
+         [[steps]]\naction = \"set_time\"\nvar = \"shown\"\nbase = \"x${t}\"\n",
+    );
+    let before = chrono::Utc::now();
+    let report = run(&from_clock, &csms, csms.subscribe(), Instant::now() + WAIT).await;
+    let at = shown_time(&report, 1);
+    let expected = before + chrono::TimeDelta::seconds(3600);
+    assert!(
+        (at - expected).num_seconds().abs() < 5,
+        "{at} is not about {expected}"
+    );
+    let from_base = script(
+        "[vars]\nstation_time = \"2026-01-01T00:00:00Z\"\n\
+         [[steps]]\naction = \"set_time\"\nvar = \"t\"\nbase = \"${station_time}\"\noffset_s = -60\n\
+         [[steps]]\naction = \"set_time\"\nvar = \"shown\"\nbase = \"x${t}\"\n",
+    );
+    let report = run(&from_base, &csms, csms.subscribe(), Instant::now() + WAIT).await;
+    assert_eq!(status(&report, 0), &StepStatus::Passed, "{report:#?}");
+    assert!(
+        reason(&report, 1).contains("\"x2025-12-31T23:59:00Z\""),
+        "{report:#?}"
+    );
+    csms.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn operators_and_call_arrays_match_live_calls() {
     let report = run_with_station(
