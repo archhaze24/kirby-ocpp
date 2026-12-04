@@ -15,6 +15,7 @@ Two command-line tools for testing OCPP 1.6J, 2.0.1 and 2.1: `kirby-ocpp` emulat
 
 - Any number of stations, OCPP 1.6J, 2.0.1 and 2.1 on one listener, answered with canned replies.
 - Commands to stations, response rules and fault injection, TOML scripts for CI, JSON-line commands on stdin.
+- Station checks: ready-made scripts that test a charging station against 115 of the OCPP 2.0.1 and 124 of the OCPP 2.1 Part 6 charging-station test cases, with JUnit reports ([station checks](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/scenarios.md#station-checks), [coverage](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/station-coverage.md)).
 - Relay mode that sits between stations and a real CSMS and shows every frame.
 
 Both validate payloads against the official OCPP JSON schemas, speak `ws://`, `wss://` and mutual TLS, and support security profiles 0 to 3 and the OCPP 1.6 Security Whitepaper. Protocol coverage and deviations: [1.6J](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/OCPP_1.6J_CONFORMANCE.md), [2.0.1](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/OCPP_2.0.1_CONFORMANCE.md), [2.1](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/OCPP_2.1_CONFORMANCE.md).
@@ -117,6 +118,7 @@ kirby-csms ctl call CP-001 Reset --payload '{"type":"Soft"}'
 | Check a CSMS with ready-made scenarios | [Cookbook: built-in scenarios](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/cookbook.md#check-a-csms-with-the-built-in-scenarios) |
 | Write your own scenario | [Scenarios](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/scenarios.md) |
 | Test charge point firmware against a scripted CSMS | [Cookbook: script the central system](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/cookbook.md#script-the-central-system) |
+| Check a charging station against OCPP 2.0.1 or 2.1 Part 6 charging-station test cases | [Station checks](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/scenarios.md#station-checks) |
 | Run the tools in GitHub Actions or GitLab CI | [CI](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/ci.md) |
 | Find out why a station does not connect | [Cookbook: debug a connection](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/cookbook.md#debug-a-connection) |
 | Watch the traffic between a real station and a real CSMS | [CSMS: relay](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/csms.md#relay-to-an-upstream-csms) |

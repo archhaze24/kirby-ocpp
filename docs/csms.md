@@ -30,6 +30,7 @@ Every flag and its `KIRBY_CSMS_*` variable is in [configuration.md](configuratio
 | Make `Authorize` or a transaction start fail | Use a [test token](#test-tokens) such as `BADTAG`, or set a [response rule](#response-rules-and-fault-injection) |
 | Answer the next CALL wrongly, late or not at all | [Inject a fault](#response-rules-and-fault-injection) (`call_error`, `silence`, `close`, `invalid_payload`, `result`) |
 | Check a station in CI | `--script FILE` (or a directory of scripts) with `--junit`, see [CSMS scripts](scenarios.md#csms-scripts), [Script suites](scenarios.md#script-suites) and [Headless mode](#headless-mode-signals-and-exit-codes) |
+| Test a charging station against the OCPP 2.0.1 or 2.1 Part 6 test cases | `--script conformance/station/v201` (or `v21`) with `--var station=<id>`, see [Station checks](scenarios.md#station-checks) |
 | Drive the CSMS from another program | JSON lines on [stdin](#commands-on-stdin), the [HTTP API](api.md), [`kirby-csms ctl`](api.md#command-line-client) or its [MCP server](api.md#mcp-server) |
 | Watch the traffic between stations and a real CSMS | [`--upstream URL`](#relay-to-an-upstream-csms) |
 | Repeat the commands of a recorded session | [`--record`](#recording), then [`--replay`](#replay) |

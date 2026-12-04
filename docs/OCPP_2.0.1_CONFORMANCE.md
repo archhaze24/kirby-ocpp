@@ -10,7 +10,7 @@ Legend: **full** = implemented as specified for emulator purposes; **partial** =
 
 Validation: the 128 official 2.0.1 schemas (JSON Schema draft-06) are embedded in the build. Outgoing and incoming CALL and CALLRESULT payloads are validated against them. An incoming CALL that fails validation, or that is schema-valid but does not decode into the typed request, gets a CALLERROR (`OccurrenceConstraintViolation`, `TypeConstraintViolation`, `PropertyConstraintViolation` or `FormatViolation`, the 2.0.1 spelling). Behavior is covered by the unit and integration tests in `crates/kirby-ocpp-core` and `crates/kirby-ocpp/tests`, driven by the in-process mock CSMS in `crates/kirby-ocpp-testkit`.
 
-Contents: [Profiles](#profiles) · [Station to CSMS](#station-to-csms) · [CSMS to station](#csms-to-station) · [Device model](#device-model) · [Transactions](#transactions) · [Testing aids](#testing-aids-deliberate-non-conformance) · [Known deviations](#known-deviations) · [Known limits](#known-limits) · [Conformance scenarios](#conformance-scenarios) · [CSMS side](#csms-side-kirby-csms)
+Contents: [Profiles](#profiles) · [Station to CSMS](#station-to-csms) · [CSMS to station](#csms-to-station) · [Device model](#device-model) · [Transactions](#transactions) · [Testing aids](#testing-aids-deliberate-non-conformance) · [Known deviations](#known-deviations) · [Known limits](#known-limits) · [Conformance scenarios](#conformance-scenarios) · [CSMS checks](#csms-checks) · [Station checks](#station-checks) · [CSMS side](#csms-side-kirby-csms)
 
 ## Profiles
 
@@ -360,6 +360,36 @@ Not in the set yet (every case with its status: [CSMS check coverage](csms-cover
 - `TC_B_58_CSMS` (subprotocol negotiation): a scenario cannot offer several subprotocols. `kirby-ocpp check --protocol ocpp2.0.1 --ws-subprotocol ocpp0.1` covers the refused offer.
 - `TC_B_08_CSMS`: the station holds `DeviceDataCtrlr.ItemsPerMessage` read-only at 100, so the limit of 4 the test case needs cannot be set.
 - Reset of a single EVSE and `ImmediateAndResume` (`TC_B_25_CSMS`, `TC_B_26_CSMS`, `TC_B_27_CSMS` and the 2.1-only reset cases), signed meter values, cost, ISO 15118 and the parts that the station does not implement.
+
+## Station checks
+
+The scripts in `conformance/station/v201/` test a charging station: `kirby-csms` runs each one as the central system of a charging-station test case of OCPP 2.0.1 Edition 4 Part 6, named after it (`TC_B_06_CS`). There are 115 of them, in blocks B, C, D, E, F, G, H, J, K, M and P; [Station check coverage](station-coverage.md) lists every test case with its check, the reason why it has none, or "Not checked yet". How to run them: [Station checks](scenarios.md#station-checks). Passing them is not a certification. `kirby-ocpp --protocol ocpp2.0.1` passes every check; the tests of `kirby-csms` run them against its station core, in process.
+
+Each check follows the tool validations of its test case where a central system can observe them, and takes the configured values of the case from variables. The header comment of each file states its prerequisites and differences; the deliberate ones:
+
+| Test case | Difference from the test case | Requirements |
+| --- | --- | --- |
+| `TC_B_01_CS`, `TC_B_30_CS`, `TC_D_07_CS`, `TC_G_18_CS`, `TC_G_19_CS`, `TC_G_21_CS`, `TC_K_13_CS` | The Reusable State Booted (Booting) is reached with a `Reset`, not a power cycle; the next step waits for the BootNotification that follows that reset | - |
+| Checks that wait for a connector state (`TC_B_01_CS`, `TC_B_20_CS`, `TC_B_23_CS`, `TC_B_24_CS`, `TC_F_23_CS`, `TC_G_03_CS` to `TC_G_08_CS`, `TC_G_10_CS`, `TC_G_13_CS`, `TC_G_16_CS`, `TC_G_18_CS`, `TC_G_19_CS`, `TC_G_21_CS`, `TC_H_03_CS`, `TC_H_06_CS`, `TC_H_12_CS`, `TC_H_15_CS`, `TC_H_17_CS`, `TC_H_19_CS`, `TC_H_21_CS`, `TC_H_23_CS`) | The state may come as a StatusNotification or as a NotifyEvent of `AvailabilityState`. One report of the connector (or EVSE) the check is about is checked, not a report for every connector | - |
+| `TC_B_11_CS` | The optional `SmartChargingCtrlr.LimitChangeSignificance` and `ClockCtrlr.NextTimeOffsetTransitionDateTime` only must not take the invalid value: a station without them may answer `UnknownComponent` or `UnknownVariable` instead of `Rejected` | B05.FR.07 |
+| `TC_B_12_CS`, `TC_B_13_CS`, `TC_B_14_CS`, `TC_B_16_CS` | The report parts that arrive within 5 s of the request are checked, not every part | B07.FR.07, B07.FR.08, B07.FR.09, B08.FR.12 |
+| `TC_B_30_CS` | The command sent while the station is rejected must get a CALLERROR; its code (`SecurityError`) is not compared | B03.FR.08 |
+| `TC_C_38_CS` | The Memory State IdTokenCached is not set up, because it needs a charging session: with the cache disabled the station must refuse the request whatever the cache holds | C11.FR.04 |
+| `TC_F_07_CS` | The check cannot see that no cable is connected; the station must be in that state before the check | F05.FR.06 |
+| `TC_F_11_CS`, `TC_F_12_CS` | The sampled value with context `Trigger` may be at any position of the triggered MeterValues, not only first; the measurands are not checked. `TC_F_12_CS` checks the MeterValues of `evse_id` only | F06.FR.11 |
+| `TC_F_20_CS` | A regular Heartbeat that the station sends while the check waits counts as the triggered one | F06.FR.10 |
+| `TC_G_13_CS` | Only the report after the first request is checked: the second request changes no connector, so Part 2 requires no new report where the test case expects one | G04.FR.05 |
+| `TC_H_08_CS`, `TC_H_15_CS`, `TC_H_19_CS`, `TC_H_21_CS`, `TC_H_23_CS` | Partial: the reservation, the answers and the connector reports are checked; the authorization and the transaction that follow need a person and an EV and are not run. `TC_H_08_CS` does not check the optional status reports | H01.FR.02, H01.FR.04, H01.FR.06, H01.FR.17, H03.FR.04 |
+| `TC_H_22_CS` | The test case is for a station without reservations (`ReservationCtrlr.ReservationAvailable` false). The check sets `ReservationCtrlr.Enabled` (ReservationEnabled) to false instead, read, set and restored, so it needs a station that has that variable; for a station without it, remove the three steps that read, set and restore it | H01.FR.01 |
+| `TC_J_01_CS` | `AlignedDataCtrlr.Interval` is `aligned_interval` (10 s by default); the intervals between the timestamps are not compared | use case J01 |
+| `TC_K_33_CS` | Both profiles get the same stack level, so the EVSE has a profile at the stack level the request names | K09.FR.02, K09.FR.04 |
+| `TC_K_39_CS` | The time of the composite schedule and the station's local limits are not compared; its periods must start at 0 | use case K08 |
+| `TC_K_40_CS` | The periods of the composite schedule may start up to 10 s earlier than in the profiles, the time that passed since the profiles started | use case K08 |
+| `TC_M_*` | The hash data the station reports is compared with variables: those of the self-signed test certificates in SHA256 and lower-case hex by default. A station that reports another algorithm or upper-case hex needs `hash_algorithm` and the hash variables in its form | M03.FR.04, M04.FR.07 |
+| `TC_M_19_CS` | The station must hold no MORootCertificate: the check does not delete one, since it could not put it back | M03.FR.02 |
+| `TC_M_22_CS` | The answer to the request for the installed CSMS roots is not checked | M04.FR.04 |
+
+Not checked, with the reason on the coverage page: cases that need the server set up for Basic Authentication, TLS or another security profile, cases that need the connection to the station lost for a while, cases for a station that lacks a feature `kirby-ocpp` has (so their check could not be verified against the emulator), and cases that need an EV that communicates over ISO 15118.
 
 ## CSMS side (`kirby-csms`)
 

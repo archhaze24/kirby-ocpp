@@ -13,6 +13,7 @@ Contents: [By task](#by-task) · [By reader](#by-reader) · [Pages](#pages)
 | Check a CSMS with ready-made scenarios | [Cookbook](cookbook.md#check-a-csms-with-the-built-in-scenarios), [Built-in scenarios](scenarios.md#built-in-scenarios) |
 | Write a scenario or a CSMS script | [Scenarios](scenarios.md) |
 | Test charge point firmware | [CSMS](csms.md), [Cookbook: script the central system](cookbook.md#script-the-central-system) |
+| Check a charging station against Part 6 charging-station test cases | [Station checks](scenarios.md#station-checks), [Station checks in CI](ci.md#station-checks) |
 | Run checks in GitHub Actions or GitLab CI | [CI](ci.md), [Exit codes](configuration.md#exit-codes) |
 | Read a JSON or JUnit report | [Reports](scenarios.md#reports) |
 | Debug a station that does not connect | [Cookbook: debug a connection](cookbook.md#debug-a-connection), [Connection errors](emulator.md#connection-errors) |
@@ -44,7 +45,7 @@ Contents: [By task](#by-task) · [By reader](#by-reader) · [Pages](#pages)
 | Page | Content |
 | --- | --- |
 | [cookbook.md](cookbook.md) | Short recipes: task, commands, expected output |
-| [ci.md](ci.md) | GitHub Actions and GitLab CI workflows, exit codes, timeouts, reports, reading failures |
+| [ci.md](ci.md) | GitHub Actions and GitLab CI workflows, station checks in CI, exit codes, timeouts, reports, reading failures |
 | [emulator.md](emulator.md) | The charge point emulator: terminal UI, headless mode, fleet, recording, OCPP 2.0.1 and 2.1 stations, state |
 | [csms.md](csms.md) | The central system: terminal UI, web UI, stdin commands, response rules, fault injection, relay, recording and replay |
 | [security.md](security.md) | Security profiles 0 to 3, TLS and mutual TLS, certificates, security events |
@@ -55,7 +56,7 @@ Contents: [By task](#by-task) · [By reader](#by-reader) · [Pages](#pages)
 | Page | Content |
 | --- | --- |
 | [configuration.md](configuration.md) | Every flag and environment variable of both tools, configuration files, id templates, `--rule`, state files, exit codes |
-| [scenarios.md](scenarios.md) | TOML scenarios and CSMS scripts, built-in scenarios, suites, JSON and JUnit reports |
+| [scenarios.md](scenarios.md) | TOML scenarios and CSMS scripts, built-in scenarios, CSMS checks and station checks, suites, JSON and JUnit reports |
 | [api.md](api.md) | HTTP control API of `kirby-csms`: endpoints, auth, event stream, history and metrics; `kirby-csms ctl` and its MCP server |
 | [emulator-api.md](emulator-api.md) | HTTP control API of `kirby-ocpp`: stations, scenario steps, the step catalog, log and events; `kirby-ocpp ctl` and its MCP server |
 | [OCPP_1.6J_CONFORMANCE.md](OCPP_1.6J_CONFORMANCE.md) | OCPP 1.6J coverage and intentional deviations |

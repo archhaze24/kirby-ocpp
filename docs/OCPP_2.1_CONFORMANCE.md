@@ -7,7 +7,7 @@ Coverage of `kirby-ocpp --protocol ocpp2.1` (the station) and of `kirby-csms` fo
 
 Validation: the 181 official 2.1 schemas (JSON Schema draft-06) are embedded in the build. Every frame of a 2.1 connection is validated against them, so a 2.1-only field or enum value is accepted and a 2.0.1-only constraint is not applied. CALLERROR codes use the 2.x spelling.
 
-Contents: [Catalog](#catalog) · [Message types](#message-types) · [Station](#station) · [Tariffs and cost](#tariffs-and-cost) · [Payment](#payment) · [Battery swap](#battery-swap) · [Not implemented](#not-implemented) · [Known limits](#known-limits) · [CSMS side](#csms-side-kirby-csms) · [CSMS checks](#csms-checks)
+Contents: [Catalog](#catalog) · [Message types](#message-types) · [Station](#station) · [Tariffs and cost](#tariffs-and-cost) · [Payment](#payment) · [Battery swap](#battery-swap) · [Not implemented](#not-implemented) · [Known limits](#known-limits) · [CSMS side](#csms-side-kirby-csms) · [CSMS checks](#csms-checks) · [Station checks](#station-checks)
 
 ## Catalog
 
@@ -171,3 +171,16 @@ A 2.1 session is handled by the same listener as 1.6 and 2.0.1 and like a 2.0.1 
 ## CSMS checks
 
 `conformance/csms/v21/` holds the 2.0.1 CSMS checks for a station started with `--protocol ocpp2.1`: every file of `conformance/csms/v201/` (with `manual/` and `registration/`) with `ocpp_version = "2.1"` and the tag `ocpp2.1`; a test keeps the two sets equal. The scenario names are the CSMS test case ids of OCPP 2.1 Edition 2 Part 6, and the differences from the test cases are those listed in [OCPP 2.0.1 conformance notes](OCPP_2.0.1_CONFORMANCE.md#csms-checks). On top of that, `manual/` holds operator checks of test cases that exist only in 2.1: `TC_B_100_CSMS` (SetNetworkProfile with an identity and a password), `TC_F_100_CSMS` (TriggerMessage `CustomTrigger`), `TC_I_101_CSMS`, `TC_I_102_CSMS`, `TC_I_105_CSMS`, `TC_I_106_CSMS`, `TC_I_110_CSMS` (SetDefaultTariff with time-of-day prices and with every price element, GetTariffs, ClearTariffs), `TC_K_100_CSMS`, `TC_K_102_CSMS`, `TC_K_104_CSMS`, `TC_K_106_CSMS` (SetChargingProfile with `maxOfflineDuration`, `limitAtSoC`, purpose `PriorityCharging`, `randomizedDelay`), `TC_K_118_CSMS` (UsePriorityCharging) and `TC_M_101_CSMS` (InstallCertificate `OEMRootCertificate`). The station's answers to the network profile, tariff, priority charging and certificate commands come from `reply` steps; in `TC_K_118_CSMS` the NotifyPriorityCharging is sent raw, since the station has no priority charging profile. They check the command the central system sends, not the station's answer. [CSMS check coverage](csms-coverage.md) lists every case. How to run them: [Scenarios](scenarios.md#csms-checks).
+
+## Station checks
+
+`conformance/station/v21/` holds the station checks for a charging station on OCPP 2.1: every file of `conformance/station/v201/` with `ocpp_version = "2.1"` and the tag `ocpp2.1` (a test keeps the two sets equal), plus nine smart charging test cases that exist only in OCPP 2.1 Edition 2 Part 6, 124 checks in all. The names are the charging-station test case ids of that edition. [Station check coverage](station-coverage.md) lists every test case with its check, the reason why it has none, or "Not checked yet"; how to run them is in [Station checks](scenarios.md#station-checks). Passing them is not a certification. `kirby-ocpp --protocol ocpp2.1` passes every check.
+
+The differences of the shared checks are listed in [OCPP 2.0.1 conformance notes](OCPP_2.0.1_CONFORMANCE.md#station-checks); `TC_K_105_CS` and `TC_K_129_CS` also reach the Reusable State Booted with a `Reset`. The 2.1-only checks differ from their test cases where the test case conflicts with Part 2:
+
+| Test case | Difference from the test case | Requirements |
+| --- | --- | --- |
+| `TC_K_104_CS` | For the PriorityCharging profile with an `operationMode` other than `ChargingOnly`, the rejection may carry the reason code `InvalidOperationMode` (K01.FR.114) or `InvalidSchedule` (K01.FR.71) | K01.FR.71, K01.FR.114 |
+| `TC_K_123_CS` | The profile without `dynUpdateInterval` is an Absolute ChargingStationMaxProfile that starts at the station's current time, because a Relative ChargingStationMaxProfile is not allowed | K01.FR.38 |
+| `TC_K_129_CS` | The PriorityCharging profile has no `duration`: a station rejects a PriorityCharging profile with one | K01.FR.70, K01.FR.73 |
+| `TC_K_132_CS`, `TC_K_133_CS`, `TC_K_134_CS`, `TC_K_135_CS` | The profile with the unsupported feature is a Relative TxDefaultProfile on EVSE 0, not an Absolute TxProfile without a `startSchedule`, which a station rejects for other reasons | K01.FR.16, K01.FR.40 |

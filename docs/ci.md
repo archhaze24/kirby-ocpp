@@ -2,14 +2,14 @@
 
 Use `kirby-ocpp` and `kirby-csms` as test runners in a pipeline: the exit code gates the job, JUnit XML feeds the test report, and the JSON report keeps the evidence. This page has ready workflows for GitHub Actions and GitLab CI, the exit-code and timeout rules, and a guide to reading failures.
 
-Contents: [Overview](#overview) · [GitHub Actions](#github-actions) · [Check your own central system](#check-your-own-central-system) · [Conformance job](#conformance-job) · [GitLab CI](#gitlab-ci) · [Exit codes and timeouts](#exit-codes-and-timeouts) · [Reports](#reports) · [Read a failure](#read-a-failure) · [Avoid flaky runs](#avoid-flaky-runs) · [Related pages](#related-pages)
+Contents: [Overview](#overview) · [GitHub Actions](#github-actions) · [Check your own central system](#check-your-own-central-system) · [Station checks](#station-checks) · [Conformance job](#conformance-job) · [GitLab CI](#gitlab-ci) · [Exit codes and timeouts](#exit-codes-and-timeouts) · [Reports](#reports) · [Read a failure](#read-a-failure) · [Avoid flaky runs](#avoid-flaky-runs) · [Related pages](#related-pages)
 
 ## Overview
 
 | You test | Run | Start here |
 | --- | --- | --- |
 | A central system (CSMS) | `kirby-ocpp suite` (or `run`) against it | [GitHub Actions](#github-actions), [Check your own central system](#check-your-own-central-system) |
-| Charge point firmware | `kirby-csms --script` and let the firmware connect | [Script the central system](cookbook.md#script-the-central-system) |
+| Charge point firmware | `kirby-csms --script` and let the firmware connect | [Script the central system](cookbook.md#script-the-central-system), [Station checks](#station-checks) |
 
 The workflows below use `kirby-csms` as the system under test, so they run as they are. To test your own CSMS, replace the "Start the central system" step with the start of yours and point `--url` at it. A CSMS on a network host needs no start step: put its URL in `--url` and add `--id`, the `--tls-*` flags or Basic Auth credentials in the URL as needed ([Security](security.md)).
 
@@ -136,6 +136,96 @@ kirby-ocpp --url "$CSMS_URL" --id CP-CHECK --protocol ocpp2.0.1 --no-tui \
   --on-manual-action ./ci/send-to-csms.sh --junit csms-manual.xml --github-annotations
 ```
 - `registration/` needs a central system set up to answer the first boot of the station `Pending`; run it in its own step with its own `--id`.
+
+## Station checks
+
+The [station checks](scenarios.md#station-checks) test a charging station against Part 6 charging-station test cases in one `kirby-csms` step. The job below runs them against `kirby-ocpp`, so it works as it is; for your station, replace the `kirby-ocpp` line with the start or restart of your station (or its test bench), pointed at `ws://<runner>:9000/ocpp/CP-1`:
+
+```yaml
+  station-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      KIRBY_VERSION: 0.10.0       # the release whose checks and binaries run
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: archhaze24/kirby-ocpp
+          ref: v${{ env.KIRBY_VERSION }}
+          sparse-checkout: conformance/station
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Install kirby-ocpp and kirby-csms
+        run: npm install -g kirby-ocpp@$KIRBY_VERSION kirby-csms@$KIRBY_VERSION
+
+      - name: Run the station checks
+        run: |
+          kirby-csms --listen 127.0.0.1:9000 --no-tui --script conformance/station/v201 \
+            --var station=CP-1 --timeout 300 --junit station-checks.xml --report station-checks.json \
+            --summary-md station-checks.md --github-annotations > csms.log 2>&1 &
+          CSMS=$!
+          for _ in $(seq 50); do
+            grep -q '^listening on' csms.log && break
+            sleep 0.2
+          done
+          kirby-ocpp --url ws://127.0.0.1:9000/ocpp --id CP-1 --protocol ocpp2.0.1 --no-tui --no-persist \
+            > station.log 2>&1 &
+          STATION=$!
+          status=0
+          wait $CSMS || status=$?
+          kill $STATION || true
+          grep '^::' csms.log || true       # the annotations, from the log to the step output
+          grep '^suite:' csms.log || true
+          exit $status
+
+      - name: Publish the test report
+        if: always()
+        uses: mikepenz/action-junit-report@v6
+        with:
+          report_paths: station-checks.xml
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: station-checks
+          path: |
+            station-checks.xml
+            station-checks.json
+            station-checks.md
+            csms.log
+            station.log
+```
+
+- Check out the tag of the release you install: the checks and the script engine that runs them change together.
+- A real station has to reach the runner: use a self-hosted runner on the station's network and `--listen 0.0.0.0:9000`. Start or restart the station right after the `listening on` line: the first check needs a BootNotification that this `kirby-csms` received and waits 30 s for it. A station that takes longer to boot fails `TC_B_01_CS`, whatever the `--timeout`.
+- `--timeout 300` leaves room for the checks that reset the station. Pick checks for the station with `--filter` and `--skip` ([Select checks](scenarios.md#select-checks)) and set the variables it needs with `--var` ([Run the station checks](scenarios.md#run-the-station-checks)).
+- `kirby-csms` writes its output, frames included, to `csms.log`; the workflow commands of `--github-annotations` are among those lines, so the step prints them again to put them on the run page. The Markdown summary goes to the job summary by itself (`GITHUB_STEP_SUMMARY`) and to `--summary-md`.
+- For OCPP 2.1, use `conformance/station/v21` (and `--protocol ocpp2.1` for `kirby-ocpp`).
+
+Your own scripts can ask for an action at the station with [`manual_action`](scenarios.md#manual-actions) steps, such as plugging in a cable. In CI, `--on-manual-action` carries them out. Against `kirby-ocpp`, start the station with its HTTP API and let `kirby-ocpp ctl step` run the `example` of each step on it:
+
+```bash
+kirby-csms --listen 127.0.0.1:9000 --no-tui --script checks/manual --var station=CP-1 --junit manual.xml \
+  --on-manual-action 'kirby-ocpp ctl --url http://127.0.0.1:9200 step "$KIRBY_CSMS_ACTION_STATION" "$KIRBY_CSMS_ACTION_EXAMPLE"' \
+  > csms.log 2>&1 &
+CSMS=$!
+for _ in $(seq 50); do
+  grep -q '^listening on' csms.log && break
+  sleep 0.2
+done
+kirby-ocpp --url ws://127.0.0.1:9000/ocpp --id CP-1 --protocol ocpp2.0.1 --no-tui --no-persist \
+  --api-listen 127.0.0.1:9200 > station.log 2>&1 &
+STATION=$!
+status=0
+wait $CSMS || status=$?
+kill $STATION || true
+exit $status
+```
+
+For a real station, the command is a program of yours that drives the station or its test bench for each `example` it supports and exits non-zero for the others, so the step fails at once ([Manual actions](scenarios.md#manual-actions)).
 
 ## Conformance job
 
