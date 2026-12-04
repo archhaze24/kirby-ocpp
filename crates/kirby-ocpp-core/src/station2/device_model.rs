@@ -152,6 +152,7 @@ impl VarSpec {
         }
     }
 
+    #[cfg(test)]
     fn is_list(&self) -> bool {
         matches!(
             self.data_type,
@@ -1716,13 +1717,9 @@ impl DeviceModel {
                 data_type: spec.data_type,
                 min_limit: spec.min.map(f64::from),
                 max_limit: spec.max.map(f64::from),
-                values_list: spec
-                    .values_list
-                    .filter(|_| {
-                        spec.is_list()
-                            || spec.data_type == DataType::OptionList && spec.component == TARIFF
-                    })
-                    .map(str::to_owned),
+                // Required for OptionList, SequenceList and MemberList (Part 2
+                // VariableCharacteristicsType); only those carry a values list.
+                values_list: spec.values_list.map(str::to_owned),
                 supports_monitoring: spec.supports_monitoring,
                 custom_data: None,
             }),
@@ -2853,6 +2850,35 @@ mod tests {
 
     fn report_text(dm: &DeviceModel, base: ReportBase) -> Vec<ReportData> {
         dm.report_items(base, &live)
+    }
+
+    /// Part 2 `VariableCharacteristicsType`: `valuesList` is required for OptionList,
+    /// SequenceList and MemberList variables (TC_B_13_CS, TC_B_17_CS).
+    #[test]
+    fn every_option_list_reports_its_values() {
+        let report = report_text(&model(), ReportBase::FullInventory);
+        let options: Vec<&ReportData> = report
+            .iter()
+            .filter(|row| {
+                row.variable_characteristics
+                    .as_ref()
+                    .is_some_and(|c| c.data_type == DataType::OptionList)
+            })
+            .collect();
+        assert!(
+            options
+                .iter()
+                .any(|row| row.variable.name == "AvailabilityState")
+        );
+        for row in options {
+            let characteristics = row.variable_characteristics.as_ref().unwrap();
+            assert!(
+                characteristics.values_list.is_some(),
+                "{}.{} has no valuesList",
+                row.component.name,
+                row.variable.name
+            );
+        }
     }
 
     #[test]
