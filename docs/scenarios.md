@@ -1003,6 +1003,9 @@ Variables (the defaults are the tokens [`kirby-csms`](csms.md#connecting-station
 | `TC_E_39_CSMS` | The token starts the transaction (`TxStartPoint` `Authorized`, `EVConnectionTimeOut` 2 s) and no cable follows: `Ended` with trigger `EVConnectTimeout` and reason `Timeout` | `Accepted` for the token; the `Ended` event |
 | `TC_E_53_CSMS` | Two transactions one after the other, each starting again at `seqNo` 0 | Both `Started` events and every other TransactionEvent |
 | `TC_G_20_CSMS` | NotifyEvent: `Problem` of `ConnectorPlugRetentionLock` is `true` (the cable lock failed) | The NotifyEvent |
+| `TC_J_01_CSMS` | Clock-aligned values every second without a transaction (`AlignedDataCtrlr.Interval` 1): `MeterValues` of evseId 0 and EVSE 1, context `Sample.Clock` | Three of them |
+| `TC_J_02_CSMS` | Clock-aligned values during charging: `MeterValues` of evseId 0, `Updated` events with trigger `MeterValueClock` for EVSE 1 | The `MeterValues` and two events |
+| `TC_J_03_CSMS` | Clock-aligned `Ended` samples every second (`AlignedDataCtrlr.TxEndedInterval` 1); the cable is unplugged after 2.5 s of charging: `Ended` with `Sample.Clock` and `Transaction.End` samples | The `Ended` event |
 | `TC_J_07_CSMS` | The cable starts the transaction; the `Started` event carries a `Transaction.Begin` sample | The TransactionEvent |
 | `TC_J_08_CSMS` | The token starts the transaction (`TxStartPoint` `Authorized`): `Started` without an EVSE or a sample; the cable then brings the EVSE and the `Transaction.Begin` sample (`Updated`, trigger `CablePluggedIn`), then charging | `Accepted` for the token; every TransactionEvent |
 | `TC_J_09_CSMS` | Three periodic samples during charging (`Updated`, trigger `MeterValuePeriodic`) | Each of them |

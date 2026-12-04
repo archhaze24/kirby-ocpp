@@ -42,7 +42,7 @@ Functional blocks of OCPP 2.0.1 Part 2 (the numbers are the use-case letters):
 | FirmwareStatusNotification | partial | Sent only with status `Idle`, as the answer to `TriggerMessage`. |
 | Heartbeat | full | Fixed period (see deviations); the interval of an accepted boot replaces `HeartbeatInterval` when positive (B01.FR.04). |
 | LogStatusNotification | partial | Sent only with status `Idle`, as the answer to `TriggerMessage`. |
-| MeterValues | full (simulated meter) | Sent outside a transaction on `TriggerMessage` (`AlignedDataCtrlr.Measurands`) and when the meter is advanced by command; never queued offline. Values inside a transaction travel in `TransactionEvent`. |
+| MeterValues | full (simulated meter) | Sent outside a transaction at every `AlignedDataCtrlr.Interval` clock boundary (evseId 0 and every EVSE without a transaction), on `TriggerMessage` (`AlignedDataCtrlr.Measurands`) and when the meter is advanced by command; never queued offline. Values inside a transaction travel in `TransactionEvent`. |
 | NotifyChargingLimit | full | `chargingLimitSource` `EMS` when the simulated external system sets a limit (`set_external_limit`); carries the schedule while `SmartChargingCtrlr.NotifyChargingLimitWithSchedules` is `true`, and `evseId` for an EVSE above 0. |
 | NotifyReport | full | Chunked answer to `GetBaseReport` and `GetReport`, one chunk per `ItemsPerMessage`/`BytesPerMessage` limit; a failed chunk abandons the report. |
 | ReportChargingProfiles | full | The answer to `GetChargingProfiles`: one message per EVSE and limit source, `tbc` on all but the last; the profiles are the ones that were set, unchanged. A failed message abandons the rest of the report. |
@@ -202,7 +202,7 @@ Blocks A and M. The installed certificates are kept in the state file and listed
 - Metering: a charging EVSE draws its nominal power, or the limit of the charging profiles in force when that is lower ([Smart charging](#smart-charging)); the energy register per EVSE is the integral of that power over monotonic time and also counts outside transactions.
   - `Transaction.Begin` sample (`TxStartedMeasurands`): taken at start, carried to the CSMS in the `Ended` event (or earlier in an `Updated` event when the transaction starts before the EV connects).
   - `Sample.Periodic`: an `Updated` event with trigger `MeterValuePeriodic` every `TxUpdatedInterval` seconds (`TxUpdatedMeasurands`). A changed interval re-arms the timer of a running transaction.
-  - `Sample.Clock`: an `Updated` event with trigger `MeterValueClock` for every running transaction when `AlignedDataCtrlr.Interval` is above 0.
+  - `Sample.Clock`: when `AlignedDataCtrlr.Interval` is above 0, at every multiple of the interval, an `Updated` event with trigger `MeterValueClock` for every running transaction (J01.FR.22) and a `MeterValues` request for evseId 0 (the main meter: the sum of the EVSEs) and every EVSE without a transaction (J01.FR.14). The timestamps are the clock boundaries. The `MeterValues` requests are sent only while registered, never queued offline, and at most 16 await an answer at a time.
   - `Ended` event (J02.FR.10): a `Transaction.Begin` and a `Transaction.End` sample of `TxEndedMeasurands`, one `Sample.Periodic` sample per `SampledDataCtrlr.TxEndedInterval` and one `Sample.Clock` sample per `AlignedDataCtrlr.TxEndedInterval` (`TxEndedMeasurands` of that component), merged by time. At most 120 intermediate samples of each kind are kept: when the list is full, every second one is dropped and the spacing doubles. An empty `TxEndedMeasurands` sends no sampled values.
   - `SampleMeter` command: takes a periodic sample on request (an `Updated` event with `MeterValuePeriodic`, or `MeterValues` outside a transaction).
   - The energy register of each EVSE survives a restart.
@@ -328,6 +328,8 @@ The scenarios in `conformance/csms/v201/` (with `manual/` for the cases that nee
 | `TC_E_26_CSMS` | The station sets `TxStopPoint` `Authorized` and `StopTxOnEVSideDisconnect` `false` itself; the reusable state `EnergyTransferSuspended` is reached with `SuspendedEVSE`; the EV-side disconnect is an unplugged cable. Connector states are reported with `StatusNotification` only (no `NotifyEvent`) |
 | `TC_E_38_CSMS` | The station sets `TxStartPoint` `Authorized` itself. It offers energy as soon as the cable is plugged in, so a `Charging` event comes before the `SuspendedEV` event |
 | `TC_E_39_CSMS` | The station sets `TxStartPoint` `Authorized` and `EVConnectionTimeOut` (2 s) itself |
+| `TC_J_01_CSMS`, `TC_J_02_CSMS` | The check sets `AlignedDataCtrlr.Interval` to 1 s; the intervals between timestamps are not compared, and the alternative `NotifyEvent` (`FiscalMetering`) is not used |
+| `TC_J_03_CSMS` | The check sets `AlignedDataCtrlr.TxEndedInterval` to 1 s and `TxEndedMeasurands` to `Energy.Active.Import.Register`, and charges for 2.5 s; the intervals between timestamps are not compared |
 | `TC_J_08_CSMS` | The station sets `TxStartPoint` `Authorized` itself, so that the transaction starts in the reusable state Authorized |
 | `TC_J_09_CSMS` | The three samples are sent one after another, not at the sampled-data interval; their timestamps are not compared |
 | `TC_J_10_CSMS` | One periodic sample before the cable is unplugged; the intervals between timestamps are not compared |
@@ -356,7 +358,7 @@ Not in the set yet (every case with its status: [CSMS check coverage](csms-cover
 
 - `TC_B_58_CSMS` (subprotocol negotiation): a scenario cannot offer several subprotocols. `kirby-ocpp check --protocol ocpp2.0.1 --ws-subprotocol ocpp0.1` covers the refused offer.
 - `TC_B_08_CSMS`: the station holds `DeviceDataCtrlr.ItemsPerMessage` read-only at 100, so the limit of 4 the test case needs cannot be set.
-- Reset of a single EVSE and `ImmediateAndResume` (`TC_B_25_CSMS`, `TC_B_26_CSMS`, `TC_B_27_CSMS` and the 2.1-only reset cases), clock-aligned and signed meter values, cost, ISO 15118 and the parts that the station does not implement.
+- Reset of a single EVSE and `ImmediateAndResume` (`TC_B_25_CSMS`, `TC_B_26_CSMS`, `TC_B_27_CSMS` and the 2.1-only reset cases), signed meter values, cost, ISO 15118 and the parts that the station does not implement.
 
 ## CSMS side (`kirby-csms`)
 

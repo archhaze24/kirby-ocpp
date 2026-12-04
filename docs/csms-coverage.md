@@ -17,7 +17,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [G Availability](#g-availability) | 10 | 10 | 10 | 10 |
 | [H Reservation](#h-reservation) | 9 | 8 | 9 | 8 |
 | [I Tariff and cost](#i-tariff-and-cost) | 2 | 0 | 12 | 0 |
-| [J Meter values](#j-meter-values) | 9 | 4 | 9 | 4 |
+| [J Meter values](#j-meter-values) | 9 | 7 | 9 | 7 |
 | [K Smart charging](#k-smart-charging) | 32 | 27 | 45 | 27 |
 | [L Firmware management](#l-firmware-management) | 19 | 0 | 19 | 0 |
 | [M ISO 15118 certificate management](#m-iso-15118-certificate-management) | 18 | 15 | 20 | 15 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 13 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 2 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 2 | 0 |
-| All | 251 | 138 | 329 | 138 |
+| All | 251 | 141 | 329 | 141 |
 
 ## A Security
 
@@ -236,9 +236,9 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
-| `TC_J_01_CSMS` | Clock-aligned Meter Values - No transaction ongoing | J01.FR.18 | Not checked yet |
-| `TC_J_02_CSMS` | Clock-aligned Meter Values - Transaction ongoing | J01.FR.18 | Not checked yet |
-| `TC_J_03_CSMS` | Clock-aligned Meter Values - EventType Ended | J01.FR.18 | Not checked yet |
+| `TC_J_01_CSMS` | Clock-aligned Meter Values - No transaction ongoing | J01.FR.18 | [2.0.1](../conformance/csms/v201/TC_J_01_CSMS.toml), [2.1](../conformance/csms/v21/TC_J_01_CSMS.toml) |
+| `TC_J_02_CSMS` | Clock-aligned Meter Values - Transaction ongoing | J01.FR.18 | [2.0.1](../conformance/csms/v201/TC_J_02_CSMS.toml), [2.1](../conformance/csms/v21/TC_J_02_CSMS.toml) |
+| `TC_J_03_CSMS` | Clock-aligned Meter Values - EventType Ended | J01.FR.18 | [2.0.1](../conformance/csms/v201/TC_J_03_CSMS.toml), [2.1](../conformance/csms/v21/TC_J_03_CSMS.toml) |
 | `TC_J_04_CSMS` | Clock-aligned Meter Values - Signed | J01.FR.21 | Not checked: The station does not sign meter values. |
 | `TC_J_07_CSMS` | Sampled Meter Values - EventType Started - EVSE known | J02.FR.19 | [2.0.1](../conformance/csms/v201/TC_J_07_CSMS.toml), [2.1](../conformance/csms/v21/TC_J_07_CSMS.toml) |
 | `TC_J_08_CSMS` | Sampled Meter Values - Context Transaction.Begin - EVSE not known | J02.FR.19 | [2.0.1](../conformance/csms/v201/TC_J_08_CSMS.toml), [2.1](../conformance/csms/v21/TC_J_08_CSMS.toml) |
