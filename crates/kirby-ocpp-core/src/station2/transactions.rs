@@ -38,6 +38,16 @@
 //! every second tick is kept, so the spacing stays even (doubled) and a transaction of any
 //! length stays bounded. The begin and end samples are never dropped. Changing an interval
 //! re-arms the sample timer of a running transaction, as for `TxUpdatedInterval`.
+//!
+//! # Clock-aligned meter values
+//!
+//! While `AlignedDataCtrlr.Interval` is above 0 the clock-aligned timer fires at every multiple
+//! of the interval, with or without a transaction. An EVSE with a transaction reports in an
+//! `Updated` event with trigger `MeterValueClock` (J01.FR.22); evseId 0 (the main meter: the sum
+//! of the EVSEs) and every EVSE without a transaction report in a `MeterValues` request
+//! (J01.FR.14). The `MeterValues` requests are sent only while registered and never queued
+//! offline; at most [`MAX_ALIGNED_IN_FLIGHT`] may await an answer, so a silent CSMS and a short
+//! interval cannot pile up calls.
 
 mod cost;
 mod limits;
@@ -62,8 +72,8 @@ use crate::config::StationConfig;
 use crate::error::StationError;
 use crate::ocpp::Protocol;
 use crate::ocpp::v2::messages::{
-    ConnectorStatus, MeterValuesRequest, TransactionEventKind, TransactionEventRequest,
-    TriggerReason,
+    ConnectorStatus, MeterValuesRequest, RegistrationStatus, TransactionEventKind,
+    TransactionEventRequest, TriggerReason,
 };
 use crate::ocpp::v2::types::{
     ChargingState, Evse as WireEvse, Location, Measurand, MeterValue, ReadingContext, SampledValue,
@@ -82,6 +92,9 @@ const STOPPED_HISTORY: usize = 64;
 /// Most intermediate `Ended` samples kept per kind (sampled and clock-aligned) and
 /// transaction.
 const MAX_ENDED_SAMPLES: usize = 120;
+
+/// Most clock-aligned `MeterValues` requests that may await an answer at the same time.
+const MAX_ALIGNED_IN_FLIGHT: usize = 16;
 
 /// What starts a transaction.
 #[derive(Debug, Clone, PartialEq)]
@@ -276,6 +289,10 @@ pub(crate) struct TxEngine {
     stopped: VecDeque<String>,
     /// The intervals the timers were armed for.
     seen_intervals: Option<MeterIntervals>,
+    /// Clock-aligned `MeterValues` requests awaiting an answer.
+    aligned_in_flight: usize,
+    /// A skipped clock-aligned burst was logged; the next answer re-arms the warning.
+    aligned_skip_logged: bool,
     /// The swap battery of the transaction `begin_battery_transaction` is starting.
     battery_start: Option<crate::config::EvConfig>,
 }
@@ -608,7 +625,7 @@ impl Station2Actor {
                 self.timers.cancel(&TimerKey2::EvMeter);
             }
         }
-        if !self.tx.active.is_empty() && self.tx.seen_intervals != Some(self.meter_intervals()) {
+        if self.tx.seen_intervals != Some(self.meter_intervals()) {
             self.rearm_meter_timers();
         }
         self.sync_tx_snapshot();
@@ -654,9 +671,21 @@ impl Station2Actor {
         at: DateTime<Utc>,
     ) -> Option<MeterValue> {
         let model = PowerModel::from_config(&self.config);
-        let register = self.tx.meters.get(&evse).map_or(0.0, |m| m.register_wh);
-        let power = self.evse_power_w(evse);
-        let ev = self.ev_charge(evse);
+        // evseId 0 is the main meter: the sum of the EVSEs, without the per-EVSE measurands.
+        let main = evse == 0;
+        let ids: Vec<u32> = if main {
+            self.evses.iter().map(|e| e.id).collect()
+        } else {
+            vec![evse]
+        };
+        let register: f64 = ids
+            .iter()
+            .map(|id| self.tx.meters.get(id).map_or(0.0, |m| m.register_wh))
+            .sum();
+        let power: f64 = ids.iter().map(|id| self.evse_power_w(*id)).sum();
+        let export_register: f64 = ids.iter().map(|id| self.export_register_wh(*id)).sum();
+        let export_power: f64 = ids.iter().map(|id| self.v2x_export_w(*id)).sum();
+        let ev = if main { None } else { self.ev_charge(evse) };
         let sampled: Vec<SampledValue> = measurands
             .iter()
             .filter_map(|measurand| {
@@ -665,18 +694,16 @@ impl Station2Actor {
                         (Number::from(whole_wh(register)), "Wh")
                     }
                     Measurand::PowerActiveImport => (decimal(power)?, "W"),
-                    Measurand::PowerOffered => (decimal(self.sc_offered_w(evse))?, "W"),
+                    Measurand::PowerOffered if !main => (decimal(self.sc_offered_w(evse))?, "W"),
                     Measurand::CurrentImport => (decimal(model.watts_to_amps(power))?, "A"),
                     Measurand::Voltage => (decimal(model.voltage_v)?, "V"),
                     Measurand::Soc => (Number::from(ev?.reported_soc()), "Percent"),
                     // OCPP 2.1 V2X: what the EV gives back.
                     Measurand::EnergyActiveExportRegister => {
-                        (Number::from(whole_wh(self.export_register_wh(evse))), "Wh")
+                        (Number::from(whole_wh(export_register)), "Wh")
                     }
-                    Measurand::PowerActiveExport => (decimal(self.v2x_export_w(evse))?, "W"),
-                    Measurand::CurrentExport => {
-                        (decimal(model.watts_to_amps(self.v2x_export_w(evse)))?, "A")
-                    }
+                    Measurand::PowerActiveExport => (decimal(export_power)?, "W"),
+                    Measurand::CurrentExport => (decimal(model.watts_to_amps(export_power))?, "A"),
                     _ => return None,
                 };
                 Some(SampledValue {
@@ -725,13 +752,9 @@ impl Station2Actor {
     }
 
     /// Brings the periodic and clock-aligned timers in line with the configuration. A timer
-    /// that is already running keeps its schedule unless its interval changed.
+    /// that is already running keeps its schedule unless its interval changed. The
+    /// clock-aligned timer also runs without a transaction (J01.FR.14).
     fn rearm_meter_timers(&mut self) {
-        if self.tx.active.is_empty() {
-            self.timers.cancel(&TimerKey2::MeterAligned);
-            self.tx.seen_intervals = None;
-            return;
-        }
         let current = self.meter_intervals();
         let old = self.tx.seen_intervals.unwrap_or(current);
         let ids: Vec<u32> = self.tx.active.keys().copied().collect();
@@ -794,14 +817,15 @@ impl Station2Actor {
         self.rearm_meter_timers();
     }
 
-    /// The clock-aligned sample is due.
+    /// The clock-aligned sample is due: `MeterValues` for evseId 0 and every EVSE without a
+    /// transaction (J01.FR.14), a `MeterValueClock` event for every transaction (J01.FR.22).
     pub(super) fn on_meter_aligned(&mut self) {
-        if self.tx.active.is_empty() {
-            return;
-        }
         self.settle_tx_meters();
-        let now = self.clock.now_utc();
+        // Stamped with the nearest boundary, so a timer that fires a little early or late
+        // keeps the spacing.
+        let now = nearest_boundary(self.clock.now_utc(), self.aligned_interval());
         let measurands = self.aligned_measurands();
+        self.send_aligned_meter_values(&measurands, now);
         let ids: Vec<u32> = self.tx.active.keys().copied().collect();
         for id in ids {
             if let Some(sample) =
@@ -819,6 +843,63 @@ impl Station2Actor {
             }
         }
         self.rearm_meter_timers();
+    }
+
+    /// Sends the clock-aligned `MeterValues` of evseId 0 and of every EVSE without a
+    /// transaction, stamped `at`. Skipped while not registered (never queued offline) and
+    /// while [`MAX_ALIGNED_IN_FLIGHT`] requests still await an answer.
+    fn send_aligned_meter_values(&mut self, measurands: &[Measurand], at: DateTime<Utc>) {
+        if measurands.is_empty()
+            || self.link.conn.is_none()
+            || self.state.registration != Some(RegistrationStatus::Accepted)
+        {
+            return;
+        }
+        let ids: Vec<u32> = std::iter::once(0)
+            .chain(self.evses.iter().map(|e| e.id))
+            .filter(|id| !self.tx.active.contains_key(id))
+            .collect();
+        for id in ids {
+            if self.tx.aligned_in_flight >= MAX_ALIGNED_IN_FLIGHT {
+                if !self.tx.aligned_skip_logged {
+                    self.tx.aligned_skip_logged = true;
+                    self.log(
+                        LogLevel::Warn,
+                        format!(
+                            "{MAX_ALIGNED_IN_FLIGHT} clock-aligned MeterValues await an answer; \
+                             skipping the next ones"
+                        ),
+                    );
+                }
+                return;
+            }
+            let Some(sample) = self.sample_value(id, measurands, ReadingContext::SampleClock, at)
+            else {
+                continue;
+            };
+            let request = MeterValuesRequest {
+                evse_id: i32::try_from(id).unwrap_or(i32::MAX),
+                meter_value: vec![sample],
+                custom_data: None,
+            };
+            let Ok(payload) = serde_json::to_value(&request) else {
+                continue;
+            };
+            self.tx.aligned_in_flight += 1;
+            // A refused or failed CALL is already logged by the call engine.
+            self.call_raw(
+                Origin2::Station,
+                "MeterValues",
+                payload,
+                true,
+                Box::new(|actor, result| {
+                    actor.tx.aligned_in_flight = actor.tx.aligned_in_flight.saturating_sub(1);
+                    if result.is_ok() {
+                        actor.tx.aligned_skip_logged = false;
+                    }
+                }),
+            );
+        }
     }
 
     /// Arms the next `SampledDataCtrlr.TxEndedInterval` sample of `evse`, or disarms the
@@ -1941,10 +2022,6 @@ impl Station2Actor {
         self.timers.cancel(&TimerKey2::EvConnectTimeout(evse));
         self.timers.cancel(&TimerKey2::TxLimit(evse));
         self.timers.cancel(&TimerKey2::RunningCost(evse));
-        if self.tx.active.is_empty() {
-            self.timers.cancel(&TimerKey2::MeterAligned);
-            self.tx.seen_intervals = None;
-        }
         self.sync_tx_snapshot();
         match event {
             Some(event) if quiet => self.queue_enqueue(event),

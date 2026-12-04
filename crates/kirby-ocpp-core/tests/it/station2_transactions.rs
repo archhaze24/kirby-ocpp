@@ -5,15 +5,18 @@
 //! by the authorization tests. Waits are on recorded CALLs and snapshots with deadlines.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use chrono::Utc;
 use kirby_ocpp_core::config::ReconnectConfig;
 use kirby_ocpp_core::ocpp::Protocol;
 use kirby_ocpp_core::ocpp::frame::Frame;
 use kirby_ocpp_core::ocpp::v2::types::{ChargingState, StopReason};
+use kirby_ocpp_core::station::Event;
 use kirby_ocpp_core::{Clock, Command2, ManualClock, Station2, Station2Handle, StationConfig};
-use kirby_ocpp_testkit::{Fault, MockCsms};
+use kirby_ocpp_testkit::{Fault, MockCsms, Reply};
 use serde_json::{Value, json};
+use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
@@ -341,6 +344,114 @@ async fn clock_aligned_samples_are_sent_during_a_transaction() {
         clock["meterValue"][0]["sampledValue"][0]["context"],
         "Sample.Clock"
     );
+    // J01.FR.14: the main meter (evseId 0) keeps reporting in MeterValues, EVSE 1 only in
+    // the events of its transaction.
+    let mark = csms.received().len();
+    csms.wait_for_call_after(
+        mark,
+        "TransactionEvent",
+        |p| p["triggerReason"] == "MeterValueClock",
+        STEP,
+    )
+    .await
+    .expect("the next clock-aligned event");
+    csms.wait_for_call_after(mark, "MeterValues", |p| p["evseId"] == 0, STEP)
+        .await
+        .expect("clock-aligned MeterValues of evseId 0");
+    let evse_values = csms
+        .calls_since(mark)
+        .into_iter()
+        .filter(|call| call.action == "MeterValues" && call.payload["evseId"] == 1)
+        .count();
+    assert_eq!(evse_values, 0, "MeterValues for an EVSE with a transaction");
+    stop(&station, task).await;
+}
+
+#[tokio::test]
+async fn clock_aligned_meter_values_are_sent_without_a_transaction() {
+    let csms = v201_csms().await;
+    let (station, task) = booted(&csms).await;
+    let mark = csms.received().len();
+    set_variables(
+        &csms,
+        &[
+            ("AlignedDataCtrlr", "Interval", None, "1"),
+            (
+                "AlignedDataCtrlr",
+                "Measurands",
+                None,
+                "Energy.Active.Import.Register,Power.Active.Import",
+            ),
+        ],
+    )
+    .await;
+    // J01.FR.14: the main meter (evseId 0) and every EVSE without a transaction.
+    for evse in [0, 1] {
+        let values = csms
+            .wait_for_call_after(mark, "MeterValues", |p| p["evseId"] == evse, STEP)
+            .await
+            .expect("clock-aligned MeterValues");
+        let sample = &values["meterValue"][0];
+        let sampled = sample["sampledValue"].as_array().expect("sampled values");
+        assert_eq!(sampled.len(), 2, "{sample}");
+        assert!(
+            sampled
+                .iter()
+                .all(|value| value["context"] == "Sample.Clock")
+        );
+        assert_eq!(sampled[0]["measurand"], "Energy.Active.Import.Register");
+        let at = chrono::DateTime::parse_from_rfc3339(sample["timestamp"].as_str().unwrap_or(""))
+            .expect("a timestamp");
+        assert_eq!(at.timestamp_subsec_millis(), 0, "stamped with the boundary");
+    }
+    stop(&station, task).await;
+}
+
+#[tokio::test]
+async fn unanswered_clock_aligned_meter_values_are_bounded() {
+    let csms = v201_csms().await;
+    csms.respond("MeterValues", |_| Reply::Silence);
+    let mut config = StationConfig::new(csms.url())
+        .with_connectors(2)
+        .with_call_timeout_ms(60_000)
+        .without_persistence();
+    config.ws_ping_interval_secs = 0;
+    Protocol::V201
+        .token()
+        .clone_into(&mut config.ws_subprotocol);
+    config.protocol = Protocol::V201;
+    let (station, task) = Station2::spawn(config, Arc::new(ManualClock::new(Utc::now())));
+    station.connect().await.expect("connect");
+    wait_booted(&station).await;
+    let mut log = station.subscribe();
+    set_variables(
+        &csms,
+        &[
+            ("AlignedDataCtrlr", "Interval", None, "1"),
+            (
+                "AlignedDataCtrlr",
+                "Measurands",
+                None,
+                "Energy.Active.Import.Register",
+            ),
+        ],
+    )
+    .await;
+    // Three requests per second (evseId 0, 1 and 2) wait behind the first, unanswered one:
+    // the limit of 16 is reached within six ticks.
+    let skipped = timeout(Duration::from_secs(30), async {
+        loop {
+            match log.recv().await {
+                Ok(Event::Log(record)) if record.text.contains("await an answer") => {
+                    return true;
+                }
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => return false,
+            }
+        }
+    })
+    .await;
+    assert_eq!(skipped, Ok(true), "no warning about skipped MeterValues");
     stop(&station, task).await;
 }
 
