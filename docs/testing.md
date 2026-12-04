@@ -14,6 +14,8 @@ Contents: [Quick commands](#quick-commands) · [Layout](#layout) · [Mock CSMS](
 | One test binary file | `cargo test -p kirby-ocpp-core --test it station_transactions` |
 | Loop a new async test | repeat the run 10 times, for example `for i in $(seq 10); do cargo test -p kirby-ocpp-core --test it <name> || break; done` |
 | Regenerate `docs/csms-coverage.md` after adding a CSMS check or editing `conformance/csms/coverage.toml` | `CSMS_COVERAGE_UPDATE=1 cargo test -p kirby-csms --test csms_checks coverage` |
+| Regenerate `docs/station-coverage.md` after adding a station check or editing `conformance/station/coverage.toml` | `STATION_COVERAGE_UPDATE=1 cargo test -p kirby-csms --test station_checks coverage` |
+| Run the station checks of one Part 6 block against the emulator | `cargo nextest run -p kirby-csms --test station_checks -E 'test(the_b_checks)'` |
 
 ## Layout
 
@@ -29,7 +31,7 @@ Contents: [Quick commands](#quick-commands) · [Layout](#layout) · [Mock CSMS](
 | `kirby-csms-core` | `tests/it/`: `engine.rs`, `security.rs`, `state.rs`, `redaction.rs`, `observe.rs`, `protocols.rs`, `probe_close.rs`, `automation_sessions.rs`, `v201_engine.rs` (2.0.1 sessions) | `v201_support.rs` |
 | `kirby-ocpp-tui` | `tests/it/`: `model_flow.rs`, `fleet_flow.rs`, `model_flow2.rs` (2.0.1 station) | |
 | `kirby-ocpp` | `tests/it/`: `cli.rs`, `config_file.rs`, `fleet.rs`, `headless.rs`, `hardening.rs`, `api.rs` (the HTTP API: shapes, steps, the step catalog, auth, TLS, SSE resume, fleet), `ctl.rs` (`kirby-ocpp ctl` against the real API: exit codes, step input, event resume, TLS), `mcp.rs` (`kirby-ocpp ctl mcp`: schemas, live steps, API errors, `wait_for_event` with `since`, reads beside a long step; a fake API for the step queue) | `support.rs` |
-| `kirby-csms` | `tests/`: `cli.rs`, `api.rs`, `api_tls.rs`, `config_file.rs`, `conformance.rs`, `conformance_v201.rs`, `csms_checks.rs`, `ctl.rs`, `v201.rs`, `v21.rs` (one binary each) | |
+| `kirby-csms` | `tests/`: `cli.rs`, `api.rs`, `api_tls.rs`, `config_file.rs`, `conformance.rs`, `conformance_v201.rs`, `csms_checks.rs`, `station_checks.rs`, `ctl.rs`, `v201.rs`, `v21.rs` (one binary each) | `common/coverage.rs` (the Part 6 coverage pages, included by `csms_checks.rs` and `station_checks.rs`) |
 | `kirby-ocpp-testkit` | `tests/it/` (tests of the mock itself) | |
 
 ## Mock CSMS (`kirby-ocpp-testkit`)
@@ -50,6 +52,16 @@ Dev-only crate (`publish = false`). `MockCsms::start(CsmsOptions)` runs a WebSoc
 * A responder closure that blocks a runtime worker hangs the whole runtime; wrap a blocking wait in `tokio::task::block_in_place`.
 * Loop every new or changed async test about 10 times before trusting it.
 * Do not rely on `unwrap` on external data in production code; tests may `unwrap`/`expect`.
+
+## Station check self-test
+
+`crates/kirby-csms/tests/station_checks.rs` runs the station checks of `conformance/station/` with the real `kirby-csms` binary against an in-process OCPP 2.0.1 station (`v201/`) and an OCPP 2.1 station (`v21/`), at the same time.
+
+* One test per Part 6 block (`the_b_checks_pass_in_both_orders`, ...). It runs the block's checks in file order and then in reverse order on one long-lived station, all in one `kirby-csms` process (`--script DIR --filter 'TC_B_*'`, then the files again in reverse), and wants exit 0 and every check `passed` in the suite report. One process matters: a 2.x station that reconnects to a new server sends no new BootNotification. Both orders catch a check that leaves the station changed or passes only after another check.
+* A `manual_action` prompt (the JSON line of `--json`) is acted on by running its `example` on the station, so the checks in `manual/` run unattended too.
+* Negative runs show that a check can fail: a station that reports another value fails `TC_B_06_CS`, an answer or a CALL that breaks the schema fails under `check_schemas`, and a CALL that an `expect_no_call` forbids fails it.
+* A lint without network checks every file: `name` and file name are a Part 6 id of `conformance/station/test-cases.toml` for that edition, `description` is its title, the tags hold `station-check` and `ocpp<version>` (and `manual` in `manual/`), `check_schemas = true`, the first step is `wait_station` with `booted = true`, a main step checks the station, every `Reset` is followed by a `wait_call` BootNotification with `after` naming it, and a 2.1 file is its 2.0.1 twin with the version swapped. A check of a block without a test fails the lint until the block gets one.
+* The coverage page test regenerates `docs/station-coverage.md` from the test cases, `conformance/station/coverage.toml` and the checks, and fails when the page is out of date (see Quick commands).
 
 ## CLI tests
 

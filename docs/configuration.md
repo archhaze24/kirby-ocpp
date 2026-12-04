@@ -605,12 +605,20 @@ None of these flags is a configuration file key.
 
 | Flag | Env | Default | Meaning |
 | --- | --- | --- | --- |
-| `--script <FILE>` | `KIRBY_CSMS_SCRIPT` | none | Run a TOML script against connecting stations, print the report and exit. Format: [Scenarios](scenarios.md) |
+| `--script <PATH>` | `KIRBY_CSMS_SCRIPT` | none | Run a TOML script against connecting stations, print the report and exit. Format: [Scenarios](scenarios.md#csms-scripts). Repeatable; a directory (every `*.toml` directly inside, sorted by name), several paths or a suite flag (`--filter`, `--skip`, `--tag`, `--skip-tag`, `--fail-fast`, `--github-annotations`, `--summary-md`) run a suite: the scripts one after another in this process, see [Script suites](scenarios.md#script-suites). The variable names one path |
 | `--replay <FILE>` | | none | Send the CALLs the CSMS originated in this recording (written by `--record`) to the connecting stations, in recorded order with fresh message ids, then exit; excludes `--script`. The whole file is checked before the server binds; stations are waited for up to `--timeout`. Never opens the UI and reads no stdin unless `--stdin` is given. Contract and limits: [CSMS replay](csms.md#replay) |
-| `--report <PATH>` | | none | Script report as JSON; needs `--script` |
-| `--junit <PATH>` | | none | Script report as JUnit XML; needs `--script` |
-| `--var <NAME=VALUE>` | | none | Set a script variable, repeatable: `${NAME}` in the script becomes VALUE. Overrides `[vars]`; `true`/`false`/numbers keep their type; needs `--script` |
-| `--timeout <SECONDS>` | | `60` | Fail the script or the replay after this long, 1 to 86400; needs `--script` or `--replay`. The `[[cleanup]]` steps of a script still run afterwards, for at least 10 s. A recording whose CALLs span more recorded time than this is refused (exit 2) |
+| `--report <PATH>` | | none | Script report as JSON; a suite writes the suite summary (`"type": "suite_report"`, the shape of `kirby-ocpp suite`); needs `--script` |
+| `--junit <PATH>` | | none | Script report as JUnit XML; a suite writes one test suite per script that ran; needs `--script` |
+| `--var <NAME=VALUE>` | | none | Set a script variable, repeatable: `${NAME}` in the script becomes VALUE. Overrides `[vars]`; `true`/`false`/numbers keep their type, except for a variable whose `[vars]` default is a string, which stays text as written; needs `--script`. A suite sets it in every script and prints a `warning:` line for each script that does not use it |
+| `--timeout <SECONDS>` | | `60` | Fail the script or the replay after this long, 1 to 86400; needs `--script` or `--replay`. Per script in a suite. Paused while a `manual_action` step waits for a person (not with `--on-manual-action`). The `[[cleanup]]` steps of a script still run afterwards, for at least 10 s. A recording whose CALLs span more recorded time than this is refused (exit 2) |
+| `--on-manual-action <COMMAND>` | | none | Run this shell command (`sh -c`, on Windows `cmd /C`) for every `manual_action` step instead of waiting for a person. It gets the prompt as one JSON line on stdin and in `KIRBY_CSMS_ACTION_*` variables; a non-zero exit fails the step. Needs `--script`. See [Manual actions](scenarios.md#manual-actions) |
+| `--fail-fast` | | off | Stop a suite after the first failed script; the rest are reported as SKIP. Needs `--script` |
+| `--filter <GLOB>` | | none | Run only scripts whose `name` matches the glob (`*` any run of characters, `?` one character); repeatable, any match selects. Needs `--script` |
+| `--skip <GLOB>` | | none | Leave out scripts whose `name` matches the glob, repeatable; applied after `--filter`. Needs `--script` |
+| `--tag <TAG>` | | none | Run only scripts that carry the tag; repeatable, a script needs every given tag. Needs `--script` |
+| `--skip-tag <TAG>` | | none | Leave out scripts that carry the tag; repeatable, any given tag leaves a script out. Needs `--script` |
+| `--github-annotations` | | off | Print a GitHub Actions `::error` workflow command per failed script of a suite; exit 2 together with `--json`. Needs `--script` |
+| `--summary-md <PATH>` | | none | Write a Markdown summary table of a suite. The table is also appended to the file named by `$GITHUB_STEP_SUMMARY` when that variable is set, with or without the flag. Needs `--script` |
 
 ### Configuration
 
@@ -678,7 +686,7 @@ For every setting: command-line flag, then environment variable, then the select
 * Unknown tables and keys are errors. A key in the wrong table is an unknown key.
 * Relative paths in the file resolve against the directory of the file; paths given by flag or variable resolve against the working directory.
 * Settings that exist for one OCPP version only belong to a version table below the section (reserved, none yet) or to a block with its own `protocol` key.
-* Not file keys: `--config`, `--profile`, `--print-config`, `--check-config`, `--licenses`, `--record`, `--record-overwrite`, `--replay` and the script arguments `--script`, `--report`, `--junit`, `--var`, `--timeout`. They describe one invocation, not a server.
+* Not file keys: `--config`, `--profile`, `--print-config`, `--check-config`, `--licenses`, `--record`, `--record-overwrite`, `--replay` and the script arguments `--script`, `--report`, `--junit`, `--var`, `--timeout`, `--on-manual-action`, `--fail-fast`, `--filter`, `--skip`, `--tag`, `--skip-tag`, `--github-annotations`, `--summary-md`. They describe one invocation, not a server.
 
 | Table | Keys |
 | --- | --- |
@@ -1002,10 +1010,10 @@ With `--record`, exit code 1 also means the recording is incomplete (`error: the
 
 | Code | Meaning |
 | --- | --- |
-| 0 | The script passed |
-| 1 | A step failed or timed out (`--timeout`), the server could not start, or a report file could not be written. On SIGTERM the `--junit` file still gets one failed suite (`interrupted`) |
-| 2 | Usage, configuration or script error |
-| 130 | SIGINT, no report |
+| 0 | The script passed; a suite: every selected script passed |
+| 1 | A step failed or timed out (`--timeout`), the server could not start, or a report file could not be written; a suite: any script failed. On SIGTERM the `--junit` file still gets one failed suite (`interrupted`) |
+| 2 | Usage, configuration or script error; a suite: any file that does not load (the message names `file:line:column`), an empty directory, a selection (`--filter`, `--skip`, `--tag`, `--skip-tag`) that leaves no script, `--github-annotations` with `--json`, a `--report`, `--junit` or `--summary-md` that names a script or another output file. Nothing binds |
+| 130 | SIGINT, no report. A suite: the running script ends as an `error` row (`interrupted`), the rest are `skipped`, and `--report`, `--junit` and `--summary-md` are written for what finished; SIGTERM does the same and exits 1 |
 
 ### kirby-csms --replay
 

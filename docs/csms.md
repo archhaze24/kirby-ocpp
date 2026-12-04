@@ -29,7 +29,7 @@ Every flag and its `KIRBY_CSMS_*` variable is in [configuration.md](configuratio
 | Watch a station boot and send it commands by hand | Start `kirby-csms` in a terminal ([Terminal UI](#terminal-ui)) or with `--web` ([Web UI](#web-ui)) |
 | Make `Authorize` or a transaction start fail | Use a [test token](#test-tokens) such as `BADTAG`, or set a [response rule](#response-rules-and-fault-injection) |
 | Answer the next CALL wrongly, late or not at all | [Inject a fault](#response-rules-and-fault-injection) (`call_error`, `silence`, `close`, `invalid_payload`, `result`) |
-| Check a station in CI | `--script FILE` with `--junit`, see [CSMS scripts](scenarios.md#csms-scripts) and [Headless mode](#headless-mode-signals-and-exit-codes) |
+| Check a station in CI | `--script FILE` (or a directory of scripts) with `--junit`, see [CSMS scripts](scenarios.md#csms-scripts), [Script suites](scenarios.md#script-suites) and [Headless mode](#headless-mode-signals-and-exit-codes) |
 | Drive the CSMS from another program | JSON lines on [stdin](#commands-on-stdin), the [HTTP API](api.md), [`kirby-csms ctl`](api.md#command-line-client) or its [MCP server](api.md#mcp-server) |
 | Watch the traffic between stations and a real CSMS | [`--upstream URL`](#relay-to-an-upstream-csms) |
 | Repeat the commands of a recorded session | [`--record`](#recording), then [`--replay`](#replay) |
@@ -539,7 +539,9 @@ The run waits for every recorded station to connect, for at most `--timeout` sec
 - Events go to stdout (text or `--json`); `--log-file` also gets them.
 - Stdin commands are read when stdin is not a terminal and there is no `--script` or `--replay` (or always with `--stdin`).
 - `--script FILE` runs a TOML script against the stations that connect, prints the report (`--json` for JSON), writes `--report` (JSON) and `--junit` (XML), then exits. `--timeout SECONDS` (default 60) bounds the run. Script syntax (steps, `[vars]`, `--var`, `capture`, `expect_payload`): [CSMS scripts](scenarios.md#csms-scripts).
-- SIGINT or SIGTERM shuts the server down gracefully (SIGHUP and a closed console window on Windows count as SIGTERM). During `--script`, SIGTERM still writes the `--junit` file (one failed suite, `interrupted`) and exits 1; SIGINT exits 130 without a report.
+- `--script DIR` (or several `--script` paths) runs a suite: the scripts one after another in this process against the same stations, each with its own `--timeout` and its own view of the stations' CALLs, and the rules and faults a script set removed when it ends. `--filter`, `--skip`, `--tag` and `--skip-tag` select scripts, `--fail-fast` stops at the first failure, and `--report` writes the suite summary of `kirby-ocpp suite`: [Script suites](scenarios.md#script-suites).
+- `--on-manual-action COMMAND` runs a shell command for every `manual_action` step instead of waiting for a person, for example `kirby-ocpp ctl step` with the step's `example`: [Manual actions](scenarios.md#manual-actions).
+- SIGINT or SIGTERM shuts the server down gracefully (SIGHUP and a closed console window on Windows count as SIGTERM). During a single `--script`, SIGTERM still writes the `--junit` file (one failed suite, `interrupted`) and exits 1; SIGINT exits 130 without a report. A suite writes its reports for what finished on either signal.
 - `--ping-interval` / `--pong-timeout`: a WebSocket ping goes to each station after this much silence; a station that sends nothing for the timeout after a ping is dropped (disconnect reason `ping_timeout`). A non-zero ping interval below the pong timeout is a usage error.
 
 Exit codes: 0 on success or a clean shutdown; 1 when a script or replay fails or times out, or the server cannot start; 2 on usage, configuration, script or recording errors; 130 when a script or replay is interrupted by SIGINT. Full table: [configuration.md](configuration.md#exit-codes).

@@ -1190,7 +1190,7 @@ The mapping of the scenarios to the test cases of OCPP 2.0.1 Part 6 is in [OCPP 
 
 ## CSMS scripts
 
-`kirby-csms --script FILE` starts the server, runs the script against the stations that connect, prints the report and exits with its verdict. The stations are external processes (for example `kirby-ocpp`) that connect while the script waits. Steps run in order and the first failing step stops the run (later steps are `SKIP`).
+`kirby-csms --script FILE` starts the server, runs the script against the stations that connect, prints the report and exits with its verdict. The stations are external processes (for example `kirby-ocpp`) that connect while the script waits. Steps run in order and the first failing step stops the run (later steps are `SKIP`). A directory or several `--script` paths run a suite, see [Script suites](#script-suites).
 
 - Top-level keys: `name` (required, not empty), an optional `[vars]` table (see [Script variables](#script-variables-capture-and-payload-checks)), `[[steps]]` (at least one), optional `[[cleanup]]` steps (see [Cleanup steps](#cleanup-steps)), `check_schemas` (default `false`, see [Schema checks](#schema-checks)), and `description`, `ocpp_version`, `schema` and `tags` as in [File header keys](#file-header-keys). Other top-level keys are rejected.
 - `ocpp_version` is `"1.6"` (the default), `"2.0.1"` or `"2.1"`. The 2.0.1 and 2.1 grammars are the same; the report and the JUnit class name (`ocpp2.1.<script name>`) carry the declared version.
@@ -1245,6 +1245,37 @@ The main steps are bounded by `--timeout` (default 60 s, 1 to 86400): the step r
 Exit codes: 0 when the script passed, 1 for a failed or timed-out step, 2 for a usage or script error, 130 for SIGINT. The full table is in [configuration.md](configuration.md#kirby-csms---script).
 
 The report has the shape of an emulator scenario report (see [Reports](#reports)). Its `station` names the station when every step that ran and names a station (`station = ...`) resolved to the same id; otherwise the key is absent.
+
+### Script suites
+
+```bash
+kirby-csms [server options] --script PATH [--script PATH...] [--report suite.json] [--junit junit.xml] [--timeout 60] [--fail-fast] [--var NAME=VALUE]
+  [--filter GLOB] [--skip GLOB] [--tag TAG] [--skip-tag TAG] [--on-manual-action COMMAND]
+  [--github-annotations] [--summary-md summary.md]
+```
+
+A directory, several `--script` paths, or one file with a suite flag (`--filter`, `--skip`, `--tag`, `--skip-tag`, `--fail-fast`, `--github-annotations`, `--summary-md`) run a suite: the scripts run one after another in the same `kirby-csms` process, against the stations that are connected, and the run ends with one suite summary. One file without those flags runs on its own, as described above.
+
+- A directory adds the `*.toml` files directly inside it, sorted by file name; subdirectories (such as `manual/`) are entered only when named with their own `--script`. An empty directory is a usage error. The order of the paths is kept, and a file named twice, or a file and its directory, runs once.
+- All files load first: a bad file exits 2 with `file:line:column` before the server binds.
+- Selection works as for [`kirby-ocpp suite`](#selecting-scenarios), on the script `name` and the top-level `tags`: `--filter GLOB`, then `--skip GLOB`, then `--tag TAG` (every given tag), then `--skip-tag TAG` (any given tag); each repeatable. A selection that leaves nothing exits 2 with `the selection ... matches none of the N scripts`.
+- Script names that appear twice get their file appended in the output and the reports (`name (path)`).
+- `--var` is set in every script; a script that does not use the variable (neither in `[vars]` nor as `${NAME}` in a step) gets a `warning:` line on stderr, and the run goes on.
+- Each script starts with its own view of the stations' CALLs: a `wait_call` matches only CALLs that arrived after its script started (the first script also sees the CALLs of stations that connected at startup). A station that booted during an earlier script therefore does not satisfy a later `wait_call BootNotification`; `wait_station` checks the current connection state and is not affected.
+- `--timeout` applies to each script on its own.
+- When a script ends, the response rules its `respond` steps set (in the scope they set them) and the faults its `inject_fault` steps stored are removed, so the next script starts from the server's own answers. A `respond` without `station` and `protocol` replaced the server-wide answer of its action; removing it restores the built-in answer, also when a `[[rule]]` of the configuration file had set that answer before.
+- `--fail-fast` stops after the first failed script; the rest are reported as SKIP.
+- Every script that ran prints its report as a single run does (`script NAME`, one line per step, then `PASSED` or `FAILED`; with `--json` one `report` line). The run ends with `suite: 2/3 scripts passed, FAILED: a, SKIPPED: b`, or with `--json` the suite summary as the last line.
+- `--report` writes the suite summary with exactly the keys of the [`kirby-ocpp suite` summary](#output-and-exit-codes) (`"type": "suite_report"`, `scenarios` holds one entry per script with its unchanged script report under `report`). The summary's `ocpp_version` is that of the first script; every entry carries its own. `retries` is always `0` and `flaky_names` empty.
+- `--junit` writes one `<testsuite>` per script that ran; the `classname` is `ocpp<version>.<script name>` (`ocpp2.0.1.TC_G_18_CS`) and the test case names are the step names.
+- `--github-annotations` and `--summary-md` work as for [`kirby-ocpp suite`](#github-annotations-and-summary), with `kirby-csms suite` as the summary heading. An annotation carries a `line` only for a script without `[[cleanup]]` steps whose steps are all `[[steps]]` tables.
+
+Exit codes: 0 when every selected script passed, 1 when any failed, 2 for a usage or load error, 130 for SIGINT. On SIGINT and SIGTERM the running script ends as an `error` row (`interrupted`), the rest are `skipped`, and the reports are written for what finished.
+
+```bash
+kirby-csms --listen 127.0.0.1:9000 --no-tui --script checks/ --var station=CP-1 \
+  --tag smoke --junit junit.xml --report suite.json --timeout 120
+```
 
 ### Steps
 
@@ -1362,7 +1393,24 @@ ACTION card-checks [CP-1]: Present card TAG1 at the reader. Waiting up to 300 s 
 
 `card-checks` is the script's `name`; the station part is left out when the step names none. With `--json` the prompt is a JSON line with the keys of the emulator's prompt: `type` (`"manual_action"`), `schema`, `scenario` (the script's `name`), `station` (null without one), `step` (its position in the report, from 1), `text`, `call` (several actions joined with `|`), `example` (null without one) and `timeout_ms`.
 
-While the step waits for a person, the script `--timeout` does not run down. A run can instead hand the prompt to an operator program that acts on the station: the step then fails at once when the program reports a failure, and `--timeout` keeps running.
+While the step waits for a person, the script `--timeout` does not run down.
+
+`--on-manual-action COMMAND` carries out the steps without a person, so scripts that need one run in CI:
+
+- The command runs through the system shell (`sh -c`, on Windows `cmd /C`) once per step, after the prompt is printed.
+- Its stdin is the prompt's JSON object (the line `--json` prints, the same keys as the `kirby-ocpp` `manual_action` line) followed by a newline. Its environment adds `KIRBY_CSMS_ACTION_SCENARIO` (the script's `name`), `KIRBY_CSMS_ACTION_STATION` (empty when the step names none), `KIRBY_CSMS_ACTION_STEP` (from 1), `KIRBY_CSMS_ACTION_CALL` (several actions joined with `|`), `KIRBY_CSMS_ACTION_EXAMPLE` (the `example` as JSON, empty when the step has none) and `KIRBY_CSMS_ACTION_TEXT`, all with variables substituted.
+- Its stdout and stderr go to the stderr of `kirby-csms`, so the events, the report and the `--json` lines on stdout stay clean.
+- The step waits for the command to exit, then for the CALL. A CALL the station sends while the command still runs counts. A command that cannot start or exits with a status other than 0 fails the step at once: `the manual action was not done: --on-manual-action command exited with status 3 (its output is on stderr)`. Exiting 0 changes nothing else: the step passes only when the CALL arrives and matches. The command and the wait share the step's `timeout_ms`; a command still running then is stopped and the step fails.
+- Nobody is waited for, so the script `--timeout` keeps running.
+
+Against `kirby-ocpp`, its [`ctl step`](configuration.md#kirby-ocpp-ctl) runs the example on the station (start `kirby-ocpp` with `--api-listen 127.0.0.1:9200`):
+
+```bash
+kirby-csms --listen 127.0.0.1:9000 --no-tui --script checks/manual --var station=CP-1 \
+  --on-manual-action 'kirby-ocpp ctl --url http://127.0.0.1:9200 step "$KIRBY_CSMS_ACTION_STATION" "$KIRBY_CSMS_ACTION_EXAMPLE"'
+```
+
+For a real station, write a small program that reads the JSON line or the variables and drives the station (or its test bench) for each `example` it supports; when it does not support one, exit with an error so the step fails at once.
 
 ```toml
 [[steps]]
@@ -1434,7 +1482,7 @@ timeout_ms = 30000
 
 Scripts have the same variables as [emulator scenarios](#variables), with these differences: only the variables you define exist (no `${station_id}` or `${index}`: a script talks to many stations), and `capture` also feeds later steps.
 
-- `[vars]` at the top level declares variables (strings, numbers, booleans). `kirby-csms --script FILE --var NAME=VALUE` (repeatable, needs `--script`; a bad name is a usage error, exit 2) overrides or adds one; `true`/`false`/numbers keep their type.
+- `[vars]` at the top level declares variables (strings, numbers, booleans). `kirby-csms --script FILE --var NAME=VALUE` (repeatable, needs `--script`; a bad name is a usage error, exit 2) overrides or adds one; `true`/`false`/numbers keep their type, except for a variable whose `[vars]` default is a string: it stays text as written, so `--var aligned_interval=1` sends `"1"` where OCPP wants a string such as `attributeValue`.
 - `${name}` is replaced when the step runs, in `station`, `expect_status`, the `text` of `manual_action` and the JSON of `payload`, `payload_contains`, `expect_payload`, `example` and the payloads of `respond` and `inject_fault` (object keys are not substituted). A string that is exactly `"${name}"` keeps the variable's JSON type; `$${` is a literal `${`.
 - Action names (`call`, also in `wait_call`, `expect_no_call`, `manual_action`, `respond`, `clear_respond`, `inject_fault`), `after` and typed fields (`ms`, `times`, `count`, `booted`, `timeout_ms`, `within_ms`, `expect_error`) are not substituted. An unknown variable fails that step with a reason naming it (a cleanup step is skipped instead).
 - One substitution may produce at most about 1 MiB, and CSMS values in failure reasons are cut to about 200 characters.
