@@ -16,7 +16,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [F Remote control](#f-remote-control) | 15 | 15 | 16 | 16 |
 | [G Availability](#g-availability) | 10 | 10 | 10 | 10 |
 | [H Reservation](#h-reservation) | 9 | 8 | 9 | 8 |
-| [I Tariff and cost](#i-tariff-and-cost) | 2 | 0 | 12 | 4 |
+| [I Tariff and cost](#i-tariff-and-cost) | 2 | 0 | 12 | 5 |
 | [J Meter values](#j-meter-values) | 9 | 7 | 9 | 7 |
 | [K Smart charging](#k-smart-charging) | 32 | 27 | 45 | 32 |
 | [L Firmware management](#l-firmware-management) | 19 | 0 | 19 | 0 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 13 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 2 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 2 | 0 |
-| All | 251 | 144 | 329 | 156 |
+| All | 251 | 144 | 329 | 157 |
 
 ## A Security
 
@@ -224,7 +224,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_I_101_CSMS` (2.1 only) | Set Default Tariff - startTimeOfDay, endTimeOfDay | use case I07, I12 | [2.1](../conformance/csms/v21/manual/TC_I_101_CSMS.toml) |
 | `TC_I_102_CSMS` (2.1 only) | Set Default Tariff - TariffMaxElements | use case I07, I11 | [2.1](../conformance/csms/v21/manual/TC_I_102_CSMS.toml) |
 | `TC_I_105_CSMS` (2.1 only) | Set Default Tariff - TariffConditionsSupported is false | use case I07 | [2.1](../conformance/csms/v21/manual/TC_I_105_CSMS.toml) |
-| `TC_I_106_CSMS` (2.1 only) | Set Default Tariff - validations | use case I07, I09 | Not checked yet |
+| `TC_I_106_CSMS` (2.1 only) | Set Default Tariff - validations | use case I07, I09 | [2.1](../conformance/csms/v21/manual/TC_I_106_CSMS.toml) |
 | `TC_I_109_CSMS` (2.1 only) | Receive Driver Tariff - Goodflow | I08.FR.01 | Not checked yet |
 | `TC_I_110_CSMS` (2.1 only) | Clear Tariffs - DefaultTariff | use case I10 | [2.1](../conformance/csms/v21/manual/TC_I_110_CSMS.toml) |
 | `TC_I_113_CSMS` (2.1 only) | Local Cost Calculation - Change transaction tariff - TariffMaxElements | use case I11 | Not checked yet |

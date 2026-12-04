@@ -1064,6 +1064,7 @@ kirby-ocpp --url wss://csms.example.com/ocpp --id CP-CHECK --protocol ocpp2.0.1 
 | `TC_F_100` (2.1 only) | TriggerMessage `CustomTrigger` `Custom2` for EVSE 1 | Message, trigger name and EVSE |
 | `TC_B_100` (2.1 only) | SetNetworkProfile with a Basic Auth `identity` and `basicAuthPassword` (the station answers `Accepted`) | As `TC_B_42`, plus the identity and the password |
 | `TC_I_101`, `TC_I_102`, `TC_I_105` (2.1 only) | SetDefaultTariff on EVSE 0 with energy prices for a time of day (one price; peak and off-peak, answered `TooManyElements` / `ConditionNotSupported`) | `validFrom`, `priceKwh`, `startTimeOfDay` and `endTimeOfDay` |
+| `TC_I_106` (2.1 only) | SetDefaultTariff on EVSE 0 and on EVSE 1 with every price element and tax rates, then GetTariffs of EVSE 0 (the station's answers are scripted) | Each element with its tax rates; a new tariff id in the second; EVSE 0 in GetTariffs |
 | `TC_I_110` (2.1 only) | SetDefaultTariff on EVSE 0, ClearTariffs of that tariff, ClearTariffs of all | The tariff id of the first command in the second; no ids in the third |
 | `TC_M_101` (2.1 only) | InstallCertificate of an OEM root certificate (the station answers `Accepted`) | The certificate type; a certificate |
 | `TC_M_01` to `TC_M_05` | InstallCertificate of a CSMS, manufacturer, V2G or mobility operator root certificate (the station answers `Accepted`, in `TC_M_05` `Failed`) | The certificate type; a certificate is present |
