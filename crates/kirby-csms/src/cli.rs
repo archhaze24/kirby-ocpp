@@ -36,6 +36,7 @@ use kirby_csms_core::{CsmsConfig, SecurityProfile, SigningCa, SubprotocolPolicy,
   kirby-csms --listen 127.0.0.1:0 --json --subprotocol omit\n  \
   kirby-csms --tls-cert cert.pem --tls-key key.pem\n  \
   kirby-csms --script suite.toml --junit junit.xml --timeout 120\n  \
+  kirby-csms --script checks/ --var station=CP-1 --tag smoke --report suite.json\n  \
   kirby-csms --replay session.jsonl --timeout 300\n  \
   echo '{\"station\":\"CP-1\",\"action\":\"Reset\",\"payload\":{\"type\":\"Soft\"}}' | kirby-csms\n  \
   kirby-csms ctl stations   (control a running server through its HTTP API)\n\n\
@@ -384,34 +385,82 @@ pub struct Cli {
     pub time: TimeChoice,
 
     /// Run this TOML script against the connecting stations, print the report and exit
-    #[arg(long, env = "KIRBY_CSMS_SCRIPT", value_name = "FILE", value_parser = non_empty_path)]
-    pub script: Option<PathBuf>,
+    ///
+    /// A directory (every `*.toml` directly inside, sorted by name), a repeated --script or a
+    /// selection, --fail-fast or CI output flag runs a suite: the scripts one after another
+    /// against the same stations, with one suite report.
+    #[arg(long, env = "KIRBY_CSMS_SCRIPT", value_name = "PATH", value_parser = non_empty_path)]
+    pub script: Vec<PathBuf>,
 
     /// Send the CSMS CALLs of a --record recording to the connecting stations, then exit;
     /// excludes --script
     #[arg(long, value_name = "FILE", value_parser = non_empty_path)]
     pub replay: Option<PathBuf>,
 
-    /// Write the script report as JSON to this file; needs --script
+    /// Write the script report as JSON to this file (a suite: the suite summary); needs
+    /// --script
     #[arg(long, value_name = "PATH", value_parser = non_empty_path, requires = "script")]
     pub report: Option<PathBuf>,
 
-    /// Write the script report as JUnit XML to this file; needs --script
+    /// Write the script report as JUnit XML to this file (a suite: one test suite per
+    /// script); needs --script
     #[arg(long, value_name = "PATH", value_parser = non_empty_path, requires = "script")]
     pub junit: Option<PathBuf>,
 
     /// Set a script variable: ${NAME} becomes VALUE; repeatable, needs --script
     ///
-    /// Overrides [vars]; true, false and numbers keep their type.
+    /// Overrides [vars]; true, false and numbers keep their type, unless the [vars] default
+    /// is a string: then the value stays text as written.
     #[arg(long = "var", value_name = "NAME=VALUE", value_parser = script_var, requires = "script")]
-    pub vars: Vec<(String, serde_json::Value)>,
+    pub vars: Vec<(String, serde_json::Value, String)>,
 
-    /// Fail the script or the replay after this long, 1 to 86400
+    /// Fail the script or the replay after this long, 1 to 86400; per script in a suite
     #[arg(
         long, value_name = "SECONDS", default_value_t = 60,
         value_parser = clap::value_parser!(u64).range(1..=86_400), requires = "run_input"
     )]
     pub timeout: u64,
+
+    /// Run this shell command for every manual_action step instead of waiting for a person;
+    /// needs --script
+    ///
+    /// The command gets the prompt as a JSON line on stdin and in KIRBY_CSMS_ACTION_*
+    /// variables; a non-zero exit fails the step.
+    #[arg(long, value_name = "COMMAND", value_parser = non_empty_text, requires = "script")]
+    pub on_manual_action: Option<String>,
+
+    /// Stop a suite after the first failed script; the rest are reported as SKIP
+    #[arg(long, requires = "script")]
+    pub fail_fast: bool,
+
+    /// Run only scripts whose name matches this glob (`*`, `?`); repeatable, any match
+    /// selects
+    #[arg(long, value_name = "GLOB", value_parser = non_empty_text, requires = "script")]
+    pub filter: Vec<String>,
+
+    /// Leave out scripts whose name matches this glob, after --filter; repeatable
+    #[arg(long, value_name = "GLOB", value_parser = non_empty_text, requires = "script")]
+    pub skip: Vec<String>,
+
+    /// Run only scripts that carry this tag; repeatable, a script needs every given tag
+    #[arg(long, value_name = "TAG", value_parser = non_empty_text, requires = "script")]
+    pub tag: Vec<String>,
+
+    /// Leave out scripts that carry this tag; repeatable, any given tag leaves one out
+    #[arg(long, value_name = "TAG", value_parser = non_empty_text, requires = "script")]
+    pub skip_tag: Vec<String>,
+
+    /// Print a GitHub Actions ::error command for every failed script of a suite (not with
+    /// --json)
+    #[arg(long, requires = "script")]
+    pub github_annotations: bool,
+
+    /// Write a Markdown summary table of a suite to this file
+    ///
+    /// The table is also appended to the file named by $GITHUB_STEP_SUMMARY when that variable
+    /// is set, with or without this flag.
+    #[arg(long, value_name = "PATH", value_parser = non_empty_path, requires = "script")]
+    pub summary_md: Option<PathBuf>,
 
     /// Print third-party license notices and exit
     #[arg(long)]
@@ -588,7 +637,22 @@ const HEADINGS: &[(&str, &[&str])] = &[
     ),
     (
         "Script and replay",
-        &["script", "replay", "report", "junit", "vars", "timeout"],
+        &[
+            "script",
+            "replay",
+            "report",
+            "junit",
+            "vars",
+            "timeout",
+            "on_manual_action",
+            "fail_fast",
+            "filter",
+            "skip",
+            "tag",
+            "skip_tag",
+            "github_annotations",
+            "summary_md",
+        ],
     ),
     (
         "Configuration",
@@ -682,8 +746,8 @@ fn non_empty_text(value: &str) -> Result<String, String> {
 }
 
 /// Parses a `--var` argument.
-fn script_var(text: &str) -> Result<(String, serde_json::Value), String> {
-    kirby_ocpp_core::scenario::vars::parse_assignment(text)
+fn script_var(text: &str) -> Result<(String, serde_json::Value, String), String> {
+    kirby_ocpp_core::scenario::vars::parse_assignment_text(text)
 }
 
 /// Where the API listens with `--web` and no `--api-listen`.
@@ -750,10 +814,30 @@ impl Cli {
         !self.no_tui
             && !self.json
             && !self.stdin
-            && self.script.is_none()
+            && self.script.is_empty()
             && self.replay.is_none()
             && stdin_is_terminal
             && stdout_is_terminal
+    }
+
+    /// Whether `--script` runs a suite: a directory, several paths, or a flag that only a
+    /// suite uses. One file without those flags runs on its own, with the report of one
+    /// script.
+    pub fn is_suite(&self) -> bool {
+        match self.script.as_slice() {
+            [] => false,
+            [path] => {
+                path.is_dir()
+                    || self.fail_fast
+                    || self.github_annotations
+                    || self.summary_md.is_some()
+                    || !self.filter.is_empty()
+                    || !self.skip.is_empty()
+                    || !self.tag.is_empty()
+                    || !self.skip_tag.is_empty()
+            }
+            _ => true,
+        }
     }
 
     /// The engine configuration (TLS is added by the caller).
@@ -1093,6 +1177,34 @@ mod tests {
         assert!(!cli(&["--json"]).wants_tui(true, true));
         assert!(!cli(&["--stdin"]).wants_tui(true, true));
         assert!(!cli(&["--script", "s.toml"]).wants_tui(true, true));
+    }
+
+    #[test]
+    fn a_suite_needs_a_directory_several_paths_or_a_suite_flag() {
+        let cli = |args: &[&str]| {
+            Cli::parse_from(std::iter::once("kirby-csms").chain(args.iter().copied()))
+        };
+        let dir = tempfile::tempdir().expect("temp dir");
+        let dir = dir.path().to_str().expect("utf-8 path");
+        assert!(!cli(&[]).is_suite());
+        assert!(!cli(&["--script", "s.toml"]).is_suite());
+        assert!(!cli(&["--script", "s.toml", "--var", "a=1", "--timeout", "5"]).is_suite());
+        assert!(!cli(&["--script", "s.toml", "--on-manual-action", "true"]).is_suite());
+        assert!(cli(&["--script", dir]).is_suite());
+        assert!(cli(&["--script", "a.toml", "--script", "b.toml"]).is_suite());
+        for flag in [
+            &["--filter", "x"][..],
+            &["--skip", "x"],
+            &["--tag", "x"],
+            &["--skip-tag", "x"],
+            &["--fail-fast"],
+            &["--github-annotations"],
+            &["--summary-md", "s.md"],
+        ] {
+            let mut args = vec!["--script", "s.toml"];
+            args.extend_from_slice(flag);
+            assert!(cli(&args).is_suite(), "{flag:?}");
+        }
     }
 
     #[test]

@@ -17,8 +17,8 @@ pub fn target(cli: &Cli) -> Result<Option<Target>, String> {
         return Ok(None);
     };
     let mut protected: Vec<_> = [
-        ("the script", cli.script.as_deref()),
         ("the replay recording", cli.replay.as_deref()),
+        ("the summary", cli.summary_md.as_deref()),
         ("the report", cli.report.as_deref()),
         ("the JUnit report", cli.junit.as_deref()),
         ("the log file", cli.log_file.as_deref()),
@@ -42,6 +42,7 @@ pub fn target(cli: &Cli) -> Result<Option<Target>, String> {
     .into_iter()
     .filter_map(|(name, other)| other.map(|path| (name, path.to_path_buf())))
     .collect();
+    protected.extend(cli.script.iter().map(|path| ("the script", path.clone())));
     protected.extend(cli.blocks.stations.iter().filter_map(|station| {
         station
             .auth_key_file

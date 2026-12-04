@@ -7,11 +7,13 @@ mod cli;
 mod commands;
 mod ctl;
 mod headless;
+mod operator;
 mod record;
 mod replay;
 mod script;
 mod settings;
 mod stdin_cmd;
+mod suite;
 
 use std::fmt::Write as _;
 use std::io::IsTerminal;
@@ -30,7 +32,8 @@ use tokio::sync::broadcast;
 
 use crate::cli::{Cli, PrintFormat};
 use crate::headless::{Output, Sink, sanitize};
-use crate::script::Script;
+use crate::script::{RunOptions, Script};
+use crate::suite::Plan;
 
 /// Project license line and third-party notices (`--licenses`).
 const LICENSES: &str = concat!(
@@ -94,7 +97,7 @@ async fn async_main() -> ExitCode {
         return print_config(&mut cli);
     }
     // Everything that can be wrong with the input is found before the server binds.
-    let script = match load_script(&cli) {
+    let script = match suite::load(&cli) {
         Ok(script) => script,
         Err(error) => return usage_error(&error),
     };
@@ -127,7 +130,7 @@ async fn async_main() -> ExitCode {
 
 async fn run_server(
     cli: Cli,
-    script: Option<script::Script>,
+    script: Option<Plan>,
     replay: Option<replay::Replay>,
     config: kirby_csms_core::CsmsConfig,
     recording: Option<kirby_ocpp_core::recording::RecordSink>,
@@ -219,8 +222,8 @@ async fn run_server(
                 ExitCode::FAILURE
             }
         }
-    } else if let (Some(script), Some(events)) = (&script, script_events) {
-        run_script(&cli, script, &handle, events, &out, shutdown.as_mut()).await
+    } else if let (Some(plan), Some(events)) = (&script, script_events) {
+        run_plan(&cli, plan, &handle, events, &out, shutdown.as_mut()).await
     } else if let (Some(replay), Some(mut observer)) = (&replay, observer) {
         run_replay(
             &cli,
@@ -263,17 +266,36 @@ fn start_automation(
     )
 }
 
-/// Loads the `--script` file and applies the `--var` values.
-fn load_script(cli: &Cli) -> Result<Option<Script>, String> {
-    let mut script = cli.script.as_deref().map(Script::load).transpose()?;
-    if let Some(script) = &mut script {
-        for (name, value) in &cli.vars {
-            script
-                .set_var(name, value.clone())
-                .map_err(|error| format!("--var {name}: {error}"))?;
+/// Runs one script or a suite against the live server.
+async fn run_plan(
+    cli: &Cli,
+    plan: &Plan,
+    handle: &CsmsHandle,
+    events: broadcast::Receiver<CsmsEvent>,
+    out: &std::sync::Arc<Output>,
+    shutdown: Option<&mut Shutdown>,
+) -> ExitCode {
+    let options = run_options(cli, out);
+    match plan {
+        Plan::Single(script) => {
+            run_script(cli, script, handle, events, out, &options, shutdown).await
+        }
+        Plan::Suite(entries) => {
+            suite::run(cli, entries, handle, events, out, &options, shutdown).await
         }
     }
-    Ok(script)
+}
+
+/// How script runs reach the operator and the output: the `--on-manual-action` command, and
+/// the prompts through `out` (they follow `--json` and reach the log file).
+fn run_options(cli: &Cli, out: &std::sync::Arc<Output>) -> RunOptions {
+    RunOptions {
+        operator: cli.on_manual_action.clone().map(|command| {
+            std::sync::Arc::new(operator::HookOperator::new(command))
+                as std::sync::Arc<dyn script::Operator>
+        }),
+        output: Some(out.clone()),
+    }
 }
 
 /// `--print-config`: the effective settings, without reading any file the settings point to.
@@ -777,6 +799,7 @@ async fn run_script(
     handle: &CsmsHandle,
     events: broadcast::Receiver<CsmsEvent>,
     out: &Output,
+    options: &RunOptions,
     shutdown: Option<&mut Shutdown>,
 ) -> ExitCode {
     // `--timeout` is range-checked by clap; `checked_add` keeps a future change from panicking.
@@ -785,7 +808,7 @@ async fn run_script(
         .unwrap_or_else(|| Instant::now() + Duration::from_secs(86_400));
     let mut interrupted = false;
     let report = tokio::select! {
-        report = script::run(script, handle, events, deadline) => Some(report),
+        outcome = script::run_with(script, handle, events, deadline, options.clone()) => Some(outcome.report),
         sigint = wait_shutdown(shutdown) => {
             interrupted = sigint;
             None

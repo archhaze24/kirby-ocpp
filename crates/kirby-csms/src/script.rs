@@ -138,7 +138,8 @@ pub struct Script {
     pub steps: Vec<Step>,
     /// `[[cleanup]]` steps: run after the main steps whether they passed or failed.
     pub cleanup: Vec<Step>,
-    /// Labels from the reserved `tags` key (kept, not used for filtering yet).
+    /// Labels from the reserved `tags` key; a suite selects scripts by them (`--tag`,
+    /// `--skip-tag`).
     pub tags: Vec<String>,
     /// The OCPP version the header declares (`ocpp_version`); the report names it. A script
     /// without the key reports 1.6. The steps are protocol-neutral either way.
@@ -456,12 +457,42 @@ impl Script {
         })
     }
 
-    /// Sets (or replaces) a variable, e.g. from `--var`.
+    /// Sets (or replaces) a variable from `--var`, `written` being the value as typed. A
+    /// variable whose `[vars]` default is a string stays a string (`--var interval=1` gives
+    /// `"1"` for a configuration value that OCPP sends as text); otherwise numbers and
+    /// booleans keep their type and their written form.
     ///
     /// # Errors
     /// The name is not valid.
-    pub fn set_var(&mut self, name: &str, value: Value) -> Result<(), String> {
-        self.vars.insert(name, value)
+    pub fn set_var(&mut self, name: &str, value: Value, written: &str) -> Result<(), String> {
+        if matches!(self.vars.get(name), Some(Value::String(_))) {
+            return self.vars.insert(name, Value::String(written.to_owned()));
+        }
+        match value {
+            Value::Number(_) => self.vars.insert_with_text(name, value, written.to_owned()),
+            other => self.vars.insert(name, other),
+        }
+    }
+
+    /// Whether `--var name=...` changes anything: the script declares the variable in
+    /// `[vars]` or a step (main or cleanup) mentions `${name}`.
+    pub fn uses_variable(&self, name: &str) -> bool {
+        fn mentions(value: &Value, needle: &str) -> bool {
+            match value {
+                Value::String(text) => text.contains(needle),
+                Value::Array(items) => items.iter().any(|item| mentions(item, needle)),
+                Value::Object(fields) => fields.values().any(|item| mentions(item, needle)),
+                _ => false,
+            }
+        }
+        if self.vars.get(name).is_some() {
+            return true;
+        }
+        let needle = format!("${{{name}}}");
+        self.steps
+            .iter()
+            .chain(&self.cleanup)
+            .any(|step| mentions(&step.params, &needle))
     }
 
     /// Reads and parses a script file.
@@ -1695,10 +1726,6 @@ pub struct RunOutcome {
     faults: Vec<String>,
 }
 
-#[allow(
-    dead_code,
-    reason = "for callers that run several scripts on one server and remove what each added"
-)]
 impl RunOutcome {
     /// The response rules the script's `respond` steps set and its `clear_respond` steps did
     /// not clear, oldest first (one entry per scope and action). A single script run leaves
@@ -1728,12 +1755,8 @@ fn skipped(runner: &Runner<'_>, step: &Step, cleanup: bool) -> bool {
     cleanup && unset_variable(&step.params, &runner.vars).is_some()
 }
 
-/// Runs the script against the live server. `deadline` bounds the main steps: the step that is
-/// running when it passes fails and the rest are skipped. The `[[cleanup]]` steps then run
-/// until the later of `deadline` and [`CLEANUP_GRACE`] from their start.
-///
-/// `events` should come from a `subscribe()` made before any station can connect, so no CALL
-/// is missed by `wait_call`.
+/// [`run_with`] with the default options, for tests: the report only.
+#[cfg(test)]
 pub async fn run(
     script: &Script,
     handle: &CsmsHandle,
@@ -1745,8 +1768,14 @@ pub async fn run(
         .report
 }
 
-/// [`run`] with an [`Operator`] and an output for `manual_action` prompts; the outcome also
+/// Runs the script against the live server. `deadline` bounds the main steps: the step that is
+/// running when it passes fails and the rest are skipped. The `[[cleanup]]` steps then run
+/// until the later of `deadline` and [`CLEANUP_GRACE`] from their start. The outcome also
 /// lists the rules and faults the script added.
+///
+/// `events` should come from a `subscribe()` made before the first CALL the script may wait
+/// for (for the first script: before any station can connect), so no CALL is missed by
+/// `wait_call`. `options` carries the [`Operator`] and the output of `manual_action` prompts.
 ///
 /// A `manual_action` that waits for a person (no operator) does not use up `deadline`: the
 /// time it waits is added to the deadline of the steps after it.
@@ -2798,6 +2827,22 @@ times = 2
             .is_err()
         );
         assert!(check_answer(ok("Accepted"), "X", None, true, &mut Evidence::default()).is_err());
+    }
+
+    #[test]
+    fn a_var_override_keeps_a_string_default_as_text() {
+        use serde_json::json;
+        let mut script = Script::from_toml(
+            "name = \"t\"\n[vars]\ninterval = \"10\"\nn = 5\n[[steps]]\naction = \"wait_call\"\ncall = \"Authorize\"\n",
+        )
+        .unwrap();
+        script.set_var("interval", json!(1), "1").unwrap();
+        script.set_var("n", json!(1.5), "1.50").unwrap();
+        script.set_var("fresh", json!(true), "true").unwrap();
+        assert_eq!(script.vars.get("interval"), Some(&json!("1")));
+        assert_eq!(script.vars.get("n"), Some(&json!(1.5)));
+        assert_eq!(script.vars.written_text("n"), Some("1.50"));
+        assert_eq!(script.vars.get("fresh"), Some(&json!(true)));
     }
 
     #[test]
