@@ -18,7 +18,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | [H Reservation](#h-reservation) | 21 | 11 | 21 | 11 |
 | [I Tariff and cost](#i-tariff-and-cost) | 3 | 0 | 25 | 0 |
 | [J Meter values](#j-meter-values) | 10 | 1 | 10 | 1 |
-| [K Smart charging](#k-smart-charging) | 44 | 22 | 76 | 31 |
+| [K Smart charging](#k-smart-charging) | 44 | 25 | 76 | 34 |
 | [L Firmware management](#l-firmware-management) | 15 | 0 | 15 | 0 |
 | [M ISO 15118 certificate management](#m-iso-15118-certificate-management) | 25 | 14 | 27 | 14 |
 | [N Diagnostics](#n-diagnostics) | 52 | 0 | 61 | 0 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 25 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 8 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 3 | 0 |
-| All | 424 | 115 | 578 | 124 |
+| All | 424 | 118 | 578 | 127 |
 
 ## A Security
 
@@ -427,9 +427,9 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_K_15_CS` | Set Charging Profile - Not Supported | K01.FR.29 | Not checked yet |
 | `TC_K_16_CS` | Set Charging Profile - Unknown transactionId | K01.FR.33 | Not checked yet |
 | `TC_K_19_CS` | Set Charging Profile - ChargingProfileKind is Recurring | K01.FR.40 | [2.0.1](../conformance/station/v201/TC_K_19_CS.toml), [2.1](../conformance/station/v21/TC_K_19_CS.toml) |
-| `TC_K_21_CS` | Set Charging Profile - ValidFrom | K01.FR.36 | Not checked yet |
-| `TC_K_22_CS` | Set Charging Profile - ValidTo | K01.FR.37 | Not checked yet |
-| `TC_K_23_CS` | Set Charging Profile - StartSchedule | K01.FR.30 | Not checked yet |
+| `TC_K_21_CS` | Set Charging Profile - ValidFrom | K01.FR.36 | [2.0.1](../conformance/station/v201/TC_K_21_CS.toml), [2.1](../conformance/station/v21/TC_K_21_CS.toml) |
+| `TC_K_22_CS` | Set Charging Profile - ValidTo | K01.FR.37 | [2.0.1](../conformance/station/v201/TC_K_22_CS.toml), [2.1](../conformance/station/v21/TC_K_22_CS.toml) |
+| `TC_K_23_CS` | Set Charging Profile - StartSchedule | K01.FR.30 | [2.0.1](../conformance/station/v201/TC_K_23_CS.toml), [2.1](../conformance/station/v21/TC_K_23_CS.toml) |
 | `TC_K_24_CS` | Clear Charging Profile - With stackLevel/purpose combination for multiple profiles | K10.FR.04 | Not checked yet |
 | `TC_K_28_CS` | Set Charging Profile - TxDefaultProfile with transaction ongoing | K01.FR.32 | Not checked yet |
 | `TC_K_29_CS` | Get Charging Profile - EvseId 0 | K09.FR.02, K09.FR.05 | [2.0.1](../conformance/station/v201/TC_K_29_CS.toml), [2.1](../conformance/station/v21/TC_K_29_CS.toml) |

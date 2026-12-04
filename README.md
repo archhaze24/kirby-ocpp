@@ -15,7 +15,7 @@ Two command-line tools for testing OCPP 1.6J, 2.0.1 and 2.1: `kirby-ocpp` emulat
 
 - Any number of stations, OCPP 1.6J, 2.0.1 and 2.1 on one listener, answered with canned replies.
 - Commands to stations, response rules and fault injection, TOML scripts for CI, JSON-line commands on stdin.
-- Station checks: ready-made scripts that test a charging station against 115 of the OCPP 2.0.1 and 124 of the OCPP 2.1 Part 6 charging-station test cases, with JUnit reports ([station checks](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/scenarios.md#station-checks), [coverage](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/station-coverage.md)).
+- Station checks: ready-made scripts that test a charging station against OCPP 2.0.1 and 2.1 Part 6 charging-station test cases, with JUnit reports ([station checks](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/scenarios.md#station-checks), [coverage](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/station-coverage.md)).
 - Relay mode that sits between stations and a real CSMS and shows every frame.
 
 Both validate payloads against the official OCPP JSON schemas, speak `ws://`, `wss://` and mutual TLS, and support security profiles 0 to 3 and the OCPP 1.6 Security Whitepaper. Protocol coverage and deviations: [1.6J](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/OCPP_1.6J_CONFORMANCE.md), [2.0.1](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/OCPP_2.0.1_CONFORMANCE.md), [2.1](https://github.com/archhaze24/kirby-ocpp/blob/main/docs/OCPP_2.1_CONFORMANCE.md).

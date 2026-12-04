@@ -1529,8 +1529,8 @@ Station checks test a charging station. Each one is a [CSMS script](#csms-script
 
 | Directory | Protocol, tags | Checks |
 | --- | --- | --- |
-| `conformance/station/v201/` | OCPP 2.0.1, `station-check`, `ocpp2.0.1` | 115 test cases of OCPP 2.0.1 Edition 4 Part 6 |
-| `conformance/station/v21/` | OCPP 2.1, `station-check`, `ocpp2.1` | 124: the 2.0.1 checks with `ocpp_version = "2.1"`, plus nine smart charging test cases that exist only in OCPP 2.1 Edition 2 Part 6 |
+| `conformance/station/v201/` | OCPP 2.0.1, `station-check`, `ocpp2.0.1` | Test cases of OCPP 2.0.1 Edition 4 Part 6 ([which ones](station-coverage.md)) |
+| `conformance/station/v21/` | OCPP 2.1, `station-check`, `ocpp2.1` | The 2.0.1 checks with `ocpp_version = "2.1"`, plus smart charging test cases that exist only in OCPP 2.1 Edition 2 Part 6 |
 
 - The file name and the script `name` are the test case id (`TC_B_06_CS`); `description` is the test case title.
 - Every check sets `check_schemas = true`: each answer and each CALL of the station while the check runs must be valid against the OCPP schemas ([Schema checks](#schema-checks)).
@@ -1547,7 +1547,7 @@ kirby-csms --listen 0.0.0.0:9000 --no-tui --script conformance/station/v201 --va
 
 1. Configure the station with the URL `ws://<host>:9000/ocpp` and the id `CP-1` (the id is the last path segment, see [Connecting stations](csms.md#connecting-stations)) and OCPP 2.0.1 for `v201`, OCPP 2.1 for `v21`. A station that negotiated another version than the set fails the first check, with a reason that names both versions.
 2. Once `kirby-csms` prints `listening on`, make the station boot: power it on or restart it. Every check starts with `wait_station booted = true` (30 s), and the first one needs a BootNotification that this `kirby-csms` process received: an OCPP 2.x station that only reconnects sends none. The first check waits 30 s for that BootNotification, so make the station boot right after the `listening on` line. A station that takes longer to boot fails `TC_B_01_CS`, whatever the `--timeout`.
-3. The checks run one after another, in file order, on the same station and in the same process. The run ends with `suite: 115/115 scripts passed` and exits like any [script suite](#script-suites): 0 when every check passed, 1 when one failed.
+3. The checks run one after another, in file order, on the same station and in the same process. The run ends with `suite: N/N scripts passed` and exits like any [script suite](#script-suites): 0 when every check passed, 1 when one failed.
 
 `--timeout` bounds each check on its own. The checks that reset the station wait up to 300 s for its next BootNotification, so a station that takes longer than the default 60 s to reboot needs a higher `--timeout`. Against `kirby-ocpp` the whole 2.0.1 set takes about 40 seconds.
 
