@@ -1,0 +1,79 @@
+name = "TC_K_22_CS"
+ocpp_version = "2.1"
+description = "Set Charging Profile - ValidTo"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Needs a station without charging profiles and without a transaction on EVSE evse_id, and
+# local limits above limit_6. Sets an Absolute TxDefaultProfile on EVSE evse_id (limit_6)
+# whose validFrom and startSchedule are 10 s (the max time deviation) before the station's
+# current time, read first from the scheduleStart of a GetCompositeSchedule, and whose validTo
+# is 300 s after it. The composite schedule over 400 s must hold limit_6 at first and a local
+# limit above limit_6 from 300 s on (K01.FR.37). That period starts up to 10 s earlier, the
+# time x that passed since the station time was read; x is counted from that time rather
+# than from startSchedule, because the profile ends at validTo. The check does not wait for
+# validTo to pass, and does not compare scheduleStart with its own clock. Limits are in
+# rate_unit: with W, set limit_6 to 6 A times 230 V per phase. The cleanup clears the profile.
+[vars]
+station = "CP-1"
+evse_id = 1
+profile_id = 2201
+rate_unit = "A"
+limit_6 = 6.0
+number_phases = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "station time read"
+action = "call"
+station = "${station}"
+call = "GetCompositeSchedule"
+payload = { evseId = "${evse_id}", duration = 60, chargingRateUnit = "${rate_unit}" }
+expect_payload = { status = "Accepted" }
+capture = { now = "/schedule/scheduleStart" }
+
+[[steps]]
+name = "validFrom and startSchedule set to the past"
+action = "set_time"
+var = "start"
+base = "${now}"
+offset_s = -10
+
+[[steps]]
+name = "validTo set to 300 s from now"
+action = "set_time"
+var = "valid_to"
+base = "${now}"
+offset_s = 300
+
+[[steps]]
+name = "TxDefaultProfile with validTo set"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = "${evse_id}", chargingProfile = { id = "${profile_id}", stackLevel = 0, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Absolute", validFrom = "${start}", validTo = "${valid_to}", chargingSchedule = [{ id = 1, startSchedule = "${start}", chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}", numberPhases = "${number_phases}" }] }] } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "profile in force only until validTo"
+action = "call"
+station = "${station}"
+call = "GetCompositeSchedule"
+payload = { evseId = "${evse_id}", duration = 400, chargingRateUnit = "${rate_unit}" }
+expect_payload = { status = "Accepted", schedule = { evseId = "${evse_id}", duration = 400, scheduleStart = { "$datetime" = true }, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [
+  { startPeriod = 0, limit = { "$gte" = "${limit_6}", "$lte" = "${limit_6}" } },
+  { startPeriod = { "$gte" = 290, "$lte" = 300 }, limit = { "$gt" = "${limit_6}" } },
+] } }
+
+[[cleanup]]
+name = "TxDefaultProfile cleared"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }
