@@ -47,6 +47,7 @@ tag as the GitHub release notes.
 - The step runner of the emulator web UI offers the OCPP 2.1 token types (`DirectPayment`, `EVCCID`, `NEVI`, `VIN` and the rest) on a 2.1 station; it offered the 2.0.1 list.
 - `kirby-csms --print-config` prints the top-level `protocol` the configuration file declares and leaves it out without one (`null` in JSON); it always printed `ocpp1.6`, although `kirby-csms` serves every protocol its `subprotocol` policy allows.
 - A `reply` step with `must_fire = true` could fail as unused when the scenario ended right after the CSMS command it answers (for example on a `manual_action` that is the last step): the station saw the command before it took the scripted reply. The emulator now handles an incoming CALL before anything that reacts to its frame.
+- The OCPP 2.x emulator could handle a CSMS CALL before the answer to its own CALL that arrived just before it: a TriggerMessage sent right after the CSMS accepted the BootNotification was answered `Accepted`, but the station was not registered yet and dropped the Heartbeat (or other message) it asked for. Answers are now handled in the order they arrived.
 
 ## [0.9.0] - 2026-12-02
 
