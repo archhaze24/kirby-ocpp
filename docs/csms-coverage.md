@@ -9,14 +9,14 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | Block | 2.0.1 cases | 2.0.1 checked | 2.1 cases | 2.1 checked |
 | --- | --- | --- | --- | --- |
 | [A Security](#a-security) | 13 | 0 | 13 | 0 |
-| [B Provisioning](#b-provisioning) | 22 | 17 | 27 | 17 |
+| [B Provisioning](#b-provisioning) | 22 | 17 | 27 | 18 |
 | [C Authorization](#c-authorization) | 16 | 11 | 29 | 11 |
 | [D Local authorization list management](#d-local-authorization-list-management) | 6 | 6 | 6 | 6 |
 | [E Transactions](#e-transactions) | 27 | 26 | 36 | 26 |
 | [F Remote control](#f-remote-control) | 15 | 15 | 16 | 16 |
 | [G Availability](#g-availability) | 10 | 10 | 10 | 10 |
 | [H Reservation](#h-reservation) | 9 | 8 | 9 | 8 |
-| [I Tariff and cost](#i-tariff-and-cost) | 2 | 0 | 12 | 3 |
+| [I Tariff and cost](#i-tariff-and-cost) | 2 | 0 | 12 | 4 |
 | [J Meter values](#j-meter-values) | 9 | 7 | 9 | 7 |
 | [K Smart charging](#k-smart-charging) | 32 | 27 | 45 | 31 |
 | [L Firmware management](#l-firmware-management) | 19 | 0 | 19 | 0 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 13 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 2 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 2 | 0 |
-| All | 251 | 144 | 329 | 153 |
+| All | 251 | 144 | 329 | 155 |
 
 ## A Security
 
@@ -73,7 +73,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_B_42_CSMS` | Set new NetworkConnectionProfile - Accepted | B09.FR.01 | [2.0.1](../conformance/csms/v201/manual/TC_B_42_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_42_CSMS.toml) |
 | `TC_B_44_CSMS` | Set new NetworkConnectionProfile - Failed | B09.FR.03 | [2.0.1](../conformance/csms/v201/manual/TC_B_44_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_44_CSMS.toml) |
 | `TC_B_58_CSMS` | WebSocket Subprotocol validation | none named | Not checked: A scenario cannot offer several WebSocket subprotocols; `kirby-ocpp check --protocol ocpp2.0.1 --ws-subprotocol ocpp0.1` covers the refused offer. |
-| `TC_B_100_CSMS` (2.1 only) | Set new NetworkConnectionProfile - Identity and password | B09.FR.01, B09.FR.14 | Not checked yet |
+| `TC_B_100_CSMS` (2.1 only) | Set new NetworkConnectionProfile - Identity and password | B09.FR.01, B09.FR.14 | [2.1](../conformance/csms/v21/manual/TC_B_100_CSMS.toml) |
 | `TC_B_103_CSMS` (2.1 only) | Reset ImmediateAndResume - With Ongoing Transaction - Resuming Energy Transfer | B13.FR.31 | Not checked yet |
 | `TC_B_104_CSMS` (2.1 only) | Reset ImmediateAndResume - Without ongoing transaction | use case B13 | Not checked yet |
 | `TC_B_105_CSMS` (2.1 only) | Set new NetworkConnectionProfile - Add new NetworkConfiguration using SetVariables | B09.FR.29, B09.FR.30 | Not checked yet |
@@ -222,7 +222,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_I_01_CSMS` | Show EV Driver running total cost during charging - costUpdatedRequest | I02.FR.01 | Not checked yet |
 | `TC_I_02_CSMS` | Show EV Driver Final Total Cost After Charging | I03.FR.02 | Not checked yet |
 | `TC_I_101_CSMS` (2.1 only) | Set Default Tariff - startTimeOfDay, endTimeOfDay | use case I07, I12 | [2.1](../conformance/csms/v21/manual/TC_I_101_CSMS.toml) |
-| `TC_I_102_CSMS` (2.1 only) | Set Default Tariff - TariffMaxElements | use case I07, I11 | Not checked yet |
+| `TC_I_102_CSMS` (2.1 only) | Set Default Tariff - TariffMaxElements | use case I07, I11 | [2.1](../conformance/csms/v21/manual/TC_I_102_CSMS.toml) |
 | `TC_I_105_CSMS` (2.1 only) | Set Default Tariff - TariffConditionsSupported is false | use case I07 | [2.1](../conformance/csms/v21/manual/TC_I_105_CSMS.toml) |
 | `TC_I_106_CSMS` (2.1 only) | Set Default Tariff - validations | use case I07, I09 | Not checked yet |
 | `TC_I_109_CSMS` (2.1 only) | Receive Driver Tariff - Goodflow | I08.FR.01 | Not checked yet |
