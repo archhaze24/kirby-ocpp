@@ -22,12 +22,15 @@ tag as the GitHub release notes.
 - CSMS checks `TC_E_12_CSMS` and `TC_E_19_CSMS` (a transaction started and ended by the parking bay sensor, sent raw) in the 2.0.1 and 2.1 sets.
 - `kirby-csms`: the idTag and token `PARENTAUTH2` is answered like `PARENTAUTH` (`Accepted` with the parent idTag or group `PARENTTAG`), so two tokens share a group.
 - CSMS checks for authorization by group in the 2.0.1 and 2.1 sets: `TC_C_39_CSMS` (a second token of the same group stops the transaction), `TC_C_40_CSMS` and `TC_C_43_CSMS` (tokens from the local authorization list, sent raw), with the variables `group_token`, `group_token2` and `group_id`.
+- CSMS scripts (`kirby-csms --script`): `payload_contains` and `expect_payload` take the match operators of emulator scenarios (`$in`, `$or`, `$contains`, ...); `call` of `wait_call` accepts several action names; `after = "<step name>"` counts only CALLs that arrived after that step started; the new step `expect_no_call` passes when no matching CALL arrives within `within_ms`; `[[cleanup]]` steps run after the main steps whether they passed or failed, at least 10 s even after `--timeout`.
+- `kirby-ocpp-core`: `scenario::match_json` and `scenario::validate_match` expose the match engine of scenarios, and `suite_report` holds the suite report, selection and CI summary helpers of `kirby-ocpp suite`.
 - CSMS checks for clock-aligned meter values in the 2.0.1 and 2.1 sets: `TC_J_01_CSMS` (without a transaction), `TC_J_02_CSMS` (during a transaction) and `TC_J_03_CSMS` (clock-aligned samples in the `Ended` event).
 - Operator CSMS checks `TC_E_29_CSMS`, `TC_E_31_CSMS` and `TC_E_33_CSMS` (GetTransactionStatus after the station was offline, with messages in the queue) in the 2.0.1 and 2.1 sets.
 - The first CSMS checks of test cases that exist only in OCPP 2.1, operator checks in `conformance/csms/v21/manual/`: `TC_F_100_CSMS` (TriggerMessage `CustomTrigger`), `TC_K_100_CSMS` (`maxOfflineDuration`), `TC_K_102_CSMS` (`limitAtSoC`), `TC_K_104_CSMS` (a `PriorityCharging` profile), `TC_K_106_CSMS` (`randomizedDelay`), `TC_K_118_CSMS` (UsePriorityCharging), `TC_I_101_CSMS`, `TC_I_102_CSMS` and `TC_I_105_CSMS` (default tariffs with time-of-day prices), `TC_B_100_CSMS` (a network profile with an identity and a password), `TC_I_106_CSMS` (every tariff element with tax rates, GetTariffs), `TC_I_110_CSMS` (ClearTariffs) and `TC_M_101_CSMS` (an OEM root certificate).
 
 ### Changed
 
+- CSMS scripts: an object in `payload_contains` or `expect_payload` whose keys all start with `$` is now a set of match operators, and an unknown `$` operator is a load error. A script that compared payload keys starting with `$` literally needs the keys changed.
 - The `unknown_station` error of the `kirby-csms` HTTP API names the station (`unknown station CP-9`).
 - `kirby-csms --listen` and `--api-listen` answer a port alone (`--listen 9000`) or a host name (`localhost:9000`) with an example address instead of "invalid socket address syntax".
 - `kirby-ocpp-core`: `config_file::render_blocks_with_protocol` and `render_json_with_protocol` take `Option<&str>`; `None` leaves the top-level `protocol` out (`null` in JSON).
