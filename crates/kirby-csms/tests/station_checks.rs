@@ -315,8 +315,11 @@ impl Run {
     }
 }
 
-/// Most station lines kept for a failure message.
-const STATION_LOG_LINES: usize = 120;
+/// Most station lines kept; a failure message shows the first [`STATION_LOG_HEAD`] and the
+/// last [`STATION_LOG_TAIL`] of them.
+const STATION_LOG_LINES: usize = 4000;
+const STATION_LOG_HEAD: usize = 200;
+const STATION_LOG_TAIL: usize = 60;
 
 /// Collects the station's log lines and a one-line summary of each frame, the newest
 /// [`STATION_LOG_LINES`] of them.
@@ -436,13 +439,22 @@ async fn run_checks(
     handle.shutdown().await.ok();
     join.await.ok();
     station_task.abort();
-    let station_log = station_lines
-        .lock()
-        .unwrap()
-        .iter()
-        .cloned()
-        .collect::<Vec<_>>()
-        .join("\n");
+    let station_log = {
+        let lines = station_lines.lock().unwrap();
+        let head = lines.iter().take(STATION_LOG_HEAD);
+        let skipped = lines
+            .len()
+            .saturating_sub(STATION_LOG_HEAD + STATION_LOG_TAIL);
+        let tail = lines
+            .iter()
+            .skip(STATION_LOG_HEAD.max(lines.len().saturating_sub(STATION_LOG_TAIL)));
+        let gap = (skipped > 0).then(|| format!("... {skipped} lines left out ..."));
+        head.cloned()
+            .chain(gap)
+            .chain(tail.cloned())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
     let report = std::fs::read_to_string(report)
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
