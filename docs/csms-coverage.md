@@ -18,7 +18,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [H Reservation](#h-reservation) | 9 | 8 | 9 | 8 |
 | [I Tariff and cost](#i-tariff-and-cost) | 2 | 0 | 12 | 4 |
 | [J Meter values](#j-meter-values) | 9 | 7 | 9 | 7 |
-| [K Smart charging](#k-smart-charging) | 32 | 27 | 45 | 31 |
+| [K Smart charging](#k-smart-charging) | 32 | 27 | 45 | 32 |
 | [L Firmware management](#l-firmware-management) | 19 | 0 | 19 | 0 |
 | [M ISO 15118 certificate management](#m-iso-15118-certificate-management) | 18 | 15 | 20 | 16 |
 | [N Diagnostics](#n-diagnostics) | 30 | 0 | 36 | 0 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 13 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 2 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 2 | 0 |
-| All | 251 | 144 | 329 | 155 |
+| All | 251 | 144 | 329 | 156 |
 
 ## A Security
 
@@ -292,7 +292,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_K_114_CSMS` (2.1 only) | Renegotiating a Charging Schedule ISO 15118-20 - Initiated by EV | K17.FR.02, K17.FR.03, K17.FR.05, K17.FR.07, K17.FR.08, K17.FR.11 | Not checked yet |
 | `TC_K_115_CSMS` (2.1 only) | ISO 15118-20 Dynamic Control Mode - Success | K17.FR.02, K17.FR.03, K17.FR.05, K17.FR.07, K17.FR.08, K17.FR.11, K17.FR.19, K19.FR.02, K19.FR.03, K19.FR.05, K19.FR.07, K19.FR.08 | Not checked yet |
 | `TC_K_117_CSMS` (2.1 only) | ISO 15118-20 Dynamic Control Mode - Adjusting charging schedule | K20.FR.03 | Not checked yet |
-| `TC_K_118_CSMS` (2.1 only) | Priority Charging - Requesting priority charging remotely | K21.FR.09, K21.FR.10 | Not checked yet |
+| `TC_K_118_CSMS` (2.1 only) | Priority Charging - Requesting priority charging remotely | K21.FR.09, K21.FR.10 | [2.1](../conformance/csms/v21/manual/TC_K_118_CSMS.toml) |
 | `TC_K_121_CSMS` (2.1 only) | Dynamic charging profiles from CSMS - Pull | K28.FR.01, K28.FR.02, K28.FR.07, K28.FR.12 | Not checked yet |
 | `TC_K_126_CSMS` (2.1 only) | ISO 15118-20 Dynamic Control Mode - Sets no charging profile | K19.FR.02, K19.FR.04 | Not checked yet |
 
