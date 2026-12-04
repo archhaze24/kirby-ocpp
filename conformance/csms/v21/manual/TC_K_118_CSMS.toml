@@ -1,0 +1,83 @@
+name = "TC_K_118_CSMS"
+ocpp_version = "2.1"
+description = "Priority Charging - Requesting priority charging remotely"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+# valid_token must be an ISO14443 token the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+# Reusable state EnergyTransferStarted, cable first.
+[[steps]]
+name = "before: plug in the cable"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "before: present the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "before: the CSMS accepts the token"
+action = "expect_reply"
+call = "Authorize"
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "before: energy transfer starts"
+action = "wait_for"
+condition = { kind = "charging_state", evse = 1, state = "Charging" }
+
+[[steps]]
+name = "before: the transaction started"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Started" }
+capture = { transaction_id = "/transactionInfo/transactionId" }
+
+# Main: the station has no priority charging profile, so its answer and the notification that
+# follows are scripted.
+[[steps]]
+name = "the station will accept priority charging"
+action = "reply"
+call = "UsePriorityCharging"
+result = { status = "Accepted" }
+must_fire = true
+
+[[steps]]
+name = "the CSMS asks for priority charging of the transaction"
+action = "manual_action"
+text = "At the CSMS, request priority charging for transaction ${transaction_id} on station ${station_id}."
+call = "UsePriorityCharging"
+match = { transactionId = "${transaction_id}", activate = true }
+example = { transactionId = "${transaction_id}", activate = true }
+
+[[steps]]
+name = "the CSMS answers NotifyPriorityCharging (activated)"
+action = "send_raw"
+call = "NotifyPriorityCharging"
+payload = { transactionId = "${transaction_id}", activated = true }
+
+[[steps]]
+name = "clean up: stop the transaction with the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "clean up: unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "clean up: the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "clean up: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }
