@@ -419,13 +419,14 @@ async fn the_enabled_criterion_follows_the_variable_value() {
             json!({"requestId": 6, "componentCriteria": ["Enabled"]}),
         )
         .await;
-        // Every component is enabled or has no instance-less `Enabled` variable (B08.FR.09),
-        // except ISO 15118, V2X, the 2.1 payment and battery swap components, which are off
-        // by default.
+        // Every component is enabled or has no `Enabled` variable (B08.FR.09), except ISO
+        // 15118, V2X, the 2.1 payment, battery swap and tariff components, which are off by
+        // default (the tariff component has `Enabled` only with instances, all false).
         let disabled = [
             "BatterySwapCtrlr",
             "ISO15118Ctrlr",
             "PaymentCtrlr",
+            "TariffCostCtrlr",
             "V2XChargingCtrlr",
             "WebPaymentsCtrlr",
         ];

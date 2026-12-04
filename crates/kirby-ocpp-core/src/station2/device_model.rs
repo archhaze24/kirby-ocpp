@@ -1650,15 +1650,27 @@ impl DeviceModel {
                         ComponentCriterion::Problem => "Problem",
                     };
                     // A component without the variable meets `Active`, `Available` and
-                    // `Enabled` (B08.FR.07 to FR.09), never `Problem` (B08.FR.10).
-                    let flag = self.specs().find(|s| {
-                        s.scope == target.spec.scope
-                            && s.component == target.spec.component
-                            && s.variable == name
-                            && s.instance.is_none()
-                    });
-                    match flag {
-                        Some(spec) => {
+                    // `Enabled` (B08.FR.07 to FR.09), never `Problem` (B08.FR.10). The
+                    // variable without an instance decides; a component that has it only
+                    // with instances (2.1 `TariffCostCtrlr.Enabled`) meets the criterion when
+                    // one of them is true.
+                    let flags: Vec<&VarSpec> = self
+                        .specs()
+                        .filter(|s| {
+                            s.scope == target.spec.scope
+                                && s.component == target.spec.component
+                                && s.variable == name
+                        })
+                        .collect();
+                    let plain = flags.iter().find(|s| s.instance.is_none());
+                    let deciding: Vec<&VarSpec> = match plain {
+                        Some(spec) => vec![spec],
+                        None => flags,
+                    };
+                    if deciding.is_empty() {
+                        !matches!(criterion, ComponentCriterion::Problem)
+                    } else {
+                        deciding.into_iter().any(|spec| {
                             let flag = Target {
                                 spec,
                                 evse: target.evse,
@@ -1666,8 +1678,7 @@ impl DeviceModel {
                             };
                             self.read(&flag, live)
                                 .is_some_and(|value| value.eq_ignore_ascii_case("true"))
-                        }
-                        None => !matches!(criterion, ComponentCriterion::Problem),
+                        })
                     }
                 })
         };
@@ -2852,6 +2863,37 @@ mod tests {
 
     fn report_text(dm: &DeviceModel, base: ReportBase) -> Vec<ReportData> {
         dm.report_items(base, &live)
+    }
+
+    /// B08.FR.09: a component whose `Enabled` variable exists only with instances (2.1
+    /// `TariffCostCtrlr`) meets the `Enabled` criterion when one of them is true; with every
+    /// instance false it is left out (TC_B_16_CS).
+    #[test]
+    fn instanced_enabled_variables_decide_the_enabled_criterion() {
+        let mut config = config(2);
+        config.protocol = Protocol::V21;
+        let mut dm = DeviceModel::new(&config);
+        let tariff_reported = |dm: &DeviceModel| {
+            dm.report_items_for(&[ComponentCriterion::Enabled], &[], &live)
+                .iter()
+                .any(|row| row.component.name == TARIFF)
+        };
+        assert!(
+            !tariff_reported(&dm),
+            "every TariffCostCtrlr.Enabled is false"
+        );
+        let result = set(
+            &mut dm,
+            comp(TARIFF),
+            var("Enabled", Some("Cost")),
+            "true",
+            None,
+        );
+        assert_eq!(result.attribute_status, SetVariableStatus::Accepted);
+        assert!(
+            tariff_reported(&dm),
+            "TariffCostCtrlr.Enabled[Cost] is true"
+        );
     }
 
     /// Part 2 `VariableCharacteristicsType`: `valuesList` is required for OptionList,
