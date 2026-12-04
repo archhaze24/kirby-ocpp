@@ -413,9 +413,15 @@ fn every_check_is_tagged_named_and_written_for_its_set() {
 }
 
 /// Every 2.1 file is its 2.0.1 twin with the version and the protocol tag swapped (and
-/// `csms-v21-` for `csms-v201-` in a name).
+/// `csms-v21-` for `csms-v201-` in a name), except the checks of test cases that only 2.1
+/// defines.
 #[test]
 fn the_2_1_set_mirrors_the_2_0_1_set() {
+    let only_2_1: std::collections::BTreeSet<String> = test_cases()
+        .into_iter()
+        .filter(|case| case.editions == ["2.1"])
+        .map(|case| format!("{}.toml", case.id))
+        .collect();
     for (v201, v21) in [
         ("v201", "v21"),
         ("v201/manual", "v21/manual"),
@@ -427,7 +433,11 @@ fn the_2_1_set_mirrors_the_2_0_1_set() {
                 .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
                 .collect()
         };
-        assert_eq!(names(v201), names(v21), "{v21} has the files of {v201}");
+        let shared: Vec<String> = names(v21)
+            .into_iter()
+            .filter(|name| !only_2_1.contains(name))
+            .collect();
+        assert_eq!(names(v201), shared, "{v21} has the files of {v201}");
         for file in names(v201) {
             let read = |set: &str| std::fs::read_to_string(checks_dir(set).join(&file)).unwrap();
             let twin = read(v21)
