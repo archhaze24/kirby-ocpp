@@ -809,6 +809,14 @@ pub struct FrameRecord {
     pub frame: Value,
 }
 
+/// A CALLRESULT or CALLERROR from the CSMS that answers one of our CALLs: the connection
+/// names the action only when the answer matched a pending CALL.
+pub(crate) fn is_answer_from_csms(record: &FrameRecord) -> bool {
+    record.direction == Direction::In
+        && record.action.is_some()
+        && matches!(record.frame.get(0).and_then(Value::as_u64), Some(3 | 4))
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;

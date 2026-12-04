@@ -33,6 +33,7 @@ use std::time::Duration;
 
 use futures_util::FutureExt;
 use futures_util::future::{AbortHandle, Abortable};
+use futures_util::stream::FuturesUnordered;
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 
@@ -341,6 +342,13 @@ impl StationActor {
         if generation != self.link.generation {
             return;
         }
+        if matches!(
+            result,
+            Ok(_) | Err(CallError::Rpc { .. } | CallError::Schema(_))
+        ) {
+            // An answer that came over the wire: its frame was counted.
+            self.link.answers_ahead = self.link.answers_ahead.saturating_sub(1);
+        }
         let Some(call) = self.calls.remove(&token) else {
             return;
         };
@@ -423,6 +431,47 @@ impl StationActor {
             }
         }
         ready.sort_by_key(|(token, _, _)| *token);
+        for (token, generation, result) in ready {
+            self.on_call_done(token, generation, result);
+        }
+    }
+
+    /// Wire order for an incoming CALL: answers to our CALLs that arrived before it (counted
+    /// from their frames, `Link::answers_ahead`) are handled first, so a CALL the CSMS sends
+    /// right after accepting our `BootNotification` finds the station registered. The
+    /// connection resolves an answer's reply channel before it reads the next frame, so those
+    /// futures are ready. Answers that arrived after the CALL stay queued.
+    pub(super) fn finish_answers_ahead(&mut self) {
+        if self.link.answers_ahead == 0 {
+            return;
+        }
+        let mut ready = Vec::new();
+        let waiting = FuturesUnordered::new();
+        for mut future in std::mem::take(&mut self.call_results) {
+            match tokio::task::unconstrained(&mut future).now_or_never() {
+                Some(Internal::CallDone {
+                    token,
+                    generation,
+                    result,
+                }) => ready.push((token, generation, result)),
+                Some(other) => waiting.push(std::future::ready(other).boxed()),
+                None => waiting.push(future),
+            }
+        }
+        self.call_results = waiting;
+        // CALLs are answered in the order they were sent, which is token order.
+        ready.sort_by_key(|(token, _, _)| *token);
+        let ahead = self.link.answers_ahead.min(ready.len());
+        for (token, generation, result) in ready.split_off(ahead) {
+            self.call_results.push(
+                std::future::ready(Internal::CallDone {
+                    token,
+                    generation,
+                    result,
+                })
+                .boxed(),
+            );
+        }
         for (token, generation, result) in ready {
             self.on_call_done(token, generation, result);
         }

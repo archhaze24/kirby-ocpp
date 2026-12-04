@@ -134,6 +134,9 @@ pub(crate) struct Link {
     pub(crate) attempts: u32,
     /// A `BootNotification` CALL is in flight.
     pub(crate) boot_in_flight: bool,
+    /// Answers to our CALLs whose frame arrived but whose `CallDone` was not handled yet. An
+    /// incoming CALL handles that many answers first (wire order).
+    pub(crate) answers_ahead: usize,
 }
 
 /// State that persistence restores besides the snapshot.

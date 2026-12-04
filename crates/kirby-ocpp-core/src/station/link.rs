@@ -215,8 +215,16 @@ impl StationActor {
 
     pub(super) fn on_connection_event(&mut self, event: ConnectionEvent) {
         match event {
-            ConnectionEvent::Frame(record) => self.emit_frame(record),
-            ConnectionEvent::Call(call) => self.dispatch_incoming(call),
+            ConnectionEvent::Frame(record) => {
+                if crate::ocpp::frame::is_answer_from_csms(&record) {
+                    self.link.answers_ahead += 1;
+                }
+                self.emit_frame(record);
+            }
+            ConnectionEvent::Call(call) => {
+                self.finish_answers_ahead();
+                self.dispatch_incoming(call);
+            }
             ConnectionEvent::ProtocolWarning(text) => {
                 self.log(LogLevel::Warn, format!("protocol: {text}"));
             }
@@ -266,6 +274,7 @@ impl StationActor {
             self.load.disconnected();
         }
         self.link.boot_in_flight = false;
+        self.link.answers_ahead = 0;
         self.timers.cancel(&TimerKey::Heartbeat);
         self.timers.cancel(&TimerKey::BootRetry);
         self.timers.cancel(&TimerKey::HardReset);

@@ -240,6 +240,49 @@ async fn heartbeats_are_sent_at_the_csms_interval() {
     rig.shutdown().await;
 }
 
+/// The CSMS accepts the boot and sends a TriggerMessage in the very next frame. The station
+/// handles the boot answer first (wire order), so it is registered when the trigger runs and
+/// the Heartbeat it asked for is sent.
+#[tokio::test]
+async fn a_trigger_right_after_the_boot_answer_is_carried_out() {
+    let rig = Rig::start().await;
+    rig.csms.respond("BootNotification", |_| Reply::Silence);
+    rig.station.connect().await.expect("connect");
+    rig.csms
+        .wait_for_call("BootNotification", STEP)
+        .await
+        .expect("a BootNotification");
+    let boot_id = rig
+        .csms
+        .received()
+        .iter()
+        .find(|received| received.action == "BootNotification")
+        .map(|received| received.message_id.clone())
+        .expect("the BootNotification id");
+    // Answers to unknown ids only produce warnings; they keep the station's connection events
+    // queued, so it reads the boot answer and the trigger before it gets to either.
+    for index in 0..200 {
+        rig.csms
+            .send_raw(json!([3, format!("unknown-{index}"), {}]).to_string())
+            .expect("filler sent");
+    }
+    let answer = json!([3, boot_id, {"status": "Accepted", "currentTime": "2026-03-01T12:00:00Z", "interval": 3600}]);
+    rig.csms
+        .send_raw(answer.to_string())
+        .expect("boot answer sent");
+    rig.csms
+        .send_raw(
+            json!([2, "trigger-after-boot", "TriggerMessage", {"requestedMessage": "Heartbeat"}])
+                .to_string(),
+        )
+        .expect("trigger sent");
+    rig.csms
+        .wait_for_call("Heartbeat", STEP)
+        .await
+        .expect("the triggered Heartbeat");
+    rig.shutdown().await;
+}
+
 #[tokio::test]
 async fn heartbeat_command_returns_the_csms_time() {
     let mut rig = Rig::start().await;

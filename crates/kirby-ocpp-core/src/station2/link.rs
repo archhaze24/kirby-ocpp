@@ -167,17 +167,6 @@ fn userinfo_escape(text: &str) -> String {
 }
 
 /// The CSMS clock against the station clock, for logs. The system clock is never set.
-/// A CALLRESULT or CALLERROR from the CSMS that answers one of our CALLs: the connection
-/// names the action only when it matched a pending CALL.
-fn is_answer_to_us(record: &crate::ocpp::frame::FrameRecord) -> bool {
-    record.direction == crate::ocpp::frame::Direction::In
-        && record.action.is_some()
-        && matches!(
-            record.frame.get(0).and_then(serde_json::Value::as_u64),
-            Some(3 | 4)
-        )
-}
-
 fn describe_offset(offset: chrono::Duration) -> String {
     let direction = if offset.num_milliseconds() >= 0 {
         "ahead"
@@ -492,7 +481,7 @@ impl Station2Actor {
     pub(super) fn on_connection_event(&mut self, event: ConnectionEvent) {
         match event {
             ConnectionEvent::Frame(record) => {
-                if is_answer_to_us(&record) {
+                if crate::ocpp::frame::is_answer_from_csms(&record) {
                     self.link.answers_ahead += 1;
                 }
                 self.emit_frame(record);
