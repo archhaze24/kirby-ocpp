@@ -1,0 +1,44 @@
+name = "TC_B_20_CS"
+ocpp_version = "2.0.1"
+description = "Reset Charging Station - Without ongoing transaction - OnIdle"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Needs a station without a transaction. Each connector may report its state with a
+# StatusNotification or a NotifyEvent; one report is checked.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "station reset OnIdle"
+action = "call"
+station = "${station}"
+call = "Reset"
+payload = { type = "OnIdle" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "station booted again"
+action = "wait_call"
+station = "${station}"
+call = "BootNotification"
+after = "station reset OnIdle"
+timeout_ms = 300000
+
+[[steps]]
+name = "connector reported available"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "station booted again"
+payload_contains = { "$or" = [
+  { connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector" }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 60000

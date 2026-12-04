@@ -1,0 +1,49 @@
+name = "TC_B_06_CS"
+ocpp_version = "2.0.1"
+description = "Get Variables - single value"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Configuration State: OCPPCommCtrlr.OfflineThreshold is 300. The check reads the value the
+# station holds, sets 300 and puts the old value back in the cleanup.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "OfflineThreshold read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { offline_threshold = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "OfflineThreshold set to 300"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeValue = "300" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }
+
+[[steps]]
+name = "OfflineThreshold read as 300"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeType = "Actual" }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted", attributeType = { "$or" = [{ "$exists" = false }, "Actual"] }, attributeValue = "300", component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeStatusInfo = { "$or" = [{ "$exists" = false }, { reasonCode = "NoError" }] } }] }
+
+[[cleanup]]
+name = "OfflineThreshold restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeValue = "${offline_threshold}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }

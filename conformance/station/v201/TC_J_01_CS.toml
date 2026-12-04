@@ -1,0 +1,109 @@
+name = "TC_J_01_CS"
+ocpp_version = "2.0.1"
+description = "Clock-aligned Meter Values - No transaction ongoing"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Needs a station with an energy meter and without a transaction. Configuration State:
+# AlignedDataCtrlr.Interval is aligned_interval (seconds) and AlignedDataCtrlr.Measurands is
+# Energy.Active.Import.Register; both are read, set and restored. Three MeterValues are
+# checked, each wait takes up to 60 s: with an aligned_interval above 20 s raise the waits.
+# The intervals between the timestamps are not checked.
+[vars]
+station = "CP-1"
+aligned_interval = "10"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "aligned interval read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AlignedDataCtrlr" }, variable = { name = "Interval" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { interval_before = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "aligned measurands read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AlignedDataCtrlr" }, variable = { name = "Measurands" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { measurands_before = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "aligned measurands set"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "AlignedDataCtrlr" }, variable = { name = "Measurands" }, attributeValue = "Energy.Active.Import.Register" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }
+
+[[steps]]
+name = "aligned interval set"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "AlignedDataCtrlr" }, variable = { name = "Interval" }, attributeValue = "${aligned_interval}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }
+
+[[steps]]
+name = "first clock-aligned meter values"
+action = "wait_call"
+station = "${station}"
+call = "MeterValues"
+after = "aligned interval set"
+payload_contains = { meterValue = { "$every" = { sampledValue = { "$every" = { "$or" = [
+  { context = "Sample.Clock", location = { "$exists" = false } },
+  { context = "Sample.Clock", location = { "$ne" = "EV" } },
+  { context = "Sample.Clock", measurand = "SoC" },
+] }, "$contains" = [{ measurand = { "$or" = [{ "$exists" = false }, "Energy.Active.Import.Register"] } }] } } } }
+timeout_ms = 60000
+
+[[steps]]
+name = "second clock-aligned meter values"
+action = "wait_call"
+station = "${station}"
+call = "MeterValues"
+after = "aligned interval set"
+payload_contains = { meterValue = { "$every" = { sampledValue = { "$every" = { "$or" = [
+  { context = "Sample.Clock", location = { "$exists" = false } },
+  { context = "Sample.Clock", location = { "$ne" = "EV" } },
+  { context = "Sample.Clock", measurand = "SoC" },
+] }, "$contains" = [{ measurand = { "$or" = [{ "$exists" = false }, "Energy.Active.Import.Register"] } }] } } } }
+timeout_ms = 60000
+
+[[steps]]
+name = "third clock-aligned meter values"
+action = "wait_call"
+station = "${station}"
+call = "MeterValues"
+after = "aligned interval set"
+payload_contains = { meterValue = { "$every" = { sampledValue = { "$every" = { "$or" = [
+  { context = "Sample.Clock", location = { "$exists" = false } },
+  { context = "Sample.Clock", location = { "$ne" = "EV" } },
+  { context = "Sample.Clock", measurand = "SoC" },
+] }, "$contains" = [{ measurand = { "$or" = [{ "$exists" = false }, "Energy.Active.Import.Register"] } }] } } } }
+timeout_ms = 60000
+
+[[cleanup]]
+name = "aligned interval restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "AlignedDataCtrlr" }, variable = { name = "Interval" }, attributeValue = "${interval_before}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }
+
+[[cleanup]]
+name = "aligned measurands restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "AlignedDataCtrlr" }, variable = { name = "Measurands" }, attributeValue = "${measurands_before}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }

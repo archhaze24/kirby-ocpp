@@ -1,0 +1,28 @@
+# Why a charging-station test case of test-cases.toml has no check in conformance/station/. A
+# case that is neither checked nor listed here has no check yet. docs/station-coverage.md is
+# generated from both files and the checks; a test keeps them in step.
+
+[[not_checked]]
+reason = "Needs the server set up for Basic Authentication or TLS, or a change of security profile; station checks run against a plain WebSocket server"
+cases = [
+    "TC_A_01_CS", "TC_A_04_CS", "TC_A_05_CS", "TC_A_06_CS", "TC_A_07_CS", "TC_A_19_CS",
+    "TC_A_20_CS", "TC_A_21_CS", "TC_A_22_CS", "TC_M_30_CS", "TC_M_31_CS",
+]
+
+[[not_checked]]
+reason = "Needs the connection to the station lost for a while; scripts have no step that drops or refuses it"
+cases = [
+    "TC_B_51_CS", "TC_B_52_CS", "TC_B_57_CS", "TC_C_21_CS", "TC_C_22_CS", "TC_C_23_CS",
+    "TC_C_24_CS", "TC_C_25_CS", "TC_C_26_CS", "TC_E_40_CS", "TC_E_43_CS", "TC_E_44_CS",
+    "TC_E_45_CS", "TC_K_100_CS", "TC_N_22_CS", "TC_N_23_CS", "TC_Q_128_CS",
+]
+
+[[not_checked]]
+reason = "Needs an EV that communicates with the station over ISO 15118"
+cases = [
+    "TC_C_50_CS", "TC_C_51_CS", "TC_C_52_CS", "TC_C_53_CS", "TC_C_54_CS", "TC_C_55_CS",
+    "TC_E_46_CS", "TC_K_56_CS", "TC_K_57_CS", "TC_K_58_CS", "TC_K_113_CS", "TC_K_114_CS",
+    "TC_K_115_CS", "TC_K_116_CS", "TC_M_26_CS", "TC_M_27_CS", "TC_M_28_CS", "TC_M_29_CS",
+    "TC_M_100_CS", "TC_Q_101_CS", "TC_Q_102_CS", "TC_Q_103_CS", "TC_Q_104_CS", "TC_Q_107_CS",
+    "TC_Q_130_CS",
+]
