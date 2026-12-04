@@ -450,6 +450,51 @@ async fn disable_post_authorize_refuses_a_listed_entry_without_asking() {
     rig.stop().await;
 }
 
+/// A `RequestStartTransaction` for `id` on EVSE 1.
+fn remote_start(id: &str) -> Value {
+    json!({"idToken": token(id), "remoteStartId": 58, "evseId": 1})
+}
+
+#[tokio::test]
+async fn a_remote_start_refuses_a_listed_entry_without_asking() {
+    let rig = rig_with_list(&[entry("INVALID", "Invalid")]).await;
+    rig.set_variable("AuthCtrlr", "LocalPreAuthorize", "true")
+        .await;
+    rig.set_variable("LocalAuthListCtrlr", "DisablePostAuthorize", "true")
+        .await;
+    let _ = rig
+        .call("RequestStartTransaction", remote_start("INVALID"))
+        .await;
+    // Everything the station does for the request is done once it handled a later command.
+    rig.send(Command2::Heartbeat).await;
+    // F01.FR.01: as for a local presentation, the list decides (C14.FR.03 is off).
+    assert_eq!(rig.calls("Authorize").len(), 0);
+    assert!(
+        rig.station
+            .snapshot()
+            .evse(1)
+            .expect("EVSE")
+            .transaction
+            .is_none()
+    );
+    rig.stop().await;
+}
+
+#[tokio::test]
+async fn a_remote_start_takes_an_accepted_listed_token_without_asking() {
+    let rig = rig_with_list(&[entry("LISTED", "Accepted")]).await;
+    rig.set_variable("AuthCtrlr", "LocalPreAuthorize", "true")
+        .await;
+    let reply = rig
+        .call("RequestStartTransaction", remote_start("LISTED"))
+        .await;
+    assert_eq!(reply["status"], "Accepted");
+    rig.wait_event("Started").await;
+    // F01.FR.01 with C14.FR.02: no Authorize for an Accepted entry.
+    assert_eq!(rig.calls("Authorize").len(), 0);
+    rig.stop().await;
+}
+
 // ---- the list beats the cache ------------------------------------------------------------
 
 #[tokio::test]
@@ -594,6 +639,8 @@ async fn offline_a_listed_accepted_token_wins_over_a_cached_refusal() {
 #[tokio::test]
 async fn online_a_listed_token_does_not_start_from_the_cache() {
     let rig = Rig::new().await;
+    rig.set_variable("AuthCtrlr", "LocalPreAuthorize", "true")
+        .await;
     rig.send(bare("CARD")).await;
     assert_eq!(rig.calls("Authorize").len(), 1);
     // Control: a cached `Accepted` token starts without a new `Authorize`.

@@ -365,6 +365,7 @@ async fn tariff_driver_cache_assignment_and_transaction_cleanup() {
     let dir = tempfile::tempdir().unwrap();
     let (station, task) = boot(&csms, dir.path(), Protocol::V21).await;
     enable(&csms, false).await;
+    set_variables(&csms, &[("AuthCtrlr", "LocalPreAuthorize", None, "true")]).await;
     send(
         &station,
         Command2::Authorize {
@@ -1164,7 +1165,7 @@ async fn tariff_review_ordinary_settle_caps_billed_energy() {
 }
 
 #[tokio::test]
-async fn tariff_review_transaction_end_clears_refreshed_driver_tariff() {
+async fn tariff_review_transaction_end_clears_cached_driver_tariff() {
     let csms = v21_csms().await;
     csms.respond("Authorize", |_| {
         Reply::Result(json!({"idTokenInfo":{"status":"Accepted"},"tariff":energy("A", 1.0)}))
@@ -1195,10 +1196,20 @@ async fn tariff_review_transaction_end_clears_refreshed_driver_tariff() {
     present(&station, "TAG", IdTokenType::Local).await;
     let started = event(&csms, mark, "eventType", "Started").await;
     assert_eq!(started["transactionInfo"]["tariffId"], "A");
-    assert_eq!(
-        get(&csms, 0).await["tariffAssignments"][2],
-        json!({"tariffId":"B","tariffKind":"DriverTariff","idTokens":["TAG"]})
+    // I08.FR.05: while the token is valid in the cache, no new tariff is requested.
+    assert!(
+        csms.calls_since(mark)
+            .iter()
+            .all(|entry| entry.action != "Authorize")
     );
+    let assignments = get(&csms, 0).await["tariffAssignments"].clone();
+    let ids: Vec<&str> = assignments
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|a| a["tariffId"].as_str())
+        .collect();
+    assert!(ids.contains(&"A") && !ids.contains(&"B"), "{assignments}");
     end(&csms, &station).await;
     assert_eq!(
         get(&csms, 0).await["tariffAssignments"],

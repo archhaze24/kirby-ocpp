@@ -327,6 +327,8 @@ async fn clear_cache_is_accepted_and_rejected_when_the_cache_is_off() {
 #[tokio::test]
 async fn clear_cache_forgets_tokens() {
     let rig = Rig::new().await;
+    rig.set_variable("AuthCtrlr", "LocalPreAuthorize", "true")
+        .await;
     let authorize = || Command2::Authorize {
         id_token: "CARD".to_owned(),
         token_type: IdTokenType::Iso14443,
@@ -969,6 +971,31 @@ async fn remote_start_with_the_ev_connected_starts_a_transaction() {
     // A central token is not authorized by the station.
     assert_eq!(rig.calls("Authorize").len(), 0);
     rig.stop().await;
+}
+
+#[tokio::test]
+async fn a_remote_start_before_the_cable_is_reported_at_the_plug_in() {
+    for start_point in ["PowerPathClosed", "EVConnected"] {
+        let rig = Rig::new().await;
+        rig.set_variable("TxCtrlr", "TxStartPoint", start_point)
+            .await;
+        let reply = rig
+            .call(
+                "RequestStartTransaction",
+                start_body(Some(1), "REMOTE", "Central", 43),
+            )
+            .await;
+        assert_eq!(reply["status"], "Accepted");
+        rig.send(Command2::PlugIn { evse: 1 }).await;
+        // F02.FR.21: the next TransactionEvent says RemoteStart, not CablePluggedIn.
+        let started = rig.wait_event("Started").await;
+        assert_eq!(started["triggerReason"], "RemoteStart", "{start_point}");
+        assert_eq!(
+            started["transactionInfo"]["remoteStartId"], 43,
+            "{start_point}"
+        );
+        rig.stop().await;
+    }
 }
 
 #[tokio::test]

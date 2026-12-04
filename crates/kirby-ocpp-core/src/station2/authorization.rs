@@ -87,9 +87,9 @@ pub(crate) struct AuthState {
 /// What a decision is for: a local presentation may use the cache instead of asking the CSMS.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ask {
-    /// Cached `Accepted` tokens are not sent to the CSMS first (C12.FR.02).
+    /// With `LocalPreAuthorize`, cached `Accepted` tokens are not sent to the CSMS (C12).
     CacheFirst,
-    /// An online station always sends `Authorize` (F01.FR.01).
+    /// An online station always sends `Authorize`.
     Always,
 }
 
@@ -262,27 +262,24 @@ impl Station2Actor {
     pub(super) fn authorize(
         &mut self,
         token: IdTokenRef,
-        evse: Option<u32>,
         cont: impl FnOnce(&mut Self, AuthDecision) + Send + 'static,
     ) {
-        self.authorize_with(token, evse, Ask::CacheFirst, cont);
+        self.authorize_with(token, Ask::CacheFirst, cont);
     }
 
-    /// Like [`Self::authorize`], but an online station asks the CSMS even for a cached token
-    /// (`RequestStartTransaction` with `AuthorizeRemoteStart`, F01.FR.01).
+    /// Like [`Self::authorize`], but an online station asks the CSMS even for a listed or
+    /// cached token (battery swap, card payment).
     pub(super) fn authorize_asking_csms(
         &mut self,
         token: IdTokenRef,
-        evse: Option<u32>,
         cont: impl FnOnce(&mut Self, AuthDecision) + Send + 'static,
     ) {
-        self.authorize_with(token, evse, Ask::Always, cont);
+        self.authorize_with(token, Ask::Always, cont);
     }
 
     fn authorize_with(
         &mut self,
         token: IdTokenRef,
-        evse: Option<u32>,
         ask: Ask,
         cont: impl FnOnce(&mut Self, AuthDecision) + Send + 'static,
     ) {
@@ -333,14 +330,14 @@ impl Station2Actor {
             }
         }
         // A listed token never takes the cache shortcut: the list has priority (C14.FR.01).
+        // Online, an `Accepted` entry starts without `Authorize` only with LocalPreAuthorize
+        // (use case C12); the CSMS checks the token in the TransactionEvent (C12.FR.03).
         let cached = if listed.is_some() { None } else { cached };
         if ask == Ask::CacheFirst
+            && self.local_pre_authorize()
             && let Some(entry) = cached.filter(|e| e.status == ACCEPTED)
         {
             let decision = self.tariff_authorization(&token, None, entry.tariff);
-            if self.local_pre_authorize() && matches!(decision, AuthDecision::Accepted(..)) {
-                self.refresh_cached(token, evse);
-            }
             cont(self, decision);
             return;
         }
@@ -441,40 +438,6 @@ impl Station2Actor {
         AuthDecision::Offline { accepted, tariff }
     }
 
-    /// `LocalPreAuthorize`: the transaction starts from the cache, and the CSMS is asked all
-    /// the same; an answer other than `Accepted` is handled like one in a
-    /// `TransactionEventResponse`.
-    fn refresh_cached(&mut self, token: IdTokenRef, evse: Option<u32>) {
-        let request = AuthorizeRequest {
-            id_token: wire_token(&token),
-            certificate: None,
-            iso15118_certificate_hash_data: None,
-            custom_data: None,
-        };
-        self.call::<Authorize>(Origin2::Station, &request, move |actor, result| {
-            let Ok(response) = result else {
-                return;
-            };
-            let tariff = response.tariff.filter(|_| actor.local_tariffs_enabled());
-            actor.cache_store(&token, &response.id_token_info, tariff.as_ref());
-            let accepted = response.id_token_info.status == AuthorizationStatus::Accepted;
-            let tariff_failed = accepted && !actor.apply_driver_tariff(&token, tariff);
-            if (!accepted || tariff_failed)
-                && let Some(evse) = evse
-                && actor.authorized_token(evse) == Some(&token)
-            {
-                if tariff_failed
-                    && !actor.stop_tx_on_invalid_id()
-                    && let Some(tx) = actor.active_tx_mut(evse)
-                {
-                    tx.authorized = false;
-                    actor.mark_dirty();
-                }
-                actor.apply_invalid_id(evse);
-            }
-        });
-    }
-
     // ---- idTokenInfo of a TransactionEventResponse (E05, C15) ---------------------
 
     /// An `idTokenInfo` arrived in a `TransactionEventResponse` for the transaction
@@ -542,11 +505,16 @@ impl Station2Actor {
 
     /// `StopTxOnInvalidId` (C15.FR.03/04/06). With it set the transaction engine ends the
     /// transaction or only stops the energy, depending on the stop points; without it the
-    /// energy stops and the transaction stays open.
+    /// energy stops and the transaction stays open, unauthorized: nothing but a new
+    /// authorization starts the energy again (a raised transaction limit does not).
     fn apply_invalid_id(&mut self, evse: u32) {
         if self.stop_tx_on_invalid_id() {
             self.on_deauthorized(evse, TriggerReason::Deauthorized, StopReason::DeAuthorized);
         } else {
+            if let Some(tx) = self.active_tx_mut(evse) {
+                tx.authorized = false;
+                self.mark_dirty();
+            }
             self.set_charging_state_internal(
                 evse,
                 ChargingState::SuspendedEvse,
@@ -590,7 +558,7 @@ impl Station2Actor {
             return;
         }
         let presented = token.clone();
-        self.authorize(token, Some(picked.0), move |actor, decision| {
+        self.authorize(token, move |actor, decision| {
             actor.finish_presentation(picked, presented, decision, reply);
         });
     }
@@ -615,33 +583,29 @@ impl Station2Actor {
             return;
         }
         let presented = token.clone();
-        self.authorize(
-            token,
-            picked.as_ref().ok().map(|(evse, _)| *evse),
-            move |actor, decision| {
-                if actor.is_master_pass(&presented, &decision) {
-                    actor.stop_all_by_master_pass(&presented);
-                    // The requester may have gone away; nothing to do about that.
-                    let _ = reply.send(Ok(Outcome2::Done));
-                    return;
+        self.authorize(token, move |actor, decision| {
+            if actor.is_master_pass(&presented, &decision) {
+                actor.stop_all_by_master_pass(&presented);
+                // The requester may have gone away; nothing to do about that.
+                let _ = reply.send(Ok(Outcome2::Done));
+                return;
+            }
+            if let Some(evse) = stop_evse
+                && actor.token_ends_authorization(evse, &presented, group.as_deref())
+            {
+                actor.forget_driver_tariff(&presented);
+                actor.on_stopped_by_token(evse, presented);
+                let _ = reply.send(Ok(Outcome2::Done));
+                return;
+            }
+            // C25.FR.22: a web payment in progress holds the EVSE for local starts.
+            match picked.and_then(|picked| actor.web_payment_hold(picked.0).map(|()| picked)) {
+                Ok(picked) => actor.finish_presentation(picked, presented, decision, reply),
+                Err(error) => {
+                    let _ = reply.send(Err(error));
                 }
-                if let Some(evse) = stop_evse
-                    && actor.token_ends_authorization(evse, &presented, group.as_deref())
-                {
-                    actor.forget_driver_tariff(&presented);
-                    actor.on_stopped_by_token(evse, presented);
-                    let _ = reply.send(Ok(Outcome2::Done));
-                    return;
-                }
-                // C25.FR.22: a web payment in progress holds the EVSE for local starts.
-                match picked.and_then(|picked| actor.web_payment_hold(picked.0).map(|()| picked)) {
-                    Ok(picked) => actor.finish_presentation(picked, presented, decision, reply),
-                    Err(error) => {
-                        let _ = reply.send(Err(error));
-                    }
-                }
-            },
-        );
+            }
+        });
     }
 
     /// Whether an accepted `decision` for `token` names the group `MasterPassGroupId`: from

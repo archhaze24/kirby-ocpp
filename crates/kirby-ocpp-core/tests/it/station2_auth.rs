@@ -169,6 +169,8 @@ async fn with_authorization_off_no_authorize_is_sent() {
 #[tokio::test]
 async fn a_cached_token_is_not_asked_again_and_the_event_carries_it() {
     let rig = Rig::new().await;
+    rig.set_variable("AuthCtrlr", "LocalPreAuthorize", "true")
+        .await;
     rig.send(Command2::PlugIn { evse: 1 }).await;
     rig.send(card(1, "CARD")).await;
     wait_running(&rig, 1).await;
@@ -191,6 +193,8 @@ async fn a_cached_token_is_not_asked_again_and_the_event_carries_it() {
 #[tokio::test]
 async fn a_cache_entry_expires_with_its_date() {
     let rig = Rig::new().await;
+    rig.set_variable("AuthCtrlr", "LocalPreAuthorize", "true")
+        .await;
     let clock = rig.clock.clone();
     rig.csms.respond("Authorize", move |_| {
         let expiry = (kirby_ocpp_core::Clock::now_utc(&clock) + Duration::seconds(60))
@@ -207,14 +211,31 @@ async fn a_cache_entry_expires_with_its_date() {
 }
 
 #[tokio::test]
-async fn local_pre_authorize_starts_from_the_cache_and_asks_anyway() {
+async fn without_local_pre_authorize_a_cached_token_is_asked_again() {
+    let rig = Rig::new().await;
+    rig.send(bare("CARD")).await;
+    assert_eq!(rig.calls("Authorize").len(), 1);
+    // LocalPreAuthorize is false by default: online, the cache does not replace the CSMS
+    // (use case C12 needs LocalPreAuthorize true).
+    rig.send(card(1, "CARD")).await;
+    let asked = rig.wait_calls("Authorize", 2).await;
+    assert_eq!(asked.len(), 2);
+    rig.stop().await;
+}
+
+#[tokio::test]
+async fn with_local_pre_authorize_a_cached_token_starts_without_authorize() {
     let rig = Rig::new().await;
     rig.set_variable("AuthCtrlr", "LocalPreAuthorize", "true")
         .await;
+    rig.send(Command2::PlugIn { evse: 1 }).await;
     rig.send(bare("CARD")).await;
-    let _ = rig.send_result(card(1, "CARD")).await;
-    let asked = rig.wait_calls("Authorize", 2).await;
-    assert_eq!(asked.len(), 2);
+    rig.send(card(1, "CARD")).await;
+    wait_running(&rig, 1).await;
+    // Use case C12: no Authorize is sent, before or after the start; the CSMS checks the
+    // token in the TransactionEvent.
+    rig.wait_events("Started", 1).await;
+    assert_eq!(rig.calls("Authorize").len(), 1);
     rig.stop().await;
 }
 

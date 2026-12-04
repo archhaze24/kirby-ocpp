@@ -97,6 +97,11 @@ impl Rig {
     }
 
     async fn set_master_group(&self, value: &str) {
+        self.set_auth_variable("MasterPassGroupId", value).await;
+    }
+
+    /// Sets the `AuthCtrlr` variable `name` to `value`.
+    async fn set_auth_variable(&self, name: &str, value: &str) {
         self.send(Command2::SetVariable {
             component: Component {
                 evse: None,
@@ -105,7 +110,7 @@ impl Rig {
                 custom_data: None,
             },
             variable: Variable {
-                name: "MasterPassGroupId".to_owned(),
+                name: name.to_owned(),
                 instance: None,
                 custom_data: None,
             },
@@ -274,6 +279,8 @@ async fn a_master_pass_from_the_cache_ends_transactions_without_asking_again() {
     for protocol in VERSIONS {
         let rig = Rig::new(protocol).await;
         rig.set_master_group(MASTER_GROUP).await;
+        // Online, the cache answers only with LocalPreAuthorize (use case C12).
+        rig.set_auth_variable("LocalPreAuthorize", "true").await;
         rig.start_on(1, "CARD1").await;
         // The bare `Authorize` fills the cache with the group of the token.
         rig.send(Command2::Authorize {

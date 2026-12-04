@@ -433,82 +433,27 @@ async fn tx_limit_time_is_reported_while_already_suspended() {
 }
 
 #[tokio::test]
-async fn tx_limit_raise_keeps_energy_off_after_tariff_deauthorization() {
+async fn tx_limit_raise_keeps_energy_off_after_deauthorization() {
     let s = Session::new(Protocol::V21).await;
-    s.set_variable("AuthCacheCtrlr", "Enabled", "true").await;
-    s.set_variable("AuthCtrlr", "LocalPreAuthorize", "true")
-        .await;
     s.set_variable("TxCtrlr", "StopTxOnInvalidId", "false")
         .await;
-    super::station2_tariff::enable(&s.csms, false).await;
     super::station2_priority::set_profile(
         &s.csms,
         0,
         &super::station2_priority::absolute(&SystemClock, 1, "PriorityCharging", 7000.0),
     )
     .await;
-    let valid = json!({
-        "idTokenInfo": {"status": "Accepted"},
-        "tariff": {
-            "tariffId": "driver", "currency": "USD",
-            "energy": {"prices": [{"priceKwh": 1.0}]}
-        }
-    });
-    let mut invalid = valid.clone();
-    invalid["tariff"]["energy"]["prices"][0]["conditions"] = json!({});
-    s.csms
-        .respond("Authorize", move |_| Reply::Result(valid.clone()));
-    s.send(Command2::Authorize {
-        id_token: "TAG".to_owned(),
-        token_type: IdTokenType::Local,
-    })
-    .await;
-    s.csms.respond("Authorize", |_| Reply::Silence);
+    // C15: the CSMS reports the token as invalid in the answer to the Started event; with
+    // StopTxOnInvalidId false the energy stops and the transaction stays open.
+    s.started_answer(json!({"idTokenInfo": {"status": "Invalid"}}));
     let mark = s.csms.mark();
-    s.send(Command2::PlugIn { evse: 1 }).await;
-    s.send(Command2::PresentToken {
-        evse: Some(1),
-        id_token: "TAG".to_owned(),
-        token_type: IdTokenType::Local,
-    })
-    .await;
-    wait_snapshot(&s.station, "charging with the cached tariff", |snapshot| {
-        snapshot.evse(1).is_some_and(|evse| {
-            evse.tariff_id.as_deref() == Some("driver")
-                && evse
-                    .transaction
-                    .as_ref()
-                    .is_some_and(|tx| tx.charging_state == ChargingState::Charging)
-        })
-    })
-    .await;
-    assert_eq!(
-        s.send(Command2::SetPriorityCharging {
-            evse: 1,
-            activate: true
-        })
-        .await,
-        Outcome2::Done
-    );
-    s.csms
-        .wait_for_call_after(mark, "Authorize", |_| true, STEP)
-        .await
-        .unwrap();
-    let refresh = s
-        .csms
-        .calls_since(mark)
-        .into_iter()
-        .find(|call| call.action == "Authorize")
-        .expect("cached authorization refresh");
-    let mark = s.csms.mark();
-    s.csms
-        .send_raw(json!([3, refresh.message_id, invalid]).to_string())
-        .unwrap();
+    s.start().await;
     s.event(mark, |event| {
         event["triggerReason"] == "ChargingStateChanged"
             && event["transactionInfo"]["chargingState"] == "SuspendedEVSE"
     })
     .await;
+    let mark = s.csms.mark();
     s.sample_answer(json!({"transactionLimit": {"maxEnergy": 0.0}}))
         .await;
     s.trigger(mark, ENERGY_LIMIT).await;

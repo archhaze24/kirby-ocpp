@@ -689,7 +689,7 @@ impl Station2Actor {
                 return;
             }
         }
-        self.authorize_asking_csms(token.clone(), None, move |actor, decision| {
+        self.authorize_asking_csms(token.clone(), move |actor, decision| {
             let answer = match decision {
                 AuthDecision::Accepted(..) | AuthDecision::Offline { accepted: true, .. } => {
                     if actor.swap.session.is_some() {

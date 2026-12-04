@@ -140,7 +140,9 @@ impl Station2Actor {
         self.tx
             .remote_authorizing
             .insert(evse, Some(remote_start_id));
-        self.authorize_asking_csms(token, Some(evse), move |actor, decision| {
+        // F01.FR.01: as for a local presentation, with the Local Authorization List, the
+        // cache and `Authorize`.
+        self.authorize(token, move |actor, decision| {
             let presented = &start.token;
             if actor.tx.remote_authorizing.remove(&evse).flatten() != Some(remote_start_id) {
                 actor.forget_driver_tariff(presented);

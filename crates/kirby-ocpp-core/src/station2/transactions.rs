@@ -1578,6 +1578,12 @@ impl Station2Actor {
             ),
             None => (None, None, None, AuthorizationTariff::Default),
         };
+        // F02.FR.21: the first event after a RequestStartTransaction says RemoteStart.
+        let trigger = if remote_start_id.is_some() {
+            TriggerReason::RemoteStart
+        } else {
+            trigger
+        };
         let spec = StartSpec {
             token,
             remote_start_id,
@@ -2608,7 +2614,8 @@ mod tests {
         assert_eq!(
             summary(&a),
             [
-                row("Started", "CablePluggedIn", 0, Some("EVConnected")),
+                // F02.FR.21: the first event after a remote start says RemoteStart.
+                row("Started", "RemoteStart", 0, Some("EVConnected")),
                 row("Updated", "ChargingStateChanged", 1, Some("Charging")),
             ]
         );

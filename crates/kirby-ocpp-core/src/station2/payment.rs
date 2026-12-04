@@ -538,7 +538,7 @@ impl Station2Actor {
                 });
             } else {
                 // Offline: the offline rules decide (C12, C15); the CSMS never sees the card.
-                self.authorize_asking_csms(token, Some(picked.0), move |actor, decision| {
+                self.authorize_asking_csms(token, move |actor, decision| {
                     actor
                         .finish_card_payment(picked, presented, decision, false, settlement, reply);
                 });
