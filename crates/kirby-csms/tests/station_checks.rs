@@ -65,7 +65,7 @@ const SETS: [(&str, Protocol, &str, bool); 4] = [
 
 /// The blocks that have a test below that runs their checks. A check of another block fails
 /// the lint until its block gets a test.
-const BLOCK_TESTS: [char; 7] = ['B', 'C', 'D', 'E', 'G', 'J', 'P'];
+const BLOCK_TESTS: [char; 11] = ['B', 'C', 'D', 'E', 'F', 'G', 'H', 'J', 'K', 'M', 'P'];
 
 /// Longest `kirby-csms` may take to start listening.
 const START_WAIT: Duration = Duration::from_secs(30);
@@ -541,6 +541,26 @@ async fn the_j_checks_pass_in_both_orders() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_p_checks_pass_in_both_orders() {
     block_test('P').await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_f_checks_pass_in_both_orders() {
+    block_test('F').await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_h_checks_pass_in_both_orders() {
+    block_test('H').await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_k_checks_pass_in_both_orders() {
+    block_test('K').await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_m_checks_pass_in_both_orders() {
+    block_test('M').await;
 }
 
 /// Runs one script file on its own against a fresh 2.0.1 station prepared with `before`.
