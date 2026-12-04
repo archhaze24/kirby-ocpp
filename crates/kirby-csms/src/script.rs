@@ -18,7 +18,8 @@
 //! expect_status = "Accepted"   # or: expect_error = true
 //! ```
 //!
-//! Other steps: `wait_call {station?, call, payload_contains?, timeout_ms}`, `sleep {ms}`,
+//! Other steps: `wait_call {station?, call, payload_contains?, after?, timeout_ms}`,
+//! `expect_no_call {station?, call, payload_contains?, after?, within_ms}`, `sleep {ms}`,
 //! `respond {call, payload, station?, protocol?}`, `clear_respond {call, station?, protocol?}`,
 //! `inject_fault {call, kind = "call_error"|"silence"|"close"|"invalid_payload"|"result", payload?, times,
 //! station?, protocol?, capture_id?}`, `remove_fault {id}`, `forget {station}`,
@@ -33,10 +34,17 @@
 //! `expect_payload` and `respond`/`inject_fault` payloads. Action names (`call`) and typed
 //! fields (`ms`, `times`, `timeout_ms`, `count`, `booted`) are never substituted. `call` also
 //! takes `expect_payload = { ... }`: a JSON subset the CALLRESULT payload must contain.
+//! `payload_contains` and `expect_payload` take the match operators of emulator scenarios
+//! (`$exists`, `$in`, `$or`, ...), checked when the script loads.
 //!
 //! `wait_call` consumes the CALL it matches (each CALL satisfies at most one `wait_call`), but
 //! waits may come in any order: a later wait can match a CALL that arrived before an earlier
-//! wait's match. CALLs that arrive while other steps run are kept (the last 10 000).
+//! wait's match. CALLs that arrive while other steps run are kept (the last 10 000). `call` of
+//! `wait_call` and `expect_no_call` is one action name or an array of them; `after = "<step
+//! name>"` counts only CALLs that arrived after that earlier step started.
+//!
+//! Optional `[[cleanup]]` steps (same grammar) run after the main steps whether they passed or
+//! failed, within what is left of the run's deadline and at least [`CLEANUP_GRACE`].
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::Path;
@@ -44,14 +52,16 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use chrono::{DateTime, TimeDelta, Utc};
 use kirby_csms_core::{CsmsEvent, CsmsHandle, Direction, Frame, SignOptions, registry};
 use kirby_ocpp_core::ocpp::Protocol;
 use kirby_ocpp_core::scenario::vars::{self, Vars};
 use kirby_ocpp_core::scenario::{
     ScenarioReport, StepReport, StepStatus, check_contract_keys, check_reserved_keys, closest,
-    line_col, now_rfc3339, read_scenario_file, redact_params, redacted, with_suggestion,
+    line_col, match_json, now_rfc3339, read_scenario_file, redact_params, redacted, validate_match,
+    with_suggestion,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use tokio::sync::Notify;
 use tokio::sync::broadcast;
@@ -67,6 +77,10 @@ const MAX_WAIT_MS: u64 = 86_400_000;
 const SEEN_CAP: usize = 10_000;
 /// Approximate bytes of remembered CALLs (names plus kept payloads); the oldest go first.
 const SEEN_BYTES: usize = 16 * 1024 * 1024;
+/// Least time the `[[cleanup]]` steps get, also when the main steps used up the deadline.
+pub const CLEANUP_GRACE: Duration = Duration::from_secs(10);
+/// Most action names in one `call` array.
+const MAX_CALL_NAMES: usize = 32;
 
 fn default_timeout_ms() -> u64 {
     5_000
@@ -84,12 +98,31 @@ fn default_payload() -> Value {
     Value::Object(serde_json::Map::new())
 }
 
+/// `call` of `wait_call` and `expect_no_call`: one action name or an array of them.
+fn call_names<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Names {
+        One(String),
+        Many(Vec<String>),
+    }
+    match Names::deserialize(deserializer) {
+        Ok(Names::One(name)) => Ok(vec![name]),
+        Ok(Names::Many(names)) => Ok(names),
+        Err(_) => Err(serde::de::Error::custom(
+            "`call` must be an action name or an array of action names",
+        )),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Script {
     pub name: String,
     /// Declared `[vars]`; `--var` overrides are added with [`Script::set_var`].
     pub vars: Vars,
     pub steps: Vec<Step>,
+    /// `[[cleanup]]` steps: run after the main steps whether they passed or failed.
+    pub cleanup: Vec<Step>,
     /// Labels from the reserved `tags` key (kept, not used for filtering yet).
     pub tags: Vec<String>,
     /// The OCPP version the header declares (`ocpp_version`); the report names it. A script
@@ -128,14 +161,32 @@ pub enum Action {
     WaitCall {
         #[serde(default)]
         station: Option<String>,
-        call: String,
+        /// Any of these actions matches.
+        #[serde(deserialize_with = "call_names")]
+        call: Vec<String>,
         #[serde(default)]
         payload_contains: Option<Value>,
+        /// Only CALLs that arrived after the step of this name started.
+        #[serde(default)]
+        after: Option<String>,
         /// Variable name -> JSON pointer into the matched CALL payload.
         #[serde(default)]
         capture: BTreeMap<String, String>,
         #[serde(default = "default_timeout_ms")]
         timeout_ms: u64,
+    },
+    /// Pass when no matching CALL arrives within `within_ms` (from the start of the `after`
+    /// step, or of this step).
+    ExpectNoCall {
+        #[serde(default)]
+        station: Option<String>,
+        #[serde(deserialize_with = "call_names")]
+        call: Vec<String>,
+        #[serde(default)]
+        payload_contains: Option<Value>,
+        #[serde(default)]
+        after: Option<String>,
+        within_ms: u64,
     },
     /// Send a CALL and check its answer.
     Call {
@@ -259,6 +310,8 @@ struct RawScript {
     vars: toml::Table,
     #[serde(default)]
     steps: Vec<toml::Spanned<toml::Table>>,
+    #[serde(default)]
+    cleanup: Vec<toml::Spanned<toml::Table>>,
 }
 
 /// A load failure with the byte offset it points at, when known.
@@ -319,22 +372,42 @@ impl Script {
                 .and_then(|()| script_vars.insert(&name, value))
                 .map_err(|e| Located::plain(format!("[vars] `{name}`: {e}")))?;
         }
-        let steps = raw
-            .steps
-            .into_iter()
-            .enumerate()
-            .map(|(i, table)| {
-                let offset = table.span().start;
-                parse_step(table.into_inner(), declared).map_err(|e| Located {
-                    message: format!("step {}: {e}", i + 1),
-                    offset: Some(offset),
+        // (label, offset) of every step, main steps first, for errors that span steps.
+        let mut places = Vec::with_capacity(raw.steps.len() + raw.cleanup.len());
+        let mut parse_all = |tables: Vec<toml::Spanned<toml::Table>>, prefix: &str| {
+            tables
+                .into_iter()
+                .enumerate()
+                .map(|(i, table)| {
+                    let offset = table.span().start;
+                    let label = format!("{prefix} {}", i + 1);
+                    let step = parse_step(table.into_inner(), declared).map_err(|e| Located {
+                        message: format!("{label}: {e}"),
+                        offset: Some(offset),
+                    })?;
+                    places.push((label, offset));
+                    Ok(step)
                 })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+                .collect::<Result<Vec<_>, Located>>()
+        };
+        let steps = parse_all(raw.steps, "step")?;
+        let cleanup = parse_all(raw.cleanup, "cleanup step")?;
+        check_after(steps.iter().chain(&cleanup)).map_err(|(at, message)| {
+            let (label, offset) = places
+                .get(at)
+                .map_or((String::new(), None), |(label, offset)| {
+                    (label.clone(), Some(*offset))
+                });
+            Located {
+                message: format!("{label}: {message}"),
+                offset,
+            }
+        })?;
         Ok(Self {
             name: raw.name,
             vars: script_vars,
             steps,
+            cleanup,
             tags: raw.tags,
             protocol,
             source: None,
@@ -526,15 +599,38 @@ fn validate(action: &Action) -> Result<(), String> {
         }
         Action::WaitCall {
             call,
+            payload_contains,
+            after,
             timeout_ms,
             capture,
             ..
         } => {
             check_wait(*timeout_ms)?;
-            if call.is_empty() {
-                return bad("`call` must not be empty");
-            }
+            check_calls(call)?;
+            check_after_name(after.as_deref())?;
+            check_pattern("payload_contains", payload_contains.as_ref())?;
             check_captures(capture)?;
+        }
+        Action::ExpectNoCall {
+            station,
+            call,
+            payload_contains,
+            after,
+            within_ms,
+        } => {
+            match *within_ms {
+                0 => return bad("`within_ms` must be positive"),
+                ms if ms > MAX_WAIT_MS => {
+                    return bad("`within_ms` must be at most 86400000 (one day)");
+                }
+                _ => {}
+            }
+            if station.as_deref() == Some("") {
+                return bad("`station` must not be empty");
+            }
+            check_calls(call)?;
+            check_after_name(after.as_deref())?;
+            check_pattern("payload_contains", payload_contains.as_ref())?;
         }
         Action::Call {
             station,
@@ -557,6 +653,7 @@ fn validate(action: &Action) -> Result<(), String> {
             if *expect_error && expect_status.is_some() {
                 return bad("`expect_status` and `expect_error` exclude each other");
             }
+            check_pattern("expect_payload", expect_payload.as_ref())?;
         }
         Action::SignCertificate {
             station,
@@ -651,6 +748,88 @@ fn check_script_scope(station: Option<&str>, protocol: Option<&str>) -> Result<(
     Ok(())
 }
 
+/// Checks the `after` keys of all steps (main steps, then cleanup steps): each names an
+/// earlier step, and step names are unique once any step uses `after`. The error carries the
+/// position of the offending step.
+fn check_after<'a>(steps: impl Iterator<Item = &'a Step> + Clone) -> Result<(), (usize, String)> {
+    if steps.clone().all(|step| step.after().is_none()) {
+        return Ok(());
+    }
+    let mut positions: HashMap<&str, usize> = HashMap::new();
+    for (at, step) in steps.clone().enumerate() {
+        if let Some(name) = step.name.as_deref()
+            && positions.insert(name, at).is_some()
+        {
+            return Err((
+                at,
+                format!(
+                    "another step is also named \"{}\"; step names must be unique when a step uses `after`",
+                    sanitize_call(name)
+                ),
+            ));
+        }
+    }
+    for (at, step) in steps.enumerate() {
+        let Some(after) = step.after() else {
+            continue;
+        };
+        match positions.get(after) {
+            Some(&target) if target < at => {}
+            Some(&target) if target == at => {
+                return Err((
+                    at,
+                    "`after` must name an earlier step, not this one".to_owned(),
+                ));
+            }
+            Some(_) => {
+                return Err((
+                    at,
+                    format!(
+                        "`after = \"{}\"` names a later step; it must name an earlier one",
+                        sanitize_call(after)
+                    ),
+                ));
+            }
+            None => {
+                return Err((
+                    at,
+                    format!(
+                        "`after = \"{}\"` names no step of this script",
+                        sanitize_call(after)
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Checks the action names of a `call` array.
+fn check_calls(calls: &[String]) -> Result<(), String> {
+    if calls.is_empty() || calls.len() > MAX_CALL_NAMES {
+        return Err(format!("`call` needs 1 to {MAX_CALL_NAMES} action names"));
+    }
+    if calls.iter().any(String::is_empty) {
+        return Err("`call` must not be empty".to_owned());
+    }
+    Ok(())
+}
+
+/// Checks a `payload_contains` or `expect_payload` pattern (variables allowed as operands).
+fn check_pattern(field: &str, pattern: Option<&Value>) -> Result<(), String> {
+    match pattern {
+        Some(pattern) => validate_match(pattern, true).map_err(|e| format!("`{field}`: {e}")),
+        None => Ok(()),
+    }
+}
+
+fn check_after_name(after: Option<&str>) -> Result<(), String> {
+    if after.is_some_and(str::is_empty) {
+        return Err("`after` must not be empty".to_owned());
+    }
+    Ok(())
+}
+
 fn check_captures(capture: &BTreeMap<String, String>) -> Result<(), String> {
     for (name, pointer) in capture {
         if !vars::is_valid_name(name) {
@@ -662,11 +841,20 @@ fn check_captures(capture: &BTreeMap<String, String>) -> Result<(), String> {
 }
 
 impl Step {
+    /// The step named by `after`, if the action takes one.
+    pub fn after(&self) -> Option<&str> {
+        match &self.action {
+            Action::WaitCall { after, .. } | Action::ExpectNoCall { after, .. } => after.as_deref(),
+            _ => None,
+        }
+    }
+
     /// The action's snake_case name.
     pub fn action_name(&self) -> &'static str {
         match &self.action {
             Action::WaitStation { .. } => "wait_station",
             Action::WaitCall { .. } => "wait_call",
+            Action::ExpectNoCall { .. } => "expect_no_call",
             Action::Call { .. } => "call",
             Action::SignCertificate { .. } => "sign_certificate",
             Action::Sleep { .. } => "sleep",
@@ -693,8 +881,12 @@ impl Step {
                 (None, count) => format!("wait_station (>= {})", count.unwrap_or(1)),
             },
             Action::WaitCall { station, call, .. } => match station {
-                Some(station) => format!("wait_call {station} {call}"),
-                None => format!("wait_call {call}"),
+                Some(station) => format!("wait_call {station} {}", call.join("|")),
+                None => format!("wait_call {}", call.join("|")),
+            },
+            Action::ExpectNoCall { station, call, .. } => match station {
+                Some(station) => format!("expect_no_call {station} {}", call.join("|")),
+                None => format!("expect_no_call {}", call.join("|")),
             },
             Action::Call { station, call, .. } => format!("call {station} {call}"),
             Action::SignCertificate { station, .. } => format!("sign_certificate {station}"),
@@ -724,7 +916,10 @@ impl Step {
 struct Seen {
     station: String,
     action: String,
-    /// `Null` unless a `wait_call` for this action matches on the payload.
+    /// When the server received it (the event time).
+    at: DateTime<Utc>,
+    /// `Null` unless a `wait_call` for this action matches on the payload, or an
+    /// `expect_no_call` names the action.
     payload: Value,
     /// A `wait_call` took it already.
     consumed: bool,
@@ -745,8 +940,9 @@ struct SeenStore {
 /// What the pump task collects while steps run.
 struct Backlog {
     seen: Mutex<SeenStore>,
-    /// Actions some `wait_call` waits for -> whether any such step matches on the payload.
-    /// Other CALLs are not remembered at all.
+    /// Actions some `wait_call` or `expect_no_call` names -> whether the payload is kept (a
+    /// `wait_call` matches on it or captures from it, or an `expect_no_call` shows it). Other
+    /// CALLs are not remembered at all.
     wanted: HashMap<String, bool>,
     max_bytes: usize,
     /// For the full payload of a CALL whose event carried the truncation marker.
@@ -766,6 +962,50 @@ enum WaitLost {
     Lagged,
     /// The payload was cut by the event size limit and is no longer in the history.
     Truncated(u64),
+}
+
+/// What a `wait_call` or `expect_no_call` looks for.
+struct Want<'a> {
+    station: Option<&'a str>,
+    /// Any of these actions.
+    calls: &'a [String],
+    contains: Option<&'a Value>,
+    /// Only CALLs received at or after this time.
+    since: Option<DateTime<Utc>>,
+}
+
+impl Want<'_> {
+    fn fits(&self, seen: &Seen) -> bool {
+        !seen.consumed
+            && self.calls.contains(&seen.action)
+            && self.station.is_none_or(|id| seen.station == id)
+            && self.since.is_none_or(|since| seen.at >= since)
+    }
+}
+
+/// When a step started, for `after` and the window of `expect_no_call`.
+#[derive(Debug, Clone, Copy)]
+struct Mark {
+    at: DateTime<Utc>,
+    instant: tokio::time::Instant,
+    /// The event-loss count then.
+    losses: u64,
+}
+
+/// A CALL that arrived inside the window of an `expect_no_call`.
+struct Unwanted {
+    station: String,
+    action: String,
+    /// The kept payload; `None` when it was cut by the event size limit.
+    payload: Option<Value>,
+    /// Milliseconds after the window opened.
+    after_ms: i64,
+}
+
+/// Why `expect_no_call` failed.
+enum NoCallFailed {
+    Arrived(Unwanted),
+    Lagged,
 }
 
 /// Moves engine events into the [`Backlog`] continuously, also during long steps, so the
@@ -805,16 +1045,20 @@ impl Drop for Pump {
 impl Backlog {
     fn new(script: &Script) -> Self {
         let mut wanted: HashMap<String, bool> = HashMap::new();
-        for step in &script.steps {
-            if let Action::WaitCall {
-                call,
-                payload_contains,
-                capture,
-                ..
-            } = &step.action
-            {
-                *wanted.entry(call.clone()).or_default() |=
-                    payload_contains.is_some() || !capture.is_empty();
+        for step in script.steps.iter().chain(&script.cleanup) {
+            let (calls, needs_payload) = match &step.action {
+                Action::WaitCall {
+                    call,
+                    payload_contains,
+                    capture,
+                    ..
+                } => (call, payload_contains.is_some() || !capture.is_empty()),
+                // The payload is the evidence when such a CALL arrives.
+                Action::ExpectNoCall { call, .. } => (call, true),
+                _ => continue,
+            };
+            for call in calls {
+                *wanted.entry(call.clone()).or_default() |= needs_payload;
             }
         }
         Self::with_wanted(wanted, SEEN_BYTES)
@@ -835,6 +1079,7 @@ impl Backlog {
     /// Waits for a matching CALL and returns its payload (`Null` unless the action's payload
     /// is kept). Fails at once when events were lost after this wait started and nothing matches:
     /// the CALL may be among the lost ones, so waiting out the timeout would only stall.
+    #[cfg(test)]
     async fn wait_call(
         &self,
         station: Option<&str>,
@@ -842,12 +1087,29 @@ impl Backlog {
         payload_contains: Option<&Value>,
         end: tokio::time::Instant,
     ) -> Result<Value, WaitLost> {
+        let calls = [call.to_owned()];
+        let want = Want {
+            station,
+            calls: &calls,
+            contains: payload_contains,
+            since: None,
+        };
+        self.wait_for(&want, end).await
+    }
+
+    /// [`Backlog::wait_call`] for any of several actions, optionally only CALLs received
+    /// since a mark.
+    async fn wait_for(
+        &self,
+        want: &Want<'_>,
+        end: tokio::time::Instant,
+    ) -> Result<Value, WaitLost> {
         let started_at = self.losses.load(Ordering::Relaxed);
         loop {
-            if let Some(payload) = self.take_call(station, call, payload_contains) {
+            if let Some(payload) = self.take(want) {
                 return Ok(payload);
             }
-            if let Some(bytes) = self.take_truncated(station, call) {
+            if let Some(bytes) = self.take_truncated(want) {
                 return Err(WaitLost::Truncated(bytes));
             }
             if self.losses.load(Ordering::Relaxed) != started_at {
@@ -866,9 +1128,72 @@ impl Backlog {
         timeout_at(end, self.wake.notified()).await.map_err(|_| ())
     }
 
+    /// Waits until `within` after `mark` and fails as soon as a CALL that fits `want` arrives
+    /// in that window (CALLs an earlier `wait_call` took do not count). `want.since` is the
+    /// mark. Events lost since the mark fail it too: the CALL may be among them.
+    async fn expect_none(
+        &self,
+        want: &Want<'_>,
+        mark: Mark,
+        within: Duration,
+    ) -> Result<(), NoCallFailed> {
+        let end = mark.instant + within;
+        let until = TimeDelta::from_std(within)
+            .ok()
+            .and_then(|delta| mark.at.checked_add_signed(delta))
+            .unwrap_or(DateTime::<Utc>::MAX_UTC);
+        loop {
+            if let Some(found) = self.find_unwanted(want, mark.at, until) {
+                return Err(NoCallFailed::Arrived(found));
+            }
+            if self.losses.load(Ordering::Relaxed) != mark.losses {
+                return Err(NoCallFailed::Lagged);
+            }
+            if tokio::time::Instant::now() >= end {
+                return Ok(());
+            }
+            if self.closed.load(Ordering::Relaxed) {
+                // Nothing can arrive any more: wait out the window.
+                tokio::time::sleep_until(end).await;
+            } else {
+                let _ = self.next_event(end).await;
+            }
+        }
+    }
+
+    /// The oldest unconsumed CALL that fits `want` and was received between `from` and
+    /// `until`. With `want.contains`, a CALL whose payload was cut counts: it cannot be
+    /// checked.
+    fn find_unwanted(
+        &self,
+        want: &Want<'_>,
+        from: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> Option<Unwanted> {
+        let store = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        store
+            .calls
+            .iter()
+            .find(|seen| {
+                want.fits(seen)
+                    && seen.at <= until
+                    && (seen.truncated.is_some()
+                        || want
+                            .contains
+                            .is_none_or(|pattern| match_json(pattern, &seen.payload)))
+            })
+            .map(|seen| Unwanted {
+                station: seen.station.clone(),
+                action: seen.action.clone(),
+                payload: seen.truncated.is_none().then(|| seen.payload.clone()),
+                after_ms: (seen.at - from).num_milliseconds(),
+            })
+    }
+
     fn record(&self, event: CsmsEvent) {
         if let CsmsEvent::Frame {
             station,
+            ts,
             direction: Direction::In,
             frame:
                 Frame::Call {
@@ -877,7 +1202,6 @@ impl Backlog {
                     payload,
                     ..
                 },
-            ..
         } = event
         {
             let Some(&needs_payload) = self.wanted.get(&action) else {
@@ -901,6 +1225,7 @@ impl Backlog {
             store.calls.push_back(Seen {
                 station,
                 action,
+                at: ts,
                 payload,
                 consumed: false,
                 truncated,
@@ -953,34 +1278,45 @@ impl Backlog {
         }
     }
 
-    /// Consumes the oldest unconsumed CALL that matches `station` and `call` and whose payload
-    /// was cut and not recoverable; returns its original size.
-    fn take_truncated(&self, station: Option<&str>, call: &str) -> Option<u64> {
+    /// Consumes the oldest unconsumed CALL that fits `want` (station, actions, mark; not the
+    /// payload) and whose payload was cut and not recoverable; returns its original size.
+    fn take_truncated(&self, want: &Want<'_>) -> Option<u64> {
         let mut store = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
-        let found = store.calls.iter_mut().find(|seen| {
-            !seen.consumed
-                && seen.truncated.is_some()
-                && seen.action == call
-                && station.is_none_or(|id| seen.station == id)
-        })?;
+        let found = store
+            .calls
+            .iter_mut()
+            .find(|seen| seen.truncated.is_some() && want.fits(seen))?;
         found.consumed = true;
         found.truncated
     }
 
-    /// Consumes the oldest unconsumed CALL that fits and returns its kept payload.
+    /// Consumes the oldest unconsumed CALL that matches `station` and `call` and returns its
+    /// kept payload.
+    #[cfg(test)]
     fn take_call(
         &self,
         station: Option<&str>,
         call: &str,
         contains: Option<&Value>,
     ) -> Option<Value> {
+        let calls = [call.to_owned()];
+        self.take(&Want {
+            station,
+            calls: &calls,
+            contains,
+            since: None,
+        })
+    }
+
+    /// Consumes the oldest unconsumed CALL that fits `want` and returns its kept payload.
+    fn take(&self, want: &Want<'_>) -> Option<Value> {
         let mut store = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         let found = store.calls.iter_mut().find(|seen| {
-            !seen.consumed
-                && seen.truncated.is_none()
-                && seen.action == call
-                && station.is_none_or(|id| seen.station == id)
-                && contains.is_none_or(|expected| json_subset(expected, &seen.payload))
+            seen.truncated.is_none()
+                && want.fits(seen)
+                && want
+                    .contains
+                    .is_none_or(|expected| match_json(expected, &seen.payload))
         });
         found.map(|seen| {
             seen.consumed = true;
@@ -1001,15 +1337,29 @@ struct Runner<'a> {
     handle: &'a CsmsHandle,
     backlog: Arc<Backlog>,
     vars: Vars,
+    /// When each named step that ran started, for `after`.
+    marks: HashMap<String, Mark>,
     _pump: Pump,
 }
 
-/// Runs the script against the live server. `deadline` bounds the whole run: the step that is
-/// running when it passes fails and the rest are skipped.
+/// Whether a step that the steps before it allow to run is skipped all the same: its `after`
+/// step never ran, or (for cleanup steps) it uses a variable that was never set.
+fn skipped(runner: &Runner<'_>, step: &Step, cleanup: bool) -> bool {
+    if step
+        .after()
+        .is_some_and(|name| !runner.marks.contains_key(name))
+    {
+        return true;
+    }
+    cleanup && unset_variable(&step.params, &runner.vars).is_some()
+}
+
+/// Runs the script against the live server. `deadline` bounds the main steps: the step that is
+/// running when it passes fails and the rest are skipped. The `[[cleanup]]` steps then run
+/// until the later of `deadline` and [`CLEANUP_GRACE`] from their start.
 ///
 /// `events` should come from a `subscribe()` made before any station can connect, so no CALL
 /// is missed by `wait_call`.
-#[allow(clippy::too_many_lines, reason = "one report per run")]
 pub async fn run(
     script: &Script,
     handle: &CsmsHandle,
@@ -1025,41 +1375,40 @@ pub async fn run(
         evidence: Evidence::default(),
         handle,
         vars: script.vars.clone(),
+        marks: HashMap::new(),
         _pump: Pump::spawn(events, Arc::clone(&backlog)),
         backlog,
     };
-    let mut steps = Vec::with_capacity(script.steps.len());
+    let mut steps = Vec::with_capacity(script.steps.len() + script.cleanup.len());
     let mut failed = false;
-    for (index, step) in script.steps.iter().enumerate() {
-        let name = step.title();
-        let began = Instant::now();
-        runner.evidence = Evidence::default();
-        let status = if failed {
-            StepStatus::Skipped
+    for step in &script.steps {
+        let index = steps.len();
+        let pending = if failed || skipped(&runner, step, false) {
+            Pending::Skipped
         } else {
-            let outcome = timeout_at(
-                tokio::time::Instant::from_std(deadline),
-                runner.execute(&step.action),
-            )
-            .await;
-            match outcome {
-                Ok(Ok(())) => StepStatus::Passed,
-                Ok(Err(reason)) => StepStatus::Failed(reason),
-                Err(_) => StepStatus::Failed("the script --timeout was reached".to_owned()),
-            }
+            Pending::Run(deadline, "the script --timeout was reached")
         };
-        let step_failed = matches!(status, StepStatus::Failed(_));
-        failed |= step_failed;
-        let mut report = StepReport::new(index, name, status, millis(began.elapsed()));
-        step.action_name().clone_into(&mut report.detail.action);
-        if step_failed {
-            // The resolved values; the raw ones when a variable cannot be resolved.
-            let mut params = vars::substitute(&step.params, &runner.vars)
-                .unwrap_or_else(|_| step.params.clone());
-            redact_params(&mut params);
-            report.detail.params = Some(params);
-            report.detail.expected = runner.evidence.expected.take();
-            report.detail.actual = runner.evidence.actual.take();
+        let report = runner.step(index, step.title(), step, pending).await;
+        failed |= matches!(report.status, StepStatus::Failed(_));
+        steps.push(report);
+    }
+    let cleanup_deadline = Instant::now()
+        .checked_add(CLEANUP_GRACE)
+        .map_or(deadline, |grace| grace.max(deadline));
+    let mut out_of_time = false;
+    for step in &script.cleanup {
+        let index = steps.len();
+        let pending = if out_of_time || skipped(&runner, step, true) {
+            Pending::Skipped
+        } else {
+            Pending::Run(cleanup_deadline, CLEANUP_TIMEOUT)
+        };
+        let report = runner
+            .step(index, format!("cleanup: {}", step.title()), step, pending)
+            .await;
+        if let StepStatus::Failed(reason) = &report.status {
+            failed = true;
+            out_of_time |= reason == CLEANUP_TIMEOUT;
         }
         steps.push(report);
     }
@@ -1077,13 +1426,131 @@ pub async fn run(
     report
 }
 
+/// The reason of the cleanup step that is running when the cleanup time runs out.
+const CLEANUP_TIMEOUT: &str = "the cleanup time was reached";
+
+/// Whether to run a step: until a deadline (failing with the reason then), or not at all.
+enum Pending {
+    Run(Instant, &'static str),
+    Skipped,
+}
+
+/// The first `${name}` in the substituted fields of a step's params whose variable is not set.
+fn unset_variable(params: &Value, vars: &Vars) -> Option<String> {
+    /// Fields that are never substituted.
+    const LITERAL: &[&str] = &[
+        "call",
+        "after",
+        "capture",
+        "capture_id",
+        "kind",
+        "protocol",
+        "expect_actions",
+    ];
+    fn walk(value: &Value, vars: &Vars) -> Option<String> {
+        match value {
+            Value::String(text) => unset_in(text, vars),
+            Value::Array(items) => items.iter().find_map(|item| walk(item, vars)),
+            Value::Object(fields) => fields.values().find_map(|item| walk(item, vars)),
+            _ => None,
+        }
+    }
+    fn unset_in(text: &str, vars: &Vars) -> Option<String> {
+        let mut rest = text;
+        while let Some(at) = rest.find('$') {
+            let tail = rest.get(at..)?;
+            if let Some(after) = tail.strip_prefix("$${") {
+                rest = after;
+            } else if let Some(after) = tail.strip_prefix("${") {
+                let end = after.find('}')?;
+                let name = after.get(..end)?;
+                if vars::is_valid_name(name) && vars.get(name).is_none() {
+                    return Some(name.to_owned());
+                }
+                rest = after.get(end + 1..)?;
+            } else {
+                rest = tail.get(1..)?;
+            }
+        }
+        None
+    }
+    params.as_object()?.iter().find_map(|(key, value)| {
+        if LITERAL.contains(&key.as_str()) {
+            None
+        } else {
+            walk(value, vars)
+        }
+    })
+}
+
 fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 impl Runner<'_> {
+    /// Runs one step (unless it is skipped) and reports it.
+    async fn step(
+        &mut self,
+        index: usize,
+        name: String,
+        step: &Step,
+        pending: Pending,
+    ) -> StepReport {
+        let began = Instant::now();
+        self.evidence = Evidence::default();
+        let status = match pending {
+            Pending::Skipped => StepStatus::Skipped,
+            Pending::Run(deadline, timeout_reason) => {
+                let start = self.mark();
+                if let Some(name) = &step.name {
+                    self.marks.insert(name.clone(), start);
+                }
+                let outcome = timeout_at(
+                    tokio::time::Instant::from_std(deadline),
+                    self.execute(&step.action, start),
+                )
+                .await;
+                match outcome {
+                    Ok(Ok(())) => StepStatus::Passed,
+                    Ok(Err(reason)) => StepStatus::Failed(reason),
+                    Err(_) => StepStatus::Failed(timeout_reason.to_owned()),
+                }
+            }
+        };
+        let step_failed = matches!(status, StepStatus::Failed(_));
+        let mut report = StepReport::new(index, name, status, millis(began.elapsed()));
+        step.action_name().clone_into(&mut report.detail.action);
+        if step_failed {
+            // The resolved values; the raw ones when a variable cannot be resolved.
+            let mut params =
+                vars::substitute(&step.params, &self.vars).unwrap_or_else(|_| step.params.clone());
+            redact_params(&mut params);
+            report.detail.params = Some(params);
+            report.detail.expected = self.evidence.expected.take();
+            report.detail.actual = self.evidence.actual.take();
+        }
+        report
+    }
+
+    /// Now, as the start of a step.
+    fn mark(&self) -> Mark {
+        Mark {
+            at: Utc::now(),
+            instant: tokio::time::Instant::now(),
+            losses: self.backlog.losses.load(Ordering::Relaxed),
+        }
+    }
+
+    /// The start of the step `after` names (a step whose `after` step never ran is skipped
+    /// before it gets here), or `start`.
+    fn since(&self, after: Option<&str>, start: Mark) -> Mark {
+        after
+            .and_then(|name| self.marks.get(name).copied())
+            .unwrap_or(start)
+    }
+
     #[allow(clippy::too_many_lines, reason = "one arm per script action")]
-    async fn execute(&mut self, action: &Action) -> Result<(), String> {
+    async fn execute(&mut self, action: &Action, start: Mark) -> Result<(), String> {
         match action {
             Action::WaitStation {
                 station,
@@ -1116,20 +1583,27 @@ impl Runner<'_> {
             }
             Action::WaitCall {
                 station,
-                call,
+                call: calls,
                 payload_contains,
+                after,
                 capture,
                 timeout_ms,
             } => {
                 let station = self.sub_opt(station.as_deref())?;
-                let contains = payload_contains
-                    .as_ref()
-                    .map(|v| self.sub("payload_contains", v))
-                    .transpose()?;
+                let contains = self.pattern("payload_contains", payload_contains.as_ref())?;
                 let end = end_of(*timeout_ms);
+                let want = Want {
+                    station: station.as_deref(),
+                    calls,
+                    contains: contains.as_ref(),
+                    since: after
+                        .as_deref()
+                        .map(|after| self.since(Some(after), start).at),
+                };
+                let call = calls.join(" or ");
                 let payload = self
                     .backlog
-                    .wait_call(station.as_deref(), call, contains.as_ref(), end)
+                    .wait_for(&want, end)
                     .await
                     .map_err(|lost| match lost {
                         WaitLost::Timeout => {
@@ -1143,6 +1617,54 @@ impl Runner<'_> {
                         ),
                     })?;
                 self.capture(capture, &payload)
+            }
+            Action::ExpectNoCall {
+                station,
+                call: calls,
+                payload_contains,
+                after,
+                within_ms,
+            } => {
+                let station = self.sub_opt(station.as_deref())?;
+                let contains = self.pattern("payload_contains", payload_contains.as_ref())?;
+                let mark = self.since(after.as_deref(), start);
+                let want = Want {
+                    station: station.as_deref(),
+                    calls,
+                    contains: contains.as_ref(),
+                    since: Some(mark.at),
+                };
+                let call = calls.join(" or ");
+                let failed = match self
+                    .backlog
+                    .expect_none(&want, mark, Duration::from_millis(*within_ms))
+                    .await
+                {
+                    Ok(()) => return Ok(()),
+                    Err(failed) => failed,
+                };
+                let unwanted = match failed {
+                    NoCallFailed::Lagged => {
+                        return Err(format!(
+                            "events were lost (the event stream lagged), so a {call} CALL may have arrived unseen"
+                        ));
+                    }
+                    NoCallFailed::Arrived(unwanted) => unwanted,
+                };
+                let shown = unwanted.payload.as_ref().map_or_else(
+                    || "(payload too large to check)".to_owned(),
+                    |payload| vars::clip_json(&redacted(payload)),
+                );
+                self.evidence.expected = Some(Value::String(format!(
+                    "no {call} CALL within {within_ms} ms"
+                )));
+                self.evidence.actual = Some(format!("{} {shown}", sanitize_call(&unwanted.action)));
+                Err(format!(
+                    "{} CALL from {} arrived {} ms into the {within_ms} ms window: {shown}",
+                    sanitize_call(&unwanted.action),
+                    sanitize_call(&unwanted.station),
+                    unwanted.after_ms.max(0),
+                ))
             }
             Action::Call {
                 station,
@@ -1160,10 +1682,7 @@ impl Runner<'_> {
                     .as_deref()
                     .map(|s| self.sub_str("expect_status", s))
                     .transpose()?;
-                let expect_payload = expect_payload
-                    .as_ref()
-                    .map(|v| self.sub("expect_payload", v))
-                    .transpose()?;
+                let expect_payload = self.pattern("expect_payload", expect_payload.as_ref())?;
                 let timeout = Duration::from_millis(*timeout_ms);
                 let sent = self.handle.call_timeout(&station, call, payload, timeout);
                 // The engine times the answer; this also bounds the time in the queue.
@@ -1179,7 +1698,7 @@ impl Runner<'_> {
                     &mut self.evidence,
                 )?;
                 if let Some(expected) = &expect_payload
-                    && !json_subset(expected, &answer)
+                    && !match_json(expected, &answer)
                 {
                     let (expected, answer) = (redacted(expected), redacted(&answer));
                     self.evidence.expected = Some(expected.clone());
@@ -1366,6 +1885,17 @@ impl Runner<'_> {
         vars::substitute(value, &self.vars).map_err(|e| format!("`{field}`: {e}"))
     }
 
+    /// A match pattern with its variables substituted and its operands checked again (a
+    /// variable operand of the wrong kind fails the step).
+    fn pattern(&self, field: &str, pattern: Option<&Value>) -> Result<Option<Value>, String> {
+        let Some(pattern) = pattern else {
+            return Ok(None);
+        };
+        let pattern = self.sub(field, pattern)?;
+        validate_match(&pattern, false).map_err(|e| format!("`{field}`: {e}"))?;
+        Ok(Some(pattern))
+    }
+
     fn sub_str(&self, field: &str, text: &str) -> Result<String, String> {
         vars::substitute_str(text, &self.vars).map_err(|e| format!("`{field}`: {e}"))
     }
@@ -1479,19 +2009,8 @@ fn check_answer(
     }
 }
 
-/// `true` if every part of `expected` is present in `actual` (objects are matched by key,
-/// arrays element-wise, everything else by equality). Same rule as the station scenarios.
-fn json_subset(expected: &Value, actual: &Value) -> bool {
-    match (expected, actual) {
-        (Value::Object(e), Value::Object(a)) => e
-            .iter()
-            .all(|(key, value)| a.get(key).is_some_and(|v| json_subset(value, v))),
-        (Value::Array(e), Value::Array(a)) => {
-            e.len() == a.len() && e.iter().zip(a).all(|(e, a)| json_subset(e, a))
-        }
-        _ => expected == actual,
-    }
-}
+#[cfg(test)]
+mod run_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1974,6 +2493,323 @@ call = "Heartbeat"
             e.starts_with(&format!("{}:2:1: invalid script", path.display())),
             "{e}"
         );
+    }
+
+    #[test]
+    fn match_operators_are_checked_at_load_naming_the_step() {
+        let head = "name = \"t\"\n[[steps]]\naction = \"sleep\"\nms = 1\n";
+        for (body, wanted) in [
+            (
+                "[[steps]]\naction = \"wait_call\"\ncall = \"Authorize\"\npayload_contains = { idTag = { \"$bogus\" = 1 } }",
+                "step 2: `payload_contains`: unknown match operator `$bogus`",
+            ),
+            (
+                "[[steps]]\naction = \"call\"\nstation = \"CP-1\"\ncall = \"GetVariables\"\nexpect_payload = { status = { \"$in\" = \"Accepted\" } }",
+                "step 2: `expect_payload`: `$in` needs an array",
+            ),
+            (
+                "[[steps]]\naction = \"expect_no_call\"\ncall = \"Authorize\"\nwithin_ms = 10\npayload_contains = { idTag = { \"$exists\" = \"yes\" } }",
+                "step 2: `payload_contains`: `$exists` needs a boolean",
+            ),
+            (
+                "[[steps]]\naction = \"wait_call\"\ncall = \"Authorize\"\npayload_contains = { idTag = { \"$gt\" = 1, plain = 2 } }",
+                "cannot mix operators",
+            ),
+            (
+                "[[cleanup]]\naction = \"wait_call\"\ncall = \"Authorize\"\npayload_contains = { \"$or\" = [1] }",
+                "cleanup step 1: `payload_contains`: `$or` needs an array of 2 to 16 patterns",
+            ),
+        ] {
+            let e = err(&format!("{head}{body}\n"));
+            assert!(e.contains(wanted), "{e}");
+            assert!(e.contains("line "), "{e}");
+        }
+        // Variable operands, `$or` at the top and plain patterns load.
+        let script = Script::from_toml(&format!(
+            "{head}[[steps]]\naction = \"wait_call\"\ncall = \"BootNotification\"\npayload_contains = {{ interval = {{ \"$gte\" = \"${{min}}\" }}, \"x\" = {{ \"$exists\" = false }} }}\n\
+             [[steps]]\naction = \"call\"\nstation = \"CP-1\"\ncall = \"GetVariables\"\nexpect_payload = {{ \"$or\" = [{{ status = \"A\" }}, {{ status = \"B\" }}] }}\n"
+        ))
+        .unwrap();
+        assert_eq!(script.steps.len(), 3);
+    }
+
+    #[test]
+    fn call_arrays_are_parsed_and_checked() {
+        let script = Script::from_toml(
+            "name = \"t\"\n[[steps]]\naction = \"wait_call\"\nstation = \"CP-1\"\ncall = [\"StatusNotification\", \"NotifyEvent\"]\n\
+             [[steps]]\naction = \"expect_no_call\"\ncall = [\"Authorize\"]\nwithin_ms = 5\n",
+        )
+        .unwrap();
+        assert_eq!(
+            script.steps[0].title(),
+            "wait_call CP-1 StatusNotification|NotifyEvent"
+        );
+        assert_eq!(script.steps[1].title(), "expect_no_call Authorize");
+        assert_eq!(script.steps[1].action_name(), "expect_no_call");
+        assert_eq!(
+            script.steps[0].params["call"],
+            serde_json::json!(["StatusNotification", "NotifyEvent"])
+        );
+        let step = |call: &str| {
+            err(&format!(
+                "name = \"t\"\n[[steps]]\naction = \"wait_call\"\ncall = {call}\n"
+            ))
+        };
+        assert!(
+            step("[]").contains("1 to 32 action names"),
+            "{}",
+            step("[]")
+        );
+        assert!(step("[\"A\", \"\"]").contains("must not be empty"));
+        assert!(step("\"\"").contains("must not be empty"));
+        let many = format!("[{}]", vec!["\"A\""; 33].join(", "));
+        assert!(step(&many).contains("1 to 32"));
+        for bad in ["5", "[1]", "{ a = 1 }"] {
+            let e = step(bad);
+            assert!(
+                e.contains("step 1") && e.contains("an action name or an array of action names"),
+                "{e}"
+            );
+        }
+        // `call` of a `call` step stays one name.
+        let e = err(
+            "name = \"t\"\n[[steps]]\naction = \"call\"\nstation = \"CP-1\"\ncall = [\"Reset\"]\n",
+        );
+        assert!(e.contains("step 1"), "{e}");
+    }
+
+    #[test]
+    fn expect_no_call_needs_a_bounded_window() {
+        let step = |extra: &str| {
+            Script::from_toml(&format!(
+                "name = \"t\"\n[[steps]]\naction = \"expect_no_call\"\ncall = \"Authorize\"\n{extra}"
+            ))
+        };
+        assert!(step("within_ms = 1\n").is_ok());
+        assert!(step("within_ms = 86400000\n").is_ok());
+        let e = step("").unwrap_err();
+        assert!(e.contains("missing field `within_ms`"), "{e}");
+        let e = step("within_ms = 0\n").unwrap_err();
+        assert!(e.contains("`within_ms` must be positive"), "{e}");
+        let e = step("within_ms = 86400001\n").unwrap_err();
+        assert!(e.contains("at most 86400000"), "{e}");
+        let e = step("within_ms = 5\ntimeout_ms = 5\n").unwrap_err();
+        assert!(e.contains("unknown field `timeout_ms`"), "{e}");
+        let e = step("within_ms = 5\nstation = \"\"\n").unwrap_err();
+        assert!(e.contains("`station` must not be empty"), "{e}");
+        let e = step("within_ms = 5\nafter = \"\"\n").unwrap_err();
+        assert!(e.contains("`after` must not be empty"), "{e}");
+    }
+
+    #[test]
+    fn after_must_name_an_earlier_step() {
+        let named =
+            |name: &str| format!("[[steps]]\nname = \"{name}\"\naction = \"sleep\"\nms = 1\n");
+        let wait = |table: &str, after: &str| {
+            format!(
+                "[[{table}]]\naction = \"wait_call\"\ncall = \"BootNotification\"\nafter = \"{after}\"\n"
+            )
+        };
+        let load = |body: &str| Script::from_toml(&format!("name = \"t\"\n{body}"));
+        // A main step, a cleanup step naming a main step and one naming an earlier cleanup step.
+        let script = load(&format!(
+            "{}{}[[cleanup]]\nname = \"undo\"\naction = \"sleep\"\nms = 1\n{}{}",
+            named("reset"),
+            wait("steps", "reset"),
+            wait("cleanup", "reset"),
+            wait("cleanup", "undo"),
+        ))
+        .unwrap();
+        assert_eq!(script.steps[1].after(), Some("reset"));
+        assert_eq!(script.cleanup.len(), 3);
+        for (body, wanted) in [
+            (
+                format!("{}{}", named("a"), wait("steps", "nope")),
+                "step 2: `after = \"nope\"` names no step of this script",
+            ),
+            (
+                format!("{}{}", wait("steps", "later"), named("later")),
+                "step 1: `after = \"later\"` names a later step",
+            ),
+            (
+                "[[steps]]\nname = \"self\"\naction = \"wait_call\"\ncall = \"X\"\nafter = \"self\"\n"
+                    .to_owned(),
+                "step 1: `after` must name an earlier step, not this one",
+            ),
+            (
+                format!(
+                    "{}{}[[cleanup]]\nname = \"undo\"\naction = \"sleep\"\nms = 1\n",
+                    named("a"),
+                    wait("steps", "undo")
+                ),
+                "step 2: `after = \"undo\"` names a later step",
+            ),
+            (
+                format!("{}{}{}", named("a"), named("a"), wait("steps", "a")),
+                "step 2: another step is also named \"a\"",
+            ),
+            (
+                format!(
+                    "{}{}[[cleanup]]\nname = \"a\"\naction = \"sleep\"\nms = 1\n",
+                    named("a"),
+                    wait("steps", "a")
+                ),
+                "cleanup step 1: another step is also named \"a\"",
+            ),
+        ] {
+            let e = load(&body).unwrap_err();
+            assert!(e.contains(wanted), "{e}");
+            assert!(e.contains("line "), "{e}");
+        }
+        // Without `after`, names may repeat as before.
+        load(&format!("{}{}", named("a"), named("a"))).unwrap();
+        // `after` belongs to `wait_call` and `expect_no_call` only.
+        let e = load("[[steps]]\nname = \"a\"\naction = \"sleep\"\nms = 1\nafter = \"a\"\n")
+            .unwrap_err();
+        assert!(e.contains("unknown field `after`"), "{e}");
+    }
+
+    #[test]
+    fn cleanup_steps_have_the_step_grammar() {
+        let script = Script::from_toml(
+            "name = \"t\"\n[[steps]]\naction = \"sleep\"\nms = 1\n[[cleanup]]\naction = \"respond\"\ncall = \"Authorize\"\npayload = { idTagInfo = { status = \"Accepted\" } }\n",
+        )
+        .unwrap();
+        assert_eq!(script.cleanup[0].action_name(), "respond");
+        let e = err(
+            "name = \"t\"\n[[steps]]\naction = \"sleep\"\nms = 1\n[[cleanup]]\naction = \"slep\"\n",
+        );
+        assert!(e.contains("cleanup step 1") && e.contains("line 5"), "{e}");
+        // Cleanup steps alone are not a script.
+        let e = err("name = \"t\"\n[[cleanup]]\naction = \"sleep\"\nms = 1\n");
+        assert!(e.contains("at least one `[[steps]]`"), "{e}");
+    }
+
+    #[test]
+    fn the_backlog_remembers_every_named_action() {
+        let script = Script::from_toml(
+            "name = \"t\"\n[[steps]]\naction = \"wait_call\"\ncall = [\"StatusNotification\", \"NotifyEvent\"]\n\
+             [[cleanup]]\naction = \"expect_no_call\"\ncall = \"Heartbeat\"\nwithin_ms = 5\n",
+        )
+        .unwrap();
+        let backlog = Backlog::new(&script);
+        for action in [
+            "StatusNotification",
+            "NotifyEvent",
+            "Heartbeat",
+            "Authorize",
+        ] {
+            backlog.record(inbound("CP-1", action, serde_json::json!({"a": action})));
+        }
+        let store = backlog.seen.lock().unwrap();
+        let kept: Vec<&str> = store
+            .calls
+            .iter()
+            .map(|seen| seen.action.as_str())
+            .collect();
+        assert_eq!(kept, ["StatusNotification", "NotifyEvent", "Heartbeat"]);
+        // `wait_call` without a payload check keeps no payload; `expect_no_call` keeps it.
+        assert_eq!(store.calls[0].payload, Value::Null);
+        assert_eq!(store.calls[2].payload["a"], "Heartbeat");
+    }
+
+    fn inbound_at(action: &str, payload: Value, at: DateTime<Utc>) -> CsmsEvent {
+        CsmsEvent::Frame {
+            station: "CP-1".to_owned(),
+            ts: at,
+            direction: Direction::In,
+            frame: Frame::call("1", action, payload),
+        }
+    }
+
+    #[test]
+    fn a_mark_hides_earlier_calls_from_take_and_find() {
+        let wanted = HashMap::from([("A".to_owned(), true), ("B".to_owned(), true)]);
+        let backlog = Backlog::with_wanted(wanted, 1_000_000);
+        let t0 = DateTime::<Utc>::UNIX_EPOCH;
+        let at = |ms: i64| t0 + TimeDelta::milliseconds(ms);
+        backlog.record(inbound_at("A", serde_json::json!({"n": 1}), at(10)));
+        backlog.record(inbound_at("B", serde_json::json!({"n": 2}), at(20)));
+        backlog.record(inbound_at("A", serde_json::json!({"n": 3}), at(30)));
+        let calls = ["A".to_owned(), "B".to_owned()];
+        let want = |since: Option<i64>| Want {
+            station: Some("CP-1"),
+            calls: &calls,
+            contains: None,
+            since: since.map(at),
+        };
+        let pattern = serde_json::json!({"n": {"$gte": 2}});
+        let found = backlog
+            .find_unwanted(
+                &Want {
+                    contains: Some(&pattern),
+                    ..want(Some(0))
+                },
+                at(0),
+                at(25),
+            )
+            .unwrap();
+        assert_eq!((found.action.as_str(), found.after_ms), ("B", 20));
+        // The window ends before the third CALL.
+        assert!(
+            backlog
+                .find_unwanted(&want(Some(21)), at(21), at(25))
+                .is_none()
+        );
+        assert_eq!(backlog.take(&want(Some(15))).unwrap()["n"], 2);
+        assert_eq!(backlog.take(&want(Some(15))).unwrap()["n"], 3);
+        assert!(backlog.take(&want(Some(15))).is_none());
+        // Taken CALLs do not count for `expect_no_call`; the first one is still there.
+        assert!(
+            backlog
+                .find_unwanted(&want(Some(15)), at(15), at(99))
+                .is_none()
+        );
+        assert_eq!(backlog.take(&want(None)).unwrap()["n"], 1);
+    }
+
+    #[test]
+    fn unset_variables_are_found_in_substituted_fields_only() {
+        let mut vars = Vars::new();
+        vars.insert("set", serde_json::json!(1)).unwrap();
+        let params = |value: Value| unset_variable(&value, &vars);
+        assert_eq!(
+            params(serde_json::json!({"station": "CP-${set}", "payload": {"a": ["x", "${tx}"]}})),
+            Some("tx".to_owned())
+        );
+        assert_eq!(
+            params(serde_json::json!({"payload": {"a": "$${tx} ${set}"}})),
+            None
+        );
+        assert_eq!(
+            params(serde_json::json!({"call": "${x}", "after": "${y}", "capture": {"a": "${z}"}})),
+            None
+        );
+        assert_eq!(params(serde_json::json!({"payload": {"${key}": 1}})), None);
+    }
+
+    /// The TOML blocks of the "CSMS scripts" section of `docs/scenarios.md` load: whole scripts
+    /// alone, fragments (no `name`) together in their order.
+    #[test]
+    fn the_documented_script_examples_load() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/scenarios.md");
+        let docs = std::fs::read_to_string(path).unwrap();
+        let start = docs.find("\n## CSMS scripts").unwrap();
+        let end = start + docs[start..].find("\n## Reports").unwrap();
+        let mut fragments = String::from("name = \"docs\"\nocpp_version = \"2.0.1\"\n");
+        let mut whole = 0;
+        for block in docs[start..end].split("```toml\n").skip(1) {
+            let block = &block[..block.find("```").unwrap()];
+            if block.starts_with("name = ") {
+                Script::from_toml(block).unwrap_or_else(|e| panic!("{e}\n{block}"));
+                whole += 1;
+            } else {
+                fragments.push_str(block);
+            }
+        }
+        let script = Script::from_toml(&fragments).unwrap_or_else(|e| panic!("{e}\n{fragments}"));
+        assert!(whole >= 2 && !script.cleanup.is_empty(), "{whole}");
+        assert!(script.steps.iter().any(|step| step.after().is_some()));
     }
 
     #[test]
