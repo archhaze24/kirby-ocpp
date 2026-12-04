@@ -1,0 +1,47 @@
+name = "TC_B_13_CS"
+ocpp_version = "2.0.1"
+description = "Get Base Report - FullInventory"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Every reported variable carries its characteristics (B07.FR.08) and a list of values when
+# its data type is OptionList, SequenceList or MemberList. The report parts that arrive
+# within 5 s are checked; the first part has seqNo 0.
+[vars]
+station = "CP-1"
+request_id = 1301
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "base report requested"
+action = "call"
+station = "${station}"
+call = "GetBaseReport"
+payload = { requestId = "${request_id}", reportBase = "FullInventory" }
+expect_payload = { status = "Accepted", statusInfo = { "$or" = [{ "$exists" = false }, { reasonCode = "NoError" }] } }
+
+[[steps]]
+name = "every variable reported with characteristics"
+action = "expect_no_call"
+station = "${station}"
+call = "NotifyReport"
+after = "base report requested"
+payload_contains = { requestId = "${request_id}", reportData = { "$contains" = [{ "$or" = [
+  { variableCharacteristics = { "$exists" = false } },
+  { variableCharacteristics = { dataType = { "$in" = ["OptionList", "SequenceList", "MemberList"] }, valuesList = { "$exists" = false } } },
+] }] } }
+within_ms = 5000
+
+[[steps]]
+name = "first report part"
+action = "wait_call"
+station = "${station}"
+call = "NotifyReport"
+after = "base report requested"
+payload_contains = { requestId = "${request_id}", seqNo = 0, generatedAt = { "$datetime" = true }, reportData = { "$size" = { "$gt" = 0 } } }
+timeout_ms = 30000

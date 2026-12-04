@@ -1,0 +1,45 @@
+name = "TC_B_18_CS"
+ocpp_version = "2.0.1"
+description = "Get Custom Report - with component criteria and component/variable"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Asks for EVSE.AvailabilityState of EVSE evse_id among the Available components (reported,
+# as in TC_B_17_CS), then among the components with a Problem: an empty result (B08.FR.15)
+# while EVSE evse_id has no problem.
+[vars]
+station = "CP-1"
+request_id = 1801
+empty_request_id = 1802
+evse_id = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "report of available components requested"
+action = "call"
+station = "${station}"
+call = "GetReport"
+payload = { requestId = "${request_id}", componentCriteria = ["Available"], componentVariable = [{ component = { name = "EVSE", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] }
+expect_payload = { status = "Accepted", statusInfo = { "$or" = [{ "$exists" = false }, { reasonCode = "NoError" }] } }
+
+[[steps]]
+name = "EVSE availability reported"
+action = "wait_call"
+station = "${station}"
+call = "NotifyReport"
+after = "report of available components requested"
+payload_contains = { requestId = "${request_id}", seqNo = 0, generatedAt = { "$datetime" = true }, reportData = [{ component = { name = "EVSE", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" }, variableCharacteristics = { dataType = "OptionList", valuesList = { "$in" = ["Available,Occupied,Reserved,Unavailable,Faulted", "Available, Occupied, Reserved, Unavailable, Faulted"] } }, variableAttribute = [{ type = { "$or" = [{ "$exists" = false }, "Actual"] }, mutability = "ReadOnly" }] }] }
+timeout_ms = 30000
+
+[[steps]]
+name = "report of components with a problem is empty"
+action = "call"
+station = "${station}"
+call = "GetReport"
+payload = { requestId = "${empty_request_id}", componentCriteria = ["Problem"], componentVariable = [{ component = { name = "EVSE", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] }
+expect_payload = { status = "EmptyResultSet", statusInfo = { "$or" = [{ "$exists" = false }, { reasonCode = "NotFound" }] } }

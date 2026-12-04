@@ -1,0 +1,35 @@
+name = "TC_B_17_CS"
+ocpp_version = "2.1"
+description = "Get Custom Report - with component/variable"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Asks for EVSE.AvailabilityState of EVSE evse_id: a read-only OptionList with only an Actual
+# value, reported with its characteristics and the list of its values.
+[vars]
+station = "CP-1"
+request_id = 1701
+evse_id = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "custom report requested"
+action = "call"
+station = "${station}"
+call = "GetReport"
+payload = { requestId = "${request_id}", componentVariable = [{ component = { name = "EVSE", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] }
+expect_payload = { status = "Accepted", statusInfo = { "$or" = [{ "$exists" = false }, { reasonCode = "NoError" }] } }
+
+[[steps]]
+name = "EVSE availability reported"
+action = "wait_call"
+station = "${station}"
+call = "NotifyReport"
+after = "custom report requested"
+payload_contains = { requestId = "${request_id}", seqNo = 0, generatedAt = { "$datetime" = true }, reportData = [{ component = { name = "EVSE", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" }, variableCharacteristics = { dataType = "OptionList", valuesList = { "$in" = ["Available,Occupied,Reserved,Unavailable,Faulted", "Available, Occupied, Reserved, Unavailable, Faulted"] } }, variableAttribute = [{ type = { "$or" = [{ "$exists" = false }, "Actual"] }, mutability = "ReadOnly" }] }] }
+timeout_ms = 30000
