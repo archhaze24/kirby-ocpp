@@ -25,7 +25,13 @@
 //! station?, protocol?, capture_id?}`, `remove_fault {id}`, `forget {station}`,
 //! `history {station, limit?, expect_action?}`, `rules {station?, expect_actions?}`,
 //! `faults {station?, expect_count?}`, `sign_certificate {station, valid_days?, expired?,
-//! expect_status?, expect_error?, timeout_ms}`. Every step takes an optional `name`.
+//! expect_status?, expect_error?, timeout_ms}`, `manual_action {text, call, station?,
+//! payload_contains?, capture?, example?, timeout_ms}` (see [`manual`]). Every step takes an
+//! optional `name`.
+//!
+//! `check_schemas = true` at the top level validates the CALLRESULTs of `call` and
+//! `sign_certificate` and every inbound CALL against the OCPP schemas of the script's version;
+//! a violation fails the running step.
 //!
 //! Variables: an optional top-level `[vars]` table (strings, numbers, booleans; `--var`
 //! overrides it) and `capture = { name = "/json/pointer" }` on `call` (from the CALLRESULT
@@ -46,20 +52,20 @@
 //! Optional `[[cleanup]]` steps (same grammar) run after the main steps whether they passed or
 //! failed, within what is left of the run's deadline and at least [`CLEANUP_GRACE`].
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, TimeDelta, Utc};
-use kirby_csms_core::{CsmsEvent, CsmsHandle, Direction, Frame, SignOptions, registry};
-use kirby_ocpp_core::ocpp::Protocol;
+use kirby_csms_core::{CsmsEvent, CsmsHandle, Direction, Frame, Scope, SignOptions, registry};
+use kirby_ocpp_core::ocpp::{Protocol, SchemaRegistry};
 use kirby_ocpp_core::scenario::vars::{self, Vars};
 use kirby_ocpp_core::scenario::{
-    ScenarioReport, StepReport, StepStatus, check_contract_keys, check_reserved_keys, closest,
-    line_col, match_json, now_rfc3339, read_scenario_file, redact_params, redacted, validate_match,
-    with_suggestion,
+    DEFAULT_MANUAL_TIMEOUT_MS, MAX_MANUAL_TEXT_CHARS, ScenarioReport, StepReport, StepStatus,
+    check_contract_keys, check_reserved_keys, closest, line_col, match_json, now_rfc3339,
+    read_scenario_file, redact_params, redacted, validate_match, with_suggestion,
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
@@ -70,6 +76,11 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout_at;
 
 use crate::commands;
+use crate::headless::Output;
+
+pub mod manual;
+
+pub use self::manual::{ManualPrompt, Operator};
 
 /// Longest accepted wait or sleep: one day.
 const MAX_WAIT_MS: u64 = 86_400_000;
@@ -88,6 +99,10 @@ fn default_timeout_ms() -> u64 {
 
 fn default_wait_station_ms() -> u64 {
     30_000
+}
+
+fn default_manual_timeout_ms() -> u64 {
+    DEFAULT_MANUAL_TIMEOUT_MS
 }
 
 fn default_times() -> usize {
@@ -128,6 +143,9 @@ pub struct Script {
     /// The OCPP version the header declares (`ocpp_version`); the report names it. A script
     /// without the key reports 1.6. The steps are protocol-neutral either way.
     pub protocol: Protocol,
+    /// `check_schemas`: validate the station's answers and CALLs against the schemas of
+    /// [`Script::protocol`].
+    pub check_schemas: bool,
     /// The file the script was loaded from.
     pub source: Option<String>,
 }
@@ -291,6 +309,27 @@ pub enum Action {
         #[serde(default)]
         expect_count: Option<usize>,
     },
+    /// Ask for an action at the station (a person, or the run's [`Operator`]), then wait for
+    /// the CALL it causes; only CALLs received after the step started count.
+    #[serde(rename = "manual_action")]
+    Manual {
+        text: String,
+        #[serde(deserialize_with = "call_names")]
+        call: Vec<String>,
+        #[serde(default)]
+        station: Option<String>,
+        #[serde(default)]
+        payload_contains: Option<Value>,
+        /// Variable name -> JSON pointer into the matched CALL payload.
+        #[serde(default)]
+        capture: BTreeMap<String, String>,
+        /// An emulator step that does the same (`{ action = "plug", evse = 1 }`), handed to the
+        /// operator.
+        #[serde(default)]
+        example: Option<Value>,
+        #[serde(default = "default_manual_timeout_ms")]
+        timeout_ms: u64,
+    },
 }
 
 #[derive(Debug, Deserialize)]
@@ -306,6 +345,8 @@ struct RawScript {
     schema: Option<i64>,
     #[serde(default)]
     tags: Vec<String>,
+    #[serde(default)]
+    check_schemas: bool,
     #[serde(default)]
     vars: toml::Table,
     #[serde(default)]
@@ -410,6 +451,7 @@ impl Script {
             cleanup,
             tags: raw.tags,
             protocol,
+            check_schemas: raw.check_schemas,
             source: None,
         })
     }
@@ -722,6 +764,27 @@ fn validate(action: &Action) -> Result<(), String> {
                 return Err(format!("capture_id: `{name}` is not a valid variable name"));
             }
         }
+        Action::Manual {
+            text,
+            call,
+            station,
+            payload_contains,
+            capture,
+            example,
+            timeout_ms,
+        } => {
+            check_wait(*timeout_ms)?;
+            check_manual_text(text, !text.contains("${"))?;
+            check_calls(call)?;
+            if station.as_deref() == Some("") {
+                return bad("`station` must not be empty");
+            }
+            check_pattern("payload_contains", payload_contains.as_ref())?;
+            check_captures(capture)?;
+            if let Some(example) = example {
+                check_example(example)?;
+            }
+        }
         Action::RemoveFault { id } if id.is_empty() => return bad("`id` must not be empty"),
         Action::Forget { station } | Action::History { station, .. } if station.is_empty() => {
             return bad("`station` must not be empty");
@@ -823,6 +886,40 @@ fn check_pattern(field: &str, pattern: Option<&Value>) -> Result<(), String> {
     }
 }
 
+/// Checks the `text` of a `manual_action`: not blank, and (when `full`, i.e. without
+/// variables or after substitution) at most [`MAX_MANUAL_TEXT_CHARS`] characters.
+fn check_manual_text(text: &str, full: bool) -> Result<(), String> {
+    if text.trim().is_empty() {
+        return Err("`text` must not be empty".to_owned());
+    }
+    if full && text.chars().count() > MAX_MANUAL_TEXT_CHARS {
+        return Err(format!(
+            "`text` must be at most {MAX_MANUAL_TEXT_CHARS} characters"
+        ));
+    }
+    Ok(())
+}
+
+/// Checks the shape of a `manual_action` `example`: a table naming an emulator step with a
+/// string `action`. The step itself is the operator's business.
+fn check_example(example: &Value) -> Result<(), String> {
+    let Some(table) = example.as_object() else {
+        return Err(
+            "`example` must be a table: an emulator step such as { action = \"plug\", evse = 1 }"
+                .to_owned(),
+        );
+    };
+    match table.get("action") {
+        Some(Value::String(action)) if !action.trim().is_empty() => Ok(()),
+        Some(Value::String(_)) => Err("`example.action` must not be empty".to_owned()),
+        Some(_) => Err("`example.action` must be a string".to_owned()),
+        None => Err(
+            "`example` needs an `action`: an emulator step such as { action = \"plug\", evse = 1 }"
+                .to_owned(),
+        ),
+    }
+}
+
 fn check_after_name(after: Option<&str>) -> Result<(), String> {
     if after.is_some_and(str::is_empty) {
         return Err("`after` must not be empty".to_owned());
@@ -866,6 +963,7 @@ impl Step {
             Action::History { .. } => "history",
             Action::Rules { .. } => "rules",
             Action::Faults { .. } => "faults",
+            Action::Manual { .. } => "manual_action",
         }
     }
 
@@ -906,6 +1004,10 @@ impl Step {
             Action::Faults { station, .. } => match station {
                 Some(station) => format!("faults {station}"),
                 None => "faults".to_owned(),
+            },
+            Action::Manual { station, call, .. } => match station {
+                Some(station) => format!("manual_action {station} {}", call.join("|")),
+                None => format!("manual_action {}", call.join("|")),
             },
         }
     }
@@ -954,6 +1056,43 @@ struct Backlog {
     closed: AtomicBool,
     /// Signalled after every event (the single waiter is the runner).
     wake: Notify,
+    /// With `check_schemas`: the schemas every inbound CALL is validated against.
+    schemas: Option<Arc<SchemaRegistry>>,
+    /// Schema violations not yet reported by a step, oldest first.
+    findings: Mutex<VecDeque<Finding>>,
+    /// Signalled when a finding is queued (the single waiter is the runner).
+    found: Notify,
+}
+
+/// Most schema violations queued at once; later ones are dropped (each one fails a step, and
+/// the first failure ends the main steps).
+const FINDINGS_CAP: usize = 32;
+
+/// A schema violation that fails a step: its reason and evidence.
+#[derive(Debug, Clone, PartialEq)]
+struct Finding {
+    reason: String,
+    expected: String,
+    actual: String,
+}
+
+/// How diagnostics name a version: `OCPP 1.6J`, `OCPP 2.0.1`, `OCPP 2.1`.
+fn version_label(protocol: Protocol) -> String {
+    match protocol {
+        Protocol::V16 => "OCPP 1.6J".to_owned(),
+        other => format!("OCPP {}", other.ocpp_version()),
+    }
+}
+
+/// The protocol a station negotiated on its current (or last) connection: 1.6 when it
+/// negotiated none or one this build does not know; `None` for an unknown station.
+fn station_protocol(handle: &CsmsHandle, station: &str) -> Option<Protocol> {
+    handle.station(station).map(|info| {
+        info.subprotocol
+            .as_deref()
+            .and_then(Protocol::from_token)
+            .unwrap_or(Protocol::V16)
+    })
 }
 
 /// Why `wait_call` gave up.
@@ -1000,6 +1139,22 @@ struct Unwanted {
     payload: Option<Value>,
     /// Milliseconds after the window opened.
     after_ms: i64,
+}
+
+/// What a timed-out wait saw instead of a match.
+#[derive(Debug, PartialEq)]
+enum Unmatched {
+    /// The newest unconsumed CALL of a named action (station and `after` mark respected) whose
+    /// payload did not match; `payload` is `None` when it was cut by the event size limit.
+    Newest {
+        station: String,
+        action: String,
+        payload: Option<Value>,
+    },
+    /// Such CALLs arrived, but earlier steps took every one.
+    AllTaken,
+    /// None arrived.
+    None,
 }
 
 /// Why `expect_no_call` failed.
@@ -1052,6 +1207,12 @@ impl Backlog {
                     payload_contains,
                     capture,
                     ..
+                }
+                | Action::Manual {
+                    call,
+                    payload_contains,
+                    capture,
+                    ..
                 } => (call, payload_contains.is_some() || !capture.is_empty()),
                 // The payload is the evidence when such a CALL arrives.
                 Action::ExpectNoCall { call, .. } => (call, true),
@@ -1061,7 +1222,19 @@ impl Backlog {
                 *wanted.entry(call.clone()).or_default() |= needs_payload;
             }
         }
-        Self::with_wanted(wanted, SEEN_BYTES)
+        let mut backlog = Self::with_wanted(wanted, SEEN_BYTES);
+        if script.check_schemas {
+            match SchemaRegistry::for_protocol(script.protocol) {
+                Ok(schemas) => backlog.schemas = Some(schemas),
+                // Nothing can be checked: the first step that runs says so.
+                Err(error) => backlog.push_finding(Finding {
+                    reason: format!("check_schemas: {error}"),
+                    expected: format!("the {} schemas", version_label(script.protocol)),
+                    actual: error.to_string(),
+                }),
+            }
+        }
+        backlog
     }
 
     fn with_wanted(wanted: HashMap<String, bool>, max_bytes: usize) -> Self {
@@ -1073,7 +1246,90 @@ impl Backlog {
             losses: AtomicU64::new(0),
             closed: AtomicBool::new(false),
             wake: Notify::new(),
+            schemas: None,
+            findings: Mutex::new(VecDeque::new()),
+            found: Notify::new(),
         }
+    }
+
+    fn push_finding(&self, finding: Finding) {
+        let mut findings = self.findings.lock().unwrap_or_else(PoisonError::into_inner);
+        if findings.len() < FINDINGS_CAP {
+            findings.push_back(finding);
+        }
+        drop(findings);
+        self.found.notify_one();
+    }
+
+    /// The oldest schema violation no step reported yet.
+    fn take_finding(&self) -> Option<Finding> {
+        self.findings
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front()
+    }
+
+    /// Waits for the next schema violation.
+    async fn next_finding(&self) -> Finding {
+        loop {
+            if let Some(finding) = self.take_finding() {
+                return finding;
+            }
+            // `notify_one` keeps a permit when nobody waits, so a finding queued between the
+            // check and this wait is not missed.
+            self.found.notified().await;
+        }
+    }
+
+    /// Whether the CALLs of `station` are checked: it negotiated the script's version. Without
+    /// a handle (unit tests) every station is.
+    fn checks_station(&self, schemas: &SchemaRegistry, station: &str) -> bool {
+        self.handle.as_ref().is_none_or(|handle| {
+            station_protocol(handle, station).is_none_or(|protocol| protocol == schemas.protocol())
+        })
+    }
+
+    /// Validates an inbound CALL and queues a finding when it is invalid (or too large to
+    /// check).
+    fn check_request(
+        &self,
+        schemas: &SchemaRegistry,
+        station: &str,
+        action: &str,
+        payload: &Value,
+        truncated: Option<u64>,
+    ) {
+        let expected = format!(
+            "a {} request valid against the {} schema",
+            sanitize_call(action),
+            version_label(schemas.protocol())
+        );
+        let finding = if let Some(bytes) = truncated {
+            Finding {
+                reason: format!(
+                    "check_schemas: a {} CALL from {} ({bytes} bytes) was too large to check, and the frame history no longer holds it",
+                    sanitize_call(action),
+                    sanitize_call(station)
+                ),
+                expected,
+                actual: format!("payload truncated ({bytes} bytes)"),
+            }
+        } else {
+            let Err(violation) = schemas.validate_request(action, payload) else {
+                return;
+            };
+            Finding {
+                reason: format!(
+                    "check_schemas: the {} CALL from {} is invalid: {}",
+                    sanitize_call(action),
+                    sanitize_call(station),
+                    vars::clip_text(&violation.to_string())
+                ),
+                expected,
+                actual: vars::clip_json(&redacted(payload)),
+            }
+        };
+        self.push_finding(finding);
     }
 
     /// Waits for a matching CALL and returns its payload (`Null` unless the action's payload
@@ -1190,6 +1446,30 @@ impl Backlog {
             })
     }
 
+    /// Why nothing matched `want` when a wait timed out: the newest unconsumed CALL that fits
+    /// it except for the payload, or whether fitting CALLs arrived but earlier steps took them.
+    fn unmatched(&self, want: &Want<'_>) -> Unmatched {
+        let store = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(seen) = store.calls.iter().rev().find(|seen| want.fits(seen)) {
+            return Unmatched::Newest {
+                station: seen.station.clone(),
+                action: seen.action.clone(),
+                payload: seen.truncated.is_none().then(|| seen.payload.clone()),
+            };
+        }
+        let taken = store.calls.iter().any(|seen| {
+            seen.consumed
+                && want.calls.contains(&seen.action)
+                && want.station.is_none_or(|id| seen.station == id)
+                && want.since.is_none_or(|since| seen.at >= since)
+        });
+        if taken {
+            Unmatched::AllTaken
+        } else {
+            Unmatched::None
+        }
+    }
+
     fn record(&self, event: CsmsEvent) {
         if let CsmsEvent::Frame {
             station,
@@ -1204,11 +1484,29 @@ impl Backlog {
                 },
         } = event
         {
-            let Some(&needs_payload) = self.wanted.get(&action) else {
+            let wanted = self.wanted.get(&action).copied();
+            let schemas = self
+                .schemas
+                .as_deref()
+                .filter(|schemas| self.checks_station(schemas, &station));
+            if wanted.is_none() && schemas.is_none() {
+                return;
+            }
+            let (payload, truncated) = if schemas.is_some() || wanted == Some(true) {
+                self.full_payload(&station, id.as_str(), payload)
+            } else {
+                (Value::Null, None)
+            };
+            // The finding is queued before the CALL is remembered: a step that takes the CALL
+            // finds the violation too.
+            if let Some(schemas) = schemas {
+                self.check_request(schemas, &station, &action, &payload, truncated);
+            }
+            let Some(needs_payload) = wanted else {
                 return;
             };
             let (payload, truncated) = if needs_payload {
-                self.full_payload(&station, id.as_str(), payload)
+                (payload, truncated)
             } else {
                 (Value::Null, None)
             };
@@ -1339,7 +1637,83 @@ struct Runner<'a> {
     vars: Vars,
     /// When each named step that ran started, for `after`.
     marks: HashMap<String, Mark>,
+    /// The script's `name`, for `manual_action` prompts.
+    script_name: String,
+    /// `check_schemas`: schema violations fail steps.
+    check_schemas: bool,
+    /// The schemas of the script's version, with `check_schemas` (`None` when they failed to
+    /// load; the first step then fails saying so).
+    schemas: Option<Arc<SchemaRegistry>>,
+    operator: Option<Arc<dyn Operator>>,
+    output: Option<Arc<Output>>,
+    /// The step that is running: its report index and name.
+    current: (usize, String),
+    /// Every station id a station-scoped step that ran resolved to.
+    stations: BTreeSet<String>,
+    /// Response rules the script set and did not clear, oldest first.
+    rules: Vec<AddedRule>,
+    /// Ids of the faults the script injected and did not remove, oldest first.
+    faults: Vec<String>,
     _pump: Pump,
+}
+
+/// How a script run reaches the people (or the program) around it.
+#[derive(Clone, Default)]
+pub struct RunOptions {
+    /// Carries out `manual_action` steps. Without one, the prompt asks a person and the run's
+    /// deadline pauses while the step waits.
+    pub operator: Option<Arc<dyn Operator>>,
+    /// Where `manual_action` prompts go: the human line, or the JSON object with `--json`.
+    /// Without one they are printed on stdout.
+    pub output: Option<Arc<Output>>,
+}
+
+impl std::fmt::Debug for RunOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RunOptions")
+            .field("operator", &self.operator.as_ref().map(|_| "Operator"))
+            .field("output", &self.output.is_some())
+            .finish()
+    }
+}
+
+/// A response rule a `respond` step set: clear it with [`commands::clear_rule`].
+///
+/// A rule without `station` and `protocol` replaced the engine-wide responder of the action;
+/// clearing it restores the built-in answer, not a responder that was set before the script.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddedRule {
+    pub scope: Scope,
+    pub action: String,
+}
+
+/// The result of [`run_with`]: the report and what the script left behind on the server.
+#[derive(Debug)]
+pub struct RunOutcome {
+    pub report: ScenarioReport,
+    rules: Vec<AddedRule>,
+    faults: Vec<String>,
+}
+
+#[allow(
+    dead_code,
+    reason = "for callers that run several scripts on one server and remove what each added"
+)]
+impl RunOutcome {
+    /// The response rules the script's `respond` steps set and its `clear_respond` steps did
+    /// not clear, oldest first (one entry per scope and action). A single script run leaves
+    /// them in place.
+    pub fn added_rules(&self) -> &[AddedRule] {
+        &self.rules
+    }
+
+    /// The ids of the faults the script's `inject_fault` steps stored and its `remove_fault`
+    /// steps did not remove, oldest first. A fault that has fired `times` times is gone from
+    /// the server already; removing its id then finds nothing. A single script run leaves
+    /// them in place.
+    pub fn added_faults(&self) -> &[String] {
+        &self.faults
+    }
 }
 
 /// Whether a step that the steps before it allow to run is skipped all the same: its `after`
@@ -1366,6 +1740,23 @@ pub async fn run(
     events: broadcast::Receiver<CsmsEvent>,
     deadline: Instant,
 ) -> ScenarioReport {
+    run_with(script, handle, events, deadline, RunOptions::default())
+        .await
+        .report
+}
+
+/// [`run`] with an [`Operator`] and an output for `manual_action` prompts; the outcome also
+/// lists the rules and faults the script added.
+///
+/// A `manual_action` that waits for a person (no operator) does not use up `deadline`: the
+/// time it waits is added to the deadline of the steps after it.
+pub async fn run_with(
+    script: &Script,
+    handle: &CsmsHandle,
+    events: broadcast::Receiver<CsmsEvent>,
+    deadline: Instant,
+    options: RunOptions,
+) -> RunOutcome {
     let started = Instant::now();
     let started_at = now_rfc3339();
     let mut backlog = Backlog::new(script);
@@ -1376,23 +1767,40 @@ pub async fn run(
         handle,
         vars: script.vars.clone(),
         marks: HashMap::new(),
+        script_name: script.name.clone(),
+        check_schemas: script.check_schemas,
+        schemas: backlog.schemas.clone(),
+        operator: options.operator,
+        output: options.output,
+        current: (0, String::new()),
+        stations: BTreeSet::new(),
+        rules: Vec::new(),
+        faults: Vec::new(),
         _pump: Pump::spawn(events, Arc::clone(&backlog)),
         backlog,
     };
     let mut steps = Vec::with_capacity(script.steps.len() + script.cleanup.len());
     let mut failed = false;
+    let mut deadline = deadline;
     for step in &script.steps {
         let index = steps.len();
         let pending = if failed || skipped(&runner, step, false) {
             Pending::Skipped
+        } else if runner.waits_for_person(step) {
+            Pending::Run(None, "")
         } else {
-            Pending::Run(deadline, "the script --timeout was reached")
+            Pending::Run(Some(deadline), "the script --timeout was reached")
         };
+        let paused = matches!(pending, Pending::Run(None, _));
+        let began = Instant::now();
         let report = runner.step(index, step.title(), step, pending).await;
+        if paused {
+            deadline = deadline.checked_add(began.elapsed()).unwrap_or(deadline);
+        }
         failed |= matches!(report.status, StepStatus::Failed(_));
         steps.push(report);
     }
-    let cleanup_deadline = Instant::now()
+    let mut cleanup_deadline = Instant::now()
         .checked_add(CLEANUP_GRACE)
         .map_or(deadline, |grace| grace.max(deadline));
     let mut out_of_time = false;
@@ -1400,12 +1808,21 @@ pub async fn run(
         let index = steps.len();
         let pending = if out_of_time || skipped(&runner, step, true) {
             Pending::Skipped
+        } else if runner.waits_for_person(step) {
+            Pending::Run(None, "")
         } else {
-            Pending::Run(cleanup_deadline, CLEANUP_TIMEOUT)
+            Pending::Run(Some(cleanup_deadline), CLEANUP_TIMEOUT)
         };
+        let paused = matches!(pending, Pending::Run(None, _));
+        let began = Instant::now();
         let report = runner
             .step(index, format!("cleanup: {}", step.title()), step, pending)
             .await;
+        if paused {
+            cleanup_deadline = cleanup_deadline
+                .checked_add(began.elapsed())
+                .unwrap_or(cleanup_deadline);
+        }
         if let StepStatus::Failed(reason) = &report.status {
             failed = true;
             out_of_time |= reason == CLEANUP_TIMEOUT;
@@ -1423,15 +1840,24 @@ pub async fn run(
     report.ocpp_version = String::from(script.protocol.ocpp_version());
     report.started_at = started_at;
     report.source.clone_from(&script.source);
-    report
+    // One station for the whole run: the report names it.
+    if runner.stations.len() == 1 {
+        report.station = runner.stations.pop_first();
+    }
+    RunOutcome {
+        report,
+        rules: runner.rules,
+        faults: runner.faults,
+    }
 }
 
 /// The reason of the cleanup step that is running when the cleanup time runs out.
 const CLEANUP_TIMEOUT: &str = "the cleanup time was reached";
 
-/// Whether to run a step: until a deadline (failing with the reason then), or not at all.
+/// Whether to run a step: until a deadline (failing with the reason then; `None` while a
+/// person is asked), or not at all.
 enum Pending {
-    Run(Instant, &'static str),
+    Run(Option<Instant>, &'static str),
     Skipped,
 }
 
@@ -1505,15 +1931,47 @@ impl Runner<'_> {
                 if let Some(name) = &step.name {
                     self.marks.insert(name.clone(), start);
                 }
-                let outcome = timeout_at(
-                    tokio::time::Instant::from_std(deadline),
-                    self.execute(&step.action, start),
-                )
-                .await;
+                self.current = (index, name.clone());
+                self.note_station(step);
+                let backlog = Arc::clone(&self.backlog);
+                let watch = self.check_schemas;
+                let work = async {
+                    match deadline {
+                        Some(deadline) => timeout_at(
+                            tokio::time::Instant::from_std(deadline),
+                            self.execute(&step.action, start),
+                        )
+                        .await
+                        .map_err(|_| ()),
+                        None => Ok(self.execute(&step.action, start).await),
+                    }
+                };
+                let outcome = if watch {
+                    // A schema violation fails the step as soon as it is seen.
+                    tokio::select! {
+                        biased;
+                        finding = backlog.next_finding() => Err(finding),
+                        outcome = work => Ok(outcome),
+                    }
+                } else {
+                    Ok(work.await)
+                };
+                // A violation queued while the step ran (also by the CALL it took) fails it.
+                let outcome = match outcome {
+                    Ok(Ok(Ok(()))) => backlog.take_finding().map_or(Ok(Ok(Ok(()))), Err),
+                    other => other,
+                };
                 match outcome {
-                    Ok(Ok(())) => StepStatus::Passed,
-                    Ok(Err(reason)) => StepStatus::Failed(reason),
-                    Err(_) => StepStatus::Failed(timeout_reason.to_owned()),
+                    Ok(Ok(Ok(()))) => StepStatus::Passed,
+                    Ok(Ok(Err(reason))) => StepStatus::Failed(reason),
+                    Ok(Err(())) => StepStatus::Failed(timeout_reason.to_owned()),
+                    Err(finding) => {
+                        self.evidence = Evidence {
+                            expected: Some(Value::String(finding.expected)),
+                            actual: Some(finding.actual),
+                        };
+                        StepStatus::Failed(finding.reason)
+                    }
                 }
             }
         };
@@ -1547,6 +2005,135 @@ impl Runner<'_> {
         after
             .and_then(|name| self.marks.get(name).copied())
             .unwrap_or(start)
+    }
+
+    /// Whether the step asks a person and waits: a `manual_action` without an operator.
+    fn waits_for_person(&self, step: &Step) -> bool {
+        self.operator.is_none() && matches!(step.action, Action::Manual { .. })
+    }
+
+    /// Remembers the station a step that is about to run names, for the report's `station`.
+    fn note_station(&mut self, step: &Step) {
+        if let Some(Value::String(station)) = step.params.get("station")
+            && let Ok(id) = vars::substitute_str(station, &self.vars)
+        {
+            self.stations.insert(id);
+        }
+    }
+
+    /// Shows a `manual_action` prompt: through the run's output, or on stdout.
+    fn announce(&self, prompt: &ManualPrompt) {
+        match &self.output {
+            Some(output) => output.event(&prompt.to_json(), &prompt.line()),
+            None => println!("{}", crate::headless::sanitize(&prompt.line())),
+        }
+    }
+
+    /// With `check_schemas`: validates a CALLRESULT of `call` against the response schema.
+    /// CALLERRORs, and answers to actions the schemas do not know (sent on purpose), are not
+    /// checked.
+    fn check_response(
+        &mut self,
+        station: &str,
+        call: &str,
+        result: &Result<Frame, kirby_csms_core::CsmsError>,
+    ) -> Result<(), String> {
+        let (Some(schemas), Ok(Frame::CallResult { payload, .. })) = (&self.schemas, result) else {
+            return Ok(());
+        };
+        let label = version_label(schemas.protocol());
+        if let Some(negotiated) = station_protocol(self.handle, station)
+            && negotiated != schemas.protocol()
+        {
+            return Err(format!(
+                "check_schemas: {} negotiated {}, but the script is checked against {label}; set `ocpp_version` to the version the station speaks",
+                sanitize_call(station),
+                version_label(negotiated)
+            ));
+        }
+        if !schemas.knows_action(call) {
+            return Ok(());
+        }
+        let Err(violation) = schemas.validate_response(call, payload) else {
+            return Ok(());
+        };
+        self.evidence.expected = Some(Value::String(format!(
+            "a {call} response valid against the {label} schema"
+        )));
+        self.evidence.actual = Some(vars::clip_json(&redacted(payload)));
+        Err(format!(
+            "check_schemas: the answer of {} is invalid: {}",
+            sanitize_call(station),
+            vars::clip_text(&violation.to_string())
+        ))
+    }
+
+    /// Waits for a CALL that fits `want` until `end`. A timeout names the newest CALL of the
+    /// actions that did not match (or says that none arrived); `window` describes the `since`
+    /// mark for that message.
+    async fn await_call(
+        &mut self,
+        want: &Want<'_>,
+        end: tokio::time::Instant,
+        timeout_ms: u64,
+        window: Option<&str>,
+    ) -> Result<Value, String> {
+        let call = want.calls.join(" or ");
+        let lost = match self.backlog.wait_for(want, end).await {
+            Ok(payload) => return Ok(payload),
+            Err(lost) => lost,
+        };
+        match lost {
+            WaitLost::Truncated(bytes) => Err(format!(
+                "payload truncated ({bytes} bytes): a {call} CALL was too large to match, and the frame history no longer holds it"
+            )),
+            WaitLost::Lagged => Err(format!(
+                "events were lost (the event stream lagged), so a {call} CALL may have been missed"
+            )),
+            WaitLost::Timeout => {
+                let expected = want
+                    .contains
+                    .map_or_else(|| Value::String(format!("a {call} CALL")), redacted);
+                let headline = format!("no matching {call} CALL within {timeout_ms} ms");
+                let from = want
+                    .station
+                    .map_or_else(String::new, |id| format!(" from {}", sanitize_call(id)));
+                let window = window.map_or_else(String::new, |text| format!(" {text}"));
+                let (actual, reason) = match self.backlog.unmatched(want) {
+                    Unmatched::Newest {
+                        station,
+                        action,
+                        payload,
+                    } => {
+                        let shown = payload.as_ref().map_or_else(
+                            || "(payload too large to check)".to_owned(),
+                            |payload| vars::clip_json(&redacted(payload)),
+                        );
+                        let action = sanitize_call(&action);
+                        (
+                            format!("{action} {shown}"),
+                            format!(
+                                "{headline}; the newest {action} CALL from {} did not match: {shown}",
+                                sanitize_call(&station)
+                            ),
+                        )
+                    }
+                    Unmatched::AllTaken => (
+                        "taken by earlier steps".to_owned(),
+                        format!(
+                            "{headline}: every {call} CALL{from}{window} was taken by an earlier step"
+                        ),
+                    ),
+                    Unmatched::None => (
+                        "none arrived".to_owned(),
+                        format!("{headline}: no {call} CALL arrived{from}{window}"),
+                    ),
+                };
+                self.evidence.expected = Some(expected);
+                self.evidence.actual = Some(actual);
+                Err(reason)
+            }
+        }
     }
 
     #[allow(clippy::too_many_lines, reason = "one arm per script action")]
@@ -1600,22 +2187,69 @@ impl Runner<'_> {
                         .as_deref()
                         .map(|after| self.since(Some(after), start).at),
                 };
-                let call = calls.join(" or ");
+                let window = after
+                    .as_deref()
+                    .map(|after| format!("after the step \"{}\" started", sanitize_call(after)));
                 let payload = self
-                    .backlog
-                    .wait_for(&want, end)
-                    .await
-                    .map_err(|lost| match lost {
-                        WaitLost::Timeout => {
-                            format!("no matching {call} CALL within {timeout_ms} ms")
+                    .await_call(&want, end, *timeout_ms, window.as_deref())
+                    .await?;
+                self.capture(capture, &payload)
+            }
+            Action::Manual {
+                text,
+                call: calls,
+                station,
+                payload_contains,
+                capture,
+                example,
+                timeout_ms,
+            } => {
+                let station = self.sub_opt(station.as_deref())?;
+                let text = self.sub_str("text", text)?;
+                check_manual_text(&text, true)?;
+                let example = example
+                    .as_ref()
+                    .map(|example| self.sub("example", example))
+                    .transpose()?;
+                let contains = self.pattern("payload_contains", payload_contains.as_ref())?;
+                let end = end_of(*timeout_ms);
+                let prompt = ManualPrompt {
+                    scenario: self.script_name.clone(),
+                    station: station.clone(),
+                    step: self.current.0.saturating_add(1),
+                    step_name: self.current.1.clone(),
+                    text,
+                    call: calls.clone(),
+                    example,
+                    timeout_ms: *timeout_ms,
+                };
+                self.announce(&prompt);
+                if let Some(operator) = self.operator.clone() {
+                    match timeout_at(end, operator.act(&prompt)).await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(reason)) => {
+                            return Err(format!(
+                                "the manual action was not done: {}",
+                                vars::clip_text(&reason)
+                            ));
                         }
-                        WaitLost::Truncated(bytes) => format!(
-                            "payload truncated ({bytes} bytes): a {call} CALL was too large to match, and the frame history no longer holds it"
-                        ),
-                        WaitLost::Lagged => format!(
-                            "events were lost (the event stream lagged), so a {call} CALL may have been missed"
-                        ),
-                    })?;
+                        Err(_) => {
+                            return Err(format!(
+                                "the manual action was not done within {timeout_ms} ms"
+                            ));
+                        }
+                    }
+                }
+                // Only CALLs the action caused: those received after the step started.
+                let want = Want {
+                    station: station.as_deref(),
+                    calls,
+                    contains: contains.as_ref(),
+                    since: Some(start.at),
+                };
+                let payload = self
+                    .await_call(&want, end, *timeout_ms, Some("after the step started"))
+                    .await?;
                 self.capture(capture, &payload)
             }
             Action::ExpectNoCall {
@@ -1690,6 +2324,7 @@ impl Runner<'_> {
                 else {
                     return Err(format!("{call} was still queued after {timeout_ms} ms"));
                 };
+                self.check_response(&station, call, &result)?;
                 let answer = check_answer(
                     result,
                     call,
@@ -1738,6 +2373,7 @@ impl Runner<'_> {
                         "CertificateSigned was still queued after {timeout_ms} ms"
                     ));
                 };
+                self.check_response(&station, "CertificateSigned", &result)?;
                 check_answer(
                     result,
                     "CertificateSigned",
@@ -1759,7 +2395,15 @@ impl Runner<'_> {
             } => {
                 let payload = self.sub("payload", payload)?;
                 let scope = self.scope(station.as_deref(), protocol.as_deref())?;
-                commands::set_rule(self.handle, &scope, call, payload)
+                commands::set_rule(self.handle, &scope, call, payload)?;
+                let rule = AddedRule {
+                    scope,
+                    action: call.clone(),
+                };
+                if !self.rules.contains(&rule) {
+                    self.rules.push(rule);
+                }
+                Ok(())
             }
             Action::ClearRespond {
                 call,
@@ -1768,6 +2412,8 @@ impl Runner<'_> {
             } => {
                 let scope = self.scope(station.as_deref(), protocol.as_deref())?;
                 commands::clear_rule(self.handle, &scope, call);
+                self.rules
+                    .retain(|rule| !(rule.scope == scope && rule.action == *call));
                 Ok(())
             }
             Action::InjectFault {
@@ -1785,6 +2431,7 @@ impl Runner<'_> {
                     .transpose()?;
                 let scope = self.scope(station.as_deref(), protocol.as_deref())?;
                 let id = commands::inject_fault(self.handle, call, *kind, payload, *times, scope)?;
+                self.faults.push(id.clone());
                 if let Some(name) = capture_id {
                     self.vars.insert(name, Value::String(id))?;
                 }
@@ -1793,6 +2440,7 @@ impl Runner<'_> {
             Action::RemoveFault { id } => {
                 let id = self.sub_str("id", id)?;
                 if self.handle.remove_fault(&id) {
+                    self.faults.retain(|added| *added != id);
                     Ok(())
                 } else {
                     Err(format!("no stored fault has the id {id}"))
@@ -2810,6 +3458,221 @@ call = "Heartbeat"
         let script = Script::from_toml(&fragments).unwrap_or_else(|e| panic!("{e}\n{fragments}"));
         assert!(whole >= 2 && !script.cleanup.is_empty(), "{whole}");
         assert!(script.steps.iter().any(|step| step.after().is_some()));
+    }
+
+    #[test]
+    fn check_schemas_is_an_optional_boolean() {
+        let step = "[[steps]]\naction = \"sleep\"\nms = 1\n";
+        assert!(
+            !Script::from_toml(&format!("name = \"t\"\n{step}"))
+                .unwrap()
+                .check_schemas
+        );
+        let script = Script::from_toml(&format!(
+            "name = \"t\"\nocpp_version = \"2.0.1\"\ncheck_schemas = true\n{step}"
+        ))
+        .unwrap();
+        assert!(script.check_schemas);
+        let e = err(&format!("name = \"t\"\ncheck_schemas = \"yes\"\n{step}"));
+        assert!(e.contains("check_schemas") || e.contains("bool"), "{e}");
+    }
+
+    #[test]
+    fn manual_action_is_parsed_and_checked() {
+        let script = Script::from_toml(
+            "name = \"t\"\n[[steps]]\naction = \"manual_action\"\nstation = \"CP-1\"\ntext = \"Plug in on EVSE ${evse}.\"\n\
+             call = [\"StatusNotification\", \"TransactionEvent\"]\npayload_contains = { evseId = { \"$exists\" = true } }\n\
+             capture = { tx = \"/transactionInfo/transactionId\" }\nexample = { action = \"plug\", evse = \"${evse}\" }\n\
+             [[steps]]\naction = \"manual_action\"\ntext = \"Reset it.\"\ncall = \"BootNotification\"\n",
+        )
+        .unwrap();
+        assert_eq!(script.steps[0].action_name(), "manual_action");
+        assert_eq!(
+            script.steps[0].title(),
+            "manual_action CP-1 StatusNotification|TransactionEvent"
+        );
+        assert_eq!(script.steps[1].title(), "manual_action BootNotification");
+        let Action::Manual { timeout_ms, .. } = &script.steps[1].action else {
+            panic!("{:?}", script.steps[1].action);
+        };
+        assert_eq!(*timeout_ms, 300_000);
+        let step = |body: &str| {
+            Script::from_toml(&format!(
+                "name = \"t\"\n[[steps]]\naction = \"manual_action\"\n{body}\n"
+            ))
+        };
+        for (body, wanted) in [
+            ("call = \"Authorize\"", "missing field `text`"),
+            ("text = \"x\"", "missing field `call`"),
+            (
+                "text = \"  \"\ncall = \"Authorize\"",
+                "`text` must not be empty",
+            ),
+            ("text = \"x\"\ncall = []", "1 to 32 action names"),
+            (
+                "text = \"x\"\ncall = \"Authorize\"\ntimeout_ms = 0",
+                "`timeout_ms` must be positive",
+            ),
+            (
+                "text = \"x\"\ncall = \"Authorize\"\ntimeout_ms = 86400001",
+                "at most 86400000",
+            ),
+            (
+                "text = \"x\"\ncall = \"Authorize\"\nstation = \"\"",
+                "`station` must not be empty",
+            ),
+            (
+                "text = \"x\"\ncall = \"Authorize\"\nexample = \"plug\"",
+                "`example` must be a table",
+            ),
+            (
+                "text = \"x\"\ncall = \"Authorize\"\nexample = { evse = 1 }",
+                "`example` needs an `action`",
+            ),
+            (
+                "text = \"x\"\ncall = \"Authorize\"\nexample = { action = 1 }",
+                "`example.action` must be a string",
+            ),
+            (
+                "text = \"x\"\ncall = \"Authorize\"\npayload_contains = { a = { \"$bogus\" = 1 } }",
+                "unknown match operator",
+            ),
+            (
+                "text = \"x\"\ncall = \"Authorize\"\ncapture = { \"a b\" = \"/x\" }",
+                "a b",
+            ),
+            (
+                "text = \"x\"\ncall = \"Authorize\"\nafter = \"y\"",
+                "unknown field `after`",
+            ),
+        ] {
+            let e = step(body).unwrap_err();
+            assert!(e.contains("step 1") && e.contains(wanted), "{body}: {e}");
+        }
+        let long = "x".repeat(MAX_MANUAL_TEXT_CHARS + 1);
+        let e = step(&format!("text = \"{long}\"\ncall = \"Authorize\"")).unwrap_err();
+        assert!(e.contains("at most 1000 characters"), "{e}");
+        // With a variable the length is checked when the step runs.
+        step(&format!("text = \"{long}${{v}}\"\ncall = \"Authorize\"")).unwrap();
+        // The backlog keeps the payload a manual_action matches on.
+        let backlog = Backlog::new(&script);
+        assert_eq!(backlog.wanted.get("StatusNotification"), Some(&true));
+        assert_eq!(backlog.wanted.get("BootNotification"), Some(&false));
+    }
+
+    #[test]
+    fn an_invalid_inbound_call_queues_a_redacted_finding() {
+        let script = Script::from_toml(
+            "name = \"t\"\ncheck_schemas = true\n[[steps]]\naction = \"wait_call\"\ncall = \"Heartbeat\"\n",
+        )
+        .unwrap();
+        let backlog = Backlog::new(&script);
+        assert!(backlog.schemas.is_some());
+        // Valid CALLs of any action, also ones no step names, leave nothing.
+        backlog.record(inbound("CP-1", "Heartbeat", serde_json::json!({})));
+        backlog.record(inbound(
+            "CP-1",
+            "Authorize",
+            serde_json::json!({"idTag": "A"}),
+        ));
+        assert_eq!(backlog.take_finding(), None);
+        backlog.record(inbound(
+            "CP-1",
+            "StatusNotification",
+            serde_json::json!({"connectorId": 1, "errorCode": "NoError", "status": "Bogus"}),
+        ));
+        let finding = backlog.take_finding().unwrap();
+        assert!(
+            finding.reason.starts_with(
+                "check_schemas: the StatusNotification CALL from CP-1 is invalid: StatusNotification request violates OCPP 1.6J schema"
+            ) && finding.reason.contains("/status"),
+            "{finding:?}"
+        );
+        assert_eq!(
+            finding.expected,
+            "a StatusNotification request valid against the OCPP 1.6J schema"
+        );
+        assert!(finding.actual.contains("Bogus"), "{finding:?}");
+        // Only the wanted action is remembered, as before.
+        assert_eq!(backlog.seen.lock().unwrap().calls.len(), 1);
+        // An action the version does not have is a violation; a payload too large to check
+        // is reported as such.
+        backlog.record(inbound("CP-1", "TransactionEvent", serde_json::json!({})));
+        assert!(
+            backlog
+                .take_finding()
+                .unwrap()
+                .reason
+                .contains("is not an OCPP 1.6J action")
+        );
+        backlog.record(inbound(
+            "CP-1",
+            "Heartbeat",
+            serde_json::json!({"truncated": true, "originalBytes": 70000}),
+        ));
+        let finding = backlog.take_finding().unwrap();
+        assert!(finding.reason.contains("too large to check"), "{finding:?}");
+        assert!(backlog.take_finding().is_none());
+    }
+
+    #[tokio::test]
+    async fn findings_are_capped_and_wake_the_waiter() {
+        let mut backlog = Backlog::with_wanted(HashMap::new(), 1000);
+        backlog.schemas = Some(SchemaRegistry::for_protocol(Protocol::V16).unwrap());
+        let backlog = Arc::new(backlog);
+        let waiter = {
+            let backlog = Arc::clone(&backlog);
+            tokio::spawn(async move { backlog.next_finding().await })
+        };
+        backlog.record(inbound("CP-1", "Authorize", serde_json::json!({})));
+        let finding = timeout(Duration::from_secs(5), waiter)
+            .await
+            .expect("the waiter must wake")
+            .unwrap();
+        assert!(finding.reason.contains("Authorize"), "{finding:?}");
+        for _ in 0..FINDINGS_CAP + 5 {
+            backlog.record(inbound("CP-1", "Authorize", serde_json::json!({})));
+        }
+        assert_eq!(backlog.findings.lock().unwrap().len(), FINDINGS_CAP);
+    }
+
+    #[test]
+    fn a_timed_out_wait_learns_what_did_not_match() {
+        let wanted = HashMap::from([("A".to_owned(), true), ("B".to_owned(), true)]);
+        let backlog = Backlog::with_wanted(wanted, 1_000_000);
+        let t0 = DateTime::<Utc>::UNIX_EPOCH;
+        let at = |ms: i64| t0 + TimeDelta::milliseconds(ms);
+        let calls = ["A".to_owned()];
+        let pattern = serde_json::json!({"n": 9});
+        let want = |since: Option<i64>| Want {
+            station: Some("CP-1"),
+            calls: &calls,
+            contains: Some(&pattern),
+            since: since.map(at),
+        };
+        assert_eq!(backlog.unmatched(&want(None)), Unmatched::None);
+        backlog.record(inbound_at("A", serde_json::json!({"n": 1}), at(10)));
+        backlog.record(inbound_at("B", serde_json::json!({"n": 2}), at(20)));
+        backlog.record(inbound_at("A", serde_json::json!({"n": 3}), at(30)));
+        let Unmatched::Newest {
+            station,
+            action,
+            payload,
+        } = backlog.unmatched(&want(None))
+        else {
+            panic!("no newest");
+        };
+        assert_eq!((station.as_str(), action.as_str()), ("CP-1", "A"));
+        assert_eq!(payload, Some(serde_json::json!({"n": 3})));
+        // Before the mark does not count.
+        assert_eq!(backlog.unmatched(&want(Some(31))), Unmatched::None);
+        // Taken ones are not shown, but said.
+        let any = Want {
+            contains: None,
+            ..want(None)
+        };
+        assert!(backlog.take(&any).is_some() && backlog.take(&any).is_some());
+        assert_eq!(backlog.unmatched(&want(None)), Unmatched::AllTaken);
     }
 
     #[test]

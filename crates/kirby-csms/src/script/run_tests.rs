@@ -1,17 +1,23 @@
 //! Scripts run in process against a live engine and real 1.6 stations: match operators,
-//! `call` arrays, `after`, `expect_no_call` and `[[cleanup]]`.
+//! `call` arrays, `after`, `expect_no_call`, `[[cleanup]]`, `check_schemas`, `manual_action`,
+//! wait-timeout evidence, the rules and faults a run added and the report's station.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use kirby_csms_core::{CsmsConfig, CsmsEvent, CsmsHandle, CsmsServer};
+use futures_util::future::BoxFuture;
+use futures_util::{SinkExt, StreamExt};
+use kirby_csms_core::{CsmsConfig, CsmsEvent, CsmsHandle, CsmsServer, Scope};
 use kirby_ocpp_core::ids::IdTag;
 use kirby_ocpp_core::scenario::{ScenarioReport, StepStatus};
 use kirby_ocpp_core::station::{Command as StationCommand, Snapshot};
 use kirby_ocpp_core::{Station, StationConfig, StationHandle, SystemClock};
-use tokio::sync::broadcast;
+use serde_json::{Value, json};
+use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
-use super::{Script, run};
+use super::{AddedRule, ManualPrompt, Operator, RunOptions, RunOutcome, Script, run, run_with};
 
 const WAIT: Duration = Duration::from_secs(30);
 
@@ -52,6 +58,29 @@ where
     let _ = station.shutdown().await;
     csms.shutdown().await;
     report
+}
+
+/// [`run_with_station`] through [`run_with`], with `options` and a `deadline` after `limit`.
+async fn outcome_with_station<F, Fut>(
+    text: &str,
+    options: RunOptions,
+    limit: Duration,
+    drive: F,
+) -> RunOutcome
+where
+    F: FnOnce(StationHandle, Instant) -> Fut,
+    Fut: Future<Output = StationHandle>,
+{
+    let script = Script::from_toml(text).unwrap();
+    let (csms, events) = server().await;
+    let deadline = Instant::now() + limit;
+    let (outcome, station) =
+        tokio::join!(run_with(&script, &csms, events, deadline, options), async {
+            drive(station(&csms, "CP-1").await, deadline).await
+        });
+    let _ = station.shutdown().await;
+    csms.shutdown().await;
+    outcome
 }
 
 fn status(report: &ScenarioReport, index: usize) -> &StepStatus {
@@ -118,6 +147,8 @@ expect_payload = { "$or" = [{ status = "UnknownVendorId" }, { status = "Rejected
         report.steps[1].name,
         "wait_call StatusNotification|Authorize"
     );
+    // Every station-scoped step named CP-1.
+    assert_eq!(report.station.as_deref(), Some("CP-1"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -204,8 +235,9 @@ payload_contains = { idTag = "OLD" }
     for index in 0..5 {
         assert_eq!(status(&report, index), &StepStatus::Passed, "{report:#?}");
     }
-    assert!(
-        reason(&report, 5).contains("no matching Authorize CALL within 300 ms"),
+    assert_eq!(
+        reason(&report, 5),
+        "no matching Authorize CALL within 300 ms: no Authorize CALL arrived after the step \"mark\" started",
         "{report:#?}"
     );
     // The CALL `after` ignored is still there for a step without `after`.
@@ -383,4 +415,580 @@ expect_count = 0
     assert_eq!(status(&report, 2), &StepStatus::Passed, "{report:#?}");
     assert_eq!(status(&report, 3), &StepStatus::Passed, "{report:#?}");
     assert!(started.elapsed() < WAIT);
+    // No step named a station.
+    assert_eq!(report.station, None);
+}
+
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// A raw 1.6 station: plain OCPP-J frames, so it can send what a real station must not.
+struct Raw {
+    socket: Socket,
+}
+
+impl Raw {
+    async fn connect(csms: &CsmsHandle, id: &str) -> Self {
+        let mut request = format!("{}/ocpp/{id}", csms.url())
+            .into_client_request()
+            .unwrap();
+        request
+            .headers_mut()
+            .insert("Sec-WebSocket-Protocol", "ocpp1.6".parse().unwrap());
+        let (socket, _) = tokio::time::timeout(WAIT, tokio_tungstenite::connect_async(request))
+            .await
+            .expect("handshake in time")
+            .expect("handshake");
+        Self { socket }
+    }
+
+    async fn recv(&mut self) -> Value {
+        loop {
+            match tokio::time::timeout(WAIT, self.socket.next())
+                .await
+                .expect("frame in time")
+            {
+                Some(Ok(Message::Text(text))) => {
+                    return serde_json::from_str(text.as_str()).unwrap();
+                }
+                Some(Ok(_)) => {}
+                other => panic!("socket ended: {other:?}"),
+            }
+        }
+    }
+
+    /// Sends a CALL and returns the answer frame.
+    async fn call(&mut self, id: &str, action: &str, payload: Value) -> Value {
+        self.socket
+            .send(Message::text(json!([2, id, action, payload]).to_string()))
+            .await
+            .unwrap();
+        let answer = self.recv().await;
+        assert_eq!(answer[1], id, "answer to another message: {answer}");
+        answer
+    }
+
+    /// Answers the next CALL of the server with `reply` and returns its action.
+    async fn serve(&mut self, reply: Value) -> String {
+        let frame = self.recv().await;
+        assert_eq!(frame[0], 2, "expected a CALL: {frame}");
+        self.socket
+            .send(Message::text(json!([3, frame[1], reply]).to_string()))
+            .await
+            .unwrap();
+        frame[2].as_str().unwrap().to_owned()
+    }
+}
+
+/// Runs `text` while `drive` acts on a raw station `CP-1`.
+async fn run_with_raw<F, Fut>(text: &str, drive: F) -> ScenarioReport
+where
+    F: FnOnce(Raw) -> Fut,
+    Fut: Future<Output = Raw>,
+{
+    let script = Script::from_toml(text).unwrap();
+    let (csms, events) = server().await;
+    let deadline = Instant::now() + WAIT;
+    let (report, _raw) = tokio::join!(run(&script, &csms, events, deadline), async {
+        drive(Raw::connect(&csms, "CP-1").await).await
+    });
+    csms.shutdown().await;
+    report
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn check_schemas_fails_the_running_step_on_an_invalid_station_call() {
+    let started = Instant::now();
+    let report = run_with_raw(
+        r#"
+name = "schemas"
+check_schemas = true
+[[steps]]
+action = "wait_station"
+station = "CP-1"
+[[steps]]
+action = "call"
+station = "CP-1"
+call = "ClearCache"
+expect_status = "Accepted"
+[[steps]]
+name = "waits long"
+action = "wait_call"
+call = "DataTransfer"
+timeout_ms = 600000
+"#,
+        |mut raw| async move {
+            assert_eq!(raw.serve(json!({"status": "Accepted"})).await, "ClearCache");
+            let answer = raw
+                .call(
+                    "s1",
+                    "StatusNotification",
+                    json!({"connectorId": 1, "errorCode": "NoError", "status": "Bogus"}),
+                )
+                .await;
+            // The engine refuses it too; the script fails because of `check_schemas`.
+            assert_eq!(answer[0], 4, "{answer}");
+            raw
+        },
+    )
+    .await;
+    assert!(!report.passed, "{report:#?}");
+    assert!(started.elapsed() < WAIT, "{:?}", started.elapsed());
+    // The StatusNotification follows the ClearCache answer: the `call` step fails if it is
+    // still running when the CALL is checked, else the long wait does.
+    let failed = report
+        .steps
+        .iter()
+        .position(|step| matches!(step.status, StepStatus::Failed(_)))
+        .unwrap();
+    assert!(failed == 1 || failed == 2, "{report:#?}");
+    let why = reason(&report, failed);
+    assert!(
+        why.starts_with("check_schemas: the StatusNotification CALL from CP-1 is invalid")
+            && why.contains("/status"),
+        "{why}"
+    );
+    let detail = &report.steps[failed].detail;
+    assert_eq!(
+        detail.expected,
+        Some(json!(
+            "a StatusNotification request valid against the OCPP 1.6J schema"
+        ))
+    );
+    assert!(
+        detail
+            .actual
+            .as_deref()
+            .is_some_and(|a| a.contains("Bogus")),
+        "{detail:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn check_schemas_fails_a_call_whose_answer_is_invalid() {
+    let script = |check: bool| {
+        format!(
+            "name = \"answers\"\ncheck_schemas = {check}\n\
+             [[steps]]\naction = \"wait_station\"\nstation = \"CP-1\"\n\
+             [[steps]]\naction = \"call\"\nstation = \"CP-1\"\ncall = \"GetConfiguration\"\n\
+             [[steps]]\naction = \"call\"\nstation = \"CP-1\"\ncall = \"ClearCache\"\nexpect_status = \"Accepted\"\n"
+        )
+    };
+    for check in [false, true] {
+        let report = run_with_raw(&script(check), |mut raw| async move {
+            assert_eq!(
+                raw.serve(json!({"configurationKey": "not a list"})).await,
+                "GetConfiguration"
+            );
+            if !check {
+                assert_eq!(raw.serve(json!({"status": "Accepted"})).await, "ClearCache");
+            }
+            raw
+        })
+        .await;
+        if !check {
+            assert!(report.passed, "{report:#?}");
+            continue;
+        }
+        assert!(!report.passed, "{report:#?}");
+        let why = reason(&report, 1);
+        assert!(
+            why.starts_with("check_schemas: the answer of CP-1 is invalid: GetConfiguration response violates OCPP 1.6J schema"),
+            "{why}"
+        );
+        assert_eq!(status(&report, 2), &StepStatus::Skipped);
+        assert!(
+            report.steps[1]
+                .detail
+                .actual
+                .as_deref()
+                .is_some_and(|a| a.contains("not a list"))
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn check_schemas_passes_valid_traffic_and_names_a_version_mismatch() {
+    let report = run_with_station(
+        r#"
+name = "valid"
+check_schemas = true
+[[steps]]
+action = "wait_station"
+station = "CP-1"
+booted = true
+[[steps]]
+action = "wait_call"
+call = "Authorize"
+timeout_ms = 20000
+[[steps]]
+action = "call"
+station = "CP-1"
+call = "ChangeConfiguration"
+payload = { key = "HeartbeatInterval", value = "60" }
+expect_status = "Accepted"
+[[steps]]
+action = "call"
+station = "CP-1"
+call = "GetConfiguration"
+payload = { key = ["HeartbeatInterval"] }
+[[steps]]
+action = "call"
+station = "CP-1"
+call = "NoSuchAction"
+expect_error = true
+"#,
+        |station| async move {
+            authorize(&station, "TAG1").await;
+            station
+        },
+    )
+    .await;
+    assert!(report.passed, "{report:#?}");
+    let report = run_with_station(
+        "name = \"mismatch\"\nocpp_version = \"2.0.1\"\ncheck_schemas = true\n\
+         [[steps]]\naction = \"wait_station\"\nstation = \"CP-1\"\nbooted = true\n\
+         [[steps]]\naction = \"call\"\nstation = \"CP-1\"\ncall = \"ClearCache\"\n",
+        |station| async move { station },
+    )
+    .await;
+    // The 1.6 station's own CALLs are not checked against 2.0.1; the answer cannot be.
+    assert_eq!(status(&report, 0), &StepStatus::Passed, "{report:#?}");
+    assert!(
+        reason(&report, 1)
+            .contains("CP-1 negotiated OCPP 1.6J, but the script is checked against OCPP 2.0.1"),
+        "{report:#?}"
+    );
+}
+
+/// A prompt and where the test sends the operator's result.
+type Asked = (ManualPrompt, oneshot::Sender<Result<(), String>>);
+
+/// Hands every prompt to the test, which answers it.
+struct ChannelOperator {
+    prompts: mpsc::UnboundedSender<Asked>,
+}
+
+/// Does nothing and reports success.
+struct Idle;
+
+impl Operator for Idle {
+    fn act<'a>(&'a self, _: &'a ManualPrompt) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+impl Operator for ChannelOperator {
+    fn act<'a>(&'a self, prompt: &'a ManualPrompt) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            let (tx, rx) = oneshot::channel();
+            self.prompts
+                .send((prompt.clone(), tx))
+                .map_err(|_| "the test is gone".to_owned())?;
+            rx.await.map_err(|_| "no answer".to_owned())?
+        })
+    }
+}
+
+fn channel_operator() -> (RunOptions, mpsc::UnboundedReceiver<Asked>) {
+    let (prompts, rx) = mpsc::unbounded_channel();
+    let options = RunOptions {
+        operator: Some(Arc::new(ChannelOperator { prompts })),
+        output: None,
+    };
+    (options, rx)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn manual_action_asks_the_operator_and_waits_for_the_call() {
+    let (options, mut prompts) = channel_operator();
+    let outcome = outcome_with_station(
+        r#"
+name = "manual"
+[vars]
+tag = "TAG1"
+[[steps]]
+action = "wait_station"
+station = "CP-1"
+booted = true
+[[steps]]
+name = "present the card"
+action = "manual_action"
+station = "CP-1"
+text = "Present card ${tag}."
+call = ["Authorize", "StartTransaction"]
+payload_contains = { idTag = "${tag}" }
+capture = { seen = "/idTag" }
+example = { action = "authorize", id_tag = "${tag}" }
+timeout_ms = 20000
+[[steps]]
+action = "call"
+station = "CP-1"
+call = "DataTransfer"
+payload = { vendorId = "${seen}" }
+"#,
+        options,
+        WAIT,
+        |station, _| async move {
+            let (prompt, done) = prompts.recv().await.unwrap();
+            assert_eq!(
+                prompt,
+                ManualPrompt {
+                    scenario: "manual".to_owned(),
+                    station: Some("CP-1".to_owned()),
+                    step: 2,
+                    step_name: "present the card".to_owned(),
+                    text: "Present card TAG1.".to_owned(),
+                    call: vec!["Authorize".to_owned(), "StartTransaction".to_owned()],
+                    example: Some(json!({"action": "authorize", "id_tag": "TAG1"})),
+                    timeout_ms: 20000,
+                }
+            );
+            // The CALL arrives before the operator reports back: it counts.
+            authorize(&station, "TAG1").await;
+            done.send(Ok(())).unwrap();
+            station
+        },
+    )
+    .await;
+    let report = &outcome.report;
+    assert!(report.passed, "{report:#?}");
+    assert_eq!(report.steps[1].detail.action, "manual_action");
+    assert_eq!(report.station.as_deref(), Some("CP-1"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn manual_action_counts_only_calls_after_it_started_and_fails_on_an_operator_error() {
+    let (options, mut prompts) = channel_operator();
+    let outcome = outcome_with_station(
+        r#"
+name = "fresh"
+[[steps]]
+action = "wait_call"
+call = "DataTransfer"
+timeout_ms = 20000
+[[steps]]
+action = "manual_action"
+text = "Present a card."
+call = "Authorize"
+timeout_ms = 300
+[[steps]]
+action = "sleep"
+ms = 1
+[[cleanup]]
+action = "manual_action"
+station = "CP-1"
+text = "Unplug."
+call = "StatusNotification"
+timeout_ms = 600000
+"#,
+        options,
+        WAIT,
+        |station, _| async move {
+            // Arrives before the manual_action starts (the DataTransfer is waited for first).
+            authorize(&station, "OLD").await;
+            station
+                .send(StationCommand::DataTransfer {
+                    vendor_id: "v".to_owned(),
+                    message_id: None,
+                    data: None,
+                })
+                .await
+                .unwrap();
+            let (_, done) = prompts.recv().await.unwrap();
+            done.send(Ok(())).unwrap();
+            let (prompt, done) = prompts.recv().await.unwrap();
+            assert_eq!(
+                prompt.step_name,
+                "cleanup: manual_action CP-1 StatusNotification"
+            );
+            done.send(Err("the command exited with status 3".to_owned()))
+                .unwrap();
+            station
+        },
+    )
+    .await;
+    let report = &outcome.report;
+    assert!(!report.passed, "{report:#?}");
+    assert_eq!(
+        reason(report, 1),
+        "no matching Authorize CALL within 300 ms: no Authorize CALL arrived after the step started"
+    );
+    assert_eq!(
+        report.steps[1].detail.actual.as_deref(),
+        Some("none arrived")
+    );
+    assert_eq!(status(report, 2), &StepStatus::Skipped);
+    // The operator's error fails the step at once, not after its ten minutes.
+    assert_eq!(
+        reason(report, 3),
+        "the manual action was not done: the command exited with status 3"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_person_does_not_use_up_the_timeout_but_an_operator_does() {
+    let text = r#"
+name = "budget"
+[[steps]]
+action = "manual_action"
+station = "CP-1"
+text = "Present a card."
+call = "Authorize"
+timeout_ms = 20000
+[[steps]]
+action = "sleep"
+ms = 1
+"#;
+    // Acts after the deadline has passed.
+    let late = |station: StationHandle, deadline: Instant| async move {
+        tokio::time::sleep_until((deadline + Duration::from_millis(300)).into()).await;
+        authorize(&station, "LATE").await;
+        station
+    };
+    let outcome = outcome_with_station(
+        text,
+        RunOptions::default(),
+        Duration::from_millis(500),
+        late,
+    )
+    .await;
+    assert!(outcome.report.passed, "{:#?}", outcome.report);
+    let options = RunOptions {
+        operator: Some(Arc::new(Idle)),
+        output: None,
+    };
+    let outcome = outcome_with_station(text, options, Duration::from_millis(500), late).await;
+    assert_eq!(
+        reason(&outcome.report, 0),
+        "the script --timeout was reached",
+        "{:#?}",
+        outcome.report
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_timed_out_wait_names_the_newest_call_that_did_not_match() {
+    let report = run_with_station(
+        r#"
+name = "evidence"
+[[steps]]
+action = "wait_call"
+call = "DataTransfer"
+timeout_ms = 20000
+[[steps]]
+action = "wait_call"
+station = "CP-1"
+call = "Authorize"
+payload_contains = { idTag = "WANTED" }
+timeout_ms = 300
+"#,
+        |station| async move {
+            authorize(&station, "FIRST").await;
+            authorize(&station, "OTHER").await;
+            station
+                .send(StationCommand::DataTransfer {
+                    vendor_id: "v".to_owned(),
+                    message_id: None,
+                    data: None,
+                })
+                .await
+                .unwrap();
+            station
+        },
+    )
+    .await;
+    assert_eq!(
+        reason(&report, 1),
+        r#"no matching Authorize CALL within 300 ms; the newest Authorize CALL from CP-1 did not match: {"idTag":"OTHER"}"#
+    );
+    let detail = &report.steps[1].detail;
+    assert_eq!(detail.expected, Some(json!({"idTag": "WANTED"})));
+    assert_eq!(
+        detail.actual.as_deref(),
+        Some(r#"Authorize {"idTag":"OTHER"}"#)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_outcome_lists_the_rules_and_faults_the_script_left() {
+    let script = Script::from_toml(
+        r#"
+name = "left behind"
+[[steps]]
+action = "respond"
+station = "CP-9"
+call = "Authorize"
+payload = { idTagInfo = { status = "Blocked" } }
+[[steps]]
+action = "respond"
+station = "CP-9"
+call = "Heartbeat"
+payload = { currentTime = "2026-01-01T00:00:00Z" }
+[[steps]]
+action = "respond"
+station = "CP-9"
+call = "Authorize"
+payload = { idTagInfo = { status = "Invalid" } }
+[[steps]]
+action = "clear_respond"
+station = "CP-9"
+call = "Heartbeat"
+[[steps]]
+action = "inject_fault"
+station = "CP-9"
+call = "Heartbeat"
+kind = "silence"
+times = 2
+capture_id = "kept"
+[[steps]]
+action = "inject_fault"
+call = "Authorize"
+kind = "call_error"
+capture_id = "gone"
+[[steps]]
+action = "remove_fault"
+id = "${gone}"
+[[steps]]
+action = "faults"
+station = "CP-9"
+expect_count = 1
+"#,
+    )
+    .unwrap();
+    let (csms, events) = server().await;
+    let outcome = run_with(
+        &script,
+        &csms,
+        events,
+        Instant::now() + WAIT,
+        RunOptions::default(),
+    )
+    .await;
+    assert!(outcome.report.passed, "{:#?}", outcome.report);
+    assert_eq!(
+        outcome.added_rules(),
+        [AddedRule {
+            scope: Scope {
+                station: Some("CP-9".to_owned()),
+                protocol: None,
+            },
+            action: "Authorize".to_owned(),
+        }]
+    );
+    let faults = csms.faults();
+    assert_eq!(faults.len(), 1);
+    assert_eq!(outcome.added_faults(), [faults[0].id.clone()]);
+    // Every station-scoped step named CP-9.
+    assert_eq!(outcome.report.station.as_deref(), Some("CP-9"));
+    // A single run leaves them in place.
+    assert_eq!(csms.scoped_rules(Some("CP-9")).len(), 1);
+    let two = Script::from_toml(
+        "name = \"two\"\n[[steps]]\naction = \"faults\"\nstation = \"CP-1\"\n[[steps]]\naction = \"faults\"\nstation = \"CP-2\"\n",
+    )
+    .unwrap();
+    let report = run(&two, &csms, csms.subscribe(), Instant::now() + WAIT).await;
+    assert!(report.passed, "{report:#?}");
+    assert_eq!(report.station, None);
+    csms.shutdown().await;
 }
