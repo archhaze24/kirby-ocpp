@@ -12,8 +12,8 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | [B Provisioning](#b-provisioning) | 48 | 31 | 61 | 34 |
 | [C Authorization](#c-authorization) | 55 | 34 | 78 | 34 |
 | [D Local authorization list management](#d-local-authorization-list-management) | 9 | 9 | 9 | 9 |
-| [E Transactions](#e-transactions) | 47 | 30 | 61 | 32 |
-| [F Remote control](#f-remote-control) | 24 | 20 | 25 | 20 |
+| [E Transactions](#e-transactions) | 47 | 31 | 61 | 33 |
+| [F Remote control](#f-remote-control) | 24 | 21 | 25 | 21 |
 | [G Availability](#g-availability) | 21 | 20 | 21 | 20 |
 | [H Reservation](#h-reservation) | 21 | 11 | 21 | 11 |
 | [I Tariff and cost](#i-tariff-and-cost) | 3 | 0 | 25 | 0 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 25 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 8 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 3 | 0 |
-| All | 424 | 202 | 578 | 216 |
+| All | 424 | 204 | 578 | 218 |
 
 ## A Security
 
@@ -241,7 +241,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_E_24_CS` | Disconnect cable on EV-side - Deauthorize transaction - UnlockOnEVSideDisconnect is true | E09.FR.01, E09.FR.02, E09.FR.04 | Not checked yet |
 | `TC_E_25_CS` | Disconnect cable on EV-side - Deauthorize transaction - UnlockOnEVSideDisconnect is false | E09.FR.01, E09.FR.03, E09.FR.04 | [2.0.1](../conformance/station/v201/manual/TC_E_25_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_25_CS.toml) |
 | `TC_E_26_CS` | Disconnect cable on EV-side - Suspend transaction | E10.FR.01, E10.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_E_26_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_26_CS.toml) |
-| `TC_E_27_CS` | Disconnect cable on EV-side - Suspend transaction - Fixed cable connection timeout | E10.FR.02, E10.FR.03 | Not checked yet |
+| `TC_E_27_CS` | Disconnect cable on EV-side - Suspend transaction - Fixed cable connection timeout | E10.FR.02, E10.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_E_27_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_27_CS.toml) |
 | `TC_E_28_CS` | Check Transaction status - TransactionId unknown | E14.FR.01 | [2.0.1](../conformance/station/v201/TC_E_28_CS.toml), [2.1](../conformance/station/v21/TC_E_28_CS.toml) |
 | `TC_E_29_CS` | Check Transaction status - Transaction with id ongoing - with message in queue | E14.FR.02, E14.FR.04 | Not checked yet |
 | `TC_E_30_CS` | Check Transaction status - Transaction with id ongoing - without message in queue | E14.FR.02, E14.FR.05 | [2.0.1](../conformance/station/v201/manual/TC_E_30_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_30_CS.toml) |
@@ -296,7 +296,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_F_11_CS` | Trigger message - MeterValues - Specific EVSE | F06.FR.02, F06.FR.04, F06.FR.05, F06.FR.06, F06.FR.10 | [2.0.1](../conformance/station/v201/TC_F_11_CS.toml), [2.1](../conformance/station/v21/TC_F_11_CS.toml) |
 | `TC_F_12_CS` | Trigger message - MeterValues - All EVSE | F06.FR.04, F06.FR.05, F06.FR.06, F06.FR.10, F06.FR.11 | [2.0.1](../conformance/station/v201/TC_F_12_CS.toml), [2.1](../conformance/station/v21/TC_F_12_CS.toml) |
 | `TC_F_13_CS` | Trigger message - TransactionEvent - Specific EVSE | F06.FR.02, F06.FR.04, F06.FR.05, F06.FR.07, F06.FR.10 | [2.0.1](../conformance/station/v201/manual/TC_F_13_CS.toml), [2.1](../conformance/station/v21/manual/TC_F_13_CS.toml) |
-| `TC_F_14_CS` | Trigger message - TransactionEvent - All EVSE | F06.FR.04, F06.FR.05, F06.FR.07, F06.FR.10, F06.FR.11 | Not checked yet |
+| `TC_F_14_CS` | Trigger message - TransactionEvent - All EVSE | F06.FR.04, F06.FR.05, F06.FR.07, F06.FR.10, F06.FR.11 | [2.0.1](../conformance/station/v201/manual/TC_F_14_CS.toml), [2.1](../conformance/station/v21/manual/TC_F_14_CS.toml) |
 | `TC_F_15_CS` | Trigger message - LogStatusNotification - Idle | F06.FR.04, F06.FR.05, F06.FR.10, F06.FR.15 | [2.0.1](../conformance/station/v201/TC_F_15_CS.toml), [2.1](../conformance/station/v21/TC_F_15_CS.toml) |
 | `TC_F_16_CS` | Trigger message - LogStatusNotification - Uploading | F06.FR.04, F06.FR.05, F06.FR.10, F06.FR.14 | Not checked yet |
 | `TC_F_17_CS` | Trigger message - FirmwareStatusNotification - Specific EVSE not relevant | F06.FR.03, F06.FR.04, F06.FR.05, F06.FR.10 | [2.0.1](../conformance/station/v201/TC_F_17_CS.toml), [2.1](../conformance/station/v21/TC_F_17_CS.toml) |

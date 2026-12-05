@@ -1,0 +1,211 @@
+name = "TC_E_27_CS"
+ocpp_version = "2.0.1"
+description = "Disconnect cable on EV-side - Suspend transaction - Fixed cable connection timeout"
+tags = ["station-check", "ocpp2.0.1", "manual"]
+check_schemas = true
+
+# Needs a station with a permanently attached cable and a local authorization method that
+# supports TxStopPoint Authorized, and an EV that can suspend the energy transfer, without a
+# transaction. Configuration State: TxStopPoint Authorized, OCPPCommCtrlr.UnlockOnEVSideDisconnect
+# false, TxCtrlr.StopTxOnEVSideDisconnect false and TxCtrlr.EVConnectionTimeOut
+# ev_connection_timeout (seconds). The check expects the Ended event of TxStopPoint Authorized;
+# the Updated event of a station with TxStopPoint ParkingBayOccupancy is left out. Reusable State
+# EnergyTransferSuspended is reached by connecting the EV and presenting the idToken, with
+# TxStartPoint pinned to PowerPathClosed and AuthCtrlr.LocalPreAuthorize to false, and then
+# letting the EV suspend the energy transfer. The check clears the authorization cache first, so
+# that the station asks for the idToken with an Authorize. Each pinned variable is read, set and
+# restored.
+[vars]
+station = "CP-1"
+evse_id = 1
+connector_id = 1
+id_token = "E27A0001"
+id_token_type = "ISO14443"
+ev_connection_timeout = "5"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "TxStartPoint read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { tx_start_point = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "TxStopPoint read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "TxCtrlr" }, variable = { name = "TxStopPoint" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { tx_stop_point = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "LocalPreAuthorize read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { local_pre_authorize = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "UnlockOnEVSideDisconnect read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "UnlockOnEVSideDisconnect" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { unlock_on_ev_side_disconnect = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "StopTxOnEVSideDisconnect read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "TxCtrlr" }, variable = { name = "StopTxOnEVSideDisconnect" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { stop_tx_on_ev_side_disconnect = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "EVConnectionTimeOut read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "TxCtrlr" }, variable = { name = "EVConnectionTimeOut" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { old_ev_connection_timeout = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "configuration set"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "PowerPathClosed" },
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStopPoint" }, attributeValue = "Authorized" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "false" },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "UnlockOnEVSideDisconnect" }, attributeValue = "false" },
+  { component = { name = "TxCtrlr" }, variable = { name = "StopTxOnEVSideDisconnect" }, attributeValue = "false" },
+  { component = { name = "TxCtrlr" }, variable = { name = "EVConnectionTimeOut" }, attributeValue = "${ev_connection_timeout}" },
+] }
+expect_payload = { setVariableResult = { "$size" = 6, "$every" = { attributeStatus = "Accepted" } } }
+
+[[steps]]
+name = "authorization cache cleared"
+action = "call"
+station = "${station}"
+call = "ClearCache"
+expect_payload = { status = { "$in" = ["Accepted", "Rejected"] } }
+
+[[steps]]
+name = "EV connected"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to EVSE ${evse_id}, connector ${connector_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Occupied" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Occupied", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "plug", evse = "${evse_id}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "idToken presented"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token} (${id_token_type}) at EVSE ${evse_id}."
+call = "Authorize"
+payload_contains = { idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "transaction started by the authorization"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "authorization cache cleared"
+payload_contains = { eventType = "Started", triggerReason = "Authorized", evse = { id = "${evse_id}", connectorId = "${connector_id}" }, idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+capture = { transaction_id = "/transactionInfo/transactionId" }
+timeout_ms = 30000
+
+[[steps]]
+name = "energy transfer started"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "authorization cache cleared"
+payload_contains = { eventType = "Updated", triggerReason = "ChargingStateChanged", transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging" } }
+timeout_ms = 30000
+
+[[steps]]
+name = "EV suspended the energy transfer"
+action = "manual_action"
+station = "${station}"
+text = "Make the EV on EVSE ${evse_id} suspend the energy transfer, with the cable connected."
+call = "TransactionEvent"
+payload_contains = { eventType = "Updated", triggerReason = "ChargingStateChanged", transactionInfo = { transactionId = "${transaction_id}", chargingState = "SuspendedEV" } }
+example = { action = "charging_state", evse = "${evse_id}", state = "SuspendedEV" }
+timeout_ms = 300000
+
+[[steps]]
+name = "cable disconnected on the EV side"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the cable from the EV (EV side) on EVSE ${evse_id}, and leave it disconnected."
+call = "TransactionEvent"
+payload_contains = { eventType = "Updated", triggerReason = "EVCommunicationLost", transactionInfo = { transactionId = "${transaction_id}", chargingState = "Idle" } }
+example = { action = "unplug", evse = "${evse_id}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "connector reported available"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "EV suspended the energy transfer"
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}", connectorId = "${connector_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000
+
+[[steps]]
+name = "transaction ended by the connection timeout"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "cable disconnected on the EV side"
+payload_contains = { eventType = "Ended", triggerReason = "EVConnectTimeout", transactionInfo = { transactionId = "${transaction_id}", stoppedReason = "Timeout" } }
+timeout_ms = 60000
+
+[[cleanup]]
+name = "transaction ended if one still runs"
+action = "call"
+station = "${station}"
+call = "RequestStopTransaction"
+payload = { transactionId = "${transaction_id}" }
+
+[[cleanup]]
+name = "configuration restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "${tx_start_point}" },
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStopPoint" }, attributeValue = "${tx_stop_point}" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "${local_pre_authorize}" },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "UnlockOnEVSideDisconnect" }, attributeValue = "${unlock_on_ev_side_disconnect}" },
+  { component = { name = "TxCtrlr" }, variable = { name = "StopTxOnEVSideDisconnect" }, attributeValue = "${stop_tx_on_ev_side_disconnect}" },
+  { component = { name = "TxCtrlr" }, variable = { name = "EVConnectionTimeOut" }, attributeValue = "${old_ev_connection_timeout}" },
+] }
+expect_payload = { setVariableResult = { "$size" = 6, "$every" = { attributeStatus = "Accepted" } } }
