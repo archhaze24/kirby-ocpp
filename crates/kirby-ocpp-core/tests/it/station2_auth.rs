@@ -273,6 +273,34 @@ async fn without_disable_post_authorize_a_cached_blocked_token_is_asked_again() 
 }
 
 #[tokio::test]
+async fn disable_remote_authorization_refuses_an_unknown_token_without_asking() {
+    let rig = Rig::new().await;
+    rig.set_variable("AuthCtrlr", "DisableRemoteAuthorization", "true")
+        .await;
+    rig.send(Command2::PlugIn { evse: 1 }).await;
+    let outcome = rig.send(card(1, "STRANGER")).await;
+    assert_eq!(status(&outcome), "Unknown");
+    assert_eq!(rig.calls("Authorize").len(), 0);
+    assert_eq!(rig.calls("TransactionEvent").len(), 0);
+    rig.stop().await;
+}
+
+#[tokio::test]
+async fn disable_remote_authorization_starts_from_the_cache_without_asking() {
+    let rig = Rig::new().await;
+    rig.send(bare("CARD")).await;
+    rig.set_variable("AuthCtrlr", "DisableRemoteAuthorization", "true")
+        .await;
+    // Only the cache and the local list decide, LocalPreAuthorize or not.
+    rig.send(Command2::PlugIn { evse: 1 }).await;
+    rig.send(card(1, "CARD")).await;
+    wait_running(&rig, 1).await;
+    rig.wait_events("Started", 1).await;
+    assert_eq!(rig.calls("Authorize").len(), 1);
+    rig.stop().await;
+}
+
+#[tokio::test]
 async fn a_token_of_the_same_group_ends_the_authorization() {
     let rig = Rig::new().await;
     rig.csms

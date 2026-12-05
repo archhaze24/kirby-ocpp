@@ -148,6 +148,13 @@ impl Station2Actor {
         self.dm_enabled("AuthCacheCtrlr")
     }
 
+    /// `AuthCtrlr.DisableRemoteAuthorization`.
+    fn disable_remote_authorization(&self) -> bool {
+        self.dm_text("AuthCtrlr", "DisableRemoteAuthorization")
+            .as_deref()
+            == Some("true")
+    }
+
     /// `AuthCacheCtrlr.DisablePostAuthorize`.
     fn cache_disable_post_authorize(&self) -> bool {
         self.dm_text("AuthCacheCtrlr", "DisablePostAuthorize")
@@ -311,6 +318,11 @@ impl Station2Actor {
             cont(self, decision);
             return;
         }
+        if self.disable_remote_authorization() {
+            let decision = self.local_only_decision(&token, listed.as_ref(), cached);
+            cont(self, decision);
+            return;
+        }
         if ask == Ask::CacheFirst
             && let Some(entry) = &listed
             && self.local_pre_authorize()
@@ -433,6 +445,36 @@ impl Station2Actor {
     ///
     /// A token of the Local Authorization List is decided by its entry alone (C13.FR.01):
     /// only `Accepted` is let in, and a listed token is not an unknown one.
+    /// `AuthCtrlr.DisableRemoteAuthorization`: the local list, then the cache decide, and a
+    /// token in neither is refused; the CSMS is never asked.
+    fn local_only_decision(
+        &mut self,
+        token: &IdTokenRef,
+        listed: Option<&ListEntry>,
+        cached: Option<CacheEntry>,
+    ) -> AuthDecision {
+        match (listed, cached) {
+            (Some(entry), _) if entry.is_accepted() => {
+                AuthDecision::Accepted(None, AuthorizationTariff::Default)
+            }
+            (Some(entry), _) => AuthDecision::Rejected {
+                status: entry.status.clone(),
+                info: None,
+            },
+            (None, Some(entry)) if entry.status == ACCEPTED => {
+                self.tariff_authorization(token, None, entry.tariff)
+            }
+            (None, Some(entry)) => AuthDecision::Rejected {
+                status: entry.status,
+                info: None,
+            },
+            (None, None) => AuthDecision::Rejected {
+                status: "Unknown".to_owned(),
+                info: None,
+            },
+        }
+    }
+
     fn offline_decision(
         &mut self,
         token: &IdTokenRef,

@@ -443,6 +443,7 @@ pub(crate) static TABLE: &[VarSpec] = &[
     flag(AUTH, "LocalAuthorizeOffline", "true").rw(),
     flag(AUTH, "LocalPreAuthorize", "false").rw(),
     flag(AUTH, "OfflineTxForUnknownIdEnabled", "false").rw(),
+    flag(AUTH, "DisableRemoteAuthorization", "false").rw(),
     text(AUTH, "MasterPassGroupId", "").rw().empty(),
     // LocalAuthListCtrlr
     flag(LOCAL_LIST, "Enabled", "true").rw(),
