@@ -148,6 +148,13 @@ impl Station2Actor {
         self.dm_enabled("AuthCacheCtrlr")
     }
 
+    /// `AuthCacheCtrlr.DisablePostAuthorize`.
+    fn cache_disable_post_authorize(&self) -> bool {
+        self.dm_text("AuthCacheCtrlr", "DisablePostAuthorize")
+            .as_deref()
+            == Some("true")
+    }
+
     /// `AuthCacheCtrlr.LifeTime`; `None` for 0.
     fn cache_life_time(&self) -> Option<chrono::Duration> {
         let secs: i64 = self.dm_text("AuthCacheCtrlr", "LifeTime")?.parse().ok()?;
@@ -335,11 +342,25 @@ impl Station2Actor {
         let cached = if listed.is_some() { None } else { cached };
         if ask == Ask::CacheFirst
             && self.local_pre_authorize()
-            && let Some(entry) = cached.filter(|e| e.status == ACCEPTED)
+            && let Some(entry) = cached
         {
-            let decision = self.tariff_authorization(&token, None, entry.tariff);
-            cont(self, decision);
-            return;
+            if entry.status == ACCEPTED {
+                let decision = self.tariff_authorization(&token, None, entry.tariff);
+                cont(self, decision);
+                return;
+            }
+            // C12.FR.05 asks the CSMS about any other entry; DisablePostAuthorize refuses it
+            // locally instead.
+            if self.cache_disable_post_authorize() {
+                cont(
+                    self,
+                    AuthDecision::Rejected {
+                        status: entry.status,
+                        info: None,
+                    },
+                );
+                return;
+            }
         }
         let request = AuthorizeRequest {
             id_token: wire_token(&token),

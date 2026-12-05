@@ -518,6 +518,7 @@ pub(crate) static TABLE: &[VarSpec] = &[
     flag(CACHE, "Enabled", "true").rw(),
     int(CACHE, "LifeTime", Fixed("86400")).rw().u("s"),
     int(CACHE, "Storage", Fixed("0")).hi(1_000),
+    flag(CACHE, "DisablePostAuthorize", "false").rw(),
     // TxCtrlr
     members(TX, "TxStartPoint", "PowerPathClosed", POINTS).rw(),
     members(TX, "TxStopPoint", "EVConnected,Authorized", POINTS).rw(),

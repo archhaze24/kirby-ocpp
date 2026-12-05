@@ -240,6 +240,39 @@ async fn with_local_pre_authorize_a_cached_token_starts_without_authorize() {
 }
 
 #[tokio::test]
+async fn disable_post_authorize_refuses_a_cached_blocked_token_without_asking() {
+    let rig = Rig::new().await;
+    rig.set_variable("AuthCtrlr", "LocalPreAuthorize", "true")
+        .await;
+    rig.set_variable("AuthCacheCtrlr", "DisablePostAuthorize", "true")
+        .await;
+    rig.csms
+        .respond("Authorize", |_| info("Blocked", None, None));
+    assert_eq!(status(&rig.send(bare("CARD")).await), "Blocked");
+    rig.send(Command2::PlugIn { evse: 1 }).await;
+    // C12.FR.05 asks the CSMS again; AuthCacheCtrlr.DisablePostAuthorize turns that off.
+    let outcome = rig.send(card(1, "CARD")).await;
+    assert_eq!(status(&outcome), "Blocked");
+    assert_eq!(rig.calls("Authorize").len(), 1);
+    assert_eq!(rig.calls("TransactionEvent").len(), 0);
+    rig.stop().await;
+}
+
+#[tokio::test]
+async fn without_disable_post_authorize_a_cached_blocked_token_is_asked_again() {
+    let rig = Rig::new().await;
+    rig.set_variable("AuthCtrlr", "LocalPreAuthorize", "true")
+        .await;
+    rig.csms
+        .respond("Authorize", |_| info("Blocked", None, None));
+    assert_eq!(status(&rig.send(bare("CARD")).await), "Blocked");
+    rig.send(Command2::PlugIn { evse: 1 }).await;
+    assert_eq!(status(&rig.send(card(1, "CARD")).await), "Blocked");
+    assert_eq!(rig.calls("Authorize").len(), 2);
+    rig.stop().await;
+}
+
+#[tokio::test]
 async fn a_token_of_the_same_group_ends_the_authorization() {
     let rig = Rig::new().await;
     rig.csms
