@@ -325,6 +325,15 @@ impl Station2Actor {
                 return;
             }
         }
+        // C15.FR.07: the energy allowed after an invalid token is checked like a limit.
+        if self.tx.invalid_energy_caps.contains_key(&evse)
+            && self
+                .active_tx(evse)
+                .is_some_and(|tx| tx.charging_state == ChargingState::Charging)
+        {
+            self.timers.set_if_idle(timer, Duration::from_secs(1));
+            return;
+        }
         self.timers.cancel(&timer);
     }
 
@@ -333,6 +342,7 @@ impl Station2Actor {
         // C23: a card payment raises its authorization before the cost limit is reached.
         self.payment_raise_authorization(evse);
         self.evaluate_tx_limits(evse, false, false);
+        self.check_energy_on_invalid_id(evse);
     }
 
     /// Evaluates the limits using the settled meters.

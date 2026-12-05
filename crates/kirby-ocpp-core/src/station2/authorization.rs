@@ -515,6 +515,9 @@ impl Station2Actor {
                 tx.authorized = false;
                 self.mark_dirty();
             }
+            if self.allow_energy_on_invalid_id(evse) {
+                return;
+            }
             self.set_charging_state_internal(
                 evse,
                 ChargingState::SuspendedEvse,

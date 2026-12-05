@@ -284,6 +284,10 @@ pub(crate) struct TxEngine {
     pub(super) remote_authorizing: BTreeMap<u32, Option<i32>>,
     /// The `groupIdToken` of the token that authorizes the transaction, by EVSE id.
     groups: BTreeMap<u32, String>,
+    /// C15.FR.07: the transaction energy in Wh up to which a transaction keeps charging after
+    /// the CSMS refused its token (`MaxEnergyOnInvalidId`), by EVSE id. Not stored: a
+    /// restored transaction without authorization stays suspended.
+    invalid_energy_caps: BTreeMap<u32, f64>,
     runtime: BTreeMap<u32, TxRuntime>,
     meters: BTreeMap<u32, MeterRt>,
     stopped: VecDeque<String>,
@@ -570,6 +574,12 @@ impl Station2Actor {
                 && tx.energy_wh <= max
             {
                 wh = wh.min(max - tx.energy_wh);
+            }
+            // The same for the energy allowed after an invalid token.
+            if let Some(cap) = self.tx.invalid_energy_caps.get(&id)
+                && let Some(tx) = self.tx.active.get(&id)
+            {
+                wh = wh.min((cap - tx.energy_wh).max(0.0));
             }
             let meter = self.tx.meters.entry(id).or_default();
             meter.register_wh += wh;
@@ -1283,6 +1293,7 @@ impl Station2Actor {
         });
         self.sc_tx_started(evse, &id.0, spec.remote_start_id);
         self.tx.groups.remove(&evse);
+        self.tx.invalid_energy_caps.remove(&evse);
         self.tx.active.insert(
             evse,
             ActiveTx {
@@ -1720,11 +1731,14 @@ impl Station2Actor {
         trigger: TriggerReason,
         target_reached: bool,
     ) {
+        // C15.FR.07: energy left after an invalid token lets the EV charge without authorization.
+        let energy_left = self.tx.invalid_energy_caps.contains_key(&evse);
         let Some(tx) = self.tx.active.get_mut(&evse) else {
             return;
         };
         if tx.charging_state == state
-            || (state == ChargingState::Charging && (!tx.authorized || tx.limit_reached.is_some()))
+            || (state == ChargingState::Charging
+                && ((!tx.authorized && !energy_left) || tx.limit_reached.is_some()))
         {
             return;
         }
@@ -1757,8 +1771,48 @@ impl Station2Actor {
             self.arm_tx_limit(evse);
             self.emit_tx_event(evse, TransactionEventKind::Updated, trigger, extra);
         } else {
+            self.arm_tx_limit(evse);
             self.tx_event(evse, TransactionEventKind::Updated, trigger, extra);
         }
+    }
+
+    /// C15.FR.07: after the CSMS refused the token of the transaction on `evse` with
+    /// `StopTxOnInvalidId` `false`, charging goes on while the transaction has delivered less
+    /// than `MaxEnergyOnInvalidId`. Returns `false` when no energy is left.
+    pub(super) fn allow_energy_on_invalid_id(&mut self, evse: u32) -> bool {
+        self.settle_tx_meters();
+        let cap = f64::from(self.max_energy_on_invalid_id());
+        if !self.active_tx(evse).is_some_and(|tx| tx.energy_wh < cap) {
+            return false;
+        }
+        self.tx.invalid_energy_caps.insert(evse, cap);
+        self.arm_tx_limit(evse);
+        self.log(
+            LogLevel::Info,
+            format!("EVSE {evse}: token refused, charging goes on up to {cap} Wh"),
+        );
+        true
+    }
+
+    /// Suspends charging on `evse` once the energy allowed after an invalid token is used up
+    /// (C15.FR.06).
+    pub(super) fn check_energy_on_invalid_id(&mut self, evse: u32) {
+        let Some(&cap) = self.tx.invalid_energy_caps.get(&evse) else {
+            return;
+        };
+        // The meter holds the energy at the cap, give or take rounding.
+        if self
+            .active_tx(evse)
+            .is_some_and(|tx| tx.energy_wh + 1e-6 < cap)
+        {
+            return;
+        }
+        self.tx.invalid_energy_caps.remove(&evse);
+        self.set_charging_state_internal(
+            evse,
+            ChargingState::SuspendedEvse,
+            TriggerReason::ChargingStateChanged,
+        );
     }
 
     /// `Command2::SetChargingState`.
@@ -1868,6 +1922,7 @@ impl Station2Actor {
         tx.csms_limit = TransactionLimit2::default();
         tx.limit_reached = None;
         self.tx.groups.remove(&evse);
+        self.tx.invalid_energy_caps.remove(&evse);
         self.tx_event(
             evse,
             TransactionEventKind::Updated,
@@ -2042,6 +2097,7 @@ impl Station2Actor {
         self.tx.runtime.remove(&evse);
         self.drop_pending_authorization(evse);
         self.tx.groups.remove(&evse);
+        self.tx.invalid_energy_caps.remove(&evse);
         if let Some(meter) = self.tx.meters.get_mut(&evse) {
             meter.charging = false;
             meter.idle = false;

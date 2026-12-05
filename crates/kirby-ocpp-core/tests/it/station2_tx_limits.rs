@@ -473,6 +473,52 @@ async fn tx_limit_raise_keeps_energy_off_after_deauthorization() {
 }
 
 #[tokio::test]
+async fn max_energy_on_invalid_id_lets_the_energy_run_up_to_it() {
+    for protocol in [Protocol::V201, Protocol::V21] {
+        let s = Session::new(protocol).await;
+        s.set_variable("TxCtrlr", "StopTxOnInvalidId", "false")
+            .await;
+        s.set_variable("TxCtrlr", "MaxEnergyOnInvalidId", "3").await;
+        // C15.FR.07: with energy left the EV keeps charging, then C15.FR.06 applies.
+        s.started_answer(json!({"idTokenInfo": {"status": "Invalid"}}));
+        let mark = s.csms.mark();
+        s.start().await;
+        s.event(mark, |event| {
+            event["triggerReason"] == "ChargingStateChanged"
+                && event["transactionInfo"]["chargingState"] == "SuspendedEVSE"
+        })
+        .await;
+        let snapshot = s.station.snapshot();
+        let tx = snapshot.evse(1).unwrap().transaction.as_ref().unwrap();
+        assert!(
+            (2..=3).contains(&tx.energy_wh),
+            "{protocol:?}: charged {} Wh",
+            tx.energy_wh
+        );
+        s.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn without_max_energy_on_invalid_id_the_energy_stops_at_once() {
+    let s = Session::new(Protocol::V201).await;
+    s.set_variable("TxCtrlr", "StopTxOnInvalidId", "false")
+        .await;
+    s.started_answer(json!({"idTokenInfo": {"status": "Invalid"}}));
+    let mark = s.csms.mark();
+    s.start().await;
+    s.event(mark, |event| {
+        event["triggerReason"] == "ChargingStateChanged"
+            && event["transactionInfo"]["chargingState"] == "SuspendedEVSE"
+    })
+    .await;
+    let snapshot = s.station.snapshot();
+    let tx = snapshot.evse(1).unwrap().transaction.as_ref().unwrap();
+    assert_eq!(tx.energy_wh, 0);
+    s.stop().await;
+}
+
+#[tokio::test]
 async fn tx_limit_cost_from_a_later_transaction_event_response() {
     let s = Session::new(Protocol::V21).await;
     s.started_answer(json!({"transactionLimit": {"maxCost": 2.5}}));

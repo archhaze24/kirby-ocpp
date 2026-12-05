@@ -538,6 +538,7 @@ pub(crate) static TABLE: &[VarSpec] = &[
         .v21_only(),
     flag(TX, "StopTxOnEVSideDisconnect", "true").rw(),
     flag(TX, "StopTxOnInvalidId", "true").rw(),
+    int(TX, "MaxEnergyOnInvalidId", Fixed("0")).rw().u("Wh"),
     // TariffCostCtrlr
     flag(TARIFF, "Available", "true").at("Tariff").v21_only(),
     flag(TARIFF, "Enabled", "false")
@@ -2081,6 +2082,11 @@ impl Station2Actor {
     /// `TxCtrlr.StopTxOnInvalidId`.
     pub(super) fn stop_tx_on_invalid_id(&self) -> bool {
         self.dm.flag(TX, "StopTxOnInvalidId")
+    }
+
+    /// `TxCtrlr.MaxEnergyOnInvalidId` in Wh; 0 allows none.
+    pub(super) fn max_energy_on_invalid_id(&self) -> u32 {
+        self.dm.uint(TX, "MaxEnergyOnInvalidId", None)
     }
 
     /// `SecurityCtrlr.BasicAuthPassword`.
