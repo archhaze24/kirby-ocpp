@@ -1567,7 +1567,8 @@ kirby-csms --listen 0.0.0.0:9000 --no-tui --script conformance/station/v201 --va
 | `rate_unit`, `number_phases`, `limit_6`, `limit_10` and the other `limit_N` | `A`, `1`, `6.0`, `10.0`, ... | `TC_K_*` | the charging rate unit the station takes and the number of phases it charges with; with `W`, each `limit_N` to N A times 230 V per phase (`1380.0` for `limit_6` on one phase) |
 | `hash_algorithm` and the `*_issuer_name_hash`, `*_issuer_key_hash` and `*_serial_number` variables | `SHA256` and the hash data of the test certificates in lower-case hex | `TC_M_*` | the algorithm and the form in which the station reports hash data |
 | `csms_root_certificate`, `manufacturer_root_certificate`, `v2g_root_certificate`, `mo_root_certificate` | self-signed test certificates (PEM) | `TC_M_*` | a CSMS root signed by the station's installed root when `SecurityCtrlr.AdditionalRootCertificateCheck` is true (set its hash variables to match) |
-| `aligned_interval` | `10` | `TC_J_01_CS` | the clock-aligned interval the check sets, in seconds; above 20 s, raise the `timeout_ms` of its waits (60 s each) in a copy of the file |
+| `aligned_interval` | `10` | `TC_J_01_CS`; `TC_J_02_CS`, `TC_J_06_CS` (`manual/`) | the clock-aligned interval the check sets, in seconds; above 20 s, raise the `timeout_ms` of its waits (60 s each) in a copy of the file |
+| `aligned_window_ms` | `15000` | `TC_J_06_CS` (`manual/`) | how long no clock-aligned value may come during the transaction, in milliseconds: longer than `aligned_interval` (the default adds 5 s) |
 | `unknown_transaction_id` | a fixed id | `TC_E_28_CS` | a fresh random value when the station could know the default |
 | `csms_url`, `security_profile`, `ocpp_interface`, `message_timeout` | `ws://127.0.0.1:9000/ocpp`, `1`, `Wired0`, `30` | `TC_B_43_CS` | values the station takes in a connection profile (the check sends it for a slot the station must refuse) |
 | `id_token`, `id_token2`, `other_id_token`, `master_pass_id_token`; `invalid_id_token`, `blocked_id_token`, `expired_id_token` | one token per check (`E01A0001`, ...); `INVALIDAUTH`, `BADTAG`, `EXPIREDAUTH` | the checks in `manual/` | the idTokens the person presents (each prompt names the value). `kirby-csms` answers every idToken `Accepted` except its [test tokens](csms.md#test-tokens), so the rejected ones must be test tokens, entered at a station that takes an idToken by hand |
@@ -1680,6 +1681,8 @@ kirby-csms --listen 127.0.0.1:9000 --no-tui --script conformance/station/v201/ma
   --timeout 120 \
   --on-manual-action 'kirby-ocpp ctl --url http://127.0.0.1:9200 step "$KIRBY_CSMS_ACTION_STATION" "$KIRBY_CSMS_ACTION_EXAMPLE"'
 ```
+
+`--var aligned_interval=1 --var aligned_window_ms=3000` shortens `TC_J_02_CS` and `TC_J_06_CS`.
 
 The repository's own tests run every block of checks against the emulator in file order and in reverse order on one station ([Testing](testing.md)).
 
