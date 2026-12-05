@@ -708,6 +708,34 @@ async fn trigger_transaction_event_sends_an_updated_event() {
     rig.stop().await;
 }
 
+#[tokio::test]
+async fn a_triggered_transaction_event_names_its_evse() {
+    // F06.FR.11: a trigger without `evse` means every EVSE, so each event says which one.
+    let rig = Rig::new().await;
+    rig.start_transaction(1).await;
+    assert_eq!(
+        rig.status_of(
+            "TriggerMessage",
+            json!({"requestedMessage": "TransactionEvent"})
+        )
+        .await,
+        "Accepted"
+    );
+    let event = rig
+        .csms
+        .wait_for_call_after(
+            0,
+            "TransactionEvent",
+            |p| p["triggerReason"] == "Trigger",
+            STEP,
+        )
+        .await
+        .expect("the triggered event arrives");
+    assert_eq!(event["evse"], json!({"id": 1, "connectorId": 1}));
+    assert_eq!(event["transactionInfo"]["chargingState"], "Charging");
+    rig.stop().await;
+}
+
 // ---- Reset ------------------------------------------------------------------------------
 
 #[tokio::test]

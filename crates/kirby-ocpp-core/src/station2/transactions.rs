@@ -1056,13 +1056,17 @@ impl Station2Actor {
         let tx = self.tx.active.get_mut(&evse)?;
         let seq_no = tx.next_seq_no;
         tx.next_seq_no = tx.next_seq_no.saturating_add(1);
-        let include_evse = !tx.evse_sent && tx.ev_connected;
-        if include_evse {
+        let first_with_evse = !tx.evse_sent && tx.ev_connected;
+        if first_with_evse {
             tx.evse_sent = true;
             if let Some(begin) = tx.begin_sample.take() {
                 meter.insert(0, begin);
             }
         }
+        // E01.FR.16 sends `evse` once; a triggered event repeats it, since a trigger without
+        // `evse` covers every EVSE (F06.FR.11) and the CSMS has to tell the events apart.
+        let include_evse =
+            first_with_evse || (trigger == TriggerReason::Trigger && tx.ev_connected);
         let evccid = evccid.filter(|_| extra.id_token.is_none());
         let id_token = extra
             .id_token
@@ -1636,15 +1640,35 @@ impl Station2Actor {
                 TriggerReason::EvCommunicationLost,
                 false,
             );
+            // E10.FR.02: the cable is attached to the station (`cType2`), so a cable that is
+            // not plugged back in within `EVConnectionTimeOut` deauthorizes the transaction.
+            if self.tx.active.get(&evse).is_some_and(|tx| tx.authorized) {
+                self.timers.set(
+                    TimerKey2::EvConnectTimeout(evse),
+                    self.ev_connection_timeout(),
+                );
+            }
         }
     }
 
-    /// The EV did not connect in time on `evse`: a transaction ends with `EVConnectTimeout`
-    /// and `Timeout` (E03.FR.05, F02.FR.07); an authorization without a transaction is
+    /// The EV did not connect in time on `evse`: a transaction that never had the EV ends
+    /// with `EVConnectTimeout` and `Timeout` (E03.FR.05, F02.FR.07); one whose EV was
+    /// unplugged is deauthorized (E10.FR.02); an authorization without a transaction is
     /// dropped.
     pub(super) fn on_ev_connect_timeout(&mut self, evse: u32) {
         self.settle_tx_meters();
-        let waiting = self.tx.active.get(&evse).is_some_and(|tx| !tx.ev_connected);
+        let tx = self.tx.active.get(&evse);
+        // `evse` goes out as soon as an EV connects, so it marks an EV that was there.
+        if tx.is_some_and(|tx| !tx.ev_connected && tx.evse_sent) {
+            self.deauthorize(
+                evse,
+                TriggerReason::EvConnectTimeout,
+                StopReason::Timeout,
+                None,
+            );
+            return;
+        }
+        let waiting = tx.is_some_and(|tx| !tx.ev_connected);
         if waiting {
             self.finish(
                 evse,
@@ -2817,6 +2841,44 @@ mod tests {
                 row("Updated", "EVCommunicationLost", 3, Some("Idle")),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn the_cable_not_plugged_back_in_time_ends_the_transaction() {
+        // E10.FR.02, TC_E_27: the station's cable is attached (`cType2`).
+        let mut a = actor();
+        set_var(&mut a, "TxCtrlr", "TxStopPoint", "Authorized");
+        set_var(&mut a, "TxCtrlr", "StopTxOnEVSideDisconnect", "false");
+        plug(&mut a, 1);
+        a.on_authorized(1, token("TAG"), None, TriggerReason::Authorized)
+            .expect("authorized");
+        unplug(&mut a, 1);
+        assert!(a.timers.is_armed(&TimerKey2::EvConnectTimeout(1)));
+        a.on_ev_connect_timeout(1);
+        let rows = summary(&a);
+        assert_eq!(
+            rows[2..],
+            [
+                row("Updated", "EVCommunicationLost", 2, Some("Idle")),
+                row("Ended", "EVConnectTimeout", 3, Some("Idle")),
+            ]
+        );
+        let events = payloads(&a);
+        assert_eq!(events[3]["transactionInfo"]["stoppedReason"], "Timeout");
+        assert!(a.tx.active.is_empty());
+    }
+
+    #[tokio::test]
+    async fn plugging_back_in_cancels_the_cable_timeout() {
+        let mut a = actor();
+        set_var(&mut a, "TxCtrlr", "TxStopPoint", "Authorized");
+        set_var(&mut a, "TxCtrlr", "StopTxOnEVSideDisconnect", "false");
+        plug(&mut a, 1);
+        a.on_authorized(1, token("TAG"), None, TriggerReason::Authorized)
+            .expect("authorized");
+        unplug(&mut a, 1);
+        plug(&mut a, 1);
+        assert!(!a.timers.is_armed(&TimerKey2::EvConnectTimeout(1)));
     }
 
     #[tokio::test]
