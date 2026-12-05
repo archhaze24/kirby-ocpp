@@ -10,7 +10,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | --- | --- | --- | --- | --- |
 | [A Security](#a-security) | 16 | 0 | 16 | 0 |
 | [B Provisioning](#b-provisioning) | 48 | 31 | 61 | 34 |
-| [C Authorization](#c-authorization) | 55 | 35 | 78 | 35 |
+| [C Authorization](#c-authorization) | 55 | 36 | 78 | 36 |
 | [D Local authorization list management](#d-local-authorization-list-management) | 9 | 9 | 9 | 9 |
 | [E Transactions](#e-transactions) | 47 | 31 | 61 | 33 |
 | [F Remote control](#f-remote-control) | 24 | 21 | 25 | 21 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 25 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 8 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 3 | 0 |
-| All | 424 | 205 | 578 | 219 |
+| All | 424 | 206 | 578 | 220 |
 
 ## A Security
 
@@ -171,7 +171,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_C_54_CS` | Authorization using Contract Certificates 15118 - Offline - ContractValidationOffline is true | C07.FR.08, C07.FR.09, C07.FR.10, C07.FR.11, C07.FR.12 | Not checked: Needs an EV that communicates with the station over ISO 15118. |
 | `TC_C_55_CS` | Authorization using Contract Certificates 15118 - Offline - ContractValidationOffline is false | C07.FR.07 | Not checked: Needs an EV that communicates with the station over ISO 15118. |
 | `TC_C_56_CS` | Local start transaction - Authorization Unknown | C01.FR.02 | [2.0.1](../conformance/station/v201/manual/TC_C_56_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_56_CS.toml) |
-| `TC_C_57_CS` | Authorization through authorization cache - AuthCacheDisablePostAuthorize | C12.FR.05, C10.FR.03 | Not checked yet |
+| `TC_C_57_CS` | Authorization through authorization cache - AuthCacheDisablePostAuthorize | C12.FR.05, C10.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_C_57_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_57_CS.toml) |
 | `TC_C_58_CS` | Online authorization through local authorization list - LocalAuthListDisablePostAuthorize | C14.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_C_58_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_58_CS.toml) |
 | `TC_C_100_CS` | Local start transaction - Authorization first - Cable plugin timeout | C01.FR.26 | [2.0.1](../conformance/station/v201/manual/TC_C_100_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_100_CS.toml) |
 | `TC_C_103_CS` (2.1 only) | Authorization with prepaid card - success | C17.FR.04 | Not checked yet |
