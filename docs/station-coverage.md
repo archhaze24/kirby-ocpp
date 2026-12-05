@@ -12,7 +12,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | [B Provisioning](#b-provisioning) | 48 | 31 | 61 | 34 |
 | [C Authorization](#c-authorization) | 55 | 36 | 78 | 36 |
 | [D Local authorization list management](#d-local-authorization-list-management) | 9 | 9 | 9 | 9 |
-| [E Transactions](#e-transactions) | 47 | 31 | 61 | 33 |
+| [E Transactions](#e-transactions) | 47 | 32 | 61 | 34 |
 | [F Remote control](#f-remote-control) | 24 | 21 | 25 | 21 |
 | [G Availability](#g-availability) | 21 | 20 | 21 | 20 |
 | [H Reservation](#h-reservation) | 21 | 11 | 21 | 11 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 25 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 8 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 3 | 0 |
-| All | 424 | 206 | 578 | 220 |
+| All | 424 | 207 | 578 | 221 |
 
 ## A Security
 
@@ -262,7 +262,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_E_46_CS` | End of charging process 15118 | E15.FR.04, E15.FR.05 | Not checked: Needs an EV that communicates with the station over ISO 15118. |
 | `TC_E_50_CS` | Retry sending transaction message when failed - Max retry count reached - CallError | E13.FR.01, E13.FR.02, E13.FR.03, E13.FR.04 | [2.0.1](../conformance/station/v201/manual/TC_E_50_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_50_CS.toml) |
 | `TC_E_51_CS` | Retry sending transaction message when failed - Success before reaching the max retry count - CallError | E13.FR.01, E13.FR.02, E13.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_E_51_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_51_CS.toml) |
-| `TC_E_52_CS` | Local start transaction - Authorization first - DisableRemoteAuthorization | C01.FR.02, C01.FR.05 | Not checked yet |
+| `TC_E_52_CS` | Local start transaction - Authorization first - DisableRemoteAuthorization | C01.FR.02, C01.FR.05 | [2.0.1](../conformance/station/v201/manual/TC_E_52_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_52_CS.toml) |
 | `TC_E_54_CS` | Stop transaction options - EVDisconnected - EV side (not able to charge IEC 61851-1 EV) | E06.FR.02, E06.FR.15 | Not checked yet |
 | `TC_E_100_CS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS specifies energy limit | E16.FR.02, E16.FR.05, E16.FR.06, E16.FR.08 | [2.1](../conformance/station/v21/manual/TC_E_100_CS.toml) |
 | `TC_E_101_CS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS calculates costs (through CostUpdatedRequest) and CS specifies limit | E16.FR.03, E16.FR.05, E16.FR.06, E16.FR.08, E16.FR.11 | Not checked yet |
