@@ -429,6 +429,44 @@ within_ms = "${unset_ms}"
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn default_step_names_show_their_variables_substituted() {
+    let report = run_with_station(
+        r#"
+name = "names"
+[vars]
+station = "CP-1"
+[[steps]]
+action = "wait_station"
+station = "${station}"
+booted = true
+[[steps]]
+name = "as ${written}"
+action = "expect_no_call"
+station = "${station}"
+call = "DataTransfer"
+within_ms = 10
+[[cleanup]]
+action = "expect_no_call"
+station = "${station}"
+call = "DataTransfer"
+within_ms = 10
+"#,
+        |station| async move { station },
+    )
+    .await;
+    assert!(report.passed, "{report:#?}");
+    // A given name is shown as written.
+    assert_eq!(
+        names(&report),
+        [
+            "wait_station CP-1",
+            "as ${written}",
+            "cleanup: expect_no_call CP-1 DataTransfer"
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn expect_no_call_passes_quietly_and_fails_naming_the_call() {
     let started = Instant::now();
     let report = run_with_station(

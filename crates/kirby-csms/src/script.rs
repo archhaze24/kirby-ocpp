@@ -1885,7 +1885,8 @@ pub async fn run_with(
         };
         let paused = matches!(pending, Pending::Run(None, _));
         let began = Instant::now();
-        let report = runner.step(index, step.title(), step, pending).await;
+        let title = runner.title(step);
+        let report = runner.step(index, title, step, pending).await;
         if paused {
             deadline = deadline.checked_add(began.elapsed()).unwrap_or(deadline);
         }
@@ -1907,9 +1908,8 @@ pub async fn run_with(
         };
         let paused = matches!(pending, Pending::Run(None, _));
         let began = Instant::now();
-        let report = runner
-            .step(index, format!("cleanup: {}", step.title()), step, pending)
-            .await;
+        let title = format!("cleanup: {}", runner.title(step));
+        let report = runner.step(index, title, step, pending).await;
         if paused {
             cleanup_deadline = cleanup_deadline
                 .checked_add(began.elapsed())
@@ -2006,6 +2006,16 @@ fn millis(duration: Duration) -> u64 {
 }
 
 impl Runner<'_> {
+    /// The display name of `step`: a default name with its variables substituted (the raw
+    /// text when one is not set); a given name as written.
+    fn title(&self, step: &Step) -> String {
+        let title = step.title();
+        if step.name.is_some() {
+            return title;
+        }
+        vars::substitute_str(&title, &self.vars).unwrap_or(title)
+    }
+
     /// Runs one step (unless it is skipped) and reports it.
     async fn step(
         &mut self,
