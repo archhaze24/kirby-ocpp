@@ -46,6 +46,7 @@ pub(super) fn evse(id: u32) -> EvseSnapshot {
         reservation: None,
         offered_w: None,
         external_limit: false,
+        bay_occupied: false,
         transaction_limit: None,
         limit_reached: None,
         total_cost: None,

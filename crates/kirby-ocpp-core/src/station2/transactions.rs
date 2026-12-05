@@ -317,25 +317,35 @@ struct MeterIntervals {
 /// Which start point was reached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reached {
+    Parked,
     Connected,
     Authorized,
     PowerPath,
     Energy,
 }
 
-/// The first configured start point whose condition holds. `can_charge` means the EV is
-/// connected and authorized and the connector is operative and not faulted.
-fn start_reached(
-    points: &[StartStopPoint],
+/// What a start point can depend on.
+#[derive(Debug, Clone, Copy)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent conditions of the start points"
+)]
+struct StartState {
+    parked: bool,
     connected: bool,
     authorized: bool,
+    /// The EV is connected and authorized and the connector is operative and not faulted.
     can_charge: bool,
-) -> Option<Reached> {
+}
+
+/// The first configured start point whose condition holds.
+fn start_reached(points: &[StartStopPoint], state: StartState) -> Option<Reached> {
     points.iter().find_map(|point| match point {
-        StartStopPoint::EvConnected if connected => Some(Reached::Connected),
-        StartStopPoint::Authorized if authorized => Some(Reached::Authorized),
-        StartStopPoint::PowerPathClosed if can_charge => Some(Reached::PowerPath),
-        StartStopPoint::EnergyTransfer if can_charge => Some(Reached::Energy),
+        StartStopPoint::ParkingBayOccupancy if state.parked => Some(Reached::Parked),
+        StartStopPoint::EvConnected if state.connected => Some(Reached::Connected),
+        StartStopPoint::Authorized if state.authorized => Some(Reached::Authorized),
+        StartStopPoint::PowerPathClosed if state.can_charge => Some(Reached::PowerPath),
+        StartStopPoint::EnergyTransfer if state.can_charge => Some(Reached::Energy),
         _ => None,
     })
 }
@@ -349,7 +359,7 @@ fn authorization_stops(points: &[StartStopPoint], state: ChargingState) -> bool 
             state,
             ChargingState::Charging | ChargingState::SuspendedEv | ChargingState::SuspendedEvse
         ),
-        StartStopPoint::EvConnected => false,
+        StartStopPoint::EvConnected | StartStopPoint::ParkingBayOccupancy => false,
     })
 }
 
@@ -360,7 +370,7 @@ fn disconnect_stops(points: &[StartStopPoint], stop_on_ev_side: bool, charging: 
         || points.iter().any(|point| match point {
             StartStopPoint::EvConnected | StartStopPoint::PowerPathClosed => true,
             StartStopPoint::EnergyTransfer => charging,
-            StartStopPoint::Authorized => false,
+            StartStopPoint::Authorized | StartStopPoint::ParkingBayOccupancy => false,
         })
 }
 
@@ -1460,7 +1470,10 @@ impl Station2Actor {
         let can_charge = connected && self.connector_ready(evse);
         // An EVSE that is held or inoperative reaches no start point; the authorization waits.
         let reached = if self.evse_operative(evse) {
-            start_reached(&self.tx_start_points(), connected, true, can_charge)
+            start_reached(
+                &self.tx_start_points(),
+                self.start_state(evse, connected, true, can_charge),
+            )
         } else {
             None
         };
@@ -1569,7 +1582,10 @@ impl Station2Actor {
         let can_charge = authorized && self.connector_ready(evse);
         // An EVSE that is held or inoperative reaches no start point.
         let reached = if self.evse_operative(evse) {
-            start_reached(&self.tx_start_points(), true, authorized, can_charge)
+            start_reached(
+                &self.tx_start_points(),
+                self.start_state(evse, true, authorized, can_charge),
+            )
         } else {
             None
         };
@@ -1623,6 +1639,79 @@ impl Station2Actor {
                 }
                 self.log(LogLevel::Warn, format!("transaction not started: {error}"));
             }
+        }
+    }
+
+    /// The start point conditions of `evse`, with the parking bay read from the EVSE.
+    fn start_state(
+        &self,
+        evse: u32,
+        connected: bool,
+        authorized: bool,
+        can_charge: bool,
+    ) -> StartState {
+        StartState {
+            parked: self.bay_occupied(evse),
+            connected,
+            authorized,
+            can_charge,
+        }
+    }
+
+    /// An EV drove into the parking bay of `evse`. With the start point `ParkingBayOccupancy`
+    /// a transaction starts with `EVDetected` (E01.FR.01), carrying a token that was accepted
+    /// before.
+    pub(super) fn on_bay_occupied(&mut self, evse: u32) {
+        self.settle_tx_meters();
+        if self.tx.active.contains_key(&evse)
+            || !self.evse_operative(evse)
+            || !self
+                .tx_start_points()
+                .contains(&StartStopPoint::ParkingBayOccupancy)
+        {
+            return;
+        }
+        let (token, remote_start_id, group, offered_tariff) = match self.tx.pending.get(&evse) {
+            Some(pending) => (
+                Some(pending.token.clone()),
+                pending.remote_start_id,
+                pending.group.clone(),
+                pending.offered_tariff.clone(),
+            ),
+            None => (None, None, None, AuthorizationTariff::Default),
+        };
+        let spec = StartSpec {
+            authorized: token.is_some(),
+            token,
+            remote_start_id,
+            // F02.FR.21: the first event after a RequestStartTransaction says RemoteStart.
+            trigger: if remote_start_id.is_some() {
+                TriggerReason::RemoteStart
+            } else {
+                TriggerReason::EvDetected
+            },
+        };
+        match self.begin_inner(evse, spec, None, offered_tariff) {
+            Ok(_) => {
+                if let Some(group) = group {
+                    self.tx.groups.insert(evse, group);
+                }
+            }
+            Err(error) => self.log(LogLevel::Warn, format!("transaction not started: {error}")),
+        }
+    }
+
+    /// The EV left the parking bay of `evse`. With the stop point `ParkingBayOccupancy` the
+    /// transaction ends with `EVDeparted` and reason `Local` (E06.FR.01).
+    pub(super) fn on_bay_vacated(&mut self, evse: u32) {
+        self.settle_tx_meters();
+        if self.tx.active.contains_key(&evse)
+            && self
+                .tx_stop_points()
+                .contains(&StartStopPoint::ParkingBayOccupancy)
+        {
+            self.finish(evse, StopReason::Local, TriggerReason::EvDeparted, None);
+            self.after_model_change();
         }
     }
 
@@ -2550,6 +2639,59 @@ mod tests {
         actor.cmd_unplug(evse, reply);
     }
 
+    fn park(actor: &mut Station2Actor, evse: u32, occupied: bool) {
+        let (reply, _answer) = oneshot::channel();
+        actor.cmd_park(evse, occupied, reply);
+    }
+
+    #[tokio::test]
+    async fn the_parking_bay_starts_and_ends_the_transaction() {
+        let mut a = actor();
+        set_var(&mut a, "TxCtrlr", "TxStartPoint", "ParkingBayOccupancy");
+        set_var(&mut a, "TxCtrlr", "TxStopPoint", "ParkingBayOccupancy");
+        set_var(&mut a, "TxCtrlr", "StopTxOnEVSideDisconnect", "false");
+        park(&mut a, 1, true);
+        assert!(a.state.evses[0].bay_occupied);
+        plug(&mut a, 1);
+        unplug(&mut a, 1);
+        park(&mut a, 1, false);
+        let rows = summary(&a);
+        // E01.FR.01, E06.FR.01: the cable comes and goes inside the transaction.
+        assert_eq!(rows[0], row("Started", "EVDetected", 0, Some("Idle")));
+        assert_eq!(
+            rows.last().cloned(),
+            Some(row("Ended", "EVDeparted", 3, Some("Idle")))
+        );
+        let ended = payloads(&a).pop().expect("event");
+        assert_eq!(ended["transactionInfo"]["stoppedReason"], "Local");
+        assert!(a.tx.active.is_empty());
+    }
+
+    #[tokio::test]
+    async fn without_the_start_point_parking_starts_nothing() {
+        let mut a = actor();
+        park(&mut a, 1, true);
+        park(&mut a, 1, false);
+        assert_eq!(summary(&a).len(), 0);
+    }
+
+    #[tokio::test]
+    async fn the_cable_timeout_deauthorizes_a_transaction_the_parking_bay_holds() {
+        // E10.FR.02 with TxStopPoint ParkingBayOccupancy: deauthorized, not ended (TC_E_27).
+        let mut a = actor();
+        set_var(&mut a, "TxCtrlr", "TxStopPoint", "ParkingBayOccupancy");
+        set_var(&mut a, "TxCtrlr", "StopTxOnEVSideDisconnect", "false");
+        plug(&mut a, 1);
+        a.on_authorized(1, token("TAG"), None, TriggerReason::Authorized)
+            .expect("authorized");
+        unplug(&mut a, 1);
+        a.on_ev_connect_timeout(1);
+        let last = payloads(&a).pop().expect("event");
+        assert_eq!(last["eventType"], "Updated");
+        assert_eq!(last["triggerReason"], "EVConnectTimeout");
+        assert!(a.active_tx(1).is_some_and(|tx| !tx.authorized));
+    }
+
     fn payloads(actor: &Station2Actor) -> Vec<Value> {
         actor
             .queued_events()
@@ -2591,24 +2733,50 @@ mod tests {
 
     #[test]
     fn start_points_follow_the_configuration() {
-        use StartStopPoint::{Authorized, EnergyTransfer, EvConnected, PowerPathClosed};
+        use StartStopPoint::{
+            Authorized, EnergyTransfer, EvConnected, ParkingBayOccupancy, PowerPathClosed,
+        };
+        let state = |connected, authorized, can_charge| StartState {
+            parked: false,
+            connected,
+            authorized,
+            can_charge,
+        };
         assert_eq!(
-            start_reached(&[EvConnected], true, false, false),
+            start_reached(&[EvConnected], state(true, false, false)),
             Some(Reached::Connected)
         );
-        assert_eq!(start_reached(&[EvConnected], false, true, false), None);
         assert_eq!(
-            start_reached(&[Authorized], false, true, false),
+            start_reached(&[EvConnected], state(false, true, false)),
+            None
+        );
+        assert_eq!(
+            start_reached(&[Authorized], state(false, true, false)),
             Some(Reached::Authorized)
         );
-        assert_eq!(start_reached(&[PowerPathClosed], true, true, false), None);
         assert_eq!(
-            start_reached(&[PowerPathClosed], true, true, true),
+            start_reached(&[PowerPathClosed], state(true, true, false)),
+            None
+        );
+        assert_eq!(
+            start_reached(&[PowerPathClosed], state(true, true, true)),
             Some(Reached::PowerPath)
         );
         assert_eq!(
-            start_reached(&[EnergyTransfer], true, true, true),
+            start_reached(&[EnergyTransfer], state(true, true, true)),
             Some(Reached::Energy)
+        );
+        assert_eq!(
+            start_reached(&[ParkingBayOccupancy], state(true, true, true)),
+            None
+        );
+        let parked = StartState {
+            parked: true,
+            ..state(false, false, false)
+        };
+        assert_eq!(
+            start_reached(&[ParkingBayOccupancy], parked),
+            Some(Reached::Parked)
         );
         assert!(authorization_stops(&[Authorized], ChargingState::Idle));
         assert!(authorization_stops(

@@ -322,6 +322,17 @@ impl App2 {
                     },
                 );
             }
+            ActionId2::ParkToggle => {
+                let parked = self.selected_evse().is_some_and(|e| e.bay_occupied);
+                plain(
+                    fx,
+                    if parked {
+                        Command2::Unpark { evse }
+                    } else {
+                        Command2::Park { evse }
+                    },
+                );
+            }
             ActionId2::FaultToggle => {
                 let faulted = self
                     .selected_evse()

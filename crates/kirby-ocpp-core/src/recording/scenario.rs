@@ -456,6 +456,8 @@ impl<'a> Converter<'a> {
             }
             "plug_in" => ("plug", &["evse"]),
             "unplug" => ("unplug", &["evse"]),
+            "park" => ("park", &["evse"]),
+            "unpark" => ("unpark", &["evse"]),
             "present_token" => (tag, &["evse", "id_token", "token_type"]),
             "authorize" => (tag, &["id_token", "token_type"]),
             "stop_transaction" => ("stop_session", &["evse", "reason"]),

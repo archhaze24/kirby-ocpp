@@ -162,7 +162,7 @@ async fn set_variables_changes_the_value_and_the_snapshot() {
              "variable": {"name": "ResetRetries"}},
             {"attributeValue": "x", "component": {"name": "OCPPCommCtrlr"},
              "variable": {"name": "ResetRetries"}},
-            {"attributeValue": "ParkingBayOccupancy", "component": {"name": "TxCtrlr"},
+            {"attributeValue": "DataSigned", "component": {"name": "TxCtrlr"},
              "variable": {"name": "TxStartPoint"}},
             {"attributeValue": "1", "component": {"name": "ClockCtrlr"},
              "variable": {"name": "Nope"}},

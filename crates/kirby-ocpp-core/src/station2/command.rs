@@ -42,6 +42,10 @@ pub enum Command2 {
     PlugIn { evse: u32 },
     /// Simulate the EV being unplugged.
     Unplug { evse: u32 },
+    /// Simulate an EV driving into the parking bay of the EVSE (its detector sees it).
+    Park { evse: u32 },
+    /// Simulate the EV leaving the parking bay of the EVSE.
+    Unpark { evse: u32 },
     /// The driver presents a token: authorizes it, then starts or stops a transaction
     /// according to the start and stop points. Without `evse` the first EVSE with an EV
     /// connected and no transaction is used.
@@ -299,6 +303,8 @@ impl Command2 {
             Self::CancelCall { .. } => "cancel_call",
             Self::PlugIn { .. } => "plug_in",
             Self::Unplug { .. } => "unplug",
+            Self::Park { .. } => "park",
+            Self::Unpark { .. } => "unpark",
             Self::PresentToken { .. } => "present_token",
             Self::Authorize { .. } => "authorize",
             Self::StopTransaction { .. } => "stop_transaction",
@@ -368,6 +374,8 @@ impl Command2 {
             | Self::CancelCall { .. }
             | Self::PlugIn { .. }
             | Self::Unplug { .. }
+            | Self::Park { .. }
+            | Self::Unpark { .. }
             | Self::StopTransaction { .. }
             | Self::AdvanceMeter { .. }
             | Self::SetChargingState { .. }

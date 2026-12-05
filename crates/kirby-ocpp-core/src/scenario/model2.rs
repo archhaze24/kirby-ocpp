@@ -68,6 +68,14 @@ pub enum Action2 {
     Unplug {
         evse: u32,
     },
+    /// Simulate an EV driving into the parking bay of the EVSE.
+    Park {
+        evse: u32,
+    },
+    /// Simulate the EV leaving the parking bay of the EVSE.
+    Unpark {
+        evse: u32,
+    },
     /// Send `Authorize`. Expects `status = "Accepted"` unless the step says otherwise.
     Authorize {
         id_token: String,
@@ -371,9 +379,11 @@ const EXTERNAL_TAGS: [&str; 2] = ["external_limit", "clear_external_limit"];
 const ISO15118_TAGS: [&str; 1] = ["ev_charging_needs"];
 
 /// Steps typed by [`Action2`], with their aliases.
-const V201_TAGS: [&str; 20] = [
+const V201_TAGS: [&str; 22] = [
     "plug",
     "unplug",
+    "park",
+    "unpark",
     "authorize",
     "start_tx",
     "start_session",
@@ -650,6 +660,8 @@ pub(super) fn retarget_steps(steps: &mut [Step], evse: Option<u32>, id_token: Op
             Action::V201(action) => match &mut **action {
                 Action2::Plug { evse: e }
                 | Action2::Unplug { evse: e }
+                | Action2::Park { evse: e }
+                | Action2::Unpark { evse: e }
                 | Action2::StopTx { evse: e, .. }
                 | Action2::Meter { evse: e, .. }
                 | Action2::ChargingState { evse: e, .. }
@@ -710,6 +722,8 @@ impl Action2 {
         match self {
             Self::Plug { .. } => "plug",
             Self::Unplug { .. } => "unplug",
+            Self::Park { .. } => "park",
+            Self::Unpark { .. } => "unpark",
             Self::Authorize { .. } => "authorize",
             Self::StartTx { .. } => "start_tx",
             Self::PresentToken { .. } => "present_token",
@@ -1032,6 +1046,8 @@ impl Action2 {
         let evse = match self {
             Self::Plug { evse }
             | Self::Unplug { evse }
+            | Self::Park { evse }
+            | Self::Unpark { evse }
             | Self::StartTx { evse, .. }
             | Self::StopTx { evse, .. }
             | Self::Meter { evse, .. }

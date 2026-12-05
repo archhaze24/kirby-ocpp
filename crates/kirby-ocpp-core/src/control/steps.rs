@@ -820,7 +820,7 @@ const V21_ONLY_STEPS: [StepSpec; 1] = [step(
 const fn v2_steps(
     stop_fields: &'static [StepField],
     external_limit_fields: &'static [StepField],
-) -> [StepSpec; 29] {
+) -> [StepSpec; 31] {
     [
         SHARED_HEAD[0],
         SHARED_HEAD[1],
@@ -842,6 +842,22 @@ const fn v2_steps(
             "The EV plugs out",
             &V2_EVSE,
             r#"{"action":"unplug","evse":1}"#,
+        ),
+        step(
+            "park",
+            "Park",
+            UNITS,
+            "An EV drives into the parking bay; starts a transaction with TxStartPoint ParkingBayOccupancy",
+            &V2_EVSE,
+            r#"{"action":"park","evse":1}"#,
+        ),
+        step(
+            "unpark",
+            "Leave bay",
+            UNITS,
+            "The EV leaves the parking bay; ends a transaction with TxStopPoint ParkingBayOccupancy",
+            &V2_EVSE,
+            r#"{"action":"unpark","evse":1}"#,
         ),
         step(
             "authorize",
@@ -1314,13 +1330,13 @@ const V2_TAIL: usize = 3;
 
 /// The 2.x steps with the OCPP 2.1 steps (external limit update, payment, DER alarms, event
 /// streams, battery swap) before the waiting and scripted ones.
-const fn v21_steps() -> [StepSpec; 39] {
+const fn v21_steps() -> [StepSpec; 41] {
     let base = v2_steps(&V21_STOP, &V21_EXTERNAL_LIMIT);
     let streams: [StepSpec; 6] = joined(V21_DER_STREAM_STEPS, V21_BATTERY_STEPS);
     let rest: [StepSpec; 9] = joined(V21_PAYMENT_STEPS, streams);
     let extras: [StepSpec; 10] = joined(V21_ONLY_STEPS, rest);
     let head = base.len() - V2_TAIL;
-    let mut out = [base[0]; 39];
+    let mut out = [base[0]; 41];
     let mut index = 0;
     while index < head {
         out[index] = base[index];
@@ -1338,8 +1354,8 @@ const fn v21_steps() -> [StepSpec; 39] {
     out
 }
 
-const V201_STEPS: [StepSpec; 29] = v2_steps(&V201_STOP, &V201_EXTERNAL_LIMIT);
-const V21_STEPS: [StepSpec; 39] = v21_steps();
+const V201_STEPS: [StepSpec; 31] = v2_steps(&V201_STOP, &V201_EXTERNAL_LIMIT);
+const V21_STEPS: [StepSpec; 41] = v21_steps();
 
 /// The steps of a protocol, in menu order.
 #[must_use]

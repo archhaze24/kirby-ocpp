@@ -82,6 +82,8 @@ pub enum StartStopPoint {
     EvConnected,
     PowerPathClosed,
     EnergyTransfer,
+    /// The parking bay detector sees an EV (E01.FR.01, E06.FR.01).
+    ParkingBayOccupancy,
 }
 
 /// Why a message is being sent; decides whether the registration gate lets it through.

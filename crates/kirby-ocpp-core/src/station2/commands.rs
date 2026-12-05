@@ -112,6 +112,8 @@ impl Station2Actor {
             }
             Command2::PlugIn { evse } => self.cmd_plug_in(evse, reply),
             Command2::Unplug { evse } => self.cmd_unplug(evse, reply),
+            Command2::Park { evse } => self.cmd_park(evse, true, reply),
+            Command2::Unpark { evse } => self.cmd_park(evse, false, reply),
             Command2::PresentToken {
                 evse,
                 id_token,

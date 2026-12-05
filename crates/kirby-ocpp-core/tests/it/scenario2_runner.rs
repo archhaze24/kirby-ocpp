@@ -177,6 +177,30 @@ async fn a_charging_session_runs_through_its_steps() {
 }
 
 #[tokio::test]
+async fn park_and_unpark_steps_drive_the_parking_bay_points() {
+    let rig = Rig::new().await;
+    let report = run(
+        &rig,
+        json!([
+            {"action": "set_variable", "component": {"name": "TxCtrlr"},
+             "variable": {"name": "TxStartPoint"}, "value": "ParkingBayOccupancy"},
+            {"action": "set_variable", "component": {"name": "TxCtrlr"},
+             "variable": {"name": "TxStopPoint"}, "value": "ParkingBayOccupancy"},
+            {"action": "park", "evse": 1},
+            {"action": "expect_call", "call": "TransactionEvent", "direction": "out", "timeout_ms": 5000,
+             "match": {"eventType": "Started", "triggerReason": "EVDetected"}},
+            {"action": "unpark", "evse": 1},
+            {"action": "expect_call", "call": "TransactionEvent", "direction": "out", "timeout_ms": 5000,
+             "match": {"eventType": "Ended", "triggerReason": "EVDeparted",
+                       "transactionInfo": {"stoppedReason": "Local"}}},
+        ]),
+    )
+    .await;
+    assert!(report.passed, "{report:#?}");
+    rig.stop().await;
+}
+
+#[tokio::test]
 async fn a_scenario_file_runs_end_to_end() {
     let rig = Rig::new().await;
     let file = r#"

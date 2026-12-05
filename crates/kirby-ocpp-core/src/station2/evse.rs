@@ -79,6 +79,8 @@ pub(crate) struct Evse {
     /// this EVSE is already unavailable (G04.FR.07). Cleared when the station flag takes over
     /// or `Operative` restores the station.
     pub(super) station_hold: bool,
+    /// The parking bay detector of the EVSE sees an EV.
+    pub(super) bay_occupied: bool,
 }
 
 impl Evse {
@@ -102,6 +104,7 @@ impl Evse {
             pending_inoperative: false,
             pending_station_inoperative: false,
             station_hold: false,
+            bay_occupied: false,
         }
     }
 
@@ -385,6 +388,7 @@ impl Station2Actor {
             if let Some(entry) = self.state.evses.iter_mut().find(|e| e.id == evse.id) {
                 entry.operative = evse.gate();
                 entry.connectors = connectors;
+                entry.bay_occupied = evse.bay_occupied;
             } else {
                 self.state.evses.push(EvseSnapshot {
                     id: evse.id,
@@ -396,6 +400,7 @@ impl Station2Actor {
                     reservation: None,
                     offered_w: None,
                     external_limit: false,
+                    bay_occupied: evse.bay_occupied,
                     transaction_limit: None,
                     limit_reached: None,
                     total_cost: None,
@@ -461,6 +466,42 @@ impl Station2Actor {
             self.after_model_change();
         }
         let _ = reply.send(result.map(|()| Outcome2::Done));
+    }
+
+    /// `Command2::Park` and `Command2::Unpark`: the parking bay detector of `evse` starts or
+    /// stops seeing an EV. The connector status does not change.
+    pub(super) fn cmd_park(&mut self, evse: u32, occupied: bool, reply: Reply2) {
+        let result = match self.evse_mut(evse) {
+            None => Err(StationError::InvalidArgument(format!(
+                "EVSE {evse} does not exist"
+            ))),
+            Some(e) if e.bay_occupied == occupied => Err(StationError::InvalidState {
+                connector: None,
+                reason: if occupied {
+                    format!("an EV is already in the parking bay of EVSE {evse}")
+                } else {
+                    format!("no EV is in the parking bay of EVSE {evse}")
+                },
+            }),
+            Some(e) => {
+                e.bay_occupied = occupied;
+                Ok(())
+            }
+        };
+        if result.is_ok() {
+            self.sync_evse_snapshot();
+            if occupied {
+                self.on_bay_occupied(evse);
+            } else {
+                self.on_bay_vacated(evse);
+            }
+        }
+        let _ = reply.send(result.map(|()| Outcome2::Done));
+    }
+
+    /// Whether the parking bay detector of `evse` sees an EV.
+    pub(super) fn bay_occupied(&self, evse: u32) -> bool {
+        self.evse(evse).is_some_and(|e| e.bay_occupied)
     }
 
     /// Connects or disconnects the EV on the (only) connector of `evse`. Plugging in reports

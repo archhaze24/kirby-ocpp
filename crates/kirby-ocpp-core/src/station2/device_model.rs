@@ -50,7 +50,7 @@ const RECOMMENDED_PASSWORD_CHARS: usize = 16;
 const MAX_VIEWS: usize = 256;
 
 const AVAILABILITY: &str = "Available,Occupied,Reserved,Unavailable,Faulted";
-const POINTS: &str = "Authorized,EVConnected,PowerPathClosed,EnergyTransfer";
+const POINTS: &str = "Authorized,EVConnected,PowerPathClosed,EnergyTransfer,ParkingBayOccupancy";
 const MEASURANDS: &str = "Energy.Active.Import.Register,Power.Active.Import,Current.Import,Voltage";
 const EV_MEASURANDS: &str =
     "Energy.Active.Import.Register,Power.Active.Import,Current.Import,Voltage,Power.Offered,SoC";
@@ -1543,6 +1543,7 @@ impl DeviceModel {
                 "EVConnected" => Some(StartStopPoint::EvConnected),
                 "PowerPathClosed" => Some(StartStopPoint::PowerPathClosed),
                 "EnergyTransfer" => Some(StartStopPoint::EnergyTransfer),
+                "ParkingBayOccupancy" => Some(StartStopPoint::ParkingBayOccupancy),
                 _ => None,
             })
             .collect()
@@ -2420,7 +2421,7 @@ mod tests {
                 .find(|s| s.variable == name)
                 .unwrap()
                 .values_list;
-            assert_eq!(allowed.unwrap().split(',').count(), 4);
+            assert_eq!(allowed.unwrap().split(',').count(), 5);
             assert_ne!(dm.points(name).len(), 0);
         }
         for member in MEASURANDS.split(',') {
@@ -2672,7 +2673,6 @@ mod tests {
             ("OCPPCommCtrlr", "ResetRetries", "1001"),
             ("AuthCtrlr", "LocalPreAuthorize", "yes"),
             ("AuthCtrlr", "LocalPreAuthorize", "TRUE"),
-            ("TxCtrlr", "TxStartPoint", "ParkingBayOccupancy"),
             ("TxCtrlr", "TxStartPoint", "DataSigned,Authorized"),
             ("TxCtrlr", "TxStartPoint", ""),
             ("TxCtrlr", "TxStopPoint", "Authorized,Authorized"),

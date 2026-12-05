@@ -76,6 +76,8 @@ pub enum ActionId2 {
     FleetLoad,
     // EVSE
     PlugToggle,
+    /// An EV drives into or out of the parking bay.
+    ParkToggle,
     FaultToggle,
     StatusNotification,
     ExternalLimit,
@@ -257,6 +259,13 @@ pub fn catalog2(scenarios: &[Scenario]) -> Vec<ActionDef2> {
             'p',
             "Plug / unplug",
             "Simulate the EV being plugged in or unplugged at the selected EVSE.",
+        ),
+        def(
+            A::ParkToggle,
+            T::Evse,
+            'b',
+            "Park / leave the bay",
+            "Simulate an EV driving into or out of the parking bay of the selected EVSE; with TxStartPoint or TxStopPoint ParkingBayOccupancy this starts or ends the transaction.",
         ),
         def(
             A::FaultToggle,
@@ -663,7 +672,7 @@ fn palette_group2(id: ActionId2) -> u8 {
     use ActionId2 as A;
     match id {
         A::Connect | A::Disconnect | A::Reconnect => 0,
-        A::PlugToggle => 1,
+        A::PlugToggle | A::ParkToggle => 1,
         A::Authorize
         | A::PresentToken
         | A::StopTransaction
@@ -728,9 +737,12 @@ pub(super) fn disabled_reason2(id: ActionId2, cx: &Context2<'_>) -> Option<Strin
             need_evse().or_else(|| snap.battery_swap.enabled.then(|| SWAP_ON.to_owned()))
         }
         // A token may come before the cable: `TxStartPoint` decides what it starts (E01, E02).
-        A::FaultToggle | A::Meter120 | A::MeterCustom | A::PresentToken | A::WebPaymentUrl => {
-            need_evse()
-        }
+        A::FaultToggle
+        | A::ParkToggle
+        | A::Meter120
+        | A::MeterCustom
+        | A::PresentToken
+        | A::WebPaymentUrl => need_evse(),
         A::PayByCard => need_evse().or_else(|| payment_reason(snap)),
         A::StopTransaction | A::ChargingState | A::PriorityCharging => need_evse().or_else(need_tx),
         A::BatteryIn | A::BatteryOut | A::BatterySwap => swap_reason(id, snap),

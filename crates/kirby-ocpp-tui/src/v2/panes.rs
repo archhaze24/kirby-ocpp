@@ -364,6 +364,9 @@ fn evse_lines(app: &App2, transaction_first: bool) -> Vec<Line<'static>> {
         ));
         base.push(kv("  fault", if c.fault { "yes" } else { "no" }));
     }
+    if evse.bay_occupied {
+        base.push(kv("parking bay", "EV parked"));
+    }
     base.push(kv("meter", format!("{} Wh", evse.meter_wh)));
     if let Some(soc) = evse.ev_soc {
         base.push(kv("EV battery", format!("{soc}%")));

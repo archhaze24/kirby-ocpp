@@ -53,6 +53,7 @@ fn evse(id: u32) -> EvseSnapshot {
         reservation: None,
         offered_w: None,
         external_limit: false,
+        bay_occupied: false,
         transaction_limit: None,
         limit_reached: None,
         total_cost: None,
@@ -406,6 +407,15 @@ fn evse_tab_keys_send_their_commands() {
     assert_eq!(
         press(&mut app, "p"),
         vec![send("unplug", vec![Command2::Unplug { evse: 1 }], false)]
+    );
+    assert_eq!(
+        press(&mut app, "b"),
+        vec![send("park", vec![Command2::Park { evse: 1 }], false)]
+    );
+    app.snapshot.evses[0].bay_occupied = true;
+    assert_eq!(
+        press(&mut app, "b"),
+        vec![send("unpark", vec![Command2::Unpark { evse: 1 }], false)]
     );
     assert_eq!(
         press(&mut app, "f"),

@@ -145,6 +145,10 @@ pub struct EventStreamView {
 
 /// State of one EVSE.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about one EVSE, as the API shows them"
+)]
 pub struct EvseSnapshot {
     pub id: u32,
     pub operative: bool,
@@ -166,6 +170,9 @@ pub struct EvseSnapshot {
     /// whole station.
     #[serde(default)]
     pub external_limit: bool,
+    /// The parking bay detector of the EVSE sees an EV.
+    #[serde(default)]
+    pub bay_occupied: bool,
     /// Limits of the ongoing transaction, when at least one is set.
     #[serde(default)]
     pub transaction_limit: Option<TransactionLimit2>,
