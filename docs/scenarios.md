@@ -618,6 +618,7 @@ Steps that read and write as in 1.6: `connect`, `disconnect`, `reconnect`, `boot
 | Action | Fields | What it does |
 | --- | --- | --- |
 | `plug`, `unplug` | `evse` (1 or more) | EV plugs in or out |
+| `park`, `unpark` | `evse` (1 or more) | An EV drives into or out of the parking bay of the EVSE; with `TxStartPoint` or `TxStopPoint` `ParkingBayOccupancy` this starts (`EVDetected`) or ends (`EVDeparted`) the transaction |
 | `authorize` | `id_token`, `type` (default `ISO14443`) | Send Authorize; implicitly expects `Accepted` |
 | `start_tx` (alias `start_session`) | `evse`, `id_token`, `type` | Present the token on the EVSE and start a transaction; implicitly expects `Accepted` and fails when no transaction started |
 | `present_token` | optional `evse`, `id_token`, `type` | Present a token with no expected outcome (it may also stop a transaction) |
@@ -997,8 +998,8 @@ Variables (the defaults are the tokens [`kirby-csms`](csms.md#connecting-station
 | `TC_E_14_CSMS` | `TxStopPoint` `EVConnected`: a second token stops the energy transfer, the transaction goes on until the cable is unplugged (`Ended`, trigger `EVCommunicationLost`, reason `EVDisconnected`) | The StatusNotifications and every TransactionEvent |
 | `TC_E_17_CSMS`, `TC_E_20_CSMS` | The cable is unplugged while charging is suspended (`SuspendedEV` or `SuspendedEVSE`): `Ended` with trigger `EVCommunicationLost` and reason `EVDisconnected` | The same |
 | `TC_E_16_CSMS` | Raw TransactionEvents of a transaction of its own: `Started` with trigger `Authorized` and `invalid_token`, then `Ended` with trigger `Deauthorized` and reason `DeAuthorized` | `idTokenInfo.status` `Invalid` or `Unknown` in the answer to `Started`; the `Ended` event |
-| `TC_E_12_CSMS` | Raw TransactionEvents of a transaction of its own: `Started` with trigger `EVDetected` (an occupied parking bay), then `Ended` | The `Started` event |
-| `TC_E_19_CSMS` | Raw TransactionEvents of a transaction of its own: `Started` (cable plugged in), `Updated` (`EVCommunicationLost`), then `Ended` with trigger `EVDeparted` and reason `Local` | The `Ended` event |
+| `TC_E_12_CSMS` | The EV drives into the parking bay (`TxStartPoint` `ParkingBayOccupancy`; `Started` with trigger `EVDetected`) | The `Started` event |
+| `TC_E_19_CSMS` | The EV parks, the cable is plugged in and unplugged, then the EV leaves the bay (`TxStopPoint` `ParkingBayOccupancy`; `Ended` with trigger `EVDeparted` and reason `Local`) | The `Ended` event |
 | `TC_E_26_CSMS` | `TxStopPoint` `Authorized` and `StopTxOnEVSideDisconnect` `false`: while charging is suspended (`SuspendedEVSE`) the cable is unplugged (`Updated`, trigger `EVCommunicationLost`, `Idle`; StatusNotification `Available`) and plugged in again (`CablePluggedIn`, then `Charging`) | Every TransactionEvent and StatusNotification |
 | `TC_E_38_CSMS` | The token starts the transaction (`TxStartPoint` `Authorized`), the cable follows, then the EV takes no energy (`Updated`, trigger `ChargingStateChanged`, `SuspendedEV`) | Every TransactionEvent |
 | `TC_E_39_CSMS` | The token starts the transaction (`TxStartPoint` `Authorized`, `EVConnectionTimeOut` 2 s) and no cable follows: `Ended` with trigger `EVConnectTimeout` and reason `Timeout` | `Accepted` for the token; the `Ended` event |

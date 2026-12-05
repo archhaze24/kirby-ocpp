@@ -248,6 +248,7 @@ Recordings of OCPP 2.0.1 and 2.1 stations convert into a scenario with the recor
 | --- | --- |
 | `connect`, `reconnect`, `disconnect`, `boot`, `heartbeat` | as for 1.6 |
 | `plug_in`, `unplug` | `plug`, `unplug` with `evse` |
+| `park`, `unpark` | `park`, `unpark` with `evse` |
 | `present_token` | `present_token` (no expected outcome) |
 | `authorize` | `authorize`; a rejected token becomes `expect = { status = "..." }` |
 | `stop_transaction` | `stop_session` with `evse` and `reason` |
@@ -493,6 +494,7 @@ With `--protocol ocpp2.0.1` (or `ocpp2.1`, which shows `OCPP 2.1` where this sec
 **Actions in detail.**
 
 - `t` presents a token at the selected EVSE. Whether that starts a transaction depends on `TxCtrlr.TxStartPoint`, so the token may come before the cable. `m` advances the meter and sends a sample right away.
+- `b` on the EVSE tab (2.x) drives an EV into the parking bay of the selected EVSE, or out of it when one is parked; the details then show `parking bay: EV parked`. With `TxStartPoint` `ParkingBayOccupancy` parking starts a transaction (`EVDetected`), with `TxStopPoint` `ParkingBayOccupancy` leaving ends it (`EVDeparted`).
 - `K` opens the station-level variables of the device model with their count: `/` filters, `Enter` edits a `ReadWrite` variable as `SetVariables` would, with the focus on the value; write-only values show as `(hidden)`. EVSE and connector variables are read with `GetVariables` from the CSMS.
 - `C` requests a certificate: pick `ChargingStationCertificate`, `V2GCertificate` (needs `ISO15118Ctrlr.SeccId`) or `combined`; the status line shows the answer to the first `SignCertificate`. `O` sends `GetCertificateStatus` for the V2G chain, and `E` sends `Get15118EVCertificate` (`Install` or `Update`, the EXI request in base64, an optional schema version and, on 2.1, `max chains`); both show the answer in a popup.
 - `A` (2.1) reports a grid event for an active DER control: the control types of the active controls, the grid event fault, whether the alarm starts or ends, and an optional extra info. With an alarm in force the form opens on its type and its end. Without an active control the action is dimmed.

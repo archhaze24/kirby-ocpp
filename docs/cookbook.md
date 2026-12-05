@@ -5,7 +5,7 @@ Short recipes for common jobs: each one gives the commands to run, what you see,
 **Contents**
 
 - Start: [First run](#first-run)
-- Test a CSMS: [Built-in scenarios](#check-a-csms-with-the-built-in-scenarios) · [Rejected tag](#test-a-rejected-tag) · [Scripted reply](#answer-a-csms-command-with-a-scripted-reply) · [Reconnect](#lost-connection-and-reconnect) · [Record and replay](#record-a-session-turn-it-into-a-scenario-replay-it) · [Fleet](#load-test-with-a-fleet) · [Variables and loops](#variables-captures-and-loops) · [OCPP 2.0.1 and 2.1](#test-a-csms-over-ocpp-201-or-21) · [Drive a station from a program](#drive-a-station-from-a-script-or-an-llm-client)
+- Test a CSMS: [Built-in scenarios](#check-a-csms-with-the-built-in-scenarios) · [Rejected tag](#test-a-rejected-tag) · [Scripted reply](#answer-a-csms-command-with-a-scripted-reply) · [Reconnect](#lost-connection-and-reconnect) · [Record and replay](#record-a-session-turn-it-into-a-scenario-replay-it) · [Fleet](#load-test-with-a-fleet) · [Variables and loops](#variables-captures-and-loops) · [OCPP 2.0.1 and 2.1](#test-a-csms-over-ocpp-201-or-21) · [Parking bay](#start-and-end-transactions-on-the-parking-bay) · [Drive a station from a program](#drive-a-station-from-a-script-or-an-llm-client)
 - Test charge point firmware: [Script the central system](#script-the-central-system) · [CSMS configuration file](#keep-a-csms-setup-in-a-configuration-file) · [Export and metrics](#export-traffic-and-scrape-metrics)
 - Connections: [Debug a connection](#debug-a-connection) · [TLS and mutual TLS](#tls-and-mutual-tls)
 - Setup and state: [Emulator configuration file](#keep-a-test-setup-in-a-configuration-file) · [Station state](#look-at-or-reset-a-stations-state)
@@ -259,6 +259,57 @@ kirby-ocpp --url ws://localhost:9000/ocpp --protocol ocpp2.0.1 suite my-scenario
 - `--rule`, `--authorization-key-encoding` and `--security-profile-fallback` exist for 1.6 only and exit 2 with a 2.x protocol.
 
 More: [Emulator: OCPP 2.0.1](emulator.md#ocpp-201), [OCPP 2.0.1 scenarios](scenarios.md#ocpp-201-scenarios).
+
+## Start and end transactions on the parking bay
+
+`TxCtrlr.TxStartPoint` and `TxCtrlr.TxStopPoint` are device model variables of a 2.x station; they say what starts and what ends a transaction. Each EVSE of the emulator has a simulated parking bay detector, driven by the steps `park` (an EV drives in) and `unpark` (it leaves). Set both variables to `ParkingBayOccupancy` (with the two `set_variable` steps below, or from the CSMS with SetVariables), and the detector alone starts and ends transactions, with no token or cable needed. Save as `parking.toml`:
+
+```toml
+name = "parking"
+ocpp_version = "2.0.1"
+
+[[steps]]
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStartPoint"
+value = "ParkingBayOccupancy"
+
+[[steps]]
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStopPoint"
+value = "ParkingBayOccupancy"
+
+[[steps]]
+action = "park"
+evse = 1
+
+[[steps]]
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Started", triggerReason = "EVDetected" }
+
+[[steps]]
+action = "unpark"
+evse = 1
+
+[[steps]]
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Ended", triggerReason = "EVDeparted" }
+```
+
+```bash
+kirby-ocpp --url ws://localhost:9000/ocpp --id CP-1 run --scenario parking.toml
+```
+
+- `run` prints a `PASS` line per step and `PASSED` at the end, and exits 0; the CSMS sees a `TransactionEvent` `Started` with trigger `EVDetected`, then `Ended` with `EVDeparted`.
+- The variables take one value or a comma-separated list (the default stop point is `EVConnected,Authorized`); the first point reached starts the transaction, and each listed stop point ends it.
+- In the terminal UI, `b` on the EVSE tab parks the EV at the selected EVSE or drives it out; the API and `kirby-ocpp ctl step` take the same `park` and `unpark` steps.
+
+More: [OCPP 2.0.1 scenarios](scenarios.md#ocpp-201-scenarios), [OCPP 2.0.1 conformance: transactions](OCPP_2.0.1_CONFORMANCE.md#transactions).
 
 ## Drive a station from a script or an LLM client
 
