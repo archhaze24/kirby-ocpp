@@ -12,7 +12,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | [B Provisioning](#b-provisioning) | 48 | 31 | 61 | 34 |
 | [C Authorization](#c-authorization) | 55 | 36 | 78 | 36 |
 | [D Local authorization list management](#d-local-authorization-list-management) | 9 | 9 | 9 | 9 |
-| [E Transactions](#e-transactions) | 47 | 32 | 61 | 34 |
+| [E Transactions](#e-transactions) | 47 | 34 | 61 | 36 |
 | [F Remote control](#f-remote-control) | 24 | 21 | 25 | 21 |
 | [G Availability](#g-availability) | 21 | 20 | 21 | 20 |
 | [H Reservation](#h-reservation) | 21 | 11 | 21 | 11 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 25 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 8 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 3 | 0 |
-| All | 424 | 208 | 578 | 222 |
+| All | 424 | 210 | 578 | 224 |
 
 ## A Security
 
@@ -228,13 +228,13 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_E_09_CS` | Start transaction options - EVConnected | E01.FR.02, E01.FR.07, E01.FR.10, E01.FR.15, E01.FR.16 | [2.0.1](../conformance/station/v201/manual/TC_E_09_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_09_CS.toml) |
 | `TC_E_10_CS` | Start transaction options - Authorized - Local | E01.FR.03, E01.FR.07, E01.FR.10, E01.FR.15, E01.FR.16, C01.FR.02, C02.FR.01, C06.FR.02 | [2.0.1](../conformance/station/v201/manual/TC_E_10_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_10_CS.toml) |
 | `TC_E_11_CS` | Start transaction options - DataSigned | E01.FR.04, E01.FR.07, E01.FR.10, E01.FR.15, E01.FR.16 | Not checked yet |
-| `TC_E_12_CS` | Start transaction options - ParkingBayOccupied | E01.FR.01, E01.FR.07, E01.FR.10, E01.FR.15, E01.FR.16 | Not checked yet |
+| `TC_E_12_CS` | Start transaction options - ParkingBayOccupied | E01.FR.01, E01.FR.07, E01.FR.10, E01.FR.15, E01.FR.16 | [2.0.1](../conformance/station/v201/manual/TC_E_12_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_12_CS.toml) |
 | `TC_E_13_CS` | Start transaction options - Authorized - Remote | E01.FR.03, F01.FR.03, F01.FR.04, F01.FR.06, F01.FR.19, F02.FR.01 | [2.0.1](../conformance/station/v201/manual/TC_E_13_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_13_CS.toml) |
 | `TC_E_14_CS` | Stop transaction options - EVDisconnected - Charging Station side | E06.FR.02, E06.FR.15 | [2.0.1](../conformance/station/v201/manual/TC_E_14_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_14_CS.toml) |
 | `TC_E_15_CS` | Stop transaction options - StopAuthorized - Local | E06.FR.03, E06.FR.15 | [2.0.1](../conformance/station/v201/manual/TC_E_15_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_15_CS.toml) |
 | `TC_E_16_CS` | Stop transaction options - Deauthorized - Invalid idToken | E06.FR.04, E06.FR.15, C15.FR.04 | Not checked yet |
 | `TC_E_17_CS` | Stop transaction options - Deauthorized - EV side disconnect | E06.FR.04, E06.FR.15 | [2.0.1](../conformance/station/v201/manual/TC_E_17_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_17_CS.toml) |
-| `TC_E_19_CS` | Stop transaction options - ParkingBayUnoccupied | E06.FR.01, E06.FR.15 | Not checked yet |
+| `TC_E_19_CS` | Stop transaction options - ParkingBayUnoccupied | E06.FR.01, E06.FR.15 | [2.0.1](../conformance/station/v201/manual/TC_E_19_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_19_CS.toml) |
 | `TC_E_20_CS` | Stop transaction options - EVDisconnected - EV side (able to charge IEC 61851-1 EV) | E06.FR.02, E06.FR.15 | [2.0.1](../conformance/station/v201/manual/TC_E_20_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_20_CS.toml) |
 | `TC_E_21_CS` | Stop transaction options - StopAuthorized - Remote | E06.FR.03, E06.FR.15, F03.FR.09 | [2.0.1](../conformance/station/v201/manual/TC_E_21_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_21_CS.toml) |
 | `TC_E_22_CS` | Stop transaction options - EnergyTransfer stopped - SuspendedEV | E06.FR.07, E06.FR.15 | [2.0.1](../conformance/station/v201/manual/TC_E_22_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_22_CS.toml) |

@@ -1,0 +1,158 @@
+name = "TC_E_12_CS"
+ocpp_version = "2.0.1"
+description = "Start transaction options - ParkingBayOccupied"
+tags = ["station-check", "ocpp2.0.1", "manual"]
+check_schemas = true
+
+# Needs a station with a parking bay detector and a local authorization method that supports
+# TxStartPoint ParkingBayOccupancy, without a transaction or an EV in the parking bay.
+# Configuration State: TxStartPoint ParkingBayOccupancy; AuthCtrlr.LocalPreAuthorize is pinned
+# to false, and TxStopPoint to ParkingBayOccupancy, so that driving the EV out of the bay ends
+# the transaction in the cleanup. The check clears the authorization cache first, so that the
+# station asks for the idToken with an Authorize. Reusable State ParkingBayOccupied: driving the
+# EV into the bay starts the transaction (EVDetected). Then Authorized (an Authorize and a
+# TransactionEvent with the idToken), EVConnectedPreSession (CablePluggedIn) and
+# EnergyTransferStarted (Charging). The cleanup asks to drive the EV out of the bay and to
+# disconnect it, also after a failed step. Each pinned variable is read, set and restored.
+[vars]
+station = "CP-1"
+evse_id = 1
+connector_id = 1
+id_token = "E12A0001"
+id_token_type = "ISO14443"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "TxStartPoint read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { tx_start_point = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "TxStopPoint read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "TxCtrlr" }, variable = { name = "TxStopPoint" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { tx_stop_point = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "LocalPreAuthorize read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { local_pre_authorize = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "configuration set"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "ParkingBayOccupancy" },
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStopPoint" }, attributeValue = "ParkingBayOccupancy" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "false" },
+] }
+expect_payload = { setVariableResult = { "$size" = 3, "$every" = { attributeStatus = "Accepted" } } }
+
+[[steps]]
+name = "authorization cache cleared"
+action = "call"
+station = "${station}"
+call = "ClearCache"
+expect_payload = { status = { "$in" = ["Accepted", "Rejected"] } }
+
+[[steps]]
+name = "EV driven into the parking bay"
+action = "manual_action"
+station = "${station}"
+text = "Drive the EV into the parking bay of EVSE ${evse_id}."
+call = "TransactionEvent"
+payload_contains = { eventType = "Started", triggerReason = "EVDetected" }
+capture = { transaction_id = "/transactionInfo/transactionId" }
+example = { action = "park", evse = "${evse_id}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "idToken presented"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token} (${id_token_type}) at EVSE ${evse_id}."
+call = "Authorize"
+payload_contains = { idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "transaction authorized"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "idToken presented"
+payload_contains = { eventType = "Updated", triggerReason = "Authorized", transactionInfo = { transactionId = "${transaction_id}" }, idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+timeout_ms = 30000
+
+[[steps]]
+name = "EV connected"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to EVSE ${evse_id}, connector ${connector_id}."
+call = "TransactionEvent"
+payload_contains = { eventType = "Updated", triggerReason = "CablePluggedIn", transactionInfo = { transactionId = "${transaction_id}" } }
+example = { action = "plug", evse = "${evse_id}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "energy transfer started"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "EV connected"
+payload_contains = { eventType = "Updated", triggerReason = "ChargingStateChanged", transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging" } }
+timeout_ms = 30000
+
+[[cleanup]]
+name = "EV driven out of the parking bay"
+action = "manual_action"
+station = "${station}"
+text = "Drive the EV out of the parking bay of EVSE ${evse_id}, with the cable still connected."
+call = "TransactionEvent"
+payload_contains = { eventType = "Ended", triggerReason = "EVDeparted", transactionInfo = { transactionId = "${transaction_id}" } }
+example = { action = "unpark", evse = "${evse_id}" }
+timeout_ms = 300000
+
+[[cleanup]]
+name = "EV disconnected"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from EVSE ${evse_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}", connectorId = "${connector_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "unplug", evse = "${evse_id}" }
+timeout_ms = 300000
+
+[[cleanup]]
+name = "configuration restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "${tx_start_point}" },
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStopPoint" }, attributeValue = "${tx_stop_point}" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "${local_pre_authorize}" },
+] }
+expect_payload = { setVariableResult = { "$size" = 3, "$every" = { attributeStatus = "Accepted" } } }

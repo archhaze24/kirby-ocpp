@@ -3,16 +3,51 @@ ocpp_version = "2.0.1"
 description = "Start transaction options - ParkingBayOccupied"
 tags = ["csms-check", "ocpp2.0.1"]
 
-# The messages are sent raw, for a transaction of their own: the station has no parking bay
-# sensor (TxStartPoint ParkingBayOccupancy).
+# The EV drives into the parking bay; with TxStartPoint ParkingBayOccupancy that starts the
+# transaction.
 [[steps]]
-name = "the CSMS answers TransactionEvent Started (EVDetected)"
-action = "send_raw"
-call = "TransactionEvent"
-payload = { eventType = "Started", timestamp = "2026-01-01T00:00:00Z", triggerReason = "EVDetected", seqNo = 0, evse = { id = 1, connectorId = 1 }, transactionInfo = { transactionId = "PARKING-START-TX", chargingState = "Idle" } }
+name = "start transactions when the parking bay is occupied"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStartPoint"
+value = "ParkingBayOccupancy"
 
 [[steps]]
-name = "clean up: the CSMS answers TransactionEvent Ended (EVDeparted)"
-action = "send_raw"
+name = "end transactions when the parking bay is free again"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStopPoint"
+value = "ParkingBayOccupancy"
+
+[[steps]]
+name = "the EV drives into the parking bay"
+action = "park"
+evse = 1
+
+[[steps]]
+name = "TransactionEvent Started (EVDetected) was sent"
+action = "expect_call"
 call = "TransactionEvent"
-payload = { eventType = "Ended", timestamp = "2026-01-01T00:00:01Z", triggerReason = "EVDeparted", seqNo = 1, transactionInfo = { transactionId = "PARKING-START-TX", chargingState = "Idle", stoppedReason = "Local" } }
+direction = "out"
+match = { eventType = "Started", triggerReason = "EVDetected" }
+
+[[steps]]
+name = "the CSMS answers TransactionEvent Started"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Started", triggerReason = "EVDetected" }
+
+[[steps]]
+name = "clean up: the EV leaves the parking bay"
+action = "unpark"
+evse = 1
+
+[[steps]]
+name = "clean up: the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "clean up: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

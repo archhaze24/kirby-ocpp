@@ -3,24 +3,71 @@ ocpp_version = "2.1"
 description = "Stop transaction options - ParkingBayUnoccupied"
 tags = ["csms-check", "ocpp2.1"]
 
-# The messages are sent raw, for a transaction of their own: the station has no parking bay
-# sensor (TxStopPoint ParkingBayOccupancy).
-# Reusable state EVDisconnected: the cable was plugged in and unplugged again.
+# TxStopPoint ParkingBayOccupancy. Reusable state EVDisconnected: the EV parks, the cable is
+# plugged in and unplugged again (StopTxOnEVSideDisconnect false keeps the transaction).
 [[steps]]
-name = "before: the CSMS answers TransactionEvent Started (CablePluggedIn)"
-action = "send_raw"
-call = "TransactionEvent"
-payload = { eventType = "Started", timestamp = "2026-01-01T00:00:00Z", triggerReason = "CablePluggedIn", seqNo = 0, evse = { id = 1, connectorId = 1 }, transactionInfo = { transactionId = "PARKING-STOP-TX", chargingState = "EVConnected" } }
+name = "before: start transactions when the parking bay is occupied"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStartPoint"
+value = "ParkingBayOccupancy"
 
 [[steps]]
-name = "before: the CSMS answers TransactionEvent Updated (EVCommunicationLost)"
-action = "send_raw"
+name = "before: end transactions when the parking bay is free again"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStopPoint"
+value = "ParkingBayOccupancy"
+
+[[steps]]
+name = "before: the cable leaves the transaction running"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "StopTxOnEVSideDisconnect"
+value = false
+
+[[steps]]
+name = "before: the EV drives into the parking bay"
+action = "park"
+evse = 1
+
+[[steps]]
+name = "before: plug in the cable"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "before: unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "before: TransactionEvent Updated (EVCommunicationLost) was sent"
+action = "expect_call"
 call = "TransactionEvent"
-payload = { eventType = "Updated", timestamp = "2026-01-01T00:00:01Z", triggerReason = "EVCommunicationLost", seqNo = 1, transactionInfo = { transactionId = "PARKING-STOP-TX", chargingState = "Idle" } }
+direction = "out"
+match = { eventType = "Updated", triggerReason = "EVCommunicationLost" }
 
 # Main: the EV leaves the parking bay.
 [[steps]]
-name = "the CSMS answers TransactionEvent Ended (EVDeparted, Local)"
-action = "send_raw"
+name = "the EV leaves the parking bay"
+action = "unpark"
+evse = 1
+
+[[steps]]
+name = "TransactionEvent Ended (EVDeparted, Local) was sent"
+action = "expect_call"
 call = "TransactionEvent"
-payload = { eventType = "Ended", timestamp = "2026-01-01T00:00:02Z", triggerReason = "EVDeparted", seqNo = 2, transactionInfo = { transactionId = "PARKING-STOP-TX", chargingState = "Idle", stoppedReason = "Local" } }
+direction = "out"
+match = { eventType = "Ended", triggerReason = "EVDeparted", transactionInfo = { stoppedReason = "Local" } }
+
+[[steps]]
+name = "the CSMS answers TransactionEvent Ended"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Ended", triggerReason = "EVDeparted" }
+
+[[steps]]
+name = "clean up: the CSMS took every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }
