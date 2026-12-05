@@ -1281,7 +1281,7 @@ kirby-csms --listen 127.0.0.1:9000 --no-tui --script checks/ --var station=CP-1 
 
 ### Steps
 
-Every step takes an optional `name`. `timeout_ms` must be between 1 and 86400000. The default step names in reports are `wait_station CP-1`, `wait_call StartTransaction`, `wait_call StatusNotification|NotifyEvent` (for a `call` array), `call CP-1 ChangeConfiguration`, `sleep 100 ms`, `respond DataTransfer`, and so on.
+Every step takes an optional `name`. `timeout_ms` must be between 1 and 86400000. The default step names in reports are `wait_station CP-1`, `wait_call StartTransaction`, `wait_call StatusNotification|NotifyEvent` (for a `call` array), `call CP-1 ChangeConfiguration`, `sleep 100 ms`, `respond DataTransfer`, and so on, with their variables substituted (`wait_station ${station}` reads `wait_station CP-1`); a given `name` is shown as written, without substitution.
 
 **Waiting**
 
