@@ -368,6 +368,53 @@ async fn clock_aligned_samples_are_sent_during_a_transaction() {
 }
 
 #[tokio::test]
+async fn send_during_idle_holds_clock_aligned_values_while_a_transaction_runs() {
+    let csms = v201_csms().await;
+    let (station, task) = booted(&csms).await;
+    set_variables(
+        &csms,
+        &[
+            ("TxCtrlr", "TxStartPoint", None, "EVConnected"),
+            ("AlignedDataCtrlr", "Interval", None, "1"),
+            ("AlignedDataCtrlr", "SendDuringIdle", None, "true"),
+            ("SampledDataCtrlr", "TxUpdatedInterval", None, "1"),
+        ],
+    )
+    .await;
+    send(&station, Command2::PlugIn { evse: 1 }).await;
+    csms.wait_for_call_after(0, "TransactionEvent", |p| p["eventType"] == "Started", STEP)
+        .await
+        .expect("the transaction starts");
+    // J01.FR.20: three periodic events span more than two clock boundaries.
+    let mark = csms.received().len();
+    for _ in 0..3 {
+        let seen = csms.received().len();
+        csms.wait_for_call_after(
+            seen,
+            "TransactionEvent",
+            |p| p["triggerReason"] == "MeterValuePeriodic",
+            STEP,
+        )
+        .await
+        .expect("a periodic event");
+    }
+    let aligned = csms
+        .calls_since(mark)
+        .into_iter()
+        .filter(|call| {
+            call.action == "MeterValues" || call.payload["triggerReason"] == "MeterValueClock"
+        })
+        .count();
+    assert_eq!(aligned, 0, "clock-aligned values during the transaction");
+    send(&station, Command2::Unplug { evse: 1 }).await;
+    let mark = csms.received().len();
+    csms.wait_for_call_after(mark, "MeterValues", |p| p["evseId"] == 0, STEP)
+        .await
+        .expect("clock-aligned MeterValues again once idle");
+    stop(&station, task).await;
+}
+
+#[tokio::test]
 async fn clock_aligned_meter_values_are_sent_without_a_transaction() {
     let csms = v201_csms().await;
     let (station, task) = booted(&csms).await;

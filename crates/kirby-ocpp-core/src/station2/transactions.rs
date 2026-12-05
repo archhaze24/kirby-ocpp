@@ -829,8 +829,13 @@ impl Station2Actor {
 
     /// The clock-aligned sample is due: `MeterValues` for evseId 0 and every EVSE without a
     /// transaction (J01.FR.14), a `MeterValueClock` event for every transaction (J01.FR.22).
+    /// With `SendDuringIdle`, nothing while any transaction runs (J01.FR.20).
     pub(super) fn on_meter_aligned(&mut self) {
         self.settle_tx_meters();
+        if self.aligned_send_during_idle() && !self.tx.active.is_empty() {
+            self.rearm_meter_timers();
+            return;
+        }
         // Stamped with the nearest boundary, so a timer that fires a little early or late
         // keeps the spacing.
         let now = nearest_boundary(self.clock.now_utc(), self.aligned_interval());

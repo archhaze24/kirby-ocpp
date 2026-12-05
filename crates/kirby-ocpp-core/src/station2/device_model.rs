@@ -634,6 +634,7 @@ pub(crate) static TABLE: &[VarSpec] = &[
         .rw()
         .empty(),
     int(ALIGNED, "TxEndedInterval", Fixed("0")).rw().u("s"),
+    flag(ALIGNED, "SendDuringIdle", "false").rw(),
     // DeviceDataCtrlr
     int(DEVICE, "ItemsPerMessage", Fixed("100"))
         .at("GetReport")
@@ -2028,6 +2029,11 @@ impl Station2Actor {
     /// `AlignedDataCtrlr.Interval`, seconds; 0 is off.
     pub(super) fn aligned_interval(&self) -> u32 {
         self.dm.uint(ALIGNED, "Interval", None)
+    }
+
+    /// `AlignedDataCtrlr.SendDuringIdle`.
+    pub(super) fn aligned_send_during_idle(&self) -> bool {
+        self.dm.flag(ALIGNED, "SendDuringIdle")
     }
 
     /// `OCPPCommCtrlr.OfflineThreshold`.
