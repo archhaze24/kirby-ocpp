@@ -17,7 +17,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | [G Availability](#g-availability) | 21 | 20 | 21 | 20 |
 | [H Reservation](#h-reservation) | 21 | 11 | 21 | 11 |
 | [I Tariff and cost](#i-tariff-and-cost) | 3 | 0 | 25 | 0 |
-| [J Meter values](#j-meter-values) | 10 | 7 | 10 | 7 |
+| [J Meter values](#j-meter-values) | 10 | 8 | 10 | 8 |
 | [K Smart charging](#k-smart-charging) | 44 | 25 | 76 | 34 |
 | [L Firmware management](#l-firmware-management) | 15 | 0 | 15 | 0 |
 | [M ISO 15118 certificate management](#m-iso-15118-certificate-management) | 25 | 14 | 27 | 14 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 25 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 8 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 3 | 0 |
-| All | 424 | 207 | 578 | 221 |
+| All | 424 | 208 | 578 | 222 |
 
 ## A Security
 
@@ -399,7 +399,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_J_02_CS` | Clock-aligned Meter Values - Transaction ongoing | J01.FR.01, J01.FR.02, J01.FR.03, J01.FR.06, J01.FR.07, J01.FR.08, J01.FR.14, J01.FR.15 | [2.0.1](../conformance/station/v201/manual/TC_J_02_CS.toml), [2.1](../conformance/station/v21/manual/TC_J_02_CS.toml) |
 | `TC_J_03_CS` | Clock-aligned Meter Values - EventType Ended | J01.FR.01, J01.FR.02, J01.FR.03, J01.FR.06, J01.FR.07, J01.FR.08, J01.FR.14, J01.FR.15, E06.FR.11, E06.FR.17, E07.FR.08, E07.FR.13, E08.FR.09, E09.FR.05, E10.FR.04, E12.FR.07 | [2.0.1](../conformance/station/v201/manual/TC_J_03_CS.toml), [2.1](../conformance/station/v21/manual/TC_J_03_CS.toml) |
 | `TC_J_04_CS` | Clock-aligned Meter Values - Signed | J01.FR.21 | Not checked yet |
-| `TC_J_06_CS` | Clock-aligned Meter Values - No Meter Values during transaction | use case J01 | Not checked yet |
+| `TC_J_06_CS` | Clock-aligned Meter Values - No Meter Values during transaction | use case J01 | [2.0.1](../conformance/station/v201/manual/TC_J_06_CS.toml), [2.1](../conformance/station/v21/manual/TC_J_06_CS.toml) |
 | `TC_J_07_CS` | Sampled Meter Values - EventType Started - EVSE known | J02.FR.01, J02.FR.02, J02.FR.03, J02.FR.04, J02.FR.10, E01.FR.09, E02.FR.09, E03.FR.07, E04.FR.05, E05.FR.05 | [2.0.1](../conformance/station/v201/manual/TC_J_07_CS.toml), [2.1](../conformance/station/v21/manual/TC_J_07_CS.toml) |
 | `TC_J_08_CS` | Sampled Meter Values - Context Transaction.Begin - EVSE not known | J02.FR.01, J02.FR.02, J02.FR.03, J02.FR.04, J02.FR.10, E01.FR.16, E01.FR.17, E03.FR.11, E04.FR.11, E05.FR.08 | [2.0.1](../conformance/station/v201/manual/TC_J_08_CS.toml), [2.1](../conformance/station/v21/manual/TC_J_08_CS.toml) |
 | `TC_J_09_CS` | Sampled Meter Values - EventType Updated | J02.FR.01, J02.FR.02, J02.FR.03, J02.FR.04, J02.FR.10, J02.FR.11, J02.FR.14, E02.FR.10, E02.FR.11, E03.FR.08, E03.FR.09, E04.FR.06, E04.FR.09, E11.FR.03, E11.FR.06, E12.FR.03, E12.FR.06 | [2.0.1](../conformance/station/v201/manual/TC_J_09_CS.toml), [2.1](../conformance/station/v21/manual/TC_J_09_CS.toml) |

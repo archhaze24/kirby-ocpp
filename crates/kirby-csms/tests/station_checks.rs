@@ -576,6 +576,8 @@ async fn block_run(
     }
     // A string default stays a string: SetVariables gets "1", and TC_J_01 runs in seconds.
     args.extend(["--var".into(), "aligned_interval=1".into()]);
+    // TC_J_06 waits the interval plus 2 s for clock-aligned values that must not come.
+    args.extend(["--var".into(), "aligned_window_ms=3000".into()]);
     args.extend([
         "--var".into(),
         format!("retry_window_ms={RETRY_WINDOW_MS}").into(),
