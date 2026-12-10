@@ -4,7 +4,7 @@
 #   dist/linux-arm64/{kirby-ocpp,kirby-csms}   aarch64-unknown-linux-musl
 #   docker buildx build --platform linux/amd64,linux/arm64 -t IMAGE .
 # To compile from a source checkout instead, use Dockerfile.dev.
-FROM alpine:3.24
+FROM alpine:3.25
 
 ARG TARGETARCH
 ARG VERSION=dev
