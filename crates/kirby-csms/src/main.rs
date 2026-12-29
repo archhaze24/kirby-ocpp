@@ -160,25 +160,7 @@ async fn run_server(
         Err(code) => return code,
     };
     let (sink_events, script_events, api_events) = (startup.sink, startup.script, startup.api);
-    // The terminal UI is for interactive runs only. The `listening` line goes to stderr before
-    // the alternate screen opens, so it is still in the scrollback after the UI ends.
-    let session = if cli.wants_tui(
-        std::io::stdin().is_terminal(),
-        std::io::stdout().is_terminal(),
-    ) {
-        eprintln!("listening on {}", handle.url());
-        api_plan.iter().for_each(ApiPlan::print_urls);
-        startup_notes(&handle, &cli, None);
-        match kirby_csms_tui::Session::enter() {
-            Ok(session) => Some(session),
-            Err(error) => {
-                eprintln!("note: terminal UI unavailable ({error}); running headless");
-                None
-            }
-        }
-    } else {
-        None
-    };
+    let session = open_tui(&cli, &handle, api_plan.as_ref());
     if session.is_some() {
         // The screen belongs to the UI; `--log-file` still gets every event.
         out.set_stdout(false);
@@ -186,8 +168,8 @@ async fn run_server(
     // Headless runs: register the signal handlers before `listening` is printed, so a signal
     // sent after that line is never lost to the default action.
     let mut shutdown = session.is_none().then(Shutdown::install);
-    // The receivers were taken before the first accept; print `listening`, then start
-    // printing events: that line always comes first and nothing is missed.
+    let options = run_options(&cli, script.as_ref(), &out).await;
+    // The event receivers already exist. Print the listener address before any events.
     headless::announce(&out, &handle);
     if let Some(plan) = &api_plan {
         headless::announce_api(&out, plan.addr, plan.tls.is_some(), plan.web);
@@ -223,7 +205,16 @@ async fn run_server(
             }
         }
     } else if let (Some(plan), Some(events)) = (&script, script_events) {
-        run_plan(&cli, plan, &handle, events, &out, shutdown.as_mut()).await
+        run_plan(
+            &cli,
+            plan,
+            &handle,
+            events,
+            &out,
+            &options,
+            shutdown.as_mut(),
+        )
+        .await
     } else if let (Some(replay), Some(mut observer)) = (&replay, observer) {
         run_replay(
             &cli,
@@ -251,6 +242,33 @@ async fn run_server(
     code
 }
 
+/// Print the listener addresses before entering the alternate screen so they
+/// remain in the scrollback after the terminal UI closes.
+fn open_tui(
+    cli: &Cli,
+    handle: &CsmsHandle,
+    api_plan: Option<&ApiPlan>,
+) -> Option<kirby_csms_tui::Session> {
+    if !cli.wants_tui(
+        std::io::stdin().is_terminal(),
+        std::io::stdout().is_terminal(),
+    ) {
+        return None;
+    }
+    eprintln!("listening on {}", handle.url());
+    if let Some(plan) = api_plan {
+        plan.print_urls();
+    }
+    startup_notes(handle, cli, None);
+    match kirby_csms_tui::Session::enter() {
+        Ok(session) => Some(session),
+        Err(error) => {
+            eprintln!("note: terminal UI unavailable ({error}); running headless");
+            None
+        }
+    }
+}
+
 fn start_automation(
     handle: &CsmsHandle,
     cli: &Cli,
@@ -273,32 +291,35 @@ async fn run_plan(
     handle: &CsmsHandle,
     events: broadcast::Receiver<CsmsEvent>,
     out: &std::sync::Arc<Output>,
+    options: &RunOptions,
     shutdown: Option<&mut Shutdown>,
 ) -> ExitCode {
-    let mut options = run_options(cli, out);
-    if options.operator.is_none() && plan.needs_confirmation() {
-        options.confirmations = Some(stdin_cmd::Confirmations::start());
-    }
     match plan {
         Plan::Single(script) => {
-            run_script(cli, script, handle, events, out, &options, shutdown).await
+            run_script(cli, script, handle, events, out, options, shutdown).await
         }
         Plan::Suite(entries) => {
-            suite::run(cli, entries, handle, events, out, &options, shutdown).await
+            suite::run(cli, entries, handle, events, out, options, shutdown).await
         }
     }
 }
 
 /// How script runs reach the operator and the output: the `--on-manual-action` command, and
 /// the prompts through `out` (they follow `--json` and reach the log file).
-fn run_options(cli: &Cli, out: &std::sync::Arc<Output>) -> RunOptions {
+async fn run_options(cli: &Cli, plan: Option<&Plan>, out: &std::sync::Arc<Output>) -> RunOptions {
+    let confirmations =
+        if cli.on_manual_action.is_none() && plan.is_some_and(Plan::needs_confirmation) {
+            Some(stdin_cmd::Confirmations::start().await)
+        } else {
+            None
+        };
     RunOptions {
         operator: cli.on_manual_action.clone().map(|command| {
             std::sync::Arc::new(operator::HookOperator::new(command))
                 as std::sync::Arc<dyn script::Operator>
         }),
         output: Some(out.clone()),
-        confirmations: None,
+        confirmations,
     }
 }
 

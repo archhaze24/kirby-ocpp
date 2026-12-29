@@ -680,6 +680,51 @@ fn manual_confirmation_needs_its_own_input_and_detects_eof() {
     assert_eq!(code, 0, "{lines:?} {err}");
 }
 
+#[test]
+fn closing_stdin_after_typing_n_declines_the_confirmation() {
+    use std::io::Write as _;
+    let dir = tempfile::tempdir().unwrap();
+    let script = write(dir.path(), "confirm.toml", CONFIRM);
+    let mut csms = Csms::start(&["--script", &script]);
+    csms.wait(|v| v["type"] == "manual_action");
+    csms.child.stdin.take().unwrap().write_all(b"n").unwrap();
+    let (code, lines, err) = csms.finish();
+    assert_eq!(code, 1, "{lines:?} {err}");
+    assert!(
+        lines
+            .join("\n")
+            .contains("operator did not confirm the action"),
+        "{lines:?} {err}"
+    );
+}
+
+#[test]
+fn declining_a_confirmation_fails_that_script_and_continues_the_suite() {
+    use std::io::Write as _;
+    let dir = tempfile::tempdir().unwrap();
+    let first = write(dir.path(), "first.toml", CONFIRM);
+    let next = write(
+        dir.path(),
+        "next.toml",
+        &CONFIRM.replace("name = \"confirm\"", "name = \"next\""),
+    );
+    let mut csms = Csms::start(&["--script", &first, "--script", &next]);
+    let prompt = csms.wait(|v| v["type"] == "manual_action");
+    assert_eq!(prompt["scenario"], "confirm");
+    writeln!(csms.child.stdin.as_mut().unwrap(), "n").unwrap();
+    let prompt = csms.wait(|v| v["type"] == "manual_action");
+    assert_eq!(prompt["scenario"], "next");
+    writeln!(csms.child.stdin.as_mut().unwrap()).unwrap();
+    let (code, lines, err) = csms.finish();
+    assert_eq!(code, 1, "{lines:?} {err}");
+    let joined = lines.join("\n");
+    assert!(
+        joined.contains("operator did not confirm the action"),
+        "{joined}"
+    );
+    assert!(!joined.contains("timed out"), "{joined}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stale_input_does_not_confirm_a_later_manual_action() {
     use std::io::Write as _;

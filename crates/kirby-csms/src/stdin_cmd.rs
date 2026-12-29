@@ -12,6 +12,7 @@
 
 use std::io::BufRead;
 use std::sync::Arc;
+use std::time::Instant;
 
 use kirby_csms_core::CsmsHandle;
 use serde_json::{Value, json};
@@ -82,7 +83,57 @@ fn read_lines(mut reader: impl BufRead, limit: usize, mut send: impl FnMut(Input
     }
 }
 
-type PendingReply = std::sync::Mutex<Option<tokio::sync::oneshot::Sender<bool>>>;
+struct Prompt {
+    since: Instant,
+    reply: tokio::sync::oneshot::Sender<bool>,
+}
+
+type PendingReply = std::sync::Mutex<Option<Prompt>>;
+
+/// A line belongs to the prompt that was waiting when its first bytes arrived.
+/// Keep only the answer and whether the line can still be blank, even for long pastes.
+#[derive(Default)]
+struct ConfirmationInput {
+    partial: bool,
+    blank: bool,
+    reply: Option<tokio::sync::oneshot::Sender<bool>>,
+}
+
+impl ConfirmationInput {
+    fn consume(&mut self, pending: &PendingReply, received: Instant, bytes: &[u8]) {
+        // A prompt can be registered while we process an earlier read. Only
+        // the prompt that was open at the read can take a line from it.
+        let mut slot = pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for part in bytes.split_inclusive(|byte| *byte == b'\n') {
+            let line = part.strip_suffix(b"\n").unwrap_or(part);
+            if self.partial {
+                self.blank &= line.is_empty();
+            } else {
+                self.reply = slot
+                    .take_if(|prompt| prompt.since <= received)
+                    .map(|p| p.reply);
+                self.blank = line.is_empty() || line == b"\r";
+            }
+            self.partial = part.len() == line.len();
+            if !self.partial
+                && let Some(reply) = self.reply.take()
+            {
+                let _ = reply.send(self.blank);
+            }
+        }
+    }
+
+    fn finish(self) {
+        // EOF after a nonempty answer is a refusal. A bare CR is not Enter.
+        if !self.blank
+            && let Some(reply) = self.reply
+        {
+            let _ = reply.send(false);
+        }
+    }
+}
 
 /// One reader for the whole suite, with at most one outstanding prompt. An empty
 /// line between prompts cannot count towards a later action.
@@ -92,7 +143,8 @@ pub struct Confirmations {
 }
 
 impl Confirmations {
-    pub fn start() -> Self {
+    pub async fn start() -> Self {
+        let (ready, started) = tokio::sync::oneshot::channel();
         let pending = Arc::new(PendingReply::default());
         let input = Self {
             pending: Arc::downgrade(&pending),
@@ -100,19 +152,27 @@ impl Confirmations {
         // A blocked tokio stdin read would keep the runtime alive at shutdown.
         // On EOF the reader drops its only strong reference and any pending reply.
         std::thread::spawn(move || {
-            read_lines(std::io::stdin().lock(), 1, |line| {
-                let reply = pending
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .take();
-                if let Some(reply) = reply {
-                    let blank =
-                        matches!(line, Input::Line(bytes) if bytes.is_empty() || bytes == b"\r");
-                    let _ = reply.send(blank);
+            let mut reader = std::io::stdin().lock();
+            let mut input = ConfirmationInput::default();
+            let _ = ready.send(());
+            loop {
+                match reader.fill_buf().map(|bytes| (Instant::now(), bytes)) {
+                    Ok((_, [])) => {
+                        input.finish();
+                        break;
+                    }
+                    Ok((received, bytes)) => {
+                        let count = bytes.len();
+                        input.consume(&pending, received, bytes);
+                        reader.consume(count);
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
                 }
-                true
-            });
+            }
         });
+        // Do not announce the listener before the stdin thread has started.
+        let _ = started.await;
         input
     }
 
@@ -120,9 +180,13 @@ impl Confirmations {
     pub fn ask(&self) -> tokio::sync::oneshot::Receiver<bool> {
         let (reply, result) = tokio::sync::oneshot::channel();
         if let Some(pending) = self.pending.upgrade() {
-            *pending
+            let mut slot = pending
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(reply);
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *slot = Some(Prompt {
+                since: Instant::now(),
+                reply,
+            });
         }
         result
     }
@@ -435,6 +499,78 @@ mod tests {
             true
         });
         out
+    }
+
+    #[test]
+    fn processing_an_old_read_after_the_prompt_does_not_confirm_it() {
+        let pending = Arc::new(PendingReply::default());
+        let prompts = Confirmations {
+            pending: Arc::downgrade(&pending),
+        };
+        let mut input = ConfirmationInput::default();
+        let read = Instant::now()
+            .checked_sub(std::time::Duration::from_millis(1))
+            .unwrap();
+        let mut answer = prompts.ask();
+        input.consume(&pending, read, b"\n\n\n");
+        input.consume(&pending, Instant::now(), b"n\n");
+        assert_eq!(answer.try_recv(), Ok(false));
+    }
+
+    #[test]
+    fn a_line_started_before_the_prompt_cannot_confirm_it() {
+        let pending = Arc::new(PendingReply::default());
+        let prompts = Confirmations {
+            pending: Arc::downgrade(&pending),
+        };
+        let mut input = ConfirmationInput::default();
+        input.consume(&pending, Instant::now(), b"\r");
+        let mut answer = prompts.ask();
+        input.consume(&pending, Instant::now(), b"\n");
+        assert_eq!(
+            answer.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        );
+        input.consume(&pending, Instant::now(), b"n\r\n");
+        assert_eq!(answer.try_recv(), Ok(false));
+    }
+
+    #[test]
+    fn a_paste_cannot_supply_a_second_confirmation() {
+        let pending = Arc::new(PendingReply::default());
+        let prompts = Confirmations {
+            pending: Arc::downgrade(&pending),
+        };
+        let mut input = ConfirmationInput::default();
+        let mut first = prompts.ask();
+        input.consume(&pending, Instant::now(), b"\n\n\r");
+        assert_eq!(first.try_recv(), Ok(true));
+        let mut next = prompts.ask();
+        input.consume(&pending, Instant::now(), b"\n");
+        assert_eq!(
+            next.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        );
+        input.consume(&pending, Instant::now(), b"\r");
+        input.consume(&pending, Instant::now(), b"\n");
+        assert_eq!(next.try_recv(), Ok(true));
+    }
+
+    #[test]
+    fn a_fresh_answer_can_follow_an_older_line_in_the_same_read() {
+        for cancel in [false, true] {
+            let pending = Arc::new(PendingReply::default());
+            let prompts = Confirmations {
+                pending: Arc::downgrade(&pending),
+            };
+            let mut input = ConfirmationInput::default();
+            let previous = cancel.then(|| prompts.ask());
+            input.consume(&pending, Instant::now(), b"\r");
+            drop(previous);
+            let mut answer = prompts.ask();
+            input.consume(&pending, Instant::now(), b"\nn\r\n");
+            assert_eq!(answer.try_recv(), Ok(false));
+        }
     }
 
     #[test]
