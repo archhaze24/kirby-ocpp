@@ -117,6 +117,10 @@ fn offline_steps_validate_station_and_timeout() {
 
 /// Run a script once the 2.0.1 station has received its boot reply.
 async fn run_reconnecting(text: &str) -> ScenarioReport {
+    run_with_backoff(text, 25).await
+}
+
+async fn run_with_backoff(text: &str, delay_ms: u64) -> ScenarioReport {
     use kirby_csms_core::{Protocol, SubprotocolPolicy};
     use kirby_ocpp_core::{Snapshot2, Station2};
 
@@ -131,8 +135,8 @@ async fn run_reconnecting(text: &str) -> ScenarioReport {
         .protocol
         .token()
         .clone_into(&mut config.ws_subprotocol);
-    config.reconnect.initial_delay_ms = 25;
-    config.reconnect.max_delay_ms = 50;
+    config.reconnect.initial_delay_ms = delay_ms;
+    config.reconnect.max_delay_ms = delay_ms.max(50);
     let (station, join) = Station2::spawn(config, Arc::new(SystemClock));
     station.connect().await.unwrap();
     tokio::time::timeout(WAIT, station.watch_snapshot().wait_for(Snapshot2::booted))
@@ -190,6 +194,32 @@ expect_payload = { messagesInQueue = "${queued}" }
     assert_eq!(report.steps[0].name, "disconnect CP-1");
     assert_eq!(report.steps[1].detail.action, "call");
     assert_eq!(report.steps[3].detail.action, "reconnect");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_call_window_covers_the_reconnected_session_even_after_a_long_backoff() {
+    let report = run_with_backoff(
+        r#"
+name = "replay"
+ocpp_version = "2.0.1"
+[[steps]]
+action = "disconnect"
+station = "CP-1"
+[[steps]]
+name = "online"
+action = "reconnect"
+station = "CP-1"
+[[steps]]
+action = "expect_no_call"
+station = "CP-1"
+after = "online"
+call = "Heartbeat"
+within_ms = 500
+"#,
+        2000,
+    )
+    .await;
+    assert!(reason(&report, 2).contains("Heartbeat"), "{report:#?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -795,19 +825,23 @@ expect_count = 0
 type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-/// A raw 1.6 station: plain OCPP-J frames, so it can send what a real station must not.
-struct Raw {
-    socket: Socket,
+/// A station that sends OCPP-J frames directly, including out-of-order messages.
+pub(super) struct Raw {
+    pub(super) socket: Socket,
 }
 
 impl Raw {
     async fn connect(csms: &CsmsHandle, id: &str) -> Self {
+        Self::connect_version(csms, id, "ocpp1.6").await
+    }
+
+    pub(super) async fn connect_version(csms: &CsmsHandle, id: &str, version: &str) -> Self {
         let mut request = format!("{}/ocpp/{id}", csms.url())
             .into_client_request()
             .unwrap();
         request
             .headers_mut()
-            .insert("Sec-WebSocket-Protocol", "ocpp1.6".parse().unwrap());
+            .insert("Sec-WebSocket-Protocol", version.parse().unwrap());
         let (socket, _) = tokio::time::timeout(WAIT, tokio_tungstenite::connect_async(request))
             .await
             .expect("handshake in time")
@@ -815,7 +849,7 @@ impl Raw {
         Self { socket }
     }
 
-    async fn recv(&mut self) -> Value {
+    pub(super) async fn recv(&mut self) -> Value {
         loop {
             match tokio::time::timeout(WAIT, self.socket.next())
                 .await
@@ -831,7 +865,7 @@ impl Raw {
     }
 
     /// Sends a CALL and returns the answer frame.
-    async fn call(&mut self, id: &str, action: &str, payload: Value) -> Value {
+    pub(super) async fn call(&mut self, id: &str, action: &str, payload: Value) -> Value {
         self.socket
             .send(Message::text(json!([2, id, action, payload]).to_string()))
             .await
@@ -842,7 +876,7 @@ impl Raw {
     }
 
     /// Answers the next CALL of the server with `reply` and returns its action.
-    async fn serve(&mut self, reply: Value) -> String {
+    pub(super) async fn serve(&mut self, reply: Value) -> String {
         let frame = self.recv().await;
         assert_eq!(frame[0], 2, "expected a CALL: {frame}");
         self.socket
@@ -867,6 +901,345 @@ where
     });
     csms.shutdown().await;
     report
+}
+
+#[tokio::test]
+async fn inventory_rejects_a_gap_even_when_the_first_and_last_parts_are_valid() {
+    use kirby_csms_core::SubprotocolPolicy;
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../conformance/station/v201/TC_B_13_CS.toml");
+    let script = Script::load(&path).unwrap();
+    let mut config = CsmsConfig::new("127.0.0.1:0".parse().unwrap());
+    config.subprotocol = SubprotocolPolicy::Require(script.protocol.token().to_owned());
+    let csms = CsmsServer::start(config).await.unwrap();
+    let mut peer = Raw::connect_version(&csms, "CP-1", script.protocol.token()).await;
+    let boot = json!({"reason":"PowerUp","chargingStation":{"vendorName":"Test","model":"Local"}});
+    peer.call("first", "BootNotification", boot).await;
+    let (report, ()) = tokio::join!(
+        run(&script, &csms, csms.subscribe(), Instant::now() + WAIT),
+        async {
+            let request = peer.recv().await;
+            assert_eq!(request[2], "GetBaseReport");
+            peer.socket
+                .send(Message::text(
+                    json!([3,request[1],{"status":"Accepted"}]).to_string(),
+                ))
+                .await
+                .unwrap();
+            for seq in [0, 2] {
+                let part = json!({
+                    "requestId":request[3]["requestId"],"seqNo":seq,"tbc":seq==0,
+                    "generatedAt":"2026-03-20T08:30:00Z",
+                    "reportData":[{"component":{"name":"TxCtrlr"},"variable":{"name":format!("Setting{seq}")},
+                        "variableAttribute":[{"value":"1","mutability":"ReadOnly"}],
+                        "variableCharacteristics":{"dataType":"integer","supportsMonitoring":false}
+                    }]
+                });
+                assert_eq!(
+                    peer.call(&format!("part{seq}"), "NotifyReport", part).await[0],
+                    3
+                );
+            }
+        }
+    );
+    assert!(!report.passed);
+    assert!(
+        report.steps.iter().any(
+            |step| matches!(&step.status, StepStatus::Failed(reason) if reason.contains("seqNo"))
+        ),
+        "{report:?}"
+    );
+    csms.shutdown().await;
+}
+
+#[tokio::test]
+async fn password_reboot_needs_an_acknowledged_status_after_the_latest_boot() {
+    use super::rotation::boot_and_status;
+    use kirby_csms_core::{Fault, SubprotocolPolicy};
+    use kirby_ocpp_core::ocpp::Protocol;
+
+    for protocol in [Protocol::V201, Protocol::V21] {
+        let mut config = CsmsConfig::new("127.0.0.1:0".parse().unwrap());
+        config.subprotocol = SubprotocolPolicy::Require(protocol.token().to_owned());
+        let csms = CsmsServer::start(config).await.unwrap();
+        let cursor = csms.frame_cursor();
+        let mut peer = Raw::connect_version(&csms, "CP-1", protocol.token()).await;
+        let boot =
+            json!({"reason":"PowerUp","chargingStation":{"vendorName":"Test","model":"Local"}});
+        let status = json!({"timestamp":"2026-03-01T10:15:00Z","evseId":1,"connectorId":1,"connectorStatus":"Available"});
+        peer.call("first", "BootNotification", boot.clone()).await;
+        let id = csms.connected_session("CP-1").unwrap().id();
+        let proof = || boot_and_status(&csms, protocol, "CP-1", id, cursor);
+        assert!(!proof().unwrap());
+        let mut other = status.clone();
+        other["connectorId"] = json!(2);
+        peer.call("other", "StatusNotification", other).await;
+        assert!(!proof().unwrap());
+        peer.call("status", "StatusNotification", status.clone())
+            .await;
+        assert!(proof().unwrap());
+        peer.call("next", "BootNotification", boot.clone()).await;
+        assert!(!proof().unwrap());
+        csms.inject(Fault::call_error("StatusNotification"));
+        peer.call("bad", "StatusNotification", status.clone()).await;
+        peer.call("retry", "StatusNotification", status.clone())
+            .await;
+        assert!(proof().unwrap_err().contains("rejected"));
+        let mut replacement = Raw::connect_version(&csms, "CP-1", protocol.token()).await;
+        replacement.call("new", "BootNotification", boot).await;
+        replacement.call("good", "StatusNotification", status).await;
+        assert!(!proof().unwrap());
+        csms.shutdown().await;
+    }
+}
+
+fn request_v2g_for(name: &str) -> String {
+    use rcgen::{CertificateParams, DnType, KeyPair};
+
+    let key = KeyPair::generate().unwrap();
+    let mut params = CertificateParams::new(Vec::new()).unwrap();
+    params.distinguished_name.push(DnType::CommonName, name);
+    params.serialize_request(&key).unwrap().pem().unwrap()
+}
+
+async fn two_seccs(peer: &mut Raw, wrong_second: bool) {
+    let report = peer.recv().await;
+    assert_eq!(report[2], "GetBaseReport");
+    let accept = |id: &Value| Message::text(json!([3,id,{"status":"Accepted"}]).to_string());
+    peer.socket.send(accept(&report[1])).await.unwrap();
+    for (n, name) in [(1, "SECC-A"), (2, "SECC-B")] {
+        let part = json!({
+            "requestId":report[3]["requestId"],"generatedAt":"2026-03-20T08:30:00Z",
+            "seqNo":n-1,"tbc":n==1,
+            "reportData":[{"component":{"name":"ISO15118Ctrlr","evse":{"id":n}},
+                "variable":{"name":"SeccId"},"variableAttribute":[{"value":name}]}]
+        });
+        assert_eq!(
+            peer.call(&format!("part{n}"), "NotifyReport", part).await[0],
+            3
+        );
+    }
+    for (n, name) in [(1, "SECC-A"), (2, "SECC-B")] {
+        let trigger = peer.recv().await;
+        assert_eq!(trigger[2], "TriggerMessage");
+        assert_eq!(
+            trigger[3],
+            json!({"requestedMessage":"SignV2GCertificate","evse":{"id":n}})
+        );
+        peer.socket.send(accept(&trigger[1])).await.unwrap();
+        let wrong = n == 2 && wrong_second;
+        let csr = request_v2g_for(if wrong { "SECC-A" } else { name });
+        let result = peer
+            .call(
+                &format!("csr{n}"),
+                "SignCertificate",
+                json!({"csr":csr,"certificateType":"V2GCertificate"}),
+            )
+            .await;
+        assert_eq!(result[2]["status"], "Accepted");
+        if !wrong {
+            assert_eq!(
+                peer.serve(json!({"status":"Accepted"})).await,
+                "CertificateSigned"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn v2g_checks_the_second_secc_in_a_multipart_inventory() {
+    use kirby_csms_core::{SigningCa, SubprotocolPolicy};
+    use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
+
+    let script = Script::from_toml(
+        r#"
+name = "multiple SECCs"
+ocpp_version = "2.1"
+check_schemas = true
+[[steps]]
+action = "renew_v2g_certificates"
+station = "CP-1"
+request_id = 12
+"#,
+    )
+    .unwrap();
+    for wrong_second in [true, false] {
+        let key = KeyPair::generate().unwrap();
+        let mut root = CertificateParams::new(Vec::new()).unwrap();
+        root.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        let pem = root.self_signed(&key).unwrap().pem();
+        let mut config = CsmsConfig::new("127.0.0.1:0".parse().unwrap());
+        config.signing_ca = Some(Arc::new(
+            SigningCa::from_pem(&pem, &key.serialize_pem()).unwrap(),
+        ));
+        config.subprotocol = SubprotocolPolicy::Require(script.protocol.token().to_owned());
+        let csms = CsmsServer::start(config).await.unwrap();
+        let mut peer = Raw::connect_version(&csms, "CP-1", script.protocol.token()).await;
+        let (report, ()) = tokio::join!(
+            run(&script, &csms, csms.subscribe(), Instant::now() + WAIT),
+            two_seccs(&mut peer, wrong_second)
+        );
+        if wrong_second {
+            assert!(reason(&report, 0).contains("EVSE 2: SignCertificate: CSR Common Name"));
+        } else {
+            assert!(report.passed, "{report:#?}");
+        }
+        drop(csms.defer_signing("CP-1").unwrap());
+        csms.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn failed_binding_blocks_cleanup_calls_even_on_a_live_socket() {
+    let source = r#"
+name = "bound cleanup"
+[[steps]]
+action = "wait_station"
+station = "CP-1"
+booted = true
+bind_calls = true
+signing_ca = true
+
+[[cleanup]]
+action = "call"
+station = "CP-1"
+call = "ClearCache"
+"#;
+    let script = Script::from_toml(source).unwrap();
+    let (csms, events) = server().await;
+    let mut peer = Raw::connect(&csms, "CP-1").await;
+    peer.call(
+        "first",
+        "BootNotification",
+        json!({"chargePointModel":"Station","chargePointVendor":"Test"}),
+    )
+    .await;
+    let report = tokio::select! {
+        report = run(&script, &csms, events, Instant::now() + WAIT) => report,
+        frame = peer.recv() => panic!("cleanup sent {} after a failed binding", frame[2]),
+    };
+    assert!(reason(&report, 0).contains("signing"), "{report:#?}");
+    assert!(reason(&report, 1).contains("connection"), "{report:#?}");
+    csms.shutdown().await;
+}
+
+#[tokio::test]
+async fn m101_never_deletes_a_certificate_on_a_replacement_connection() {
+    let source = include_str!("../../../../conformance/station/v21/security/TC_M_101_CS.toml");
+    let script = Script::from_toml(source).unwrap();
+    let csms = CsmsServer::start(super::security_tests::listener(&script))
+        .await
+        .unwrap();
+    let mut runner = super::Runner::new(&script, &csms, csms.subscribe(), RunOptions::default());
+    let boot =
+        json!({"reason":"PowerUp","chargingStation":{"vendorName":"Test","model":"Station"}});
+    let mut peer = Raw::connect_version(&csms, "CP-1", "ocpp2.1").await;
+    assert_eq!(
+        peer.call("boot", "BootNotification", boot.clone()).await[2]["status"],
+        "Accepted"
+    );
+    runner
+        .execute(&script.steps[0].action, runner.mark())
+        .await
+        .unwrap();
+    let hash = json!({
+        "hashAlgorithm": "SHA256",
+        "issuerNameHash": script.vars.get("oem_root_issuer_name_hash").unwrap(),
+        "issuerKeyHash": script.vars.get("oem_root_issuer_key_hash").unwrap(),
+        "serialNumber": script.vars.get("oem_root_serial_number").unwrap(),
+    });
+    let list = "GetInstalledCertificateIds";
+    for (step, action, answer) in [
+        (1, list, json!({"status":"NotFound"})),
+        (2, "InstallCertificate", json!({"status":"Accepted"})),
+        (
+            3,
+            list,
+            json!({"status":"Accepted","certificateHashDataChain":[
+                {"certificateType":"OEMRootCertificate","certificateHashData":hash}
+            ]}),
+        ),
+    ] {
+        let start = runner.mark();
+        let (result, called) = tokio::join!(
+            runner.execute(&script.steps[step].action, start),
+            peer.serve(answer)
+        );
+        assert_eq!(called, action);
+        result.unwrap();
+    }
+    // A replacement may hold the same public certificate as a CSMS root.
+    let mut replacement = Raw::connect_version(&csms, "CP-1", "ocpp2.1").await;
+    assert_eq!(
+        replacement.call("again", "BootNotification", boot).await[2]["status"],
+        "Accepted"
+    );
+    let start = runner.mark();
+    let message = tokio::select! {
+        result = runner.execute(&script.steps[4].action, start) => result.unwrap_err(),
+        frame = replacement.recv() => panic!("sent {} on a different connection", frame[2]),
+    };
+    assert!(message.contains("connection"), "{message}");
+    csms.shutdown().await;
+}
+
+#[tokio::test]
+async fn mark_reply_accepts_only_a_later_call_on_the_same_connection() {
+    let source = r#"
+name = "trigger"
+[[steps]]
+action = "wait_station"
+station = "CP-1"
+[[steps]]
+name = "heartbeat requested"
+action = "call"
+station = "CP-1"
+call = "TriggerMessage"
+payload = { requestedMessage = "Heartbeat" }
+mark_reply = true
+expect_status = "Accepted"
+[[steps]]
+action = "wait_call"
+station = "CP-1"
+call = "Heartbeat"
+after = "heartbeat requested"
+timeout_ms = 750
+"#;
+    assert!(Script::from_toml(&source.replace("name = \"heartbeat requested\"", "")).is_err());
+    let script = Script::from_toml(source).unwrap();
+    for variant in ["later", "early", "replaced"] {
+        let (csms, events) = server().await;
+        let mut peer = Raw::connect(&csms, "CP-1").await;
+        let (report, ()) =
+            tokio::join!(run(&script, &csms, events, Instant::now() + WAIT), async {
+                let trigger = peer.recv().await;
+                assert_eq!(trigger[2], "TriggerMessage");
+                if variant == "early" {
+                    peer.call("beat", "Heartbeat", json!({})).await;
+                }
+                peer.socket
+                    .send(Message::text(
+                        json!([3, trigger[1], {"status":"Accepted"}]).to_string(),
+                    ))
+                    .await
+                    .unwrap();
+                if variant == "replaced" {
+                    // A round trip ensures the server received the trigger reply.
+                    peer.call("barrier", "DataTransfer", json!({"vendorId":"test"}))
+                        .await;
+                    peer = Raw::connect(&csms, "CP-1").await;
+                }
+                if variant != "early" {
+                    peer.call("beat", "Heartbeat", json!({})).await;
+                }
+            });
+        match variant {
+            "early" => assert!(reason(&report, 2).contains("no matching Heartbeat")),
+            "replaced" => assert!(reason(&report, 2).contains("different connection")),
+            _ => assert!(report.passed, "{report:#?}"),
+        }
+        csms.shutdown().await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1161,7 +1534,8 @@ within_ms = 100
                     .unwrap();
                 assert_eq!(prompt.call, Vec::<String>::new());
                 assert_eq!(prompt.to_json()["call"], "");
-                assert!(prompt.line(false).contains("Press Enter"));
+                assert!(prompt.line(false).contains("Press Enter to confirm"));
+                assert!(prompt.line(false).contains("type n"));
                 assert!(!prompt.line(true).contains("Press Enter"));
                 if success {
                     authorize(&station, "UNEXPECTED").await;

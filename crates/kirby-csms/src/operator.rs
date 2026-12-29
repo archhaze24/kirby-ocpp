@@ -67,6 +67,7 @@ async fn run_hook(command: &str, object: Value) -> Result<(), String> {
         process
     };
     process
+        .env_remove("KIRBY_CSMS_NEXT_AUTH_KEY")
         .envs(hook_env(&object))
         .stdin(Stdio::piped())
         // Stdout of this process carries the events and the report: the command's own output

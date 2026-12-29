@@ -424,6 +424,59 @@ fn fail_fast_skips_the_scripts_after_the_first_failure() {
 }
 
 #[test]
+fn station_check_failure_names_the_requirement_and_inline_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let bad = write(
+        dir.path(),
+        "station.toml",
+        r#"name = "TC_B_06_CS"
+ocpp_version = "2.0.1"
+tags = ["station-check"]
+steps = [
+  {action = "faults", expect_count = 1},
+]
+"#,
+    );
+    let ok = write(dir.path(), "ok.toml", &passing("fine", &[]));
+    let json = dir.path().join("report.json");
+    let xml = dir.path().join("output.xml");
+    let (code, out, err) = run_to_end(&[
+        "--script",
+        &bad,
+        "--script",
+        &ok,
+        "--github-annotations",
+        "--report",
+        json.to_str().unwrap(),
+        "--junit",
+        xml.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 1, "{out} {err}");
+    let annotation = out
+        .lines()
+        .find(|line| line.starts_with("::error "))
+        .unwrap();
+    for part in [
+        "line=5,",
+        "TC_B_06_CS",
+        "B06.FR.01",
+        "expected 1",
+        "actual 0",
+    ] {
+        assert!(annotation.contains(part), "{part} missing: {annotation}");
+    }
+    let summary: Value = serde_json::from_slice(&std::fs::read(json).unwrap()).unwrap();
+    let case = &summary["scenarios"][0]["report"]["test_case"];
+    assert_eq!(case["use_cases"][0], "B06");
+    assert_eq!(case["requirements"][0], "B06.FR.01");
+    assert!(
+        std::fs::read_to_string(xml)
+            .unwrap()
+            .contains("case: TC_B_06_CS (B06.FR.01")
+    );
+}
+
+#[test]
 fn ci_outputs_annotate_failures_and_write_the_markdown_summary() {
     let dir = tempfile::tempdir().unwrap();
     let ok = write(dir.path(), "ok.toml", &passing("fine", &[]));
@@ -488,7 +541,15 @@ impl Csms {
     fn start(args: &[&str]) -> Self {
         let mut all = vec!["--listen", "127.0.0.1:0", "--json"];
         all.extend_from_slice(args);
-        let mut child = command(&all)
+        let mut cmd = command(&all);
+        if args.contains(&"--on-manual-action") {
+            // A hook must not inherit the replacement reserved for the password test.
+            cmd.env(
+                "KIRBY_CSMS_NEXT_AUTH_KEY",
+                format!("CP-1={}", uuid::Uuid::new_v4().simple()),
+            );
+        }
+        let mut child = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -852,7 +913,7 @@ timeout_ms = 20000
     std::fs::create_dir_all(&out).unwrap();
     let out_text = out.to_str().unwrap();
     let hook = format!(
-        "cat > '{out_text}/stdin.json' && printf '%s\\n' \"$KIRBY_CSMS_ACTION_SCENARIO\" \"$KIRBY_CSMS_ACTION_STATION\" \"$KIRBY_CSMS_ACTION_STEP\" \"$KIRBY_CSMS_ACTION_CALL\" \"$KIRBY_CSMS_ACTION_EXAMPLE\" \"$KIRBY_CSMS_ACTION_TEXT\" > '{out_text}/env.txt'"
+        "test -z \"$KIRBY_CSMS_NEXT_AUTH_KEY\" && cat > '{out_text}/stdin.json' && printf '%s\\n' \"$KIRBY_CSMS_ACTION_SCENARIO\" \"$KIRBY_CSMS_ACTION_STATION\" \"$KIRBY_CSMS_ACTION_STEP\" \"$KIRBY_CSMS_ACTION_CALL\" \"$KIRBY_CSMS_ACTION_EXAMPLE\" \"$KIRBY_CSMS_ACTION_TEXT\" > '{out_text}/env.txt'"
     );
     let mut csms = Csms::start(&["--script", &script, "--on-manual-action", &hook]);
     let station = station(&csms.addr.clone(), "CP-1").await;

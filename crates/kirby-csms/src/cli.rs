@@ -421,11 +421,13 @@ pub struct Cli {
     )]
     pub timeout: u64,
 
-    /// Run this shell command for every manual_action step instead of waiting for a person;
-    /// needs --script
+    /// Run a shell command for each manual_action step in a script
     ///
-    /// The command gets the prompt as a JSON line on stdin and in KIRBY_CSMS_ACTION_*
-    /// variables; a non-zero exit fails the step.
+    /// Read one JSON line from stdin with type, schema, scenario, station, step, text,
+    /// call, example and timeout_ms. The KIRBY_CSMS_ACTION_* variables use the suffixes
+    /// SCENARIO, STATION, STEP, TEXT, CALL and EXAMPLE. A nonzero exit fails the step.
+    /// If CALL is empty, exit 0 to confirm. Otherwise the station must also send the CALL.
+    /// See "Manual actions" in docs/scenarios.md.
     #[arg(long, value_name = "COMMAND", value_parser = non_empty_text, requires = "script")]
     pub on_manual_action: Option<String>,
 

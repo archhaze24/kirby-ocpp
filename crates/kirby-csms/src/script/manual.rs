@@ -39,7 +39,7 @@ impl ManualPrompt {
             let instruction = if automated {
                 "Waiting for the command to finish."
             } else {
-                "Press Enter when done."
+                "Press Enter to confirm or type n and press Enter to fail this step."
             };
             return format!(
                 "ACTION {}{station}: {} {instruction} Timeout: {}.",

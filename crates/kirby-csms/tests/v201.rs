@@ -21,7 +21,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 const WAIT: Duration = Duration::from_secs(30);
 
 /// The policy of every test here, so none depends on the default.
-const POLICY: &str = "require:ocpp1.6,ocpp2.0.1";
+const POLICY: &str = "require:ocpp1.6,ocpp2.0.1,ocpp2.1";
 
 const ENV_VARS: &[&str] = &[
     "KIRBY_CSMS_LISTEN",
@@ -321,6 +321,68 @@ fn transaction_event(kind: &str, seq: u32) -> Value {
         "evse": {"id": 1, "connectorId": 1},
         "idToken": {"idToken": "TAG", "type": "ISO14443"}
     })
+}
+
+#[tokio::test]
+async fn station_detail_includes_a_bounded_multi_part_report_without_secret_values() {
+    let csms = Csms::start();
+    for (id, protocol) in [("CP-201", "ocpp2.0.1"), ("CP-21", "ocpp2.1")] {
+        let mut cp = Raw::connect(&csms, id, protocol).await;
+        cp.boot_201().await;
+        let path = format!("/v1/stations/{id}");
+        let (_, station) = csms.get(&path).await;
+        assert_eq!(
+            station["state"]["v2"].get("last_report"),
+            Some(&Value::Null)
+        );
+        for seq in 0..=1 {
+            let frame = cp.call("NotifyReport",json!({
+                "requestId":7,"seqNo":seq,"tbc":seq==0,"generatedAt":NOW,
+                "reportData":[
+                    {"component":{"name":"EVSE","evse":{"id":seq+1}},
+                        "variable":{"name":"Available"},
+                        "variableAttribute":[{"value":"true","mutability":"ReadOnly"}]},
+                    {"component":{"name":"SecurityCtrlr"},"variable":{"name":"BasicAuthPassword"},
+                        "variableAttribute":[{"value":"report-marker"}]},
+                    {"component":{"name":"NetworkConfiguration","instance":"1"},"variable":{"name":"siMPiN"},
+                        "variableAttribute":[{"value":"report-marker-pin"}]},
+                    {"component":{"name":"Vendor"},"variable":{"name":"AuthorizationKey"},
+                        "variableAttribute":[{"value":"report-marker-legacy"}]},
+                    {"component":{"name":"Vendor"},"variable":{"name":"Slot"},
+                        "variableAttribute":[{"mutability":"WriteOnly","value":"report-marker-custom"},
+                            {"type":"Target","value":"visible-target"}]}
+                ]
+            })).await;
+            assert_eq!(frame[0], 3);
+            let (status, station) = csms.get(&path).await;
+            assert_eq!(status, 200);
+            let report = &station["state"]["v2"]["last_report"];
+            assert_eq!(report["request_id"], 7);
+            assert_eq!(report["seq_no"], seq);
+            assert_eq!(report["tbc"], seq == 0);
+            assert_eq!(report["truncated"], false);
+            assert_eq!(report["incomplete"], false);
+            let rows = report["rows"].as_array().unwrap();
+            assert_eq!(rows.len(), (seq + 1) * 3);
+            assert_eq!(rows[seq * 3 + 1]["value"], Value::Null);
+            assert_eq!(rows[seq * 3 + 2]["value"], "visible-target");
+            assert_eq!(
+                rows[seq * 3],
+                json!({
+                    "component":"EVSE","component_instance":null,"evse":seq+1,"connector":null,
+                    "variable":"Available","variable_instance":null,"attribute":"Actual",
+                    "value":"true","mutability":"ReadOnly","data_type":null,"unit":null
+                })
+            );
+            assert!(!station.to_string().contains("report-marker"));
+            let (status, history) = csms
+                .get(&format!("{path}/history?action=NotifyReport"))
+                .await;
+            assert_eq!(status, 200);
+            assert!(history.to_string().contains("visible-target"));
+            assert!(!history.to_string().contains("report-marker"));
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

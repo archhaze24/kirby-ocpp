@@ -35,8 +35,8 @@
 //! optional `name`.
 //!
 //! `check_schemas = true` at the top level validates the CALLRESULTs of `call` and
-//! `sign_certificate` and every inbound CALL against the OCPP schemas of the script's version;
-//! a violation fails the running step.
+//! `sign_certificate` and every inbound CALL against the OCPP schemas of the script's version.
+//! A violation or a malformed station message fails the running step.
 //!
 //! Variables: an optional top-level `[vars]` table (strings, numbers, booleans; `--var`
 //! overrides it) and `capture = { name = "/json/pointer" }` on `call` (from the CALLRESULT
@@ -66,10 +66,11 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use kirby_csms_core::{
-    CsmsEvent, CsmsHandle, Direction, Frame, OfflineHold, Scope, SignOptions, registry,
+    ConnectedSession, CsmsEvent, CsmsHandle, DeferredSigning, Direction, Frame, OfflineHold, Scope,
+    SecurityProfile, SessionId, SignOptions, registry,
 };
 use kirby_ocpp_core::ocpp::{Protocol, SchemaRegistry};
-use kirby_ocpp_core::scenario::vars::{self, Vars};
+use kirby_ocpp_core::scenario::vars::{self, StepInteger, Vars, offset_s, step_integer};
 use kirby_ocpp_core::scenario::{
     DEFAULT_MANUAL_TIMEOUT_MS, MAX_MANUAL_TEXT_CHARS, ScenarioReport, StepReport, StepStatus,
     check_contract_keys, check_reserved_keys, closest, line_col, match_json, now_rfc3339,
@@ -86,14 +87,34 @@ use tokio::time::timeout_at;
 use crate::commands;
 use crate::headless::Output;
 
+mod backoff;
+mod boot;
+mod csr;
+mod inventory;
 pub mod manual;
+mod migration;
+#[cfg(test)]
+mod network_profile_tests;
+#[cfg(test)]
+mod network_security_tests;
+#[cfg(test)]
+mod offline_status_tests;
+#[cfg(test)]
+mod root_inventory_tests;
+mod rotation;
+#[cfg(test)]
+mod security_tests;
+mod slot_password;
+mod v2g;
+mod wire;
 
+pub use self::boot::BootCheck;
+pub use self::csr::CsrCheck;
 pub use self::manual::{ManualPrompt, Operator};
+use self::wire::WirePosition;
 
 /// Longest accepted wait or sleep: one day.
 const MAX_WAIT_MS: u64 = 86_400_000;
-/// Largest `offset_s` of `set_time`: ten years.
-const MAX_TIME_OFFSET_S: u64 = 315_360_000;
 /// Inbound CALLs remembered for `wait_call`; the oldest are forgotten beyond this.
 const SEEN_CAP: usize = 10_000;
 /// Approximate bytes of remembered CALLs (names plus kept payloads); the oldest go first.
@@ -109,6 +130,10 @@ fn default_timeout_ms() -> u64 {
 
 fn default_wait_station_ms() -> u64 {
     30_000
+}
+
+fn default_profile_timeout_ms() -> u64 {
+    60_000
 }
 
 fn default_manual_timeout_ms() -> u64 {
@@ -147,53 +172,28 @@ fn manual_calls<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String
     Ok(calls)
 }
 
-/// A literal integer, or a single `${name}` resolved when the step runs.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StepInteger<T> {
-    Literal(T),
-    Var(String),
-}
-
-impl<T: Default> Default for StepInteger<T> {
-    fn default() -> Self {
-        Self::Literal(T::default())
-    }
-}
-
-fn step_integer<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+fn retry_minimum_s<'de, D: Deserializer<'de>>(
     deserializer: D,
-    message: &str,
-) -> Result<StepInteger<T>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Raw<T> {
-        Number(T),
-        Text(String),
+) -> Result<StepInteger<u64>, D::Error> {
+    step_integer(
+        deserializer,
+        "`minimum_s` must be a whole number of seconds or one variable",
+    )
+}
+
+fn check_retry_minimum(minimum_s: u64, timeout_ms: u64) -> Result<(), String> {
+    if minimum_s == 0 || minimum_s.saturating_mul(4_000) >= timeout_ms {
+        return Err(
+            "check_backoff needs a positive minimum_s and time for four such intervals".to_owned(),
+        );
     }
-    let wrong = || serde::de::Error::custom(message);
-    match Raw::deserialize(deserializer) {
-        Ok(Raw::Number(n)) => Ok(StepInteger::Literal(n)),
-        Ok(Raw::Text(text)) => text
-            .strip_prefix("${")
-            .and_then(|rest| rest.strip_suffix('}'))
-            .filter(|name| vars::is_valid_name(name))
-            .map(|name| StepInteger::Var(name.to_owned()))
-            .ok_or_else(wrong),
-        Err(_) => Err(wrong()),
-    }
+    Ok(())
 }
 
 fn window_ms<'de, D: Deserializer<'de>>(deserializer: D) -> Result<StepInteger<u64>, D::Error> {
     step_integer(
         deserializer,
         "`within_ms` must be a number of milliseconds or one variable such as \"${window_ms}\"",
-    )
-}
-
-fn offset_s<'de, D: Deserializer<'de>>(deserializer: D) -> Result<StepInteger<i64>, D::Error> {
-    step_integer(
-        deserializer,
-        "`offset_s` must be an integer number of seconds or one variable such as \"${delay}\"",
     )
 }
 
@@ -228,6 +228,14 @@ pub struct Step {
 
 pub use crate::commands::FaultKind;
 
+/// Authentication enforced by the listener for an accepted boot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Authentication {
+    Basic,
+    MutualTls,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
@@ -240,6 +248,15 @@ pub enum Action {
         /// Also wait for the BootNotification to be tracked (the socket is open before).
         #[serde(default)]
         booted: bool,
+        /// Keep subsequent call steps for this station on its accepted connection.
+        #[serde(default)]
+        bind_calls: bool,
+        /// Require an accepted boot on this authenticated connection.
+        #[serde(default)]
+        authentication: Option<Authentication>,
+        /// Require automatic certificate signing to be enabled or disabled.
+        #[serde(default)]
+        signing_ca: Option<bool>,
         #[serde(default = "default_wait_station_ms")]
         timeout_ms: u64,
     },
@@ -252,6 +269,23 @@ pub enum Action {
     /// Allow a disconnected station back in and wait for its next session.
     Reconnect {
         station: String,
+        #[serde(default = "default_wait_station_ms")]
+        timeout_ms: u64,
+    },
+    /// Verify the connection path and active slot after an idle reset.
+    CheckProfileSwitch {
+        station: String,
+        mode: migration::Mode,
+        #[serde(default = "default_profile_timeout_ms")]
+        timeout_ms: u64,
+    },
+    /// Request and verify the complete device model report.
+    CheckInventory(Box<inventory::Check>),
+    /// Measure a successful reconnect, then a refusal and a retry.
+    CheckBackoff {
+        station: String,
+        #[serde(deserialize_with = "retry_minimum_s")]
+        minimum_s: StepInteger<u64>,
         #[serde(default = "default_wait_station_ms")]
         timeout_ms: u64,
     },
@@ -270,11 +304,18 @@ pub enum Action {
         /// Variable name -> JSON pointer into the matched CALL payload.
         #[serde(default)]
         capture: BTreeMap<String, String>,
+        /// Validate a SignCertificate request and follow its reply.
+        #[serde(default)]
+        csr: Option<CsrCheck>,
+        /// Validate a boot response and the registration state of this connection.
+        #[serde(default)]
+        boot: Option<BootCheck>,
         #[serde(default = "default_timeout_ms")]
         timeout_ms: u64,
     },
     /// Pass when no matching CALL arrives within `within_ms` (from the start of the `after`
-    /// step, or of this step).
+    /// step, or of this step). Confirmation and reconnect steps extend the window by
+    /// the time they took.
     ExpectNoCall {
         #[serde(default)]
         station: Option<String>,
@@ -294,6 +335,12 @@ pub enum Action {
         /// Reconnect first and send this CALL before answering any queued station CALL.
         #[serde(default)]
         on_reconnect: bool,
+        /// Anchor later waits to this reply on this connection.
+        #[serde(default)]
+        mark_reply: bool,
+        /// Generate an in-memory credential for a disposable network slot.
+        #[serde(default)]
+        generate_slot_password: bool,
         #[serde(default = "default_payload")]
         payload: Value,
         #[serde(default)]
@@ -307,6 +354,32 @@ pub enum Action {
         #[serde(default)]
         capture: BTreeMap<String, String>,
         #[serde(default = "default_timeout_ms")]
+        timeout_ms: u64,
+    },
+    /// On loopback, change the test password and require a new authenticated session.
+    RotateBasicPassword {
+        station: String,
+        #[serde(default = "default_wait_station_ms")]
+        timeout_ms: u64,
+    },
+    /// Request a full inventory and renew each advertised SECC's V2G certificate.
+    RenewV2gCertificates {
+        station: String,
+        request_id: i32,
+        #[serde(default = "default_wait_station_ms")]
+        timeout_ms: u64,
+    },
+    /// Hold a connection's accepted signing requests for a delayed reply.
+    DeferSigning {
+        station: String,
+    },
+    /// Deliver the delayed certificates in the order of the requests.
+    DeliverCertificates {
+        station: String,
+        count: usize,
+        #[serde(default = "default_times")]
+        min_accepted: usize,
+        #[serde(default = "default_wait_station_ms")]
         timeout_ms: u64,
     },
     /// Sign the station's last CSR again with the signing CA, send `CertificateSigned` and
@@ -739,7 +812,13 @@ fn parse_step(mut table: toml::Table, declared: Option<Protocol>) -> Result<Step
             )
         })?;
     validate(&action)?;
-    if let Action::Call { call, .. } = &action {
+    if let Action::Call {
+        call, mark_reply, ..
+    } = &action
+    {
+        if *mark_reply && name.is_none() {
+            return Err("`mark_reply` needs a named `call` step".to_owned());
+        }
         check_call_name(call, declared)?;
     }
     Ok(Step {
@@ -761,15 +840,43 @@ fn validate(action: &Action) -> Result<(), String> {
         Action::WaitStation {
             station,
             count,
+            booted,
+            bind_calls,
+            authentication,
             timeout_ms,
             ..
         } => {
             check_wait(*timeout_ms)?;
+            if *bind_calls && (station.is_none() || count.is_some() || !booted) {
+                return bad("`bind_calls` requires `station` and `booted = true` without `count`");
+            }
+            if authentication.is_some() && (station.is_none() || count.is_some() || !booted) {
+                return bad(
+                    "`authentication` requires `station` and `booted = true` without `count`",
+                );
+            }
             if *count == Some(0) {
                 return bad("`count` must be 1 or more");
             }
             if station.as_deref() == Some("") {
                 return bad("`station` must not be empty");
+            }
+        }
+        Action::CheckInventory(check) => {
+            check_wait(check.timeout_ms)?;
+            check.validate()?;
+        }
+        Action::CheckBackoff {
+            station,
+            minimum_s,
+            timeout_ms,
+        } => {
+            check_wait(*timeout_ms)?;
+            if station.is_empty() {
+                return bad("`station` must not be empty");
+            }
+            if let StepInteger::Literal(seconds) = minimum_s {
+                check_retry_minimum(*seconds, *timeout_ms)?;
             }
         }
         Action::Disconnect {
@@ -779,6 +886,20 @@ fn validate(action: &Action) -> Result<(), String> {
         | Action::Reconnect {
             station,
             timeout_ms,
+        }
+        | Action::CheckProfileSwitch {
+            station,
+            timeout_ms,
+            ..
+        }
+        | Action::RotateBasicPassword {
+            station,
+            timeout_ms,
+        }
+        | Action::RenewV2gCertificates {
+            station,
+            timeout_ms,
+            ..
         } => {
             check_wait(*timeout_ms)?;
             if station.is_empty() {
@@ -786,15 +907,23 @@ fn validate(action: &Action) -> Result<(), String> {
             }
         }
         Action::WaitCall {
+            station,
             call,
             payload_contains,
             after,
             timeout_ms,
             capture,
-            ..
+            csr,
+            boot,
         } => {
             check_wait(*timeout_ms)?;
             check_calls(call)?;
+            if let Some(check) = csr {
+                check.validate(station.as_deref(), call)?;
+            }
+            if let Some(check) = boot {
+                check.validate(station.as_deref(), call)?;
+            }
             check_after_name(after.as_deref())?;
             check_pattern("payload_contains", payload_contains.as_ref())?;
             check_captures(capture)?;
@@ -823,6 +952,8 @@ fn validate(action: &Action) -> Result<(), String> {
         Action::Call {
             station,
             call,
+            generate_slot_password,
+            on_reconnect,
             timeout_ms,
             expect_status,
             expect_error,
@@ -832,6 +963,13 @@ fn validate(action: &Action) -> Result<(), String> {
         } => {
             check_wait(*timeout_ms)?;
             check_captures(capture)?;
+            if *generate_slot_password
+                && (*on_reconnect || !matches!(call.as_str(), "SetNetworkProfile" | "SetVariables"))
+            {
+                return bad(
+                    "generate_slot_password requires SetNetworkProfile or SetVariables on an existing connection",
+                );
+            }
             if *expect_error && (expect_payload.is_some() || !capture.is_empty()) {
                 return bad("`expect_error` excludes `expect_payload` and `capture`");
             }
@@ -842,6 +980,26 @@ fn validate(action: &Action) -> Result<(), String> {
                 return bad("`expect_status` and `expect_error` exclude each other");
             }
             check_pattern("expect_payload", expect_payload.as_ref())?;
+        }
+        Action::DeferSigning { station } => {
+            if station.is_empty() {
+                return bad("`station` must not be empty");
+            }
+        }
+        Action::DeliverCertificates {
+            station,
+            count,
+            min_accepted,
+            timeout_ms,
+        } => {
+            check_wait(*timeout_ms)?;
+            if station.is_empty() {
+                return bad("`station` must not be empty");
+            }
+            if !(1..=kirby_csms_core::MAX_DEFERRED_REQUESTS).contains(count) || min_accepted > count
+            {
+                return bad("`count` must be 1 to 8 and `min_accepted` must not exceed it");
+            }
         }
         Action::SignCertificate {
             station,
@@ -868,14 +1026,7 @@ fn validate(action: &Action) -> Result<(), String> {
             return bad("`ms` must be at most 86400000 (one day)");
         }
         Action::SetTime { var, offset_s, .. } => {
-            if !vars::is_valid_name(var) {
-                return bad(
-                    "`var` must be a variable name (letters, digits and `_`, not starting with a digit)",
-                );
-            }
-            if matches!(offset_s, StepInteger::Literal(s) if s.unsigned_abs() > MAX_TIME_OFFSET_S) {
-                return bad("`offset_s` must be within 10 years (315360000 s) either way");
-            }
+            offset_s.check_time(var)?;
         }
         Action::Respond { call, .. } | Action::ClearRespond { call, .. } if call.is_empty() => {
             return bad("`call` must not be empty");
@@ -1119,9 +1270,16 @@ impl Step {
             Action::WaitStation { .. } => "wait_station",
             Action::Disconnect { .. } => "disconnect",
             Action::Reconnect { .. } => "reconnect",
+            Action::CheckProfileSwitch { .. } => "check_profile_switch",
+            Action::CheckInventory(_) => "check_inventory",
+            Action::CheckBackoff { .. } => "check_backoff",
             Action::WaitCall { .. } => "wait_call",
             Action::ExpectNoCall { .. } => "expect_no_call",
             Action::Call { .. } => "call",
+            Action::RotateBasicPassword { .. } => "rotate_basic_password",
+            Action::RenewV2gCertificates { .. } => "renew_v2g_certificates",
+            Action::DeferSigning { .. } => "defer_signing",
+            Action::DeliverCertificates { .. } => "deliver_certificates",
             Action::SignCertificate { .. } => "sign_certificate",
             Action::Sleep { .. } => "sleep",
             Action::SetTime { .. } => "set_time",
@@ -1150,6 +1308,9 @@ impl Step {
             },
             Action::Disconnect { station, .. } => format!("disconnect {station}"),
             Action::Reconnect { station, .. } => format!("reconnect {station}"),
+            Action::CheckProfileSwitch { station, .. } => format!("check_profile_switch {station}"),
+            Action::CheckInventory(check) => format!("check_inventory {}", check.station),
+            Action::CheckBackoff { station, .. } => format!("check_backoff {station}"),
             Action::WaitCall { station, call, .. } => match station {
                 Some(station) => format!("wait_call {station} {}", call.join("|")),
                 None => format!("wait_call {}", call.join("|")),
@@ -1167,6 +1328,16 @@ impl Step {
                 format!("call {station} {call} on reconnect")
             }
             Action::Call { station, call, .. } => format!("call {station} {call}"),
+            Action::RotateBasicPassword { station, .. } => {
+                format!("rotate_basic_password {station}")
+            }
+            Action::RenewV2gCertificates { station, .. } => {
+                format!("renew_v2g_certificates {station}")
+            }
+            Action::DeferSigning { station } => format!("defer_signing {station}"),
+            Action::DeliverCertificates { station, .. } => {
+                format!("deliver_certificates {station}")
+            }
             Action::SignCertificate { station, .. } => format!("sign_certificate {station}"),
             Action::Sleep { ms } => format!("sleep {ms} ms"),
             Action::SetTime { var, offset_s, .. } => match offset_s {
@@ -1216,6 +1387,7 @@ struct Seen {
     action: String,
     /// When the server received it (the event time).
     at: DateTime<Utc>,
+    wire: Option<WirePosition>,
     /// `Null` unless a `wait_call` for this action matches on the payload, or an
     /// `expect_no_call` names the action.
     payload: Value,
@@ -1233,6 +1405,44 @@ struct Seen {
 struct SeenStore {
     calls: VecDeque<Seen>,
     bytes: usize,
+    /// Keep a bounded record of discarded, unconsumed CALLs without their payloads.
+    evicted: VecDeque<(DateTime<Utc>, String, String)>,
+    /// Time range of evictions whose station and action we no longer know.
+    lost_range: Option<(DateTime<Utc>, DateTime<Utc>)>,
+}
+
+impl SeenStore {
+    fn forget_at(&mut self, at: DateTime<Utc>) {
+        let (first, last) = self.lost_range.get_or_insert((at, at));
+        *first = (*first).min(at);
+        *last = (*last).max(at);
+    }
+
+    fn evict(&mut self, old: Seen) {
+        const RECENT: usize = 128;
+        self.bytes = self.bytes.saturating_sub(old.bytes);
+        // A script may name arbitrarily long actions. Keep only short names here.
+        if old.action.len() > 128 {
+            self.forget_at(old.at);
+            return;
+        }
+        if self.evicted.len() == RECENT
+            && let Some((at, ..)) = self.evicted.pop_front()
+        {
+            self.forget_at(at);
+        }
+        self.evicted.push_back((old.at, old.station, old.action));
+    }
+
+    fn lost_call(&self, want: &Want<'_>, from: DateTime<Utc>, until: DateTime<Utc>) -> bool {
+        self.lost_range
+            .is_some_and(|(first, last)| first <= until && last >= from)
+            || self.evicted.iter().any(|(at, station, action)| {
+                (from..=until).contains(at)
+                    && want.station.is_none_or(|id| id == station)
+                    && want.calls.contains(action)
+            })
+    }
 }
 
 /// What the pump task collects while steps run.
@@ -1322,9 +1532,13 @@ impl Want<'_> {
 #[derive(Debug, Clone, Copy)]
 struct Mark {
     at: DateTime<Utc>,
+    /// A named authenticated boot also constrains the following wait to this connection.
+    boot_session: Option<SessionId>,
+    /// A named reply also carries the sequence and the connection of that frame.
+    wire: Option<WirePosition>,
     instant: tokio::time::Instant,
-    /// A named confirmation also covers the time between the prompt and the answer.
-    before_confirmation: Duration,
+    /// Keep observing for the full interval after confirmation or reconnection.
+    window_extension: Duration,
     /// The event-loss count then.
     losses: u64,
 }
@@ -1359,6 +1573,7 @@ enum Unmatched {
 enum NoCallFailed {
     Arrived(Unwanted),
     Lagged,
+    Evicted,
 }
 
 /// Moves engine events into the [`Backlog`] continuously, also during long steps, so the
@@ -1400,6 +1615,26 @@ impl Backlog {
         let mut wanted: HashMap<String, bool> = HashMap::new();
         for step in script.steps.iter().chain(&script.cleanup) {
             let (calls, needs_payload) = match &step.action {
+                Action::CheckInventory(_) => {
+                    wanted.insert("NotifyReport".to_owned(), true);
+                    continue;
+                }
+                Action::RenewV2gCertificates { .. } => {
+                    for call in ["NotifyReport", "SignCertificate"] {
+                        wanted.insert(call.to_owned(), true);
+                    }
+                    continue;
+                }
+                // A CSR needs the signed request. An unexpected CALL is failure evidence.
+                Action::WaitCall {
+                    call, csr: Some(_), ..
+                }
+                | Action::WaitCall {
+                    call,
+                    boot: Some(_),
+                    ..
+                }
+                | Action::ExpectNoCall { call, .. } => (call, true),
                 Action::WaitCall {
                     call,
                     payload_contains,
@@ -1412,8 +1647,6 @@ impl Backlog {
                     capture,
                     ..
                 } => (call, payload_contains.is_some() || !capture.is_empty()),
-                // The payload is the evidence when such a CALL arrives.
-                Action::ExpectNoCall { call, .. } => (call, true),
                 _ => continue,
             };
             for call in calls {
@@ -1548,7 +1781,7 @@ impl Backlog {
             contains: payload_contains,
             since: None,
         };
-        self.wait_for(&want, end).await.map(|(payload, _)| payload)
+        self.wait_for(&want, end).await.map(|(payload, ..)| payload)
     }
 
     /// [`Backlog::wait_call`] for any of several actions, optionally only CALLs received
@@ -1557,7 +1790,7 @@ impl Backlog {
         &self,
         want: &Want<'_>,
         end: tokio::time::Instant,
-    ) -> Result<(Value, DateTime<Utc>), WaitLost> {
+    ) -> Result<(Value, DateTime<Utc>, Option<WirePosition>), WaitLost> {
         let started_at = self.losses.load(Ordering::Relaxed);
         loop {
             if let Some(found) = self.take(want) {
@@ -1597,8 +1830,8 @@ impl Backlog {
             .and_then(|delta| mark.at.checked_add_signed(delta))
             .unwrap_or(DateTime::<Utc>::MAX_UTC);
         loop {
-            if let Some(found) = self.find_unwanted(want, mark.at, until) {
-                return Err(NoCallFailed::Arrived(found));
+            if let Some(failure) = self.find_unwanted(want, mark.at, until) {
+                return Err(failure);
             }
             if self.losses.load(Ordering::Relaxed) != mark.losses {
                 return Err(NoCallFailed::Lagged);
@@ -1615,15 +1848,14 @@ impl Backlog {
         }
     }
 
-    /// The oldest unconsumed CALL that fits `want` and was received between `from` and
-    /// `until`. With `want.contains`, a CALL whose payload was cut counts: it cannot be
-    /// checked.
+    /// Find a matching CALL or report lost evidence. A truncated payload cannot
+    /// establish that the CALL failed to match.
     fn find_unwanted(
         &self,
         want: &Want<'_>,
         from: DateTime<Utc>,
         until: DateTime<Utc>,
-    ) -> Option<Unwanted> {
+    ) -> Option<NoCallFailed> {
         let store = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         store
             .calls
@@ -1641,6 +1873,12 @@ impl Backlog {
                 action: seen.action.clone(),
                 payload: seen.truncated.is_none().then(|| seen.payload.clone()),
                 after_ms: (seen.at - from).num_milliseconds(),
+            })
+            .map(NoCallFailed::Arrived)
+            .or_else(|| {
+                store
+                    .lost_call(want, from, until)
+                    .then_some(NoCallFailed::Evicted)
             })
     }
 
@@ -1669,6 +1907,21 @@ impl Backlog {
     }
 
     fn record(&self, event: CsmsEvent) {
+        // Malformed input has no parsed payload to redact or check in the frame history.
+        if let CsmsEvent::Malformed { station, .. } = &event
+            && let Some(schemas) = &self.schemas
+            && self.checks_station(schemas, station)
+        {
+            self.push_finding(Finding {
+                reason: format!(
+                    "check_schemas: malformed message from {}",
+                    sanitize_call(station)
+                ),
+                expected: format!("a valid {} message", version_label(schemas.protocol())),
+                actual: "malformed message".to_owned(),
+            });
+            return;
+        }
         if let CsmsEvent::Frame {
             station,
             ts,
@@ -1690,8 +1943,15 @@ impl Backlog {
             if wanted.is_none() && schemas.is_none() {
                 return;
             }
+            let wire = wanted.and_then(|_| {
+                let (seq, session, _) =
+                    self.handle
+                        .as_ref()?
+                        .received_call(&station, ts, id.as_str())?;
+                Some(WirePosition { seq, session })
+            });
             let (payload, truncated) = if schemas.is_some() || wanted == Some(true) {
-                self.full_payload(&station, id.as_str(), payload)
+                self.full_payload(&station, ts, id.as_str(), payload)
             } else {
                 (Value::Null, None)
             };
@@ -1722,6 +1982,7 @@ impl Backlog {
                 station,
                 action,
                 at: ts,
+                wire,
                 payload,
                 consumed: false,
                 truncated,
@@ -1736,7 +1997,7 @@ impl Backlog {
                 && (store.calls.len() > SEEN_CAP || store.bytes > self.max_bytes)
             {
                 if let Some(old) = store.calls.pop_front() {
-                    store.bytes = store.bytes.saturating_sub(old.bytes);
+                    store.evict(old);
                 }
             }
         }
@@ -1746,7 +2007,13 @@ impl Backlog {
     /// frames above the event size limit; the full frame is then read from the station's
     /// history (written before the event is sent). When the history no longer holds it, the
     /// waiting step fails with the size instead of timing out.
-    fn full_payload(&self, station: &str, id: &str, payload: Value) -> (Value, Option<u64>) {
+    fn full_payload(
+        &self,
+        station: &str,
+        ts: DateTime<Utc>,
+        id: &str,
+        payload: Value,
+    ) -> (Value, Option<u64>) {
         let Some(bytes) = (payload["truncated"] == true)
             .then(|| payload["originalBytes"].as_u64())
             .flatten()
@@ -1756,17 +2023,12 @@ impl Backlog {
         let found = self
             .handle
             .as_ref()
-            .and_then(|handle| handle.history_tail(station, 256))
-            .and_then(|entries| {
-                entries
-                    .into_iter()
-                    .rev()
-                    .find_map(|entry| match entry.frame {
-                        Frame::Call {
-                            id: found, payload, ..
-                        } if found.as_str() == id && payload["truncated"] != true => Some(payload),
-                        _ => None,
-                    })
+            .and_then(|handle| handle.received_call(station, ts, id))
+            .and_then(|(_, _, entry)| match &entry.frame {
+                Frame::Call { payload, .. } if payload["truncated"] != true => {
+                    Some(payload.clone())
+                }
+                _ => None,
             });
         match found {
             Some(full) => (full, None),
@@ -1802,12 +2064,12 @@ impl Backlog {
             contains,
             since: None,
         })
-        .map(|(payload, _)| payload)
+        .map(|(payload, ..)| payload)
     }
 
     /// Consumes the oldest unconsumed CALL that fits `want` and returns its kept payload and
     /// when the server received it.
-    fn take(&self, want: &Want<'_>) -> Option<(Value, DateTime<Utc>)> {
+    fn take(&self, want: &Want<'_>) -> Option<(Value, DateTime<Utc>, Option<WirePosition>)> {
         let mut store = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         let found = store.calls.iter_mut().find(|seen| {
             seen.truncated.is_none()
@@ -1818,7 +2080,7 @@ impl Backlog {
         });
         found.map(|seen| {
             seen.consumed = true;
-            (seen.payload.clone(), seen.at)
+            (seen.payload.clone(), seen.at, seen.wire)
         })
     }
 }
@@ -1832,6 +2094,7 @@ struct Evidence {
 
 struct Runner<'a> {
     evidence: Evidence,
+    protocol: Protocol,
     handle: &'a CsmsHandle,
     backlog: Arc<Backlog>,
     vars: Vars,
@@ -1849,12 +2112,16 @@ struct Runner<'a> {
     output: Option<Arc<Output>>,
     /// The step that is running: its report index and name.
     current: (usize, String),
-    /// When the CALL the running `wait_call` or `manual_action` took was received.
-    matched_at: Option<DateTime<Utc>>,
+    /// Receipt of a matched CALL or the accepted boot of an authenticated wait.
+    matched_at: Option<(DateTime<Utc>, Option<SessionId>)>,
+    matched_wire: Option<WirePosition>,
     /// Every station id a station-scoped step that ran resolved to.
     stations: BTreeSet<String>,
+    /// None blocks cleanup if the wait started but did not bind a connection.
+    bound_calls: BTreeMap<String, Option<ConnectedSession>>,
     /// Dropping the run releases every station still held offline.
     offline: BTreeMap<String, OfflineHold>,
+    deferred: BTreeMap<String, DeferredSigning>,
     /// Response rules the script set and did not clear, oldest first.
     rules: Vec<AddedRule>,
     /// Ids of the faults the script injected and did not remove, oldest first.
@@ -1944,6 +2211,43 @@ pub async fn run(
         .report
 }
 
+impl<'a> Runner<'a> {
+    fn new(
+        script: &Script,
+        handle: &'a CsmsHandle,
+        events: broadcast::Receiver<CsmsEvent>,
+        options: RunOptions,
+    ) -> Self {
+        let mut backlog = Backlog::new(script);
+        backlog.handle = Some(handle.clone());
+        let backlog = Arc::new(backlog);
+        Self {
+            evidence: Evidence::default(),
+            protocol: script.protocol,
+            handle,
+            vars: script.vars.clone(),
+            marks: HashMap::new(),
+            script_name: script.name.clone(),
+            check_schemas: script.check_schemas,
+            schemas: backlog.schemas.clone(),
+            operator: options.operator,
+            confirmations: options.confirmations,
+            output: options.output,
+            current: (0, String::new()),
+            matched_at: None,
+            matched_wire: None,
+            stations: BTreeSet::new(),
+            bound_calls: BTreeMap::new(),
+            offline: BTreeMap::new(),
+            deferred: BTreeMap::new(),
+            rules: Vec::new(),
+            faults: Vec::new(),
+            _pump: Pump::spawn(events, Arc::clone(&backlog)),
+            backlog,
+        }
+    }
+}
+
 /// Runs the script against the live server. `deadline` bounds the main steps: the step that is
 /// running when it passes fails and the rest are skipped. The `[[cleanup]]` steps then run
 /// until the later of `deadline` and [`CLEANUP_GRACE`] from their start. The outcome also
@@ -1964,29 +2268,7 @@ pub async fn run_with(
 ) -> RunOutcome {
     let started = Instant::now();
     let started_at = now_rfc3339();
-    let mut backlog = Backlog::new(script);
-    backlog.handle = Some(handle.clone());
-    let backlog = Arc::new(backlog);
-    let mut runner = Runner {
-        evidence: Evidence::default(),
-        handle,
-        vars: script.vars.clone(),
-        marks: HashMap::new(),
-        script_name: script.name.clone(),
-        check_schemas: script.check_schemas,
-        schemas: backlog.schemas.clone(),
-        operator: options.operator,
-        confirmations: options.confirmations,
-        output: options.output,
-        current: (0, String::new()),
-        matched_at: None,
-        stations: BTreeSet::new(),
-        offline: BTreeMap::new(),
-        rules: Vec::new(),
-        faults: Vec::new(),
-        _pump: Pump::spawn(events, Arc::clone(&backlog)),
-        backlog,
-    };
+    let mut runner = Runner::new(script, handle, events, options);
     let mut steps = Vec::with_capacity(script.steps.len() + script.cleanup.len());
     let mut failed = false;
     let mut deadline = deadline;
@@ -2011,6 +2293,7 @@ pub async fn run_with(
     }
     // A failed step may have skipped a reconnect. Cleanup can now wait for the station.
     runner.offline.clear();
+    runner.deferred.clear();
     let mut cleanup_deadline = Instant::now()
         .checked_add(CLEANUP_GRACE)
         .map_or(deadline, |grace| grace.max(deadline));
@@ -2047,7 +2330,7 @@ pub async fn run_with(
         millis(started.elapsed()),
     );
     env!("CARGO_PKG_VERSION").clone_into(&mut report.tool_version);
-    report.ocpp_version = String::from(script.protocol.ocpp_version());
+    report.set_protocol(script.protocol, &script.tags);
     report.started_at = started_at;
     report.source.clone_from(&script.source);
     // One station for the whole run: the report names it.
@@ -2152,6 +2435,7 @@ impl Runner<'_> {
                     self.marks.insert(name.clone(), start);
                 }
                 self.matched_at = None;
+                self.matched_wire = None;
                 self.current = (index, name.clone());
                 self.note_station(step);
                 let backlog = Arc::clone(&self.backlog);
@@ -2182,34 +2466,8 @@ impl Runner<'_> {
                     Ok(Ok(Ok(()))) => backlog.take_finding().map_or(Ok(Ok(Ok(()))), Err),
                     other => other,
                 };
-                // A step that took a CALL marks when that CALL arrived: a station can send the
-                // next message before the step even started (a fast reboot), and "after the
-                // BootNotification" must still mean after it.
-                if let (Ok(Ok(Ok(()))), Some(name), Some(at)) =
-                    (&outcome, &step.name, self.matched_at.take())
-                {
-                    let ago = (Utc::now() - at).to_std().unwrap_or_default();
-                    let instant = tokio::time::Instant::now()
-                        .checked_sub(ago)
-                        .unwrap_or(start.instant);
-                    self.marks.insert(
-                        name.clone(),
-                        Mark {
-                            at,
-                            instant,
-                            before_confirmation: Duration::ZERO,
-                            losses: start.losses,
-                        },
-                    );
-                }
-                if let (Ok(Ok(Ok(()))), Some(name), Action::Manual { confirm: true, .. }) =
-                    (&outcome, &step.name, &step.action)
-                {
-                    // A forbidden CALL during the action counts, even if the person takes
-                    // longer to confirm than the observation window itself.
-                    if let Some(mark) = self.marks.get_mut(name) {
-                        mark.before_confirmation = start.instant.elapsed();
-                    }
+                if matches!(outcome, Ok(Ok(Ok(())))) {
+                    self.finish_mark(step, start);
                 }
                 match outcome {
                     Ok(Ok(Ok(()))) => StepStatus::Passed,
@@ -2240,12 +2498,53 @@ impl Runner<'_> {
         report
     }
 
+    /// Named waits anchor subsequent steps to the matching frame, which can
+    /// arrive before the wait starts. Other steps keep their original start.
+    fn finish_mark(&mut self, step: &Step, start: Mark) {
+        let Some(name) = &step.name else {
+            return;
+        };
+        let Some(mark) = self.marks.get_mut(name) else {
+            return;
+        };
+        if let Some((at, boot_session)) = self.matched_at.take() {
+            let ago = (Utc::now() - at).to_std().unwrap_or_default();
+            mark.at = at;
+            mark.boot_session = boot_session;
+            mark.instant = tokio::time::Instant::now()
+                .checked_sub(ago)
+                .unwrap_or(start.instant);
+            if !matches!(
+                &step.action,
+                Action::WaitCall {
+                    csr: None,
+                    boot: None,
+                    ..
+                } | Action::Manual { .. }
+            ) {
+                mark.wire = self.matched_wire;
+            }
+        }
+        // Include traffic during the step without letting a slow prompt or
+        // a long reconnect delay exhaust the observation window.
+        if matches!(
+            &step.action,
+            Action::Manual { confirm: true, .. }
+                | Action::Reconnect { .. }
+                | Action::CheckBackoff { .. }
+        ) {
+            mark.window_extension = start.instant.elapsed();
+        }
+    }
+
     /// Now, as the start of a step.
     fn mark(&self) -> Mark {
         Mark {
             at: Utc::now(),
+            boot_session: None,
+            wire: None,
             instant: tokio::time::Instant::now(),
-            before_confirmation: Duration::ZERO,
+            window_extension: Duration::ZERO,
             losses: self.backlog.losses.load(Ordering::Relaxed),
         }
     }
@@ -2268,6 +2567,15 @@ impl Runner<'_> {
         if let Some(Value::String(station)) = step.params.get("station")
             && let Ok(id) = vars::substitute_str(station, &self.vars)
         {
+            if matches!(
+                step.action,
+                Action::WaitStation {
+                    bind_calls: true,
+                    ..
+                }
+            ) {
+                self.bound_calls.entry(id.clone()).or_default();
+            }
             self.stations.insert(id);
         }
     }
@@ -2332,8 +2640,9 @@ impl Runner<'_> {
     ) -> Result<Value, String> {
         let call = want.calls.join(" or ");
         let lost = match self.backlog.wait_for(want, end).await {
-            Ok((payload, at)) => {
-                self.matched_at = Some(at);
+            Ok((payload, at, wire)) => {
+                self.matched_wire = wire;
+                self.matched_at = Some((at, None));
                 return Ok(payload);
             }
             Err(lost) => lost,
@@ -2407,6 +2716,36 @@ impl Runner<'_> {
                 self.offline.insert(station, hold);
                 Ok(())
             }
+            Action::CheckProfileSwitch {
+                station,
+                mode,
+                timeout_ms,
+            } => {
+                let station = self.sub_str("station", station)?;
+                let end = end_of(*timeout_ms);
+                timeout_at(end, self.check_profile_switch(&station, *mode, end))
+                    .await
+                    .map_err(|_| {
+                        format!("network profile change timed out after {timeout_ms} ms")
+                    })?
+            }
+            Action::CheckInventory(check) => {
+                let end = end_of(check.timeout_ms);
+                timeout_at(end, self.check_inventory(check, end))
+                    .await
+                    .map_err(|_| format!("inventory timed out after {} ms", check.timeout_ms))?
+            }
+            Action::CheckBackoff {
+                station,
+                minimum_s,
+                timeout_ms,
+            } => {
+                let station = self.sub_str("station", station)?;
+                let seconds = self.duration_field("minimum_s", minimum_s)?;
+                check_retry_minimum(seconds, *timeout_ms)?;
+                self.check_backoff(&station, Duration::from_secs(seconds), end_of(*timeout_ms))
+                    .await
+            }
             Action::Reconnect {
                 station,
                 timeout_ms,
@@ -2422,13 +2761,46 @@ impl Runner<'_> {
                 station,
                 count,
                 booted,
+                bind_calls,
+                authentication,
+                signing_ca,
                 timeout_ms,
             } => {
+                if let Some(expected) = signing_ca
+                    && *expected != self.handle.signs_certificates()
+                {
+                    let state = if *expected { "enabled" } else { "disabled" };
+                    return Err(format!(
+                        "this check needs automatic certificate signing {state}"
+                    ));
+                }
                 let booted = *booted;
                 let end = end_of(*timeout_ms);
                 let need = count.unwrap_or(1);
                 let count = *count;
                 let station = self.sub_opt(station.as_deref())?;
+                if let Some(id) = station.as_deref()
+                    && (authentication.is_some() || *bind_calls)
+                {
+                    if let Some(method) = authentication {
+                        self.check_authentication(id, *method)?;
+                    }
+                    loop {
+                        if let Some((session, at)) = self.handle.accepted_boot(id, self.protocol) {
+                            if *bind_calls {
+                                self.bind_calls(id, session)?;
+                            }
+                            self.matched_at = Some((at, Some(session)));
+                            return Ok(());
+                        }
+                        if self.next_event(end).await.is_err() {
+                            return Err(format!(
+                                "station {id} needs an accepted {} boot on its current connection within {timeout_ms} ms",
+                                version_label(self.protocol)
+                            ));
+                        }
+                    }
+                }
                 loop {
                     if self.stations_ready(station.as_deref(), count, booted) {
                         return Ok(());
@@ -2453,25 +2825,42 @@ impl Runner<'_> {
                 payload_contains,
                 after,
                 capture,
+                csr,
+                boot,
                 timeout_ms,
             } => {
                 let station = self.sub_opt(station.as_deref())?;
                 let contains = self.pattern("payload_contains", payload_contains.as_ref())?;
                 let end = end_of(*timeout_ms);
+                let mark = self.since(after.as_deref(), start);
+                self.check_boot_mark(mark, station.as_deref())?;
                 let want = Want {
                     station: station.as_deref(),
                     calls,
                     contains: contains.as_ref(),
-                    since: after
-                        .as_deref()
-                        .map(|after| self.since(Some(after), start).at),
+                    since: after.as_ref().map(|_| mark.at),
                 };
                 let window = after
                     .as_deref()
                     .map(|after| format!("after the step \"{}\" started", sanitize_call(after)));
+                if let Some(check) = boot {
+                    self.announce_boot(station.as_deref(), check)?;
+                }
                 let payload = self
                     .await_call(&want, end, *timeout_ms, window.as_deref())
                     .await?;
+                self.check_boot_mark(mark, station.as_deref())?;
+                if let Some(position) = mark.wire {
+                    position.require_later(self.matched_wire)?;
+                }
+                if let Some(check) = boot {
+                    let id = station.as_deref().ok_or("a boot check needs a station")?;
+                    self.check_boot(id, &payload, check, end).await?;
+                }
+                if let Some(check) = csr {
+                    let id = station.as_deref().ok_or("a CSR check needs a station")?;
+                    self.check_csr(id, &payload, check, end).await?;
+                }
                 self.capture(capture, &payload)
             }
             Action::Manual {
@@ -2530,7 +2919,7 @@ impl Runner<'_> {
                         .map_err(|_| format!("the manual action was not confirmed within {timeout_ms} ms"))?
                         .map_err(|_| "stdin closed before confirmation. Press Enter after the action or use --on-manual-action")?;
                     if !blank {
-                        return Err("press Enter on an empty line to confirm the action".to_owned());
+                        return Err("the operator did not confirm the action".to_owned());
                     }
                 }
                 if *confirm {
@@ -2555,7 +2944,7 @@ impl Runner<'_> {
                 after,
                 within_ms,
             } => {
-                let within_ms = self.window_ms(within_ms)?;
+                let within_ms = self.duration_field("within_ms", within_ms)?;
                 let station = self.sub_opt(station.as_deref())?;
                 let contains = self.pattern("payload_contains", payload_contains.as_ref())?;
                 let mark = self.since(after.as_deref(), start);
@@ -2566,13 +2955,18 @@ impl Runner<'_> {
                     since: Some(mark.at),
                 };
                 let call = calls.join(" or ");
-                let within = mark.before_confirmation + Duration::from_millis(within_ms);
+                let within = mark.window_extension + Duration::from_millis(within_ms);
                 let within_ms = within.as_millis();
                 let failed = match self.backlog.expect_none(&want, mark, within).await {
-                    Ok(()) => return Ok(()),
+                    Ok(()) => return self.check_boot_mark(mark, station.as_deref()),
                     Err(failed) => failed,
                 };
                 let unwanted = match failed {
+                    NoCallFailed::Evicted => {
+                        return Err(format!(
+                            "the script discarded unconsumed CALLs at its memory limit and cannot rule out a {call} CALL"
+                        ));
+                    }
                     NoCallFailed::Lagged => {
                         return Err(format!(
                             "events were lost (the event stream lagged), so a {call} CALL may have arrived unseen"
@@ -2599,6 +2993,8 @@ impl Runner<'_> {
                 station,
                 call,
                 on_reconnect,
+                mark_reply,
+                generate_slot_password,
                 payload,
                 expect_status,
                 expect_error,
@@ -2607,17 +3003,43 @@ impl Runner<'_> {
                 timeout_ms,
             } => {
                 let station = self.sub_str("station", station)?;
-                let payload = self.sub("payload", payload)?;
+                let mut payload = self.sub("payload", payload)?;
+                let bound = match self.bound_calls.get(&station) {
+                    Some(None) => {
+                        return Err(format!(
+                            "wait_station did not bind a connection for {station}"
+                        ));
+                    }
+                    Some(Some(session)) => Some(session),
+                    None => None,
+                };
+                if let Some(session) = bound
+                    && (*on_reconnect
+                        || self.handle.connected_session(&station).as_ref() != Some(session))
+                {
+                    return Err(format!(
+                        "station {station} must use the connection bound by wait_station"
+                    ));
+                }
+                let slot_session = generate_slot_password
+                    .then(|| self.slot_password(&station, call, &mut payload))
+                    .transpose()?;
                 let expect_status = expect_status
                     .as_deref()
                     .map(|s| self.sub_str("expect_status", s))
                     .transpose()?;
                 let expect_payload = self.pattern("expect_payload", expect_payload.as_ref())?;
                 let timeout = Duration::from_millis(*timeout_ms);
+                let cursor = mark_reply.then(|| self.handle.frame_cursor());
+                let session = bound.cloned().or(slot_session);
                 let held = on_reconnect.then(|| self.take_hold(&station)).transpose()?;
                 let sent = async {
                     if let Some(hold) = held {
                         hold.reconnect_call(call, payload, timeout).await
+                    } else if let Some(session) = session {
+                        self.handle
+                            .call_session_timeout(&session, call, payload, timeout)
+                            .await
                     } else {
                         self.handle
                             .call_timeout(&station, call, payload, timeout)
@@ -2630,6 +3052,9 @@ impl Runner<'_> {
                     return Err(format!("{call} did not finish within {timeout_ms} ms"));
                 };
                 self.check_response(&station, call, &result)?;
+                if let (Some(cursor), Ok(frame)) = (cursor, &result) {
+                    self.mark_response(&station, cursor, frame)?;
+                }
                 let answer = check_answer(
                     result,
                     call,
@@ -2650,6 +3075,55 @@ impl Runner<'_> {
                     ));
                 }
                 self.capture(capture, &answer)
+            }
+            Action::RotateBasicPassword {
+                station,
+                timeout_ms,
+            } => {
+                let station = self.sub_str("station", station)?;
+                let end = end_of(*timeout_ms);
+                timeout_at(end, self.rotate_basic_password(&station, end))
+                    .await
+                    .map_err(|_| {
+                        format!("password change or reconnect timed out after {timeout_ms} ms")
+                    })?
+            }
+            Action::RenewV2gCertificates {
+                station,
+                request_id,
+                timeout_ms,
+            } => {
+                let station = self.sub_str("station", station)?;
+                let end = end_of(*timeout_ms);
+                timeout_at(end, self.renew_v2g_certificates(&station, *request_id, end))
+                    .await
+                    .map_err(|_| {
+                        format!("V2G certificate renewal timed out after {timeout_ms} ms")
+                    })?
+            }
+            Action::DeferSigning { station } => {
+                let station = self.sub_str("station", station)?;
+                if self.deferred.contains_key(&station) {
+                    return Err("this script already deferred signing for the station".to_owned());
+                }
+                let hold = self.handle.defer_signing(&station)?;
+                self.deferred.insert(station, hold);
+                Ok(())
+            }
+            Action::DeliverCertificates {
+                station,
+                count,
+                min_accepted,
+                timeout_ms,
+            } => {
+                let station = self.sub_str("station", station)?;
+                let end = end_of(*timeout_ms);
+                timeout_at(
+                    end,
+                    self.deliver_certificates(&station, *count, *min_accepted, end),
+                )
+                .await
+                .map_err(|_| format!("certificate delivery timed out after {timeout_ms} ms"))?
             }
             Action::SignCertificate {
                 station,
@@ -2696,31 +3170,7 @@ impl Runner<'_> {
                 var,
                 offset_s,
                 base,
-            } => {
-                let start = if let Some(text) = base {
-                    let text = self.sub_str("base", text)?;
-                    DateTime::parse_from_rfc3339(&text)
-                        .map_err(|e| {
-                            format!(
-                                "`base` {:?} is not an RFC 3339 date-time: {e}",
-                                vars::clip_text(&text)
-                            )
-                        })?
-                        .with_timezone(&Utc)
-                } else {
-                    // Whole milliseconds, as the central system writes `currentTime`.
-                    let now = Utc::now();
-                    now - TimeDelta::nanoseconds(i64::from(
-                        now.timestamp_subsec_nanos() % 1_000_000,
-                    ))
-                };
-                let at = start
-                    .checked_add_signed(TimeDelta::seconds(self.time_offset(offset_s)?))
-                    .ok_or_else(|| "the date-time is out of range".to_owned())?;
-                let text = at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
-                self.vars.insert(var, Value::String(text))?;
-                Ok(())
-            }
+            } => self.vars.set_time(var, offset_s, base.as_deref()),
             Action::Respond {
                 call,
                 payload,
@@ -2898,30 +3348,8 @@ impl Runner<'_> {
         station.map(|s| self.sub_str("station", s)).transpose()
     }
 
-    fn time_offset(&self, offset: &StepInteger<i64>) -> Result<i64, String> {
-        let name = match offset {
-            StepInteger::Literal(s) => return Ok(*s),
-            StepInteger::Var(name) => name,
-        };
-        let value = self
-            .vars
-            .get(name)
-            .ok_or_else(|| format!("`offset_s`: unknown variable `{name}`"))?;
-        let seconds = match value {
-            Value::Number(number) => number.as_i64(),
-            Value::String(text) => text.parse().ok(),
-            _ => None,
-        };
-        seconds
-            .filter(|s| s.unsigned_abs() <= MAX_TIME_OFFSET_S)
-            .ok_or_else(|| {
-                format!("`offset_s` needs an integer from -315360000 to 315360000 in `{name}`")
-            })
-    }
-
-    /// The milliseconds of `within_ms`: as written, or the value of its variable (a number,
-    /// or a string of digits as `--var` gives it).
-    fn window_ms(&self, window: &StepInteger<u64>) -> Result<u64, String> {
+    /// Whole seconds or milliseconds, including values supplied as decimal text.
+    fn duration_field(&self, field: &str, window: &StepInteger<u64>) -> Result<u64, String> {
         let name = match window {
             StepInteger::Literal(ms) => return Ok(*ms),
             StepInteger::Var(name) => name,
@@ -2929,12 +3357,17 @@ impl Runner<'_> {
         let value = self
             .vars
             .get(name)
-            .ok_or_else(|| format!("`within_ms`: unknown variable `{name}`"))?;
+            .ok_or_else(|| format!("`{field}`: unknown variable `{name}`"))?;
         let ms = match value {
             Value::Number(number) => number.as_u64(),
             Value::String(text) => text.parse::<u64>().ok(),
             _ => None,
         };
+        if field == "minimum_s" {
+            return ms.ok_or_else(|| {
+                format!("`minimum_s`: variable `{name}` must hold a whole number of seconds")
+            });
+        }
         ms.filter(|ms| (1..=MAX_WAIT_MS).contains(ms)).ok_or_else(|| {
             format!(
                 "`within_ms`: variable `{name}` is {}, not a number of milliseconds from 1 to 86400000",
@@ -2953,6 +3386,59 @@ impl Runner<'_> {
             let value =
                 vars::capture(payload, pointer).map_err(|e| format!("capture `{name}`: {e}"))?;
             self.vars.insert(name, value)?;
+        }
+        Ok(())
+    }
+
+    fn bind_calls(&mut self, id: &str, session: SessionId) -> Result<(), String> {
+        let current = self
+            .handle
+            .connected_session(id)
+            .filter(|s| s.id() == session)
+            .ok_or_else(|| format!("station {id} changed connection during wait_station"))?;
+        let bound = self
+            .bound_calls
+            .entry(id.to_owned())
+            .or_default()
+            .get_or_insert(current);
+        if bound.id() != session {
+            return Err(format!("station {id} already bound to another connection"));
+        }
+        Ok(())
+    }
+
+    fn check_boot_mark(&self, mark: Mark, station: Option<&str>) -> Result<(), String> {
+        if let Some(session) = mark.boot_session {
+            let id = station.ok_or("a wait after an accepted boot needs `station`")?;
+            if self.handle.accepted_boot(id, self.protocol) != Some((session, mark.at)) {
+                return Err(format!(
+                    "station {id} needs the same connection and accepted boot as the earlier wait"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn check_authentication(&self, id: &str, method: Authentication) -> Result<(), String> {
+        let profile = self.handle.security_profile();
+        match method {
+            Authentication::Basic => {
+                if !matches!(
+                    profile,
+                    SecurityProfile::BasicAuth | SecurityProfile::BasicAuthTls
+                ) {
+                    return Err("Basic authentication needs security profile 1 or 2".to_owned());
+                }
+                if self.protocol != Protocol::V16 && !self.handle.basic_password_for_a01(id) {
+                    return Err(format!(
+                        "A_01 needs a Basic password of 16 to 40 passwordString characters for station {id}"
+                    ));
+                }
+            }
+            Authentication::MutualTls if profile != SecurityProfile::MutualTls => {
+                return Err("mutual TLS needs security profile 3".to_owned());
+            }
+            Authentication::MutualTls => {}
         }
         Ok(())
     }
@@ -3057,6 +3543,36 @@ mod tests {
 
     fn err(text: &str) -> String {
         Script::from_toml(text).unwrap_err()
+    }
+
+    #[test]
+    fn bind_calls_requires_a_single_booted_station() {
+        let head = "name = 'check'\n[[steps]]\naction = 'wait_station'\nbind_calls = true\n";
+        for fields in [
+            "station = 'CP-1'",
+            "booted = true",
+            "station = 'CP-1'\nbooted = true\ncount = 1",
+        ] {
+            assert!(err(&format!("{head}{fields}")).contains("requires `station`"));
+        }
+        let valid = format!("{head}station = 'CP-1'\nbooted = true");
+        assert!(Script::from_toml(&valid).is_ok());
+    }
+
+    #[test]
+    fn authentication_is_scoped_to_one_booting_station() {
+        let head = "name = 'check'\n[[steps]]\naction = 'wait_station'\nauthentication = 'basic'\n";
+        for fields in [
+            "station = 'CP-1'",
+            "booted = true",
+            "station = 'CP-1'\nbooted = true\ncount = 1",
+        ] {
+            assert!(err(&format!("{head}{fields}")).contains("requires `station`"));
+        }
+        let valid = format!("{head}station = 'CP-1'\nbooted = true");
+        assert!(Script::from_toml(&valid).is_ok());
+        assert!(Script::from_toml(&valid.replace("basic", "mutual_tls")).is_ok());
+        assert!(Script::from_toml(&valid.replace("basic", "none")).is_err());
     }
 
     #[test]
@@ -3370,6 +3886,61 @@ call = "Heartbeat"
         let store = backlog.seen.lock().unwrap();
         assert!(store.calls.len() <= 3 && !store.calls.is_empty());
         assert_eq!(store.calls.back().unwrap().station, "CP-19");
+    }
+
+    #[tokio::test]
+    async fn a_quiet_window_cannot_pass_after_an_unconsumed_status_was_evicted() {
+        let calls = ["StatusNotification".to_owned()];
+        let backlog = Backlog::with_wanted(HashMap::from([(calls[0].clone(), true)]), 120);
+        let at = DateTime::<Utc>::UNIX_EPOCH;
+        let mut mark = Mark {
+            at,
+            boot_session: None,
+            wire: None,
+            instant: tokio::time::Instant::now() - Duration::from_secs(2),
+            window_extension: Duration::ZERO,
+            losses: 0,
+        };
+        let unchanged = serde_json::json!({"evseId": 2});
+        let mut want = Want {
+            station: Some("CP-1"),
+            calls: &calls,
+            contains: Some(&unchanged),
+            since: Some(at),
+        };
+        backlog.record(inbound_at(&calls[0], unchanged.clone(), at));
+        backlog.record(inbound_at(&calls[0], serde_json::json!({"evseId": 1}), at));
+        assert_eq!(backlog.seen.lock().unwrap().calls.len(), 1);
+        let within = Duration::from_secs(1);
+        assert!(matches!(
+            backlog.expect_none(&want, mark, within).await,
+            Err(NoCallFailed::Evicted)
+        ));
+        want.station = Some("CP-2");
+        assert!(backlog.expect_none(&want, mark, within).await.is_ok());
+        want.station = Some("CP-1");
+        mark.at += TimeDelta::seconds(1);
+        want.since = Some(mark.at);
+        assert!(backlog.expect_none(&want, mark, within).await.is_ok());
+    }
+
+    #[test]
+    fn a_later_backlog_overflow_does_not_invalidate_an_earlier_quiet_window() {
+        let calls = ["StatusNotification".to_owned()];
+        let backlog = Backlog::with_wanted(HashMap::from([(calls[0].clone(), true)]), 120);
+        let start = DateTime::<Utc>::UNIX_EPOCH;
+        let end = start + TimeDelta::seconds(1);
+        let later = end + TimeDelta::seconds(1);
+        let want = Want {
+            station: Some("CP-1"),
+            calls: &calls,
+            contains: None,
+            since: Some(start),
+        };
+        for _ in 0..150 {
+            backlog.record(inbound_at(&calls[0], Value::Null, later));
+        }
+        assert!(backlog.find_unwanted(&want, start, end).is_none());
     }
 
     #[tokio::test]
@@ -3854,7 +4425,7 @@ call = "Heartbeat"
             since: since.map(at),
         };
         let pattern = serde_json::json!({"n": {"$gte": 2}});
-        let found = backlog
+        let NoCallFailed::Arrived(found) = backlog
             .find_unwanted(
                 &Want {
                     contains: Some(&pattern),
@@ -3863,7 +4434,10 @@ call = "Heartbeat"
                 at(0),
                 at(25),
             )
-            .unwrap();
+            .unwrap()
+        else {
+            panic!("expected the matching CALL");
+        };
         assert_eq!((found.action.as_str(), found.after_ms), ("B", 20));
         // The window ends before the third CALL.
         assert!(
@@ -3871,7 +4445,7 @@ call = "Heartbeat"
                 .find_unwanted(&want(Some(21)), at(21), at(25))
                 .is_none()
         );
-        let (second, received) = backlog.take(&want(Some(15))).unwrap();
+        let (second, received, _) = backlog.take(&want(Some(15))).unwrap();
         assert_eq!(second["n"], 2);
         assert_eq!(received, at(20));
         assert_eq!(backlog.take(&want(Some(15))).unwrap().0["n"], 3);
@@ -4046,6 +4620,30 @@ call = "Heartbeat"
         let backlog = Backlog::new(&script);
         assert_eq!(backlog.wanted.get("StatusNotification"), Some(&true));
         assert_eq!(backlog.wanted.get("BootNotification"), Some(&false));
+    }
+
+    #[test]
+    fn schema_checks_reject_malformed_input_without_copying_its_text() {
+        let script = Script::from_toml(
+            "name = 'incoming'\n[[steps]]\naction = 'wait_call'\ncall = 'BootNotification'\n",
+        )
+        .unwrap();
+        let malformed = CsmsEvent::Malformed {
+            station: "CP-1".to_owned(),
+            text: "private frame body".to_owned(),
+        };
+        let unchecked = Backlog::new(&script);
+        unchecked.record(malformed.clone());
+        assert!(unchecked.take_finding().is_none());
+        let checked = Backlog::new(&Script {
+            check_schemas: true,
+            ..script
+        });
+        checked.record(malformed);
+        let finding = checked.take_finding().unwrap();
+        assert!(finding.reason.contains("CP-1"));
+        assert!(finding.reason.contains("malformed"));
+        assert!(!format!("{finding:?}").contains("private frame body"));
     }
 
     #[test]
