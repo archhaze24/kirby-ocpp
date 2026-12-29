@@ -1,6 +1,6 @@
 //! Engine behavior with OCPP 2.0.1 stations.
 
-use kirby_csms_core::{CsmsEvent, Fault, Reply, Scope};
+use kirby_csms_core::{CsmsEvent, Fault, Protocol, Reply, Scope};
 use kirby_ocpp_core::ocpp::v2::messages::{Reset, ResetRequest};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
@@ -458,6 +458,40 @@ async fn a_reconnect_on_the_same_protocol_keeps_the_state() {
     let state = second.wait_state(&csms, |_| true).await;
     assert_eq!(state.vendor_model(), Some(("V-1", "M-1")));
     assert!(state.v2.is_some());
+    csms.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_accepted_boot_belongs_to_one_connection_and_protocol() {
+    let csms = start(|_| {}).await;
+    let id = "CP-1";
+    let mut first = Client::connect(&csms, id, V201).await;
+    result_of(first.call("BootNotification", boot_payload()).await);
+    first
+        .wait_state(&csms, |_| csms.accepted_boot(id, Protocol::V201).is_some())
+        .await;
+    assert!(csms.accepted_boot(id, Protocol::V21).is_none());
+    let mut next = Client::connect(&csms, id, V201).await;
+    result_of(next.call("Heartbeat", json!({})).await);
+    assert!(csms.state(id).unwrap().boot.is_some());
+    assert!(csms.accepted_boot(id, Protocol::V201).is_none());
+    result_of(next.call("BootNotification", boot_payload()).await);
+    next.wait_state(&csms, |_| csms.accepted_boot(id, Protocol::V201).is_some())
+        .await;
+    csms.inject(Fault::call_error("BootNotification"));
+    let error = next.call("BootNotification", boot_payload()).await;
+    assert!(matches!(error, kirby_csms_core::Frame::CallError { .. }));
+    assert!(csms.accepted_boot(id, Protocol::V201).is_none());
+    result_of(next.call("BootNotification", boot_payload()).await);
+    next.wait_state(&csms, |_| csms.accepted_boot(id, Protocol::V201).is_some())
+        .await;
+    csms.respond("BootNotification", |_| {
+        Reply::Result(json!({"status":"Rejected","currentTime": at(1), "interval":60}))
+    });
+    let answer = result_of(next.call("BootNotification", boot_payload()).await);
+    assert_eq!(answer["status"], "Rejected");
+    next.wait_state(&csms, |_| csms.accepted_boot(id, Protocol::V201).is_none())
+        .await;
     csms.shutdown().await;
 }
 

@@ -77,7 +77,7 @@ pub(super) fn palette(f: &mut Frame<'_>, app: &App, p: &Palette, area: Rect) {
 
 /// `▲ N more` on the top border and `▼ N more` on the bottom border of the popup `rect`,
 /// right-aligned; nothing for a count of zero.
-fn border_markers(f: &mut Frame<'_>, rect: Rect, above: usize, below: usize) {
+pub(super) fn border_markers(f: &mut Frame<'_>, rect: Rect, above: usize, below: usize) {
     use kirby_ocpp_tui::ui::{more_above, more_below};
     if rect.width < 4 || rect.height < 2 {
         return;
@@ -107,10 +107,16 @@ fn field_value(fl: &Field, w: usize, focused: bool, secret: bool) -> (String, Op
             // Nothing to choose: the value without the arrows.
             return (cur.to_owned(), None);
         }
-        (
-            format!("◀ {cur} ▶  ({}/{})", fl.option + 1, fl.options.len()),
-            None,
-        )
+        let short = format!("◀ {cur} ▶");
+        let full = format!("{short}  ({}/{})", fl.option + 1, fl.options.len());
+        let value = if width(&full) <= w {
+            full
+        } else if width(&short) <= w {
+            short
+        } else {
+            truncate(cur, w)
+        };
+        (value, None)
     } else {
         let (shown, col) = if secret {
             fl.input.masked().window(w)
@@ -179,50 +185,61 @@ pub(super) fn form_columns(form: &Form, area_width: u16) -> (u16, usize, usize) 
 pub(super) fn form(f: &mut Frame<'_>, form: &Form, area: Rect) {
     let (width_cells, label_w, note_w) = form_columns(form, area.width);
     let inner_w = usize::from(width_cells.saturating_sub(2));
-    // Hidden fields are neither drawn nor given a row.
-    let notes: Vec<Vec<(String, bool)>> = form
-        .fields
-        .iter()
-        .enumerate()
-        .map(|(i, fl)| {
-            if fl.is_hidden() {
-                Vec::new()
-            } else {
-                field_notes(fl, form.is_secret(i), i == form.focus, note_w)
-            }
-        })
-        .collect();
-    let row_count = |i: usize, fl: &Field| {
-        if fl.is_hidden() {
-            0
-        } else {
-            1 + notes.get(i).map_or(0, Vec::len)
-        }
-    };
     let form_error: Vec<String> = form
         .error
         .as_deref()
         .map(|e| wrap_text(&sanitize(e), inner_w.max(1), 3))
         .unwrap_or_default();
-    let rows: usize = form
+    let mut fields: Vec<_> = form
         .fields
         .iter()
         .enumerate()
-        .map(|(i, fl)| row_count(i, fl))
-        .sum::<usize>()
-        + form_error.len();
-    let h = u16::try_from(rows + 2).unwrap_or(u16::MAX).min(area.height);
-    let rect = centered(area, width_cells, h);
-    let inner = popup(f, rect, &sanitize(&form.title));
-    let value_w = usize::from(inner.width).saturating_sub(label_w).max(1);
-    let mut y = inner.y;
-    for (i, fl) in form.fields.iter().enumerate() {
-        if y >= inner.y + inner.height {
-            break;
+        .filter(|(_, fl)| !fl.is_hidden())
+        .map(|(i, fl)| {
+            let notes = field_notes(fl, form.is_secret(i), i == form.focus, note_w);
+            (i, fl, notes)
+        })
+        .collect();
+    // Keep the footer and any request error visible. Drop blank lines before hiding fields.
+    let room = usize::from(area.height.saturating_sub(4)).saturating_sub(form_error.len());
+    let mut rows: usize = fields.iter().map(|(_, _, notes)| 1 + notes.len()).sum();
+    if rows > room {
+        for (_, _, notes) in &mut fields {
+            notes.retain(|(text, _)| !text.is_empty());
         }
-        if fl.is_hidden() {
+        rows = fields.iter().map(|(_, _, notes)| 1 + notes.len()).sum();
+    }
+    let h = u16::try_from(rows.min(room) + form_error.len() + 2).unwrap_or(u16::MAX);
+    let rect = centered(area, width_cells, h);
+    let mut start = 0;
+    let mut used = 0;
+    for (index, (i, _, notes)) in fields.iter().enumerate().rev() {
+        if *i > form.focus {
             continue;
         }
+        used += 1 + notes.len();
+        if used > room && *i < form.focus {
+            start = index + 1;
+            break;
+        }
+    }
+    let title_room = if start > 0 {
+        inner_w.saturating_sub(12)
+    } else {
+        inner_w
+    };
+    let inner = popup(f, rect, &truncate(&sanitize(&form.title), title_room));
+    let value_w = usize::from(inner.width).saturating_sub(label_w).max(1);
+    let mut y = inner.y;
+    let bottom = inner
+        .bottom()
+        .saturating_sub(u16::try_from(form_error.len()).unwrap_or_default());
+    let mut below = fields.len().saturating_sub(start);
+    for (i, fl, notes) in fields.into_iter().skip(start) {
+        if y >= bottom {
+            break;
+        }
+        below -= 1;
         let focused = i == form.focus;
         let (value, cursor) = field_value(fl, value_w, focused, form.is_secret(i));
         let label_style = if focused {
@@ -241,11 +258,11 @@ pub(super) fn form(f: &mut Frame<'_>, form: &Form, area: Rect) {
             f.set_cursor_position(Position::new(x.min(inner.right().saturating_sub(1)), y));
         }
         y += 1;
-        for (text, is_error) in notes.get(i).map(Vec::as_slice).unwrap_or_default() {
-            if y >= inner.y + inner.height {
+        for (text, is_error) in notes {
+            if y >= bottom {
                 break;
             }
-            let style = if *is_error {
+            let style = if is_error {
                 Style::new().fg(Color::Red)
             } else {
                 dim()
@@ -270,6 +287,7 @@ pub(super) fn form(f: &mut Frame<'_>, form: &Form, area: Rect) {
         );
         y += 1;
     }
+    border_markers(f, rect, start, below);
 }
 
 pub(super) fn confirm(f: &mut Frame<'_>, c: &Confirm, area: Rect) {

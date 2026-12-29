@@ -99,6 +99,8 @@ pub enum Mode {
     Form(Box<Form>),
     Confirm(Confirm),
     Results(ResultsList),
+    /// The latest device model report of the selected station.
+    Report(Box<crate::report::ReportView>),
     /// The commands waiting for an answer; the index is the selected row.
     Pending(usize),
 }
@@ -283,6 +285,8 @@ pub struct App {
     pub upstream_failures: u64,
     last_upstream_notice: Option<DateTime<Utc>>,
     next_request_id: i32,
+    /// Whether the local server can sign a CSR.
+    pub(crate) signing_ca: bool,
     /// The last `SignCertificate` of each station and what followed it.
     pub(crate) csr: crate::csr::CsrTracker,
 }
@@ -463,6 +467,7 @@ impl App {
             upstream_failures: 0,
             last_upstream_notice: None,
             next_request_id: 1,
+            signing_ca: false,
             csr: crate::csr::CsrTracker::default(),
         }
     }
@@ -782,6 +787,13 @@ impl App {
         }
     }
 
+    pub(crate) fn transaction_count(&self) -> usize {
+        self.state.as_ref().map_or(0, |s| {
+            s.v2.as_ref()
+                .map_or(s.transactions.len(), |v2| v2.transactions.len())
+        })
+    }
+
     /// Opens the detail popup for a transaction, newest first.
     pub fn open_transaction_detail(&mut self, index: usize) {
         let Some(state) = self.state.as_ref() else {
@@ -1014,6 +1026,7 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
         }
         Msg::Rules(rules) => app.rules = rules,
     }
+    crate::report::sync(app);
     fx
 }
 

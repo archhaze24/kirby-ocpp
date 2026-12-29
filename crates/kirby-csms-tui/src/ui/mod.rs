@@ -5,6 +5,7 @@ pub mod layout;
 mod logsum;
 mod overlays;
 mod panes;
+mod report;
 
 use kirby_ocpp_tui::app::NoticeLevel;
 use kirby_ocpp_tui::text::{sanitize, truncate};
@@ -21,6 +22,7 @@ use ratatui::widgets::{Block, Clear, Paragraph};
 use crate::actions::ScopedRule;
 use crate::app::{App, ConfirmAction, Focus, Mode};
 
+pub(crate) use details::overview;
 pub use layout::WIDE;
 pub const MIN_SIZE: (u16, u16) = (24, 8);
 
@@ -279,7 +281,13 @@ fn hints(app: &App) -> Vec<(&'static str, &'static str)> {
                 ]);
             }
             if app.focus == Focus::Details {
-                v.push(("Enter", "transaction"));
+                if app.transaction_count() > 0 {
+                    v.push(("Enter", "transaction"));
+                }
+                v.push(("o", "overview"));
+            }
+            if app.focus != Focus::Log && crate::report::latest(app).is_some() {
+                v.push(("v", "report"));
             }
             v.extend([("↑↓", "move"), ("←→", "pane")]);
             // `/` narrows the focused pane; the log pane already lists `s` for the same thing.
@@ -304,6 +312,17 @@ fn hints(app: &App) -> Vec<(&'static str, &'static str)> {
         }
         Mode::Confirm(_) => vec![("y", "yes"), ("any other key", "cancel")],
         Mode::Results(_) => vec![("Enter", "open"), ("↑↓", "choose"), ("Esc", "close")],
+        Mode::Report(view) if view.editing => vec![("Enter", "keep"), ("Esc", "clear")],
+        Mode::Report(view) if view.detail.is_some() => {
+            vec![("Esc", "back"), ("↑↓", "scroll"), ("c", "copy")]
+        }
+        Mode::Report(_) => vec![
+            ("/", "filter"),
+            ("Enter", "detail"),
+            ("Esc", "close"),
+            ("↑↓", "move"),
+            ("PgUp/PgDn", "page"),
+        ],
         Mode::Pending(_) => vec![("x", "cancel"), ("↑↓", "choose"), ("Esc", "close")],
     }
 }
@@ -349,21 +368,12 @@ fn overlay(f: &mut Frame<'_>, app: &App, area: Rect) {
         Mode::Help(state) => {
             kirby_ocpp_tui::help::draw(f, area, &crate::help::sections(app), state);
         }
-        Mode::Detail(d) => {
-            let rows = detail_rows(&d.lines, area.width);
-            let rect = centered(
-                area,
-                area.width.saturating_sub(4),
-                content_height(area.height, rows.len()),
-            );
-            let inner = popup(f, rect, &sanitize(&d.title));
-            let lines: Vec<Line<'_>> = rows
-                .iter()
-                .skip(visible_scroll(d.scroll, rows.len(), inner.height))
-                .take(usize::from(inner.height))
-                .map(|l| Line::raw(truncate(l, usize::from(inner.width))))
-                .collect();
-            f.render_widget(Paragraph::new(lines), inner);
+        Mode::Detail(d) => detail(f, d, area),
+        Mode::Report(view) => {
+            report::draw(f, view, area);
+            if let Some(d) = &view.detail {
+                detail(f, d, area);
+            }
         }
         Mode::Palette(p) => overlays::palette(f, app, p, area),
         Mode::Form(form) => overlays::form(f, form, area),
@@ -386,6 +396,44 @@ fn overlay(f: &mut Frame<'_>, app: &App, area: Rect) {
     }
 }
 
+fn detail(f: &mut Frame<'_>, d: &kirby_ocpp_tui::app::Detail, area: Rect) {
+    let rows = detail_rows(&d.lines, area.width);
+    let rect = centered(
+        area,
+        area.width.saturating_sub(4),
+        content_height(area.height, rows.len()),
+    );
+    // Clear the margins too so stray cells of the pane behind the detail stay hidden.
+    f.render_widget(
+        Clear,
+        Rect {
+            y: rect.y,
+            height: rect.height,
+            ..area
+        },
+    );
+    let start = visible_scroll(d.scroll, rows.len(), rect.height.saturating_sub(2));
+    let w = usize::from(rect.width.saturating_sub(2));
+    let marker = kirby_ocpp_tui::text::width(&kirby_ocpp_tui::ui::more_above(start)) + 2;
+    let (above, title_width) = if start > 0 && w >= marker + 8 {
+        (start, w - marker)
+    } else {
+        (0, w)
+    };
+    let inner = popup(f, rect, &truncate(&sanitize(&d.title), title_width));
+    let lines: Vec<Line<'_>> = rows
+        .iter()
+        .skip(start)
+        .take(usize::from(inner.height))
+        .map(|l| Line::raw(truncate(l, usize::from(inner.width))))
+        .collect();
+    let below = rows.len().saturating_sub(start + lines.len());
+    f.render_widget(Paragraph::new(lines), inner);
+    overlays::border_markers(f, rect, above, below);
+}
+
+#[cfg(test)]
+mod report_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 

@@ -4,7 +4,7 @@
 use crossterm::event::KeyCode;
 
 use super::tests::{app_v2, loaded, render, tx2};
-use crate::app::{App, Focus, Mode};
+use crate::app::{App, Effect, Focus, Mode};
 use crate::tests::press;
 
 fn many_transactions(app: &mut App, count: usize) {
@@ -63,6 +63,93 @@ fn the_details_pane_gets_most_of_a_small_terminal_and_starts_with_a_summary() {
         screen.contains("1 connector \u{b7} 1 tx \u{b7} 7.2 kW"),
         "{screen}"
     );
+}
+
+#[test]
+fn large_stations_show_evses_in_numeric_order_and_offer_the_report() {
+    let mut app = sized(app_v2(), 80, 24);
+    let v2 = app.state.as_mut().unwrap().v2.as_mut().unwrap();
+    v2.transactions.clear();
+    let template = v2.evses.get(&1).unwrap().clone();
+    for id in 2..=64 {
+        v2.evses.insert(id, template.clone());
+    }
+    let screen = render(&app, 80, 24);
+    let second = screen.lines().filter(|l| l.contains("Occupied")).nth(1);
+    assert!(second.is_some_and(|l| l.contains("2/1")), "{screen}");
+    assert!(screen.contains("v report"), "{screen}");
+    press(&mut app, KeyCode::Right);
+    let screen = render(&app, 80, 24);
+    assert!(!screen.contains("Enter transaction"), "{screen}");
+    press(&mut app, KeyCode::Enter);
+    assert!(
+        app.notice
+            .as_ref()
+            .is_some_and(|n| n.text.contains("no transactions"))
+    );
+}
+
+#[test]
+fn overview_lists_the_last_connector_and_keeps_transaction_selection() {
+    let mut app = sized(app_v2(), 80, 24);
+    let v2 = app.state.as_mut().unwrap().v2.as_mut().unwrap();
+    let template = v2.evses.get(&1).unwrap().clone();
+    for id in 2..=64 {
+        v2.evses.insert(id, template.clone());
+    }
+    press(&mut app, KeyCode::Right);
+    press(&mut app, KeyCode::End);
+    assert!(render(&app, 80, 24).contains("o overview"));
+    press(&mut app, KeyCode::Char('?'));
+    assert!(render(&app, 80, 24).contains("all connectors"));
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('o'));
+    let screen = render(&app, 80, 24);
+    for expected in [
+        "Overview",
+        "64 EVSEs",
+        "report #7",
+        "PowerUp",
+        "1/1",
+        "Occupied",
+        "▼",
+    ] {
+        assert!(screen.contains(expected), "{expected} in {screen}");
+    }
+    let first = line_with(&screen, "64 EVSEs");
+    assert!(
+        first.starts_with("  │") && first.ends_with('│'),
+        "{first:?}"
+    );
+    for (w, h) in [(24, 8), (40, 12), (80, 24), (160, 40)] {
+        app.size = (w, h);
+        press(&mut app, KeyCode::End);
+        let screen = render(&app, w, h);
+        assert!(screen.contains("64/1"), "{screen}");
+        if w >= 40 {
+            assert!(line_with(&screen, "Overview").contains('▲'), "{screen}");
+        }
+        press(&mut app, KeyCode::Home);
+        assert!(render(&app, w, h).contains("64 EVSEs"));
+    }
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.focus, Focus::Details);
+    assert_eq!(app.transaction_selection, 1);
+    assert!(matches!(app.mode, Mode::Normal));
+}
+
+#[test]
+fn overview_sanitizes_legacy_connector_info_for_display_and_copy() {
+    let mut app = sized(loaded(), 80, 24);
+    let state = app.state.as_mut().unwrap();
+    state.connectors.get_mut(&1).unwrap().info = Some("plug\x1bged".into());
+    press(&mut app, KeyCode::Right);
+    press(&mut app, KeyCode::Char('o'));
+    let screen = render(&app, 80, 24);
+    assert!(screen.contains("plug·ged"), "{screen}");
+    let effects = press(&mut app, KeyCode::Char('c'));
+    assert!(matches!(&effects[..], [Effect::Copy { text, .. }]
+        if text.contains("plug·ged") && text.contains("NoError") && !text.contains('\x1b')));
 }
 
 #[test]

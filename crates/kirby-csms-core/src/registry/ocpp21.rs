@@ -219,10 +219,11 @@ const NEW_CSMS_ACTIONS: [ActionSpec; 15] = [
                 field("timestamp", "timestamp", FieldType::Timestamp, true),
                 "when the signal takes effect",
             ),
-            with_hint(
-                json("signal", "signal", true),
-                "a whole number, may be negative",
-            ),
+            FieldSpec {
+                min: Some(i32::MIN),
+                hint: "a whole number, may be negative",
+                ..number("signal", "signal", true)
+            },
         ],
     ),
     action(

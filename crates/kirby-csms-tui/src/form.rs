@@ -69,7 +69,7 @@ pub enum FieldKind {
     /// A `csChargingProfiles` object checked as part of `SetChargingProfile` (connector in
     /// field 0).
     ProfileJson,
-    /// A JSON object, checked only while the fault kind in field 1 is `invalid_payload`.
+    /// A temporary CALLRESULT, checked according to the selected fault kind.
     FaultJson,
     /// Optional configuration keys separated by commas or spaces.
     KeyList,
@@ -124,13 +124,12 @@ pub struct Field {
     /// one running transaction); without this flag it is hidden and skipped.
     pub keep_single: bool,
     /// A plain text field holds a prefilled value nobody touched: the first printable key (or
-    /// a paste) replaces it; a cursor key or Backspace keeps it for editing. Never set for a
-    /// JSON payload, whose template stays.
+    /// a paste) replaces it. Cursor keys or Backspace keep it for editing. A fault's empty
+    /// object can be replaced this way. Request templates stay in place.
     pub fresh: bool,
     /// What was typed on a selector since another key last ended the run.
     pub typed: String,
-    /// The registry condition of the field does not hold (a `SetDERControl` object of another
-    /// control type): the form neither draws, focuses, checks nor sends it.
+    /// The current selection hides this field and excludes it from validation and submission.
     pub inactive: bool,
 }
 
@@ -178,7 +177,8 @@ impl Field {
             values: Vec::new(),
             touched: false,
             keep_single: false,
-            fresh: replaces_on_typing(kind, value),
+            fresh: replaces_on_typing(kind, value)
+                || (kind == FieldKind::FaultJson && value == "{}"),
             typed: String::new(),
             inactive: false,
         }
@@ -248,14 +248,16 @@ pub enum FaultKind {
     Silence,
     Close,
     InvalidPayload,
+    Result,
 }
 
 impl FaultKind {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::CallError,
         Self::Silence,
         Self::Close,
         Self::InvalidPayload,
+        Self::Result,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -264,7 +266,16 @@ impl FaultKind {
             Self::Silence => "silence",
             Self::Close => "close",
             Self::InvalidPayload => "invalid_payload",
+            Self::Result => "result",
         }
+    }
+
+    fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.name() == name)
+    }
+
+    const fn needs_payload(self) -> bool {
+        matches!(self, Self::Result | Self::InvalidPayload)
     }
 }
 
@@ -369,6 +380,8 @@ pub struct Form {
     /// The payload a `Raw` form last prefilled for its action (empty when none); another
     /// action's template replaces it only while the payload still equals it.
     template: String,
+    /// Keep a recognized credential masked while an edit leaves its JSON incomplete.
+    mask_fault: bool,
 }
 
 fn names<I, S>(items: I) -> Vec<String>
@@ -440,6 +453,7 @@ impl Form {
             spec: None,
             lead: 0,
             template: String::new(),
+            mask_fault: false,
         };
         form.validate_all();
         form.error = None;
@@ -1241,7 +1255,7 @@ impl Form {
                 Field::select("action", actions),
                 Field::select("kind", names(FaultKind::ALL.iter().map(|k| k.name()))),
                 Field::new("times", FieldKind::Times, "1"),
-                Field::new("payload (invalid_payload only)", FieldKind::FaultJson, "{}"),
+                Field::new("CALLRESULT payload (JSON)", FieldKind::FaultJson, "{}"),
                 Field::new(STATION_LABEL, FieldKind::Station, ""),
             ],
         );
@@ -1277,7 +1291,7 @@ impl Form {
                 Field::select("action", names(station_actions())),
                 Field::select("kind", names(FaultKind::ALL.iter().map(|k| k.name()))),
                 Field::new("times", FieldKind::Times, "1"),
-                Field::new("payload (invalid_payload only)", FieldKind::FaultJson, "{}"),
+                Field::new("CALLRESULT payload (JSON)", FieldKind::FaultJson, "{}"),
                 Field::new(STATION_LABEL, FieldKind::Station, ""),
             ],
         )
@@ -1395,6 +1409,9 @@ impl Form {
     }
 
     fn after_edit(&mut self) {
+        if self.lead == 1 && self.focus == 0 {
+            self.refresh_actions();
+        }
         if let Some(i) = self.dependent() {
             self.validate_field(i);
         }
@@ -1414,9 +1431,6 @@ impl Form {
                     self.validate_field(i);
                 }
             }
-        }
-        if self.lead == 1 && self.focus == 0 {
-            self.refresh_actions();
         }
         if self.focus == 0 {
             self.swap_template();
@@ -1494,8 +1508,9 @@ impl Form {
         let fault_kind = self
             .fields
             .get(self.lead + 1)
-            .and_then(|f| f.chosen())
-            .map(str::to_owned);
+            .and_then(Field::chosen)
+            .and_then(FaultKind::parse);
+        let fault_protocol = self.chosen_protocol();
         let form_kind = self.kind;
         let protocol = self.protocol;
         // Whether a registry field must be filled: always when required, else while its
@@ -1555,11 +1570,21 @@ impl Form {
             ),
             FieldKind::ProfileJson => validate_profile(f.input.text(), &connector_text),
             FieldKind::FaultJson => {
-                if fault_kind.as_deref() == Some(FaultKind::InvalidPayload.name()) {
-                    json_object(f.input.text()).err()
+                f.inactive = !fault_kind.is_some_and(FaultKind::needs_payload);
+                f.hint = if fault_kind == Some(FaultKind::Result) {
+                    "Use the response schema of the selected action."
                 } else {
-                    None
-                }
+                    "Any JSON value except null. Skips schema validation."
+                };
+                fault_kind.filter(|k| k.needs_payload()).and_then(|kind| {
+                    fault_payload_error(
+                        kind,
+                        fault_protocol.as_deref(),
+                        action.as_deref().unwrap_or_default(),
+                        &text,
+                        &mut self.mask_fault,
+                    )
+                })
             }
             FieldKind::Station => station_error(&text),
             FieldKind::KeyList => validate_keys(&text),
@@ -1595,7 +1620,7 @@ impl Form {
         if f.input.text().len() < INPUT_CAP {
             f.capped = false;
         }
-        if f.capped {
+        if f.capped && !f.inactive {
             f.error = Some(match f.error.take() {
                 Some(e) => format!("{CAP_NOTICE}; {e}"),
                 None => CAP_NOTICE.to_owned(),
@@ -1616,9 +1641,11 @@ impl Form {
             .map(str::to_owned)
     }
 
-    /// Whether field `i` holds a secret that is drawn as `*`: the value of a
-    /// ChangeConfiguration whose key is a secret one (`AuthorizationKey`).
+    /// Hide credentials in configuration changes and temporary CALLRESULT payloads.
     pub fn is_secret(&self, i: usize) -> bool {
+        if self.kind == FormKind::Fault {
+            return self.mask_fault && i == self.lead + 3;
+        }
         self.kind == FormKind::ChangeConfiguration
             && i == 1
             && self
@@ -1823,11 +1850,8 @@ impl Form {
             }
             FormKind::Fault => {
                 let at = self.lead;
-                let kind = FaultKind::ALL
-                    .iter()
-                    .copied()
-                    .find(|k| Some(k.name()) == chosen(at + 1).as_deref())?;
-                let payload = if kind == FaultKind::InvalidPayload {
+                let kind = FaultKind::parse(&chosen(at + 1)?)?;
+                let payload = if kind.needs_payload() {
                     serde_json::from_str(self.fields.get(at + 3)?.input.text()).ok()?
                 } else {
                     Value::Null
@@ -1999,6 +2023,55 @@ fn json_object(text: &str) -> Result<Value, String> {
     }
 }
 
+/// A global result may reach any version that supports the action. Keep the payload
+/// and schema diagnostics out of notices since they can contain sensitive data.
+fn fault_payload_error(
+    kind: FaultKind,
+    selected: Option<&str>,
+    action: &str,
+    text: &str,
+    masked: &mut bool,
+) -> Option<String> {
+    let Ok(payload) = serde_json::from_str::<Value>(text) else {
+        *masked =
+            !text.is_empty() && (*masked || text.to_ascii_lowercase().contains("authorizationkey"));
+        return Some("Enter valid JSON.".into());
+    };
+    let mut redacted = payload.clone();
+    kirby_ocpp_core::ocpp::frame::redact_payload(&mut redacted);
+    *masked = redacted != payload;
+    if kind == FaultKind::InvalidPayload {
+        return payload
+            .is_null()
+            .then(|| "Enter a JSON value other than null.".into());
+    }
+    if !payload.is_object() {
+        return Some("Enter a JSON object for result.".into());
+    }
+    for token in registry::protocols().filter(|token| {
+        selected.map_or_else(
+            || registry::is_station_action(token, action),
+            |s| s == *token,
+        )
+    }) {
+        let Some(protocol) = Protocol::from_token(token) else {
+            return Some("Select a supported protocol.".into());
+        };
+        let Ok(schemas) = SchemaRegistry::for_protocol(protocol) else {
+            return Some(format!("Cannot load the {token} schemas."));
+        };
+        if schemas.validate_response(action, &payload).is_err() {
+            let hint = if selected.is_none() {
+                " Select one protocol."
+            } else {
+                ""
+            };
+            return Some(format!("Invalid {token} {action} response.{hint}"));
+        }
+    }
+    None
+}
+
 /// `None` when `text` is a JSON object that satisfies the request schema of `action` in
 /// `protocol`.
 fn validate_request(protocol: Protocol, text: &str, action: &str) -> Option<String> {
@@ -2118,8 +2191,11 @@ fn spec_text_error(spec: &registry::FieldSpec, required: bool, raw: &str) -> Opt
         return required.then(|| "required".to_owned());
     }
     match spec.ty {
-        registry::FieldType::Integer => (!matches!(text.parse::<i32>(), Ok(n) if n >= 0))
-            .then(|| "a whole number, 0 or more".to_owned()),
+        registry::FieldType::Integer => {
+            let min = spec.min.unwrap_or(0);
+            (!matches!(text.parse::<i32>(), Ok(n) if n >= min))
+                .then(|| format!("a whole number from {min} to {}", i32::MAX))
+        }
         registry::FieldType::Timestamp => DateTime::parse_from_rfc3339(text)
             .err()
             .map(|_| "a time like 2026-01-31T12:00:00Z".to_owned()),
@@ -2429,7 +2505,7 @@ mod tests {
     }
 
     #[test]
-    fn fault_payload_matters_only_for_invalid_payload() {
+    fn fault_payload_is_ignored_for_call_error_and_required_for_invalid_payload() {
         let mut f = Form::fault();
         f.focus = 3;
         clear(&mut f);

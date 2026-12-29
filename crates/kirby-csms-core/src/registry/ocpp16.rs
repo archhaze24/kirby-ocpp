@@ -14,6 +14,7 @@ const fn field(
         name,
         label,
         ty,
+        min: None,
         choices: &[],
         default: None,
         required,
@@ -27,7 +28,10 @@ const fn text(name: &'static str, label: &'static str, required: bool) -> FieldS
 }
 
 const fn number(name: &'static str, label: &'static str, required: bool) -> FieldSpec {
-    field(name, label, FieldType::Integer, required)
+    FieldSpec {
+        min: Some(0),
+        ..field(name, label, FieldType::Integer, required)
+    }
 }
 
 const fn time(name: &'static str, label: &'static str, required: bool) -> FieldSpec {

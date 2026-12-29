@@ -169,7 +169,7 @@ fn credentials(request: &Request) -> Option<(Vec<u8>, Vec<u8>)> {
 }
 
 /// Compares without stopping at the first difference (the length is compared too).
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     let mut diff = a.len() ^ b.len();
     for i in 0..a.len().max(b.len()) {
         let left = a.get(i).copied().unwrap_or(0);

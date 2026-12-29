@@ -2,7 +2,7 @@
 //! power, cost and the OCPP 2.1 settings, at 80x24 and wide.
 
 use crossterm::event::KeyCode;
-use kirby_csms_core::{TransactionStatus, Tx2Record, TxCost, TxLimit};
+use kirby_csms_core::{InferredStop, TransactionStatus, Tx2Record, TxCost, TxLimit};
 use kirby_ocpp_core::ocpp::v2::types::StopReason;
 
 use super::tests::{app_v2_on, render, tx2};
@@ -99,6 +99,43 @@ fn the_popup_of_a_running_2_1_transaction_shows_tariff_limit_cost_and_priority()
     let screen = render(&app, 80, 24);
     assert!(screen.contains("Delivered"), "{screen}");
     assert!(screen.contains("Cost        3.20 EUR"), "{screen}");
+}
+
+#[test]
+fn transaction_details_explain_an_inferred_stop() {
+    for (width, height) in [(80, 24), (120, 35)] {
+        for (cause, reason) in [
+            (InferredStop::Available, "connector status Available"),
+            (
+                InferredStop::NewTransaction,
+                "a new transaction on this connector",
+            ),
+        ] {
+            let mut app = super::tests::loaded();
+            let tx = &mut app.state.as_mut().unwrap().transactions[0];
+            tx.status = TransactionStatus::Stopped;
+            tx.inferred_stop = Some(cause);
+            app.open_transaction_detail(0);
+            let text = render(&app, width, height);
+            assert!(
+                text.contains(&format!("end inferred from {reason}")),
+                "{text}"
+            );
+        }
+
+        let (running, mut ended) = running_and_ended();
+        ended.stopped_reason = None;
+        ended.inferred_stop = Some(InferredStop::NewTransaction);
+        let mut app = app_with(running, ended, width, height);
+        app.open_transaction_detail(1);
+        let text = render(&app, width, height);
+        assert!(
+            text.contains("end inferred from a new transaction on this EVSE"),
+            "{text}"
+        );
+        assert!(text.contains("(last reported)"), "{text}");
+        assert!(!text.contains("(final)"), "{text}");
+    }
 }
 
 #[test]
@@ -226,15 +263,26 @@ fn a_cost_without_a_currency_is_the_number_alone() {
 }
 
 #[test]
+fn summary_does_not_show_a_partial_cost_for_active_transactions() {
+    let (running, _) = running_and_ended();
+    let mut other = tx2("run-2", Some(1), "TOK-2");
+    other.evse = Some(2);
+    let app = app_with(running, other, 80, 24);
+    let screen = render(&app, 80, 24);
+    assert!(screen.contains("2 tx"), "{screen}");
+    assert!(!screen.contains("cost 3.20 EUR"), "{screen}");
+}
+
+#[test]
 fn the_running_cost_needs_one_currency() {
     let a = cost("EUR", 1.0, 1.5);
     let b = cost("EUR", 2.0, 2.5);
     let c = cost("USD", 2.0, 2.5);
     assert_eq!(
-        txview::running_cost([&a, &b].into_iter()).as_deref(),
+        txview::running_cost([Some(&a), Some(&b)].into_iter()).as_deref(),
         Some("4.00 EUR")
     );
-    assert_eq!(txview::running_cost([&a, &c].into_iter()), None);
+    assert_eq!(txview::running_cost([Some(&a), Some(&c)].into_iter()), None);
     assert_eq!(txview::running_cost(std::iter::empty()), None);
 }
 

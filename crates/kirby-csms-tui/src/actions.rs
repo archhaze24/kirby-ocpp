@@ -59,6 +59,7 @@ pub enum ActionId {
     Forget,
     CopyId,
     Results,
+    BrowseReport,
     /// The commands waiting for an answer, with a way to cancel one.
     PendingCalls,
     /// An entry of the action table of the selected station's protocol
@@ -143,7 +144,7 @@ pub const CATALOG: &[ActionDef] = &[
     def(
         ActionId::Fault,
         "Inject fault",
-        "CALLERROR, silence, close or invalid payload for the next calls",
+        "send a result, invalid payload or CALLERROR, stay silent or close the connection",
         Some('i'),
     ),
     def(
@@ -307,7 +308,13 @@ fn entries_for(table: &'static registry::ProtocolActions) -> Vec<ActionDef> {
             ocpp: Some(spec.name),
             protocol: table.protocol,
         });
-    remote.chain(local_entries()).collect()
+    let browse = def(
+        ActionId::BrowseReport,
+        "Browse report",
+        "filter the latest GetBaseReport or GetReport by variable, value or component",
+        Some('v'),
+    );
+    remote.chain([browse]).chain(local_entries()).collect()
 }
 
 /// The entries that are not OCPP actions: the same for every protocol.
@@ -371,6 +378,7 @@ const PALETTE_ORDER: &[&str] = &[
     // Configuration.
     "GetBaseReport",
     "GetReport",
+    "@report",
     "ClearCache",
     "GetLocalListVersion",
     "SendLocalList",
@@ -443,6 +451,7 @@ fn order_name(a: &ActionDef) -> &'static str {
         ActionId::ClearRules => "@clear-rules",
         ActionId::SecurityEvents => "@security",
         ActionId::Results => "@results",
+        ActionId::BrowseReport => "@report",
         ActionId::PendingCalls => "@pending",
         ActionId::Raw => "@raw",
         ActionId::CopyId => "@copy",
@@ -829,8 +838,12 @@ impl App {
     /// elsewhere is not available on a 1.6 station (or without a station). `None` for a key
     /// no table uses.
     pub fn unknown_key_notice(&self, c: char) -> Option<String> {
-        let (name, _) = KEYS_V201.iter().find(|(_, key)| *key == c)?;
-        let title = registry::csms_action("ocpp2.0.1", name).map_or(*name, |spec| spec.title);
+        let title = if c == 'v' {
+            "Browse report"
+        } else {
+            let (name, _) = KEYS_V201.iter().find(|(_, key)| *key == c)?;
+            registry::csms_action("ocpp2.0.1", name).map_or(*name, |spec| spec.title)
+        };
         match (self.selected.is_some(), self.offer()) {
             (false, _) => Some(format!("{title}: needs an OCPP 2.0.1 or 2.1 station")),
             (true, Offer::V16) => Some(format!("{title}: not available for OCPP 1.6 stations")),
@@ -1030,6 +1043,13 @@ impl App {
                 .as_ref()
                 .is_none_or(|s| s.security_events.is_empty())
                 .then(|| "no security events".to_owned()),
+            ActionId::BrowseReport => crate::report::latest(self).is_none().then(|| {
+                if connected {
+                    "no report yet. Press b to request GetBaseReport.".into()
+                } else {
+                    "no report for this disconnected station".into()
+                }
+            }),
             ActionId::Rule | ActionId::Fault | ActionId::CopyId | ActionId::PendingCalls => None,
             ActionId::RemoveRule => self
                 .rules
@@ -1190,11 +1210,17 @@ impl App {
                     &self.rules.scoped,
                 )));
             }
+            ActionId::BrowseReport => {
+                if let Some(report) = crate::report::latest(self) {
+                    self.mode = Mode::Report(Box::new(crate::report::ReportView::new(st, report)));
+                }
+            }
             ActionId::Fault => {
-                let form = match self.offer() {
-                    Offer::Table(table) => Form::fault_in(table.protocol),
-                    _ => Form::fault(),
-                };
+                let protocol = self
+                    .selected
+                    .as_deref()
+                    .map_or(crate::form::ALL_PROTOCOLS, |id| self.protocol_name(id));
+                let form = Form::fault_in(protocol);
                 self.mode = Mode::Form(Box::new(form));
             }
             ActionId::ClearRules => {
@@ -1263,6 +1289,11 @@ impl App {
                 station,
                 protocol: Some(protocol),
             } => {
+                let target = scope_text(&action, station.as_deref());
+                self.notify(
+                    NoticeLevel::Success,
+                    format!("fault {} x{times} for {target} [{protocol}]", kind.name()),
+                );
                 let scope = station
                     .map_or_else(Scope::global, Scope::station)
                     .protocol(protocol);

@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use crate::actions::{ActionId, CATALOG, ScopedRule};
 use crate::app::{App, Effect, Mode, Msg, update};
 use crate::command::{CmdOutcome, Command};
-use crate::form::{Form, StopChoice, Submitted};
+use crate::form::{FaultKind, Form, StopChoice, Submitted};
 use crate::tests::{app_with, info, press};
 
 /// Registered actions that have no palette entry (the raw call reaches them).
@@ -1207,12 +1207,116 @@ fn rule_and_fault_forms_pick_a_protocol_first() {
         fault.submit(),
         Some(Submitted::Fault { station: Some(s), .. }) if s == "CP-9"
     ));
-    // the payload only matters for invalid_payload
+    // invalid_payload still requires valid JSON
     fault.focus = 2;
     fault.handle_key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     assert_eq!(fault.fields[2].chosen(), Some("invalid_payload"));
     fault.fields[4].input = TextInput::new("nope");
     assert!(!fault.validate_all());
+    fault.fields[4].input = TextInput::new("null");
+    assert!(fault.submit().is_none());
+    fault.fields[4].input = TextInput::new("[1]");
+    assert!(
+        matches!(fault.submit(), Some(Submitted::Fault { kind: FaultKind::InvalidPayload, payload, .. }) if payload == json!([1]))
+    );
+}
+
+#[test]
+fn temporary_results_follow_the_action_and_protocol() {
+    let mut fault = Form::fault_in(V201);
+    assert!(fault.fields[4].is_hidden());
+    fault.fields[1].option = fault.fields[1]
+        .options
+        .iter()
+        .position(|a| a == "Authorize")
+        .unwrap();
+    fault.focus = 2;
+    fault.handle_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE));
+    assert!(!fault.fields[4].is_hidden());
+    for bad in [
+        "null",
+        "true",
+        "[]",
+        "{}",
+        r#"{"idTokenInfo":{"status":"sentinel"}}"#,
+    ] {
+        fault.fields[4].input = TextInput::new(bad);
+        assert!(fault.submit().is_none());
+        assert!(!fault.fields[4].error.as_ref().unwrap().contains("sentinel"));
+    }
+    let result = json!({"idTokenInfo":{"status":"Accepted"}});
+    fault.fields[4].input = TextInput::new(result.to_string());
+    assert!(matches!(fault.submit(), Some(Submitted::Fault {
+        kind: FaultKind::Result, payload, protocol: Some(p), ..
+    }) if p == V201 && payload == result));
+    fault.focus = 0;
+    fault.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+    assert!(fault.fields[4].error.as_ref().unwrap().contains("ocpp1.6"));
+    fault.fields[4].input = TextInput::new(r#"{"idTagInfo":{"status":"Accepted"}}"#);
+    assert!(fault.validate_all());
+    fault.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+    assert_eq!(fault.fields[0].chosen(), Some("(all)"));
+    assert!(
+        fault.fields[4]
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("ocpp2.0.1")
+    );
+    fault.focus = 1;
+    fault.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
+    assert_eq!(fault.fields[1].chosen(), Some("Heartbeat"));
+    assert!(
+        fault.fields[4]
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("Heartbeat")
+    );
+    fault.fields[4].input = TextInput::new(r#"{"currentTime":"2026-01-02T03:04:05Z"}"#);
+    assert!(matches!(
+        fault.submit(),
+        Some(Submitted::Fault {
+            kind: FaultKind::Result,
+            protocol: None,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn result_form_fits_and_defaults_to_the_selected_version() {
+    for (w, h) in [(80, 24), (120, 35)] {
+        let mut app = crate::ui::tests::loaded();
+        press(&mut app, KeyCode::Char('i'));
+        press(&mut app, KeyCode::Tab);
+        press(&mut app, KeyCode::Tab);
+        press(&mut app, KeyCode::Char('r'));
+        let text = crate::ui::tests::render(&app, w, h);
+        for expected in [
+            "ocpp1.6",
+            "result",
+            "CALLRESULT payload",
+            "Invalid ocpp1.6 Authorize",
+            "station (optional",
+        ] {
+            assert!(text.contains(expected), "{expected} in {text}");
+        }
+        press(&mut app, KeyCode::Tab);
+        press(&mut app, KeyCode::Tab);
+        update(
+            &mut app,
+            Msg::Paste(r#"{"key":"AuthorizationKey","value":"sentinel"}"#.into()),
+        );
+        for key in [KeyCode::Left, KeyCode::Backspace] {
+            press(&mut app, key);
+            let text = crate::ui::tests::render(&app, w, h);
+            assert!(
+                !text.contains("sentinel") && text.contains("*****"),
+                "{text}"
+            );
+        }
+    }
 }
 
 // ---- OCPP 2.1 stations ----------------------------------------------------------------
@@ -1950,6 +2054,22 @@ fn a_boolean_field_sends_a_json_boolean_and_an_optional_one_can_be_left_out() {
     form.fields[is_default].option = 1;
     let (_, payload) = sent(&mut form);
     assert_eq!(payload["isDefault"], true);
+}
+
+#[test]
+fn afrr_signal_accepts_only_signed_32_bit_integers() {
+    let mut app = station21();
+    let mut form = open_21(&mut app, "AFRRSignal");
+    for signal in [i32::MIN, -5, 0, i32::MAX] {
+        set(&mut form, "signal", &signal.to_string());
+        let (_, payload) = sent(&mut form);
+        assert_eq!(payload["signal"], signal);
+    }
+    for bad in ["-2147483649", "2147483648", "-1.2", "null", ""] {
+        set(&mut form, "signal", bad);
+        assert!(form.submit().is_none(), "{bad:?}");
+        assert!(form.fields[1].error.is_some(), "{bad:?}");
+    }
 }
 
 #[test]

@@ -22,6 +22,7 @@ mod csr;
 pub mod form;
 mod help;
 mod keys;
+mod report;
 mod txview;
 pub mod ui;
 
@@ -64,6 +65,8 @@ pub struct TuiOptions {
     pub web_url: Option<String>,
     /// Where stations are relayed (`--upstream`, shown with `<station id>` appended).
     pub upstream: Option<String>,
+    /// Whether this server has a signing CA for certificate requests.
+    pub signing_ca: bool,
 }
 
 impl Default for TuiOptions {
@@ -74,6 +77,7 @@ impl Default for TuiOptions {
             time: TimeMode::Utc,
             web_url: None,
             upstream: None,
+            signing_ca: false,
         }
     }
 }
@@ -181,9 +185,16 @@ fn fault_for(action: &str, kind: FaultKind, times: usize, payload: serde_json::V
         FaultKind::CallError => Fault::call_error(action),
         FaultKind::Silence => Fault::silence(action),
         FaultKind::Close => Fault::close(action),
-        FaultKind::InvalidPayload => Fault::invalid_payload(action, payload),
+        FaultKind::InvalidPayload | FaultKind::Result => Fault::invalid_payload(action, payload),
     }
     .times(times)
+}
+
+fn inject(handle: &CsmsHandle, fault: Fault, kind: FaultKind, scope: Scope) -> Vec<Msg> {
+    match handle.try_inject_scoped_as(fault, scope, kind.name()) {
+        Ok(_) => vec![rules_msg(handle)],
+        Err(error) => vec![Msg::Notice(NoticeLevel::Error, error), rules_msg(handle)],
+    }
 }
 
 /// A notice when a command to `station` has to wait for a call the user cancelled: the station
@@ -266,10 +277,12 @@ async fn execute(effect: Effect, handle: &CsmsHandle, exec: &mut Exec) -> Vec<Ms
             times,
             payload,
             scope,
-        } => {
-            let _ = handle.inject_scoped(fault_for(&action, kind, times, payload), scope);
-            vec![rules_msg(handle)]
-        }
+        } => inject(
+            handle,
+            fault_for(&action, kind, times, payload),
+            kind,
+            scope,
+        ),
         Effect::Inject {
             action,
             kind,
@@ -278,8 +291,12 @@ async fn execute(effect: Effect, handle: &CsmsHandle, exec: &mut Exec) -> Vec<Ms
             station,
         } => {
             let scope = station.map_or_else(Scope::global, Scope::station);
-            let _ = handle.inject_scoped(fault_for(&action, kind, times, payload), scope);
-            vec![rules_msg(handle)]
+            inject(
+                handle,
+                fault_for(&action, kind, times, payload),
+                kind,
+                scope,
+            )
         }
         Effect::RemoveRule(action) => {
             handle.clear_responder(&action);
@@ -369,6 +386,7 @@ where
     app.time = options.time;
     app.web_url.clone_from(&options.web_url);
     app.upstream.clone_from(&options.upstream);
+    app.signing_ca = options.signing_ca;
     if let Ok(size) = terminal.size() {
         app.size = (size.width, size.height);
     }

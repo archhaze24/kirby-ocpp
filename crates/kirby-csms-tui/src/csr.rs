@@ -47,7 +47,7 @@ impl Track {
 /// What the Station pane says about a station's CSR.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CsrNote {
-    /// Accepted, and no `CertificateSigned` followed: nothing signs it on this server.
+    /// No `CertificateSigned` followed within the grace period.
     Unsigned,
     /// The signing CA refused it, for this reason (sanitized).
     Refused(String),

@@ -4,8 +4,11 @@
 
 use std::fmt::Write as _;
 
-use kirby_csms_core::{StationInfo, StationState, StationState2, TransactionStatus};
+use kirby_csms_core::{
+    Connector2State, StationInfo, StationState, StationState2, TransactionStatus,
+};
 use kirby_ocpp_core::ocpp::v2::types::WireEnum;
+use kirby_ocpp_tui::app::Detail;
 use kirby_ocpp_tui::text::{sanitize, truncate};
 use kirby_ocpp_tui::ui::dim;
 use ratatui::Frame;
@@ -45,22 +48,56 @@ impl Lines {
     }
 }
 
-fn content(lines: &Lines, state: Option<&StationState>) -> Content {
-    let (connectors, transactions) = state.map_or((0, 0), |s| match &s.v2 {
-        Some(_) => (s.connector_statuses().len(), tx_count(s)),
-        None => (s.connectors.len(), s.transactions.len()),
+/// Snapshot the details and all connector rows, including those outside the pane.
+pub(crate) fn overview(app: &App) -> Option<Detail> {
+    let station = sanitize(app.selected.as_deref()?);
+    let state = app.state.as_ref()?;
+    let Lines { head, extras } = Lines::of(app);
+    let mut lines: Vec<_> = head
+        .into_iter()
+        .chain(extras)
+        .map(|s| sanitize(&s))
+        .collect();
+    if let Some(v2) = &state.v2 {
+        lines.push("EVSE/conn  Status  Updated".into());
+        for (evse, id, c) in evse_connectors(v2) {
+            lines.push(format!(
+                "{evse}/{id}  {}  {} ago",
+                c.status.as_str(),
+                age(app.now, c.received_at)
+            ));
+        }
+    } else {
+        lines.push("Connector  Status  Error  Updated  Info".into());
+        for (id, c) in &state.connectors {
+            lines.push(format!(
+                "{id}  {}  {}  {} ago  {}",
+                c.status,
+                c.error_code,
+                age(app.now, c.received_at),
+                c.info.as_deref().map(sanitize).unwrap_or_default()
+            ));
+        }
+    }
+    Some(Detail {
+        title: format!("Overview  {station}"),
+        copy: format!("{station}\n{}", lines.join("\n")),
+        lines,
+        scroll: 0,
+    })
+}
+
+fn content(lines: &Lines, app: &App) -> Content {
+    let connectors = app.state.as_ref().map_or(0, |s| match &s.v2 {
+        Some(v2) => v2.evses.values().map(|ev| ev.connectors.len()).sum(),
+        None => s.connectors.len(),
     });
     Content {
         head: lines.head.len(),
         extras: lines.extras.len(),
         connectors,
-        transactions,
+        transactions: app.transaction_count(),
     }
-}
-
-fn tx_count(s: &StationState) -> usize {
-    s.v2.as_ref()
-        .map_or(s.transactions.len(), |v2| v2.transactions.len())
 }
 
 /// Rows of the transaction table that hold data in `area` (the details pane), so a key can
@@ -73,7 +110,7 @@ pub fn transaction_rows(app: &App, area: Rect) -> usize {
         height: area.height.saturating_sub(2),
     };
     let lines = Lines::of(app);
-    let content = content(&lines, app.state.as_ref());
+    let content = content(&lines, app);
     let split = layout::split(inner.height, content, inner.width >= SIDE_BY_SIDE);
     layout::rows_shown(split.transactions, content.transactions)
 }
@@ -96,7 +133,7 @@ pub fn details(f: &mut Frame<'_>, app: &App, area: Rect) {
     let inner_w = usize::from(area.width.saturating_sub(2));
     let lines = Lines::of(app);
     let state = app.state.as_ref();
-    let content = content(&lines, state);
+    let content = content(&lines, app);
     let wide = area.width.saturating_sub(2) >= SIDE_BY_SIDE;
     let split = layout::split(area.height.saturating_sub(2), content, wide);
     let cut =
@@ -148,7 +185,7 @@ pub fn details(f: &mut Frame<'_>, app: &App, area: Rect) {
         ..tx_area
     };
     if let Some(v2) = &state.v2 {
-        connectors_v2(f, app, state, v2, conn_area);
+        connectors_v2(f, app, v2, content.connectors, conn_area);
         transactions_v2(f, app, v2, tx_area);
     } else {
         connectors(f, app, state, conn_area);
@@ -180,7 +217,7 @@ fn summary(s: &StationState) -> String {
             .transactions
             .iter()
             .filter(|t| t.status == TransactionStatus::Active)
-            .filter_map(|t| t.cost.as_ref());
+            .map(|t| t.cost.as_ref());
         if let Some(cost) = txview::running_cost(running) {
             parts.push(format!("cost {cost}"));
         }
@@ -325,16 +362,16 @@ fn extras(app: &App, info: Option<&StationInfo>, s: &StationState) -> Vec<String
     out
 }
 
-/// What an accepted CSR needs when nothing signed it: the server signs only with a signing CA
-/// (with one, a CSR it cannot sign is reported as refused), else the certificate goes out by
-/// hand (`X` on every protocol). Fits the 78 columns of the pane at 80x24.
-const CSR_HINT: &str =
-    "CSR not signed: needs --signing-ca-cert/-key, or send CertificateSigned (X)";
+/// Options for signing a CSR without a local signing CA. Fits the pane at 80x24.
+const CSR_HINT: &str = "CSR not signed. Set --signing-ca-cert and --signing-ca-key or press X.";
 
 /// The line about the selected station's last CSR, when it was not signed.
 fn csr_line(app: &App) -> Option<String> {
     let station = app.selected.as_deref()?;
     match app.csr.note(station, app.now)? {
+        crate::csr::CsrNote::Unsigned if app.signing_ca => {
+            Some("Signing CA configured. No CertificateSigned seen for this CSR yet.".to_owned())
+        }
         crate::csr::CsrNote::Unsigned => Some(CSR_HINT.to_owned()),
         crate::csr::CsrNote::Refused(reason) => Some(format!("CSR not signed: {reason}")),
     }
@@ -350,6 +387,15 @@ fn more_lines(cut: usize) -> String {
 /// The progress of the last report in words: `report #6 complete: 1 part (5s ago)` or
 /// `report #6: 3 parts so far, more to come (1s ago)` (`seqNo` counts the parts from 0).
 fn report_progress(r: &kirby_csms_core::ReportInfo, now: chrono::DateTime<chrono::Utc>) -> String {
+    if r.incomplete || r.truncated {
+        let flags = match (r.incomplete, r.truncated) {
+            (true, true) => "missing parts, truncated",
+            (true, false) => "missing parts",
+            _ => "truncated",
+        };
+        let more = if r.tbc { ", more to come" } else { "" };
+        return format!("report #{}: {flags}{more}", r.request_id);
+    }
     let parts = i64::from(r.seq_no).saturating_add(1).max(1);
     let noun = if parts == 1 { "part" } else { "parts" };
     let when = age(now, r.at);
@@ -598,33 +644,22 @@ fn connectors(f: &mut Frame<'_>, app: &App, state: &StationState, area: Rect) {
     );
 }
 
-fn connectors_v2(
-    f: &mut Frame<'_>,
-    app: &App,
-    state: &StationState,
-    v2: &StationState2,
-    area: Rect,
-) {
-    let statuses = state.connector_statuses();
-    let shown = layout::rows_shown(area.height, statuses.len());
-    let rows = statuses
+fn evse_connectors(v2: &StationState2) -> impl Iterator<Item = (u32, u32, &Connector2State)> {
+    v2.evses
         .iter()
+        .flat_map(|(&evse, ev)| ev.connectors.iter().map(move |(&id, c)| (evse, id, c)))
+}
+
+fn connectors_v2(f: &mut Frame<'_>, app: &App, v2: &StationState2, total: usize, area: Rect) {
+    let shown = layout::rows_shown(area.height, total);
+    let rows = evse_connectors(v2)
         .take(shown)
-        .map(|(id, status)| {
-            let updated = v2
-                .evses
-                .iter()
-                .flat_map(|(e, ev)| {
-                    ev.connectors
-                        .iter()
-                        .map(move |(c, s)| (format!("{e}/{c}"), s))
-                })
-                .find(|(key, _)| key == id)
-                .map_or_else(|| "-".to_owned(), |(_, s)| age(app.now, s.received_at));
+        .map(|(evse, id, c)| {
+            let status = c.status.as_str();
             Row::new(vec![
-                truncate(&sanitize(id), 10),
-                truncate(&sanitize(status), 12),
-                updated,
+                truncate(&format!("{evse}/{id}"), 10),
+                truncate(status, 12),
+                age(app.now, c.received_at),
             ])
             .style(Style::new().fg(status_color(status)))
         })
@@ -639,7 +674,7 @@ fn connectors_v2(
             Constraint::Length(5),
         ],
         rows,
-        (0, statuses.len()),
+        (0, total),
     );
 }
 
@@ -675,6 +710,13 @@ fn transactions(f: &mut Frame<'_>, app: &App, state: &StationState, area: Rect) 
             };
             let wh = txview::wh_cell(&txview::energy_of_1x(t));
             let w = txview::w_cell(t.power_w, !active);
+            let state = if active {
+                "active"
+            } else if t.inferred_stop.is_some() {
+                "inferred"
+            } else {
+                "stopped"
+            };
             let when = match t.stopped_at {
                 Some(stop) => format!("{}-{}", clock(t.started_at), clock(stop)),
                 None => format!("{} ({})", clock(t.started_at), age(app.now, t.started_at)),
@@ -686,7 +728,7 @@ fn transactions(f: &mut Frame<'_>, app: &App, state: &StationState, area: Rect) 
                 meters,
                 wh,
                 w,
-                if active { "active" } else { "stopped" }.to_owned(),
+                state.to_owned(),
                 when,
             ])
             .style(tx_style(app, index, selected, active))
@@ -797,6 +839,9 @@ mod tests {
             seq_no,
             tbc,
             at: chrono::DateTime::UNIX_EPOCH,
+            rows: std::sync::Arc::default(),
+            truncated: false,
+            incomplete: false,
         };
         let now = chrono::DateTime::UNIX_EPOCH + chrono::Duration::seconds(5);
         assert_eq!(

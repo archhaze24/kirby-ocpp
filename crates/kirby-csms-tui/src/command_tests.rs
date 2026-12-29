@@ -335,6 +335,7 @@ fn rules_and_faults_are_set_listed_removed_and_cleared() {
     );
     press(&mut app, KeyCode::Char('i'));
     press(&mut app, KeyCode::Tab);
+    press(&mut app, KeyCode::Tab);
     press(&mut app, KeyCode::Char('s'));
     press(&mut app, KeyCode::Tab);
     type_text(&mut app, "");
@@ -697,6 +698,24 @@ async fn executor_scopes_rules_and_faults_to_one_station() {
     );
     assert_eq!(after.faults, 2);
     assert_eq!(csms.faults()[0].scope.station.as_deref(), Some("CP-1"));
+    let scope = kirby_csms_core::Scope::station("CP-2").protocol("ocpp2.1");
+    let after = rules(
+        execute(
+            Effect::InjectScoped {
+                action: "Heartbeat".into(),
+                kind: FaultKind::Result,
+                times: 1,
+                payload: json!({"currentTime": "2026-01-02T03:04:05Z"}),
+                scope: scope.clone(),
+            },
+            &csms,
+            &mut exec,
+        )
+        .await,
+    );
+    assert_eq!(after.faults, 3);
+    assert_eq!(csms.faults()[1].kind, "result");
+    assert_eq!(csms.faults()[1].scope, scope);
     let after = rules(
         execute(
             Effect::RemoveScopedRule {

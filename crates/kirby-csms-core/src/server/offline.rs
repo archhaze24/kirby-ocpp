@@ -30,6 +30,55 @@ pub(super) struct Outage {
     generation: u64,
     closed: Option<oneshot::Sender<()>>,
     resume: Option<Resume>,
+    probe: Option<Probe>,
+}
+
+/// Delays observed at the listener for one forced reconnection.
+#[derive(Debug)]
+pub struct ReconnectTiming {
+    /// The new connection, on the same station ID and subprotocol.
+    pub session: ConnectedSession,
+    /// From sending the close to the first matching WebSocket upgrade request.
+    pub first: Duration,
+    /// From the deliberate HTTP 503 to the successful attempt, when requested.
+    pub retry: Option<Duration>,
+}
+
+struct Probe {
+    refuse_first: bool,
+    start: Option<Instant>,
+    refused: Option<Instant>,
+    accepted: Option<Instant>,
+    done: oneshot::Sender<ReconnectTiming>,
+}
+
+impl Probe {
+    fn attempt(&mut self, now: Instant) -> Result<(), &'static str> {
+        if self.start.is_none() || self.accepted.is_some() {
+            return Err("temporary outage");
+        }
+        if self.refuse_first && self.refused.is_none() {
+            self.refused = Some(now);
+            return Err("temporary outage");
+        }
+        self.accepted = Some(now);
+        Ok(())
+    }
+
+    fn finish(self, session: ConnectedSession) {
+        if let (Some(start), Some(accepted)) = (self.start, self.accepted) {
+            let _ = self.done.send(ReconnectTiming {
+                session,
+                first: self
+                    .refused
+                    .unwrap_or(accepted)
+                    .saturating_duration_since(start),
+                retry: self
+                    .refused
+                    .map(|time| accepted.saturating_duration_since(time)),
+            });
+        }
+    }
 }
 
 struct Resume {
@@ -47,6 +96,55 @@ impl CsmsHandle {
         wait: Duration,
     ) -> Result<OfflineHold, CsmsError> {
         let (closed, receiver) = oneshot::channel();
+        let hold = self.begin_outage(station, None, Some(closed), None)?;
+        let wait = wait.min(MAX_CALL_TIMEOUT);
+        timeout(wait, receiver)
+            .await
+            .map_err(|_| hold.timed_out("disconnect", wait))?
+            .map_err(|_| CsmsError::NotConnected {
+                station: station.to_owned(),
+            })?;
+        Ok(hold)
+    }
+
+    /// Close this connection and time the station's return. With `refuse_first`,
+    /// answer the first matching upgrade with HTTP 503 and time the next attempt
+    /// as well. Cancellation or timeout lifts the refusal.
+    ///
+    /// # Errors
+    /// The connection changed, the station was forgotten or it did not return
+    /// within `wait` (capped at 24 hours).
+    pub async fn measure_reconnect(
+        &self,
+        session: &ConnectedSession,
+        refuse_first: bool,
+        wait: Duration,
+    ) -> Result<ReconnectTiming, CsmsError> {
+        let (done, receiver) = oneshot::channel();
+        let probe = Probe {
+            refuse_first,
+            start: None,
+            refused: None,
+            accepted: None,
+            done,
+        };
+        let hold = self.begin_outage(session.station(), Some(session), None, Some(probe))?;
+        let wait = wait.min(MAX_CALL_TIMEOUT);
+        timeout(wait, receiver)
+            .await
+            .map_err(|_| hold.timed_out("reconnect", wait))?
+            .map_err(|_| CsmsError::NotConnected {
+                station: session.station().to_owned(),
+            })
+    }
+
+    fn begin_outage(
+        &self,
+        station: &str,
+        expected: Option<&ConnectedSession>,
+        closed: Option<oneshot::Sender<()>>,
+        probe: Option<Probe>,
+    ) -> Result<OfflineHold, CsmsError> {
         let unavailable = || CsmsError::NotConnected {
             station: station.to_owned(),
         };
@@ -58,6 +156,11 @@ impl CsmsHandle {
                 .ok_or_else(|| CsmsError::UnknownStation {
                     station: station.to_owned(),
                 })?;
+            if rec.migration.is_some()
+                || expected.is_some_and(|token| self.session_token(rec).as_ref() != Some(token))
+            {
+                return Err(unavailable());
+            }
             let session = rec
                 .session
                 .as_mut()
@@ -73,22 +176,17 @@ impl CsmsHandle {
             session.closing = true;
             rec.outage = Some(Box::new(Outage {
                 generation: session.id,
-                closed: Some(closed),
+                closed,
                 resume: None,
+                probe,
             }));
             session.id
         };
-        let hold = OfflineHold {
+        Ok(OfflineHold {
             handle: self.clone(),
             station: station.to_owned(),
             generation,
-        };
-        let wait = wait.min(MAX_CALL_TIMEOUT);
-        timeout(wait, receiver)
-            .await
-            .map_err(|_| hold.timed_out("disconnect", wait))?
-            .map_err(|_| unavailable())?;
-        Ok(hold)
+        })
     }
 }
 
@@ -183,7 +281,74 @@ pub(super) enum Admission {
     Reconnect(u64),
 }
 
+/// Between accepting an upgrade and registering its session, abort a timing
+/// measurement if the HTTP response cannot be delivered. A normal registration
+/// consumes the outage. A newer measurement uses a different generation.
+pub(super) struct PendingUpgrade<'a> {
+    inner: &'a Inner,
+    station: String,
+    generation: u64,
+}
+
+impl<'a> PendingUpgrade<'a> {
+    pub(super) fn new(inner: &'a Inner, station: &str, admission: Admission) -> Option<Self> {
+        let Admission::Reconnect(generation) = admission else {
+            return None;
+        };
+        Some(Self {
+            inner,
+            station: station.to_owned(),
+            generation,
+        })
+    }
+}
+
+impl Drop for PendingUpgrade<'_> {
+    fn drop(&mut self) {
+        let mut state = self.inner.lock();
+        if let Some(rec) = state.stations.get_mut(&self.station)
+            && rec.outage.as_deref().is_some_and(|outage| {
+                outage.generation == self.generation && outage.probe.is_some()
+            })
+        {
+            rec.outage = None;
+        }
+    }
+}
+
 impl State {
+    pub(super) fn closing(&mut self, id: &str, session: u64) {
+        if let Some(probe) = self
+            .stations
+            .get_mut(id)
+            .and_then(|rec| rec.outage.as_deref_mut())
+            .filter(|outage| outage.generation == session)
+            .and_then(|outage| outage.probe.as_mut())
+        {
+            probe.start = Some(Instant::now());
+        }
+    }
+
+    /// Count only authenticated requests for the expected station and protocol.
+    /// Registration rechecks admission without counting the same attempt twice.
+    pub(super) fn admit_upgrade(
+        &mut self,
+        id: &str,
+        protocol: Option<&str>,
+        limit: usize,
+    ) -> Result<Admission, &'static str> {
+        let admission = self.admission(id, protocol, limit)?;
+        if let Some(probe) = self
+            .stations
+            .get_mut(id)
+            .and_then(|rec| rec.outage.as_deref_mut())
+            .and_then(|outage| outage.probe.as_mut())
+        {
+            probe.attempt(Instant::now())?;
+        }
+        Ok(admission)
+    }
+
     /// A handshake that predates the outage cannot take the place of the requested reconnect.
     pub(super) fn admission(
         &self,
@@ -201,7 +366,7 @@ impl State {
         let Some(outage) = &rec.outage else {
             return Ok(Admission::Open(rec.last_reconnect));
         };
-        if outage.resume.is_none() {
+        if outage.resume.is_none() && outage.probe.is_none() {
             return Err("temporary outage");
         }
         if protocol != rec.info.subprotocol.as_deref() {
@@ -226,13 +391,17 @@ impl Outage {
         generation: u64,
         slots: &Arc<CallSlots>,
     ) -> Option<QueuedCall> {
-        let resume = self.resume?;
         let token = ConnectedSession {
             station: id.to_owned(),
             protocol,
             generation,
             server: Arc::downgrade(inner),
         };
+        if let Some(probe) = self.probe {
+            probe.finish(token);
+            return None;
+        }
+        let resume = self.resume?;
         resume.connected.send(token).ok()?;
         let request = resume.first?;
         let Some(slot) = slots.reserve() else {

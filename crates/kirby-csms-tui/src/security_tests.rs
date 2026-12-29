@@ -490,8 +490,7 @@ fn station_pane(app: &mut App, w: u16, h: u16) -> String {
     text
 }
 
-const CSR_HINT: &str =
-    "CSR not signed: needs --signing-ca-cert/-key, or send CertificateSigned (X)";
+const CSR_HINT: &str = "CSR not signed. Set --signing-ca-cert and --signing-ca-key or press X.";
 
 /// An accepted CSR that no `CertificateSigned` followed says how to get it signed, whole at
 /// 80x24; once one is sent, the hint goes and stays gone when the log no longer holds it.
@@ -530,6 +529,22 @@ fn an_unsigned_csr_says_how_to_sign_it() {
     assert!(!station_pane(&mut app, 200, 40).contains("CSR not signed"));
 }
 
+#[test]
+fn a_configured_ca_keeps_the_csr_hint_about_the_pending_reply() {
+    let mut app = csr_answered("s1", 0, "Accepted");
+    app.signing_ca = true;
+    app.now = at(4);
+    for (width, height) in [(80, 24), (120, 35)] {
+        let text = station_pane(&mut app, width, height);
+        assert!(text.contains("Signing CA configured."), "{text}");
+        assert!(
+            text.contains("No CertificateSigned seen for this CSR yet."),
+            "{text}"
+        );
+        assert!(!text.contains("--signing-ca"), "{text}");
+    }
+}
+
 /// A CSR the server did not accept, or one the signing CA refused, never asks for the
 /// signing CA flags; a refusal names its reason.
 #[test]
@@ -539,6 +554,7 @@ fn a_rejected_or_refused_csr_does_not_ask_for_a_signing_ca() {
     assert!(!station_pane(&mut app, 200, 40).contains("CSR not signed"));
 
     let mut app = csr_answered("s1", 0, "Accepted");
+    app.signing_ca = true;
     update(
         &mut app,
         Msg::Event(CsmsEvent::SigningRefused {

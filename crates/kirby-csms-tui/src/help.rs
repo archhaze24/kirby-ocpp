@@ -62,6 +62,7 @@ fn pane_section(app: &App) -> HelpSection {
             [
                 row("↑/↓ j/k", "Select a transaction"),
                 row("Enter", "Open the selected transaction"),
+                row("o", "Show the station overview and all connectors"),
                 row("Home/End", "First or last transaction"),
                 row("z", "Zoom the pane to see more rows"),
                 row("←", "Back to the stations"),
@@ -101,6 +102,12 @@ fn tasks_section(app: &App) -> HelpSection {
         lines.push(row(
             &format!("{c} {g}"),
             &format!("Change / read the {what}"),
+        ));
+    }
+    if key_of(&catalog, &["GetBaseReport"]).is_some() {
+        lines.push(row(
+            "b v",
+            "Request a base report / browse the latest report. Use / to filter rows.",
         ));
     }
     lines.push(row(

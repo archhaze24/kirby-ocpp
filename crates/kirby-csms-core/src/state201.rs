@@ -10,13 +10,15 @@
 //! * a payload that does not decode changes nothing;
 //! * every stored string is cut to its schema maximum, because inbound validation can be
 //!   switched off and the state leaves through the API as it is;
-//! * every collection is bounded, and device-model values (`NotifyReport`) are counted,
-//!   never stored.
+//! * every collection is bounded. The last report omits secret variables and write-only values.
 //!
 //! Stations queue events while offline and replay them late, twice or out of order, so
 //! the transaction fold is idempotent: a repeated `seqNo` folds nothing, optional fields
 //! that a message omits keep their value, meter readings never move back in time, and a
 //! stopped transaction is never revived.
+
+mod report;
+pub use report::{MAX_REPORT_ROWS, ReportInfo, ReportRow};
 
 use std::collections::BTreeMap;
 
@@ -126,7 +128,7 @@ pub struct StationState2 {
     /// Latest readings from `MeterValues` per EVSE (0 is the station), outside transactions.
     pub meters: BTreeMap<u32, MeterReading>,
     pub counters: Counters2,
-    /// The last `NotifyReport`; its content is not kept.
+    /// Latest device-model report with a bounded set of variable attributes.
     pub last_report: Option<ReportInfo>,
     /// EVSE number (1 and up) to the last `NotifyEVChargingNeeds` of an ISO 15118 EV there.
     pub ev_charging_needs: BTreeMap<u32, crate::state_needs::EvChargingNeeds2>,
@@ -369,17 +371,6 @@ pub struct Counters2 {
     pub meter_values: u64,
     /// `NotifyReport`s accepted.
     pub notify_reports: u64,
-}
-
-/// The last `NotifyReport`, without its content.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ReportInfo {
-    pub request_id: i32,
-    pub seq_no: i32,
-    /// Whether more parts follow.
-    pub tbc: bool,
-    /// Our clock.
-    pub at: DateTime<Utc>,
 }
 
 /// One transaction, from its first `TransactionEvent` on.
@@ -919,11 +910,7 @@ pub(crate) enum DecodedCall201 {
     },
     Meter(MeterValuesRequest),
     SecurityEvent(SecurityEventNotificationRequest),
-    NotifyReport {
-        request_id: i32,
-        seq_no: i32,
-        tbc: bool,
-    },
+    NotifyReport(report::Part),
     SignCertificate(SignRequest),
     /// The charging needs of an ISO 15118 EV (see [`crate::state_needs`]).
     EvChargingNeeds(Box<crate::state_needs::NeedsCall>),
@@ -994,11 +981,7 @@ impl DecodedCall201 {
             "SecurityEventNotification" => Self::SecurityEvent(decode_payload(request)?),
             "NotifyReport" => {
                 let req: NotifyReportRequest = decode_payload(request)?;
-                Self::NotifyReport {
-                    request_id: req.request_id,
-                    seq_no: req.seq_no,
-                    tbc: req.tbc.unwrap_or(false),
-                }
+                Self::NotifyReport(report::Part::read(&req))
             }
             "SignCertificate" => {
                 #[cfg(test)]
@@ -1103,11 +1086,13 @@ impl StationState {
             }
             DecodedCall201::Meter(req) => self.v2_meter_values(&req),
             DecodedCall201::SecurityEvent(req) => self.v2_security_event(req, now),
-            DecodedCall201::NotifyReport {
-                request_id,
-                seq_no,
-                tbc,
-            } => self.v2_notify_report(request_id, seq_no, tbc, now),
+            DecodedCall201::NotifyReport(part) => {
+                let superseded = std::mem::take(&mut self.report_superseded);
+                let v2 = self.v2_mut();
+                v2.counters.notify_reports += 1;
+                part.fold(&mut v2.last_report, now, superseded);
+                true
+            }
             DecodedCall201::SignCertificate(request) => {
                 self.certificate_request = Some(CertificateRequest::from_request(request, now));
                 true
@@ -1324,26 +1309,6 @@ impl StationState {
             self.security_events.pop_front();
         }
         self.security_events_total += 1;
-        true
-    }
-
-    /// Counts the report. Device-model values are never stored: the state leaves through
-    /// the API unredacted.
-    fn v2_notify_report(
-        &mut self,
-        request_id: i32,
-        seq_no: i32,
-        tbc: bool,
-        now: DateTime<Utc>,
-    ) -> bool {
-        let v2 = self.v2_mut();
-        v2.counters.notify_reports += 1;
-        v2.last_report = Some(ReportInfo {
-            request_id,
-            seq_no,
-            tbc,
-            at: now,
-        });
         true
     }
 }
@@ -1830,7 +1795,170 @@ mod tests {
     }
 
     #[test]
-    fn notify_report_is_counted_and_its_values_are_not_stored() {
+    fn notify_report_publishes_attributes_and_omits_secrets() {
+        let mut state = StationState::default();
+        for seq in 0..=1 {
+            let req = json!({
+                "requestId": 15, "seqNo": seq, "generatedAt": at(seq), "tbc": seq == 0,
+                "reportData": [
+                    {"component":{"name":"EVSE", "evse":{"id":seq+1,"connectorId":2}},
+                     "variable":{"name":"Voltage", "instance":"AC"},
+                     "variableAttribute":[{"value":"230", "mutability":"ReadOnly"},{"type":"MaxSet","value":"250"}],
+                     "variableCharacteristics":{"dataType":"decimal","unit":"V","supportsMonitoring":true}},
+                    {"component":{"name":"WebPaymentsCtrlr"},"variable":{"name":"sharedSECRET"},
+                     "variableAttribute":[{"value":"do-not-keep"}]},
+                    {"component":{"name":"Custom"},"variable":{"name":"Option"},
+                     "variableAttribute":[{"value":"also-private","mutability":"WriteOnly"}]}
+                ]
+            });
+            assert!(fold(&mut state, "NotifyReport", &req));
+        }
+        let value = serde_json::to_value(v2(&state)).unwrap();
+        let report = &value["last_report"];
+        let rows = report["rows"].as_array().expect("report rows");
+        assert_eq!(rows.len(), 6);
+        assert_eq!(rows[0]["evse"], 1);
+        assert_eq!(rows[0]["connector"], 2);
+        assert_eq!(rows[0]["unit"], "V");
+        assert_eq!(rows[0]["attribute"], "Actual");
+        assert_eq!(rows[1]["attribute"], "MaxSet");
+        assert_eq!(rows[1]["value"], "250");
+        assert_eq!(rows[2]["value"], Value::Null);
+        assert_eq!(rows[3]["evse"], 2);
+        assert_eq!(report["truncated"], false);
+        assert_eq!(report["incomplete"], false);
+        assert!(!value.to_string().contains("do-not-keep"));
+        assert!(!value.to_string().contains("also-private"));
+    }
+
+    fn inventory_chunk(id: i32, seq: i32, more: bool, value: &str, count: usize) -> Value {
+        let attr = json!({"value":value});
+        json!({
+            "requestId":id, "seqNo":seq, "generatedAt": at(0), "tbc": more,
+            "reportData": [{"component":{"name":"Device"}, "variable":{"name":"Port"},
+                            "variableAttribute":vec![attr;count]}]
+        })
+    }
+
+    #[test]
+    fn notify_report_reused_id_starts_a_new_sequence_only_after_acceptance() {
+        for protocol in [Protocol::V201, Protocol::V21] {
+            for action in ["GetReport", "GetBaseReport"] {
+                for (id, status, restart) in [
+                    (7, "Accepted", true),
+                    (8, "Accepted", false),
+                    (7, "Rejected", false),
+                    (7, "NotSupported", false),
+                    (7, "EmptyResultSet", false),
+                ] {
+                    let mut state = StationState::default();
+                    let receive = |state: &mut StationState, seq, more, value| {
+                        let part = inventory_chunk(7, seq, more, value, 1);
+                        assert!(state.apply_v2(
+                            protocol,
+                            "NotifyReport",
+                            &part,
+                            &json!({}),
+                            now(),
+                            10
+                        ));
+                    };
+                    receive(&mut state, 0, true, "old");
+                    let previous = serde_json::to_value(&state).unwrap();
+                    let mut request = json!({"requestId": id});
+                    if action == "GetBaseReport" {
+                        request["reportBase"] = json!("FullInventory");
+                    }
+                    let response = json!({"status": status});
+                    assert!(!state.apply_result(protocol, action, &request, &response, now()));
+                    assert_eq!(serde_json::to_value(&state).unwrap(), previous);
+
+                    // The new report's first part may have failed validation.
+                    receive(&mut state, 1, true, "one");
+                    receive(&mut state, 2, false, "two");
+                    let report = v2(&state).last_report.as_ref().unwrap();
+                    assert_eq!(
+                        report.incomplete, restart,
+                        "{protocol:?} {action} {id} {status}"
+                    );
+                    let values: Vec<_> = report
+                        .rows
+                        .iter()
+                        .filter_map(|row| row.value.as_deref())
+                        .collect();
+                    if restart {
+                        assert_eq!(values, ["one", "two"]);
+                    } else {
+                        assert_eq!(values, ["old", "one", "two"]);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn notify_report_bounds_large_rows_and_snapshots() {
+        let mut state = StationState::default();
+        let value = format!("{}💡", "x".repeat(255));
+        assert!(fold(
+            &mut state,
+            "NotifyReport",
+            &inventory_chunk(5, 0, true, &value, 1)
+        ));
+        let first = v2(&state).last_report.clone().unwrap();
+        assert!(first.truncated);
+        assert_eq!(first.rows[0].value.as_ref().unwrap().len(), 255);
+        assert!(std::sync::Arc::ptr_eq(
+            &first.rows,
+            &v2(&state).last_report.as_ref().unwrap().rows
+        ));
+        let next = inventory_chunk(5, 1, false, "tail", MAX_REPORT_ROWS);
+        assert!(fold(&mut state, "NotifyReport", &next));
+        let report = v2(&state).last_report.as_ref().unwrap();
+        assert_eq!(report.rows.len(), MAX_REPORT_ROWS);
+        assert!(report.truncated && !report.incomplete);
+        assert_eq!(first.rows.len(), 1);
+        assert_eq!(first.seq_no, 0);
+        // A single oversized part is bounded before acquiring the state lock.
+        let next = inventory_chunk(6, 0, false, "large", MAX_REPORT_ROWS + 1);
+        assert!(fold(&mut state, "NotifyReport", &next));
+        let report = v2(&state).last_report.as_ref().unwrap();
+        assert!(report.truncated && !report.incomplete);
+        assert_eq!(report.rows.len(), MAX_REPORT_ROWS);
+        assert_eq!(report.rows[0].value.as_deref(), Some("large"));
+    }
+
+    #[test]
+    fn notify_report_never_splices_unrelated_or_disordered_parts() {
+        let mut state = StationState::default();
+        for (request, seq, more, len, incomplete) in [
+            (1, 0, true, 1, false),
+            (1, 2, true, 1, true),
+            (1, 3, true, 2, true),
+            (1, 3, true, 1, true),
+            (2, 4, true, 1, true),
+            (2, 0, false, 1, false),
+            (2, 1, true, 1, true),
+            (2, 0, true, 1, false),
+            (2, 1, false, 2, false),
+            (3, i32::MAX, true, 1, true),
+            (3, 1, false, 1, true),
+        ] {
+            let item = inventory_chunk(request, seq, more, "ok", 1);
+            assert!(fold(&mut state, "NotifyReport", &item));
+            let report = v2(&state).last_report.as_ref().unwrap();
+            assert_eq!(report.rows.len(), len);
+            assert_eq!(report.incomplete, incomplete);
+            assert!(!report.truncated);
+            assert_eq!(
+                (report.request_id, report.seq_no, report.tbc),
+                (request, seq, more)
+            );
+        }
+    }
+
+    #[test]
+    fn notify_report_counts_but_never_keeps_a_password() {
         let mut state = StationState::default();
         let req = json!({
             "requestId": 4, "generatedAt": at(0), "seqNo": 2, "tbc": true,

@@ -26,7 +26,7 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message, Utf8Bytes};
 use tokio_tungstenite::{WebSocketStream, accept_hdr_async_with_config};
 
 use crate::auth::{self, PeerIdentity};
-use crate::config::{CsmsConfig, SecurityProfile};
+use crate::config::{CsmsConfig, SecurityPolicy, SecurityProfile};
 use crate::defaults::{default_reply_for, is_charge_point_action_for};
 use crate::error::CsmsError;
 use crate::event::{CsmsEvent, Direction, DisconnectReason, FrameEntry, StationInfo};
@@ -40,13 +40,19 @@ use crate::schemas::{EngineSchemas, session_protocol};
 use crate::signing::{SignOptions, SignRequest};
 use crate::state::{DecodedCall, StationState};
 
+mod deferred;
 mod offline;
+mod profile;
 #[path = "relay.rs"]
 mod relay;
+mod rotation;
 
-pub use offline::OfflineHold;
+pub use deferred::{DeferredSigning, MAX_DEFERRED_REQUESTS};
 use offline::{Admission, Outage};
+pub use offline::{OfflineHold, ReconnectTiming};
+pub use profile::{ProfileRoute, ProfileWatch};
 use relay::Relay;
+pub use rotation::PasswordChange;
 
 const SEC_WEBSOCKET_PROTOCOL: HeaderName = HeaderName::from_static("sec-websocket-protocol");
 /// Time a new socket gets for the TLS and WebSocket handshakes.
@@ -232,10 +238,12 @@ impl CsmsServer {
             secure: acceptor.is_some(),
             state: Mutex::new(State {
                 stations: BTreeMap::new(),
+                rotation: rotation::Rotation::default(),
                 scripted: Scripted::default(),
                 responders: std::collections::HashMap::new(),
                 tx_ids: config.transaction_ids.allocator(),
                 next_session: 0,
+                next_profile_watch: 0,
                 frame_seq: unix_micros(),
                 history_dropped: 0,
             }),
@@ -409,6 +417,101 @@ impl CsmsHandle {
         self.inner.config.security.profile
     }
 
+    /// Both peers use loopback and no upstream CSMS receives the traffic.
+    #[must_use]
+    pub fn is_direct_loopback(&self, session: &ConnectedSession) -> bool {
+        self.local_addr().ip().is_loopback()
+            && self.inner.config.upstream.is_none()
+            && self
+                .inner
+                .lock()
+                .stations
+                .get(session.station())
+                .is_some_and(|rec| {
+                    rec.info
+                        .remote_addr
+                        .is_some_and(|peer| peer.ip().is_loopback())
+                        && self.session_token(rec).as_ref() == Some(session)
+                })
+    }
+
+    /// Whether this listener signs accepted certificate requests automatically.
+    #[must_use]
+    pub fn signs_certificates(&self) -> bool {
+        self.inner.config.signing_ca.is_some()
+    }
+
+    /// Sequence of the latest frame on any connection. Suitable as the starting
+    /// cursor for [`Self::history_since`] or [`Self::session_with_certificate`].
+    #[must_use]
+    pub fn frame_cursor(&self) -> u64 {
+        self.inner.lock().frame_seq
+    }
+
+    /// The current session if it opened after the specified frame sequence and
+    /// presented the leaf of this PEM chain on a mutual TLS connection.
+    #[must_use]
+    pub fn session_with_certificate(
+        &self,
+        station: &str,
+        protocol: Protocol,
+        after: u64,
+        chain: &str,
+    ) -> Option<ConnectedSession> {
+        if self.security_profile() != SecurityProfile::MutualTls {
+            return None;
+        }
+        let (_, pem) = x509_parser::pem::parse_x509_pem(chain.as_bytes()).ok()?;
+        if pem.label != "CERTIFICATE" {
+            return None;
+        }
+        let expected = leaf_digest(&pem.contents);
+        let state = self.inner.lock();
+        let rec = state.stations.get(station)?;
+        let link = rec.session.as_ref()?;
+        if rec.info.subprotocol.as_deref() != Some(protocol.token())
+            || link.closing
+            || link.opened_after < after
+            || link.client_leaf != Some(expected)
+        {
+            return None;
+        }
+        self.session_token(rec)
+    }
+
+    /// Identity and time of the latest boot on this connection, if the CSMS
+    /// accepted it. The station snapshot may still hold a previous session's boot.
+    pub fn accepted_boot(
+        &self,
+        station: &str,
+        protocol: Protocol,
+    ) -> Option<(SessionId, DateTime<Utc>)> {
+        let state = self.inner.lock();
+        let rec = state.stations.get(station)?;
+        let link = rec.session.as_ref()?;
+        if link.closing
+            || !link.accepted_boot
+            || rec.info.subprotocol.as_deref() != Some(protocol.token())
+        {
+            return None;
+        }
+        Some((SessionId(link.id), rec.state.boot.as_ref()?.booted_at))
+    }
+
+    /// Whether the configured Basic password meets the OCPP 2.x Part 6 A_01
+    /// character and length requirements. Does not expose the password.
+    pub fn basic_password_for_a01(&self, station: &str) -> bool {
+        let state = self.inner.lock();
+        state
+            .rotation
+            .active_for(station)
+            .map_or(&self.inner.config.security, Arc::as_ref)
+            .key_for(station)
+            .is_some_and(|key| {
+                key.len() <= 40 && kirby_ocpp_core::ocpp::v2::is_basic_auth_password(key)
+            })
+    }
+
     /// Whether secrets are shown as received ([`CsmsConfig::show_secrets`]); by default frames
     /// and replies handed to callers have them masked.
     pub fn show_secrets(&self) -> bool {
@@ -527,6 +630,60 @@ impl CsmsHandle {
                 .map(|item| FrameEntry::clone(&item.entry))
                 .collect()
         })
+    }
+
+    /// Locate a received CALL event in the retained history. Reusing an id on
+    /// another connection cannot associate a new payload with an earlier event.
+    #[must_use]
+    pub fn received_call(
+        &self,
+        station: &str,
+        at: DateTime<Utc>,
+        id: &str,
+    ) -> Option<(u64, SessionId, Arc<FrameEntry>)> {
+        let state = self.inner.lock();
+        let item = state.stations.get(station)?.history.iter().rev().find(|item| {
+            item.entry.ts == at && item.entry.direction == Direction::In
+                && matches!(&item.entry.frame, Frame::Call { id: found, .. } if found.as_str() == id)
+        })?;
+        Some((item.seq, item.session, Arc::clone(&item.entry)))
+    }
+
+    /// Connection that carried a retained frame, even after the station reconnects.
+    /// Use the sequence number from [`Self::history_since`].
+    #[must_use]
+    pub fn frame_session(&self, id: &str, seq: u64) -> Option<SessionId> {
+        let state = self.inner.lock();
+        let history = &state.stations.get(id)?.history;
+        let index = history.binary_search_by_key(&seq, |item| item.seq).ok()?;
+        history.get(index).map(|item| item.session)
+    }
+
+    /// Ask one specific connection to close without disturbing a replacement.
+    /// Returns false if the session already ended or is closing.
+    #[must_use]
+    pub fn close_session(&self, id: &str, session: SessionId) -> bool {
+        let mut state = self.inner.lock();
+        let Some(link) = state
+            .stations
+            .get_mut(id)
+            .and_then(|rec| rec.session.as_mut())
+            .filter(|link| link.id == session.0 && !link.closing)
+        else {
+            return false;
+        };
+        if link
+            .tx
+            .send(SessionCmd::Close {
+                code: 1001,
+                reason: "reconnect requested",
+            })
+            .is_err()
+        {
+            return false;
+        }
+        link.closing = true;
+        true
     }
 
     /// The frames of a station that are newer than the sequence `after` (all of them for
@@ -746,8 +903,9 @@ impl CsmsHandle {
             .unwrap_or_else(|| Instant::now() + MAX_CALL_TIMEOUT);
         let tracked_payload = StationState::folds_result(action).then(|| payload.clone());
         let (reply, receiver) = oneshot::channel();
-        let request = CallRequest {
+        let mut request = CallRequest {
             action: action.to_owned(),
+            replacement: None,
             payload,
             timeout,
             deadline,
@@ -755,6 +913,10 @@ impl CsmsHandle {
         };
         let (session, protocol) = match target {
             CallTarget::Current(expected) => self.enqueue(station, request, expected)?,
+            CallTarget::Password(session, policy) => {
+                request.replacement = Some(Arc::downgrade(policy));
+                self.enqueue(station, request, Some(session))?
+            }
             CallTarget::Reconnect(hold) => {
                 let token = hold.resume(Some(request), deadline, timeout).await?;
                 (token.generation, session_protocol(token.protocol()))
@@ -997,6 +1159,7 @@ impl CsmsHandle {
         let mut state = self.inner.lock();
         for (id, rec) in &mut state.stations {
             rec.outage = None;
+            rec.migration = None;
             if let Some(session) = rec.session.take() {
                 self.inner.observe(|| Observation::Ended {
                     station: id.clone(),
@@ -1032,12 +1195,14 @@ struct Inner {
 
 struct State {
     stations: BTreeMap<String, StationRec>,
+    rotation: rotation::Rotation,
     /// Faults and scoped rules (per station and protocol), with their ids and caps.
     scripted: Scripted,
     /// Global rules without a protocol: one closure per action.
     responders: std::collections::HashMap<String, Responder>,
     tx_ids: TransactionIdAllocator,
     next_session: u64,
+    next_profile_watch: u64,
     /// Sequence of the last frame recorded in any station history. It starts at the start time
     /// in microseconds, so a sequence from an earlier run is smaller than every one of this run.
     frame_seq: u64,
@@ -1075,9 +1240,36 @@ struct StationRec {
     /// Reject handshakes started before the last controlled reconnect.
     last_reconnect: u64,
     outage: Option<Box<Outage>>,
+    migration: Option<Box<profile::Tracker>>,
+}
+
+impl StationRec {
+    fn new(id: &str) -> Self {
+        Self {
+            info: StationInfo {
+                id: id.to_owned(),
+                connected: false,
+                connected_at: None,
+                disconnected_at: None,
+                remote_addr: None,
+                subprotocol: None,
+                received_calls: 0,
+                received_by_action: BTreeMap::new(),
+            },
+            history: VecDeque::new(),
+            dropped_seq: 0,
+            history_bytes: 0,
+            state: StationState::default(),
+            session: None,
+            last_reconnect: 0,
+            outage: None,
+            migration: None,
+        }
+    }
 }
 
 struct HistoryItem {
+    session: SessionId,
     /// Position in the sequence of [`State::frame_seq`].
     seq: u64,
     /// Shared so that a history page copies pointers under the engine lock, not frames.
@@ -1088,6 +1280,11 @@ struct HistoryItem {
 
 struct SessionLink {
     id: u64,
+    opened_after: u64,
+    endpoint: profile::Endpoint,
+    client_leaf: Option<[u8; 32]>,
+    deferred: Option<Box<deferred::Queue>>,
+    accepted_boot: bool,
     tx: mpsc::UnboundedSender<SessionCmd>,
     slots: Arc<CallSlots>,
     closing: bool,
@@ -1184,10 +1381,12 @@ enum SessionCmd {
 enum CallTarget<'a> {
     Current(Option<&'a ConnectedSession>),
     Reconnect(&'a OfflineHold),
+    Password(&'a ConnectedSession, &'a Arc<SecurityPolicy>),
 }
 
 struct CallRequest {
     action: String,
+    replacement: Option<Weak<SecurityPolicy>>,
     payload: Value,
     timeout: Duration,
     /// When the call times out, counted from `call()` (queueing included).
@@ -1383,7 +1582,7 @@ impl Inner {
     fn register(
         self: &Arc<Self>,
         id: &str,
-        peer: SocketAddr,
+        peer: Peer,
         subprotocol: Option<String>,
         admission: Admission,
         tx: mpsc::UnboundedSender<SessionCmd>,
@@ -1392,6 +1591,12 @@ impl Inner {
         let mut state = self.lock();
         if *self.shutdown.borrow() {
             return Err(RegisterError::Shutdown);
+        }
+        // A Basic Auth update may have committed between the HTTP request and registration.
+        if peer.updated_password != state.rotation.active_for(id).is_some() {
+            return Err(RegisterError::Unavailable(
+                "credentials changed during the handshake",
+            ));
         }
         // The registry can fill up or an outage can start while the upgrade is in progress.
         let current = state
@@ -1402,28 +1607,11 @@ impl Inner {
         }
         state.next_session += 1;
         let session_id = state.next_session;
+        let opened_after = state.frame_seq;
         let rec = state
             .stations
             .entry(id.to_owned())
-            .or_insert_with(|| StationRec {
-                info: StationInfo {
-                    id: id.to_owned(),
-                    connected: false,
-                    connected_at: None,
-                    disconnected_at: None,
-                    remote_addr: None,
-                    subprotocol: None,
-                    received_calls: 0,
-                    received_by_action: BTreeMap::new(),
-                },
-                history: VecDeque::new(),
-                dropped_seq: 0,
-                history_bytes: 0,
-                state: StationState::default(),
-                session: None,
-                last_reconnect: 0,
-                outage: None,
-            });
+            .or_insert_with(|| StationRec::new(id));
         let had_session = rec.info.connected_at.is_some();
         if let Some(old) = rec.session.take() {
             let _ = old.tx.send(SessionCmd::Close {
@@ -1443,8 +1631,16 @@ impl Inner {
             rec.last_reconnect = session_id;
             outage.connected(self, id, subprotocol.clone(), session_id, &slots)
         });
+        if let Some(watch) = rec.migration.take() {
+            watch.registered(peer.profile_stamp, session_id);
+        }
         rec.session = Some(SessionLink {
             id: session_id,
+            opened_after,
+            endpoint: peer.endpoint,
+            client_leaf: peer.client_leaf,
+            deferred: None,
+            accepted_boot: false,
             tx,
             slots,
             closing: false,
@@ -1452,7 +1648,7 @@ impl Inner {
         rec.info.connected = true;
         rec.info.connected_at = Some(Utc::now());
         rec.info.disconnected_at = None;
-        rec.info.remote_addr = Some(peer);
+        rec.info.remote_addr = Some(peer.addr);
         // A state folded for one protocol means nothing for another (a 1.6 connector map next
         // to a 2.0.1 transaction list would mislead), so a protocol change starts it afresh.
         let protocol_changed = had_session
@@ -1527,7 +1723,24 @@ impl Inner {
     ) {
         let prepared = self.prepare_frame(station, subprotocol, session_id, direction, frame);
         let mut guard = self.lock();
+        // A forwarded boot is undecided until the upstream answers.
+        if direction == Direction::In {
+            Self::note_boot_request(&mut guard, station, session_id, frame);
+        }
         self.commit_frame(&mut guard, station, session_id, direction, frame, prepared);
+    }
+
+    /// An unanswered, malformed or refused boot invalidates the previous one.
+    fn note_boot_request(state: &mut State, station: &str, session_id: u64, frame: &Frame) {
+        if matches!(frame, Frame::Call { action, .. } if action == "BootNotification")
+            && let Some(link) = state
+                .stations
+                .get_mut(station)
+                .and_then(|rec| rec.session.as_mut())
+            && link.id == session_id
+        {
+            link.accepted_boot = false;
+        }
     }
 
     /// Records an inbound CALL this engine answered and folds it into the station's state
@@ -1542,7 +1755,21 @@ impl Inner {
         protocol: Protocol,
         frame: &Frame,
         reply: &Reply,
-    ) {
+    ) -> Option<SignRequest> {
+        let request = match (frame, reply) {
+            (
+                Frame::Call {
+                    action, payload, ..
+                },
+                Reply::Result(result),
+            ) if self.config.signing_ca.is_some()
+                && action == "SignCertificate"
+                && result.get("status").and_then(Value::as_str) == Some("Accepted") =>
+            {
+                SignRequest::decode(protocol, payload)
+            }
+            _ => None,
+        };
         let decoded = match (frame, reply) {
             (
                 Frame::Call {
@@ -1554,9 +1781,12 @@ impl Inner {
         };
         let prepared = self.prepare_frame(station, subprotocol, session_id, Direction::In, frame);
         let mut guard = self.lock();
+        Self::note_boot_request(&mut guard, station, session_id, frame);
         if let Some(call) = decoded {
             self.apply_call(&mut guard, station, session_id, call);
         }
+        // A subscriber can issue a batch as soon as the CALL is visible.
+        let immediate = request.filter(|req| !guard.defer_accepted(station, session_id, req));
         self.commit_frame(
             &mut guard,
             station,
@@ -1565,6 +1795,7 @@ impl Inner {
             frame,
             prepared,
         );
+        immediate
     }
 
     /// The parts of a frame record that are built outside the engine lock.
@@ -1678,6 +1909,7 @@ impl Inner {
             if rec.history_bytes.saturating_add(bytes) <= bytes_cap {
                 rec.history_bytes += bytes;
                 rec.history.push_back(HistoryItem {
+                    session: SessionId(session_id),
                     seq,
                     entry: Arc::new(FrameEntry {
                         ts,
@@ -1727,12 +1959,22 @@ impl Inner {
         let Some(rec) = state.stations.get_mut(station) else {
             return;
         };
-        if rec.session.as_ref().map(|s| s.id) != Some(session_id) {
+        let Some(link) = rec.session.as_mut().filter(|s| s.id == session_id) else {
             return;
-        }
+        };
         let cap = self.config.transaction_history_cap;
         let now = Utc::now();
+        let boot = matches!(
+            call,
+            DecodedCall::Boot(..) | DecodedCall::V2(_, crate::state201::DecodedCall201::Boot(..))
+        );
         if rec.state.apply_decoded(call, now, cap) {
+            if boot {
+                link.accepted_boot = rec.state.boot.as_ref().is_some_and(|boot| {
+                    boot.registration
+                        == Some(kirby_ocpp_core::ocpp::types::RegistrationStatus::Accepted)
+                });
+            }
             self.emit(CsmsEvent::StateChanged {
                 station: station.to_owned(),
             });
@@ -1900,6 +2142,35 @@ async fn accept_loop(listener: TcpListener, acceptor: Option<TlsAcceptor>, inner
     sessions.shutdown().await;
 }
 
+fn leaf_digest(der: &[u8]) -> [u8; 32] {
+    let digest = ring::digest::digest(&ring::digest::SHA256, der);
+    let mut bytes = [0; 32];
+    bytes.copy_from_slice(digest.as_ref());
+    bytes
+}
+
+/// The address and the verified TLS leaf travel together through registration.
+#[derive(Clone, Copy)]
+struct Peer {
+    addr: SocketAddr,
+    updated_password: bool,
+    endpoint: profile::Endpoint,
+    profile_stamp: Option<u64>,
+    client_leaf: Option<[u8; 32]>,
+}
+
+impl Peer {
+    fn new(addr: SocketAddr, leaf: Option<&[u8]>) -> Self {
+        Self {
+            addr,
+            client_leaf: leaf.map(leaf_digest),
+            updated_password: false,
+            endpoint: profile::Endpoint::Other,
+            profile_stamp: None,
+        }
+    }
+}
+
 async fn serve_tcp(
     tcp: TcpStream,
     peer: SocketAddr,
@@ -1920,6 +2191,7 @@ async fn serve_tcp(
                         .and_then(|chain| chain.first())
                         .map(AsRef::as_ref);
                     let identity = PeerIdentity::from_leaf(leaf);
+                    let peer = Peer::new(peer, leaf);
                     run_session(tls, peer, identity, inner, handshake).await;
                 }
                 // With profile 3 a failed handshake is most likely a missing or untrusted
@@ -1934,15 +2206,28 @@ async fn serve_tcp(
                 _ => {}
             }
         }
-        None => run_session(tcp, peer, PeerIdentity::Plain, inner, handshake).await,
+        None => {
+            run_session(
+                tcp,
+                Peer::new(peer, None),
+                PeerIdentity::Plain,
+                inner,
+                handshake,
+            )
+            .await;
+        }
     }
 }
 
-struct StationUpgrade {
+struct StationUpgrade<'a> {
+    pending: Option<offline::PendingUpgrade<'a>>,
     station: String,
     subprotocol: Option<String>,
     authorization: Option<HeaderValue>,
     admission: Admission,
+    updated_password: bool,
+    endpoint: profile::Endpoint,
+    profile_stamp: Option<u64>,
 }
 
 async fn accept_station<S>(
@@ -1951,14 +2236,24 @@ async fn accept_station<S>(
     identity: PeerIdentity,
     inner: &Inner,
     ws_config: WebSocketConfig,
-) -> Option<(WebSocketStream<S>, StationUpgrade)>
+) -> Option<(
+    WebSocketStream<profile::UpgradeStream<S>>,
+    StationUpgrade<'_>,
+)>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    let silent = (peer.ip().is_loopback()
+        && inner.local_addr.ip().is_loopback()
+        && inner.config.security.profile == SecurityProfile::BasicAuthTls)
+        .then(|| Arc::new(AtomicBool::new(false)));
+    let stream = profile::UpgradeStream::new(stream, silent.clone());
     let mut target = None;
+    let mut profile_refusal = None;
     // `ErrorResponse` (the refusal) is large, but its type is fixed by tungstenite's `Callback`.
     #[allow(clippy::result_large_err)]
     let callback = |request: &Request, mut response: Response| -> Result<Response, ErrorResponse> {
+        let requested_at = Instant::now();
         let Some(id) = station_id_from_path(request.uri().path()) else {
             // Reported with the fixed phrase only: the id is attacker controlled and unusable.
             inner.emit(CsmsEvent::AuthFailed {
@@ -1978,9 +2273,9 @@ where
         // The id rule comes before the credentials: a bad id is a 400 whatever they are.
         check_station_id(inner, peer, chosen_protocol, &id)?;
         let binary_key = chosen_protocol == Some(Protocol::V16);
-        if let Err(denied) =
-            auth::check(&inner.config.security, request, &id, &identity, binary_key)
-        {
+        let updated = inner.lock().rotation.active_for(&id).cloned();
+        let security = updated.as_deref().unwrap_or(&inner.config.security);
+        if let Err(denied) = auth::check(security, request, &id, &identity, binary_key) {
             inner.emit(CsmsEvent::AuthFailed {
                 station: Some(id),
                 remote_addr: peer,
@@ -1989,10 +2284,6 @@ where
             return Err(denied.response());
         }
         let chosen = chosen_subprotocol(inner, peer, request, &id, selection)?;
-        let admission = inner
-            .lock()
-            .admission(&id, chosen.as_deref(), inner.config.max_stations)
-            .map_err(unavailable)?;
         if let Some(name) = &chosen {
             let value = HeaderValue::from_str(name)
                 .map_err(|_| refusal("invalid subprotocol name in configuration"))?;
@@ -2003,27 +2294,61 @@ where
             .upstream
             .as_ref()
             .and_then(|_| request.headers().get(AUTHORIZATION).cloned());
+        let endpoint = profile::Endpoint::of(request.uri().path());
+        let (admission, profile_stamp) = {
+            let mut state = inner.lock();
+            let admission = state
+                .admit_upgrade(&id, chosen.as_deref(), inner.config.max_stations)
+                .map_err(unavailable)?;
+            let stamp = state
+                .profile_attempt(&id, chosen.as_deref(), endpoint, requested_at)
+                .map_err(|refusal| {
+                    match refusal {
+                        profile::Refusal::Silent => {
+                            if let Some(silent) = &silent {
+                                silent.store(true, Ordering::Relaxed);
+                            }
+                        }
+                        profile::Refusal::Cycle(stamp) => {
+                            profile_refusal = Some((id.clone(), stamp));
+                        }
+                        profile::Refusal::Invalid => {}
+                    }
+                    unavailable("temporary outage")
+                })?;
+            (admission, stamp)
+        };
         target = Some(StationUpgrade {
+            pending: offline::PendingUpgrade::new(inner, &id, admission),
             station: id,
             subprotocol: chosen,
             authorization,
             admission,
+            updated_password: updated.is_some(),
+            endpoint,
+            profile_stamp,
         });
         Ok(response)
     };
-    let socket = timeout(
+    let result = timeout(
         HANDSHAKE_TIMEOUT,
         accept_hdr_async_with_config(stream, callback, Some(ws_config)),
     )
-    .await
-    .ok()?
-    .ok()?;
-    Some((socket, target?))
+    .await;
+    if let Some((id, stamp)) = profile_refusal {
+        // Tungstenite reports the HTTP error after it flushes the response.
+        let sent_at = matches!(result, Ok(Err(WsError::Http(reply)))
+            if reply.status() == StatusCode::SERVICE_UNAVAILABLE)
+        .then(Instant::now);
+        inner.lock().finish_profile_refusal(&id, stamp, sent_at);
+        return None;
+    }
+    Some((result.ok()?.ok()?, target?))
 }
 
 async fn run_session<S>(
     stream: S,
-    peer: SocketAddr,
+    peer: Peer,
     identity: PeerIdentity,
     inner: Arc<Inner>,
     handshake: OwnedSemaphorePermit,
@@ -2037,12 +2362,16 @@ async fn run_session<S>(
     let Some((
         socket,
         StationUpgrade {
+            pending,
             station,
             subprotocol,
             authorization,
             admission,
+            updated_password,
+            endpoint,
+            profile_stamp,
         },
-    )) = accept_station(stream, peer, identity, &inner, ws_config).await
+    )) = accept_station(stream, peer.addr, identity, &inner, ws_config).await
     else {
         return;
     };
@@ -2054,7 +2383,12 @@ async fn run_session<S>(
     let protocol = session_protocol(subprotocol.as_deref());
     let (session_id, first) = match inner.register(
         &station,
-        peer,
+        Peer {
+            updated_password,
+            endpoint,
+            profile_stamp,
+            ..peer
+        },
         subprotocol.clone(),
         admission,
         cmd_tx,
@@ -2073,6 +2407,7 @@ async fn run_session<S>(
             return;
         }
     };
+    drop(pending);
     // Ends the session in the registry even if the user's responder panics below.
     let mut guard = EndGuard {
         inner: Arc::clone(&inner),
@@ -2134,7 +2469,9 @@ impl Drop for EndGuard {
 
 struct InFlight {
     id: String,
+    replacement: Option<Weak<SecurityPolicy>>,
     action: String,
+    report_request_id: Option<i32>,
     timeout: Duration,
     deadline: Instant,
     /// The caller dropped its future; the deadline was shortened to the default call timeout.
@@ -2287,6 +2624,7 @@ where
                 None
             }
             Some(SessionCmd::Close { code, reason }) => {
+                self.inner.lock().closing(&self.station, self.link_id);
                 self.close(code, reason).await;
                 Some(DisconnectReason::Closed)
             }
@@ -2348,12 +2686,16 @@ where
             }
             let id = self.inner.next_message_id();
             self.gate.csms_call(&call.action, &call.payload);
+            let report_request_id =
+                StationState::report_request_id(self.protocol, &call.action, &call.payload);
             let frame = Frame::call(id.clone(), call.action.clone(), call.payload);
             // Outstanding from before the write on, so whoever sees the CALL arrive also
             // finds it reported.
             self.in_flight = Some(InFlight {
                 id,
+                replacement: call.replacement,
                 action: call.action,
+                report_request_id,
                 timeout: call.timeout,
                 deadline: call.deadline,
                 abandoned: false,
@@ -2598,7 +2940,7 @@ where
 
     /// Records an answered station CALL and folds it at once, then runs what follows the fold.
     fn record_and_fold(&self, call: &Frame, reply: &Reply) {
-        self.inner.record_answered_call(
+        let immediate = self.inner.record_answered_call(
             &self.station,
             self.subprotocol.as_deref(),
             self.link_id,
@@ -2610,34 +2952,17 @@ where
             action, payload, ..
         } = call
         {
-            self.after_station_call(action, payload, reply);
+            self.inner
+                .observe_inbound(&self.station, self.link_id, action, payload, reply);
+        }
+        if let Some(request) = immediate {
+            self.sign_accepted(request);
         }
     }
 
-    /// What follows the fold of a station CALL: the observer and, with a signing CA, the
-    /// `CertificateSigned` of an accepted `SignCertificate`.
-    fn after_station_call(&self, action: &str, payload: &Value, reply: &Reply) {
-        self.inner
-            .observe_inbound(&self.station, self.link_id, action, payload, reply);
-        if action == "SignCertificate" {
-            self.sign_if_accepted(payload, reply);
-        }
-    }
-
-    /// With a signing CA, a `SignCertificate` answered with `Accepted` gets its
-    /// `CertificateSigned`. The CALL goes through this session's queue, which the session
-    /// reads only after it wrote the reply, so the reply always comes first.
-    fn sign_if_accepted(&self, payload: &Value, reply: &Reply) {
+    /// The session reads its command queue after writing the SignCertificate reply.
+    fn sign_accepted(&self, request: SignRequest) {
         let Some(ca) = self.inner.config.signing_ca.clone() else {
-            return;
-        };
-        let Reply::Result(answer) = reply else {
-            return;
-        };
-        if answer.get("status").and_then(Value::as_str) != Some("Accepted") {
-            return;
-        }
-        let Some(request) = SignRequest::decode(self.protocol, payload) else {
             return;
         };
         let token = ConnectedSession {
@@ -2687,6 +3012,32 @@ where
             _ => None,
         };
         let Some((code, errors)) = rejection else {
+            // Commit before the next connection can overtake the response.
+            if let Some(policy) = &flight.replacement
+                && !flight.reply.is_closed()
+            {
+                self.inner.commit_password(
+                    &self.station,
+                    self.link_id,
+                    self.protocol,
+                    policy,
+                    &frame,
+                );
+            }
+            // A station may send NotifyReport before the caller resumes.
+            if let Some(id) = flight.report_request_id
+                && let Frame::CallResult { payload, .. } = &frame
+                && !flight.reply.is_closed()
+            {
+                self.inner.track_result(
+                    &self.station,
+                    Some(self.link_id),
+                    self.protocol,
+                    &flight.action,
+                    &json!({"requestId":id}),
+                    payload,
+                );
+            }
             let _ = flight.reply.send(Ok(frame));
             return None;
         };
@@ -2967,6 +3318,11 @@ fn chosen_subprotocol(
     selection: Result<Option<String>, &str>,
 ) -> Result<Option<String>, ErrorResponse> {
     selection.map_err(|reason| {
+        // Count an authenticated attempt even when negotiation returns HTTP 400.
+        let endpoint = profile::Endpoint::of(request.uri().path());
+        let _ = inner
+            .lock()
+            .profile_attempt(station, None, endpoint, Instant::now());
         inner.emit(CsmsEvent::AuthFailed {
             station: Some(station.to_owned()),
             remote_addr: peer,
@@ -3100,12 +3456,12 @@ mod tests {
         assert_eq!(truncate_chars("short", 255), "short");
     }
 
-    fn register(inner: &Arc<Inner>, subprotocol: &str) -> u64 {
+    pub(super) fn register(inner: &Arc<Inner>, subprotocol: &str) -> u64 {
         let (tx, _rx) = mpsc::unbounded_channel();
         inner
             .register(
                 "CP",
-                "127.0.0.1:1".parse().unwrap(),
+                Peer::new("127.0.0.1:1".parse().unwrap(), None),
                 Some(subprotocol.to_owned()),
                 Admission::Open(0),
                 tx,
@@ -3113,6 +3469,65 @@ mod tests {
             )
             .unwrap_or_else(|_| panic!("registered"))
             .0
+    }
+
+    async fn signing_server() -> CsmsHandle {
+        let (pem, key) = crate::signing::tests::ca_pem("Signing tests", true);
+        let mut config = CsmsConfig::new("127.0.0.1:0".parse().unwrap());
+        config.signing_ca = Some(Arc::new(crate::SigningCa::from_pem(&pem, &key).unwrap()));
+        timeout(Duration::from_secs(5), CsmsServer::start(config))
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn deferred_batch_is_ready_when_the_signing_frame_is_published() {
+        let csms = signing_server().await;
+        let generation = register(&csms.inner, "ocpp2.0.1");
+        let hold = csms.defer_signing("CP").unwrap();
+        let csr = crate::signing::tests::csr_pem("CP", false);
+        csms.inner.record_answered_call(
+            "CP",
+            Some("ocpp2.0.1"),
+            generation,
+            Protocol::V201,
+            &Frame::call("sign", "SignCertificate", json!({"csr":csr})),
+            &Reply::Result(json!({"status":"Accepted"})),
+        );
+        let (session, payloads) = hold.issue(1).unwrap();
+        assert_eq!(session.id(), SessionId(generation));
+        let cursor = csms.frame_cursor();
+        register(&csms.inner, "ocpp2.0.1");
+        assert_eq!(csms.frame_session("CP", cursor), Some(session.id()));
+        let ts = csms.history("CP").unwrap()[0].ts;
+        let (seq, link, _) = csms.received_call("CP", ts, "sign").unwrap();
+        assert_eq!((seq, link), (cursor, session.id()));
+        assert!(csms.received_call("CP", ts, "different").is_none());
+        assert!(!csms.close_session("CP", session.id()));
+        assert_eq!(payloads.len(), 1);
+        assert!(payloads[0]["certificateChain"].is_string());
+    }
+
+    #[tokio::test]
+    async fn dropping_or_issuing_an_old_hold_cannot_release_a_replacement() {
+        let csms = signing_server().await;
+        register(&csms.inner, "ocpp2.0.1");
+        let hold = csms.defer_signing("CP").unwrap();
+        assert!(csms.defer_signing("CP").is_err());
+        drop(hold);
+        for issue in [false, true] {
+            let stale = csms.defer_signing("CP").unwrap();
+            register(&csms.inner, "ocpp2.0.1");
+            let current = csms.defer_signing("CP").unwrap();
+            if issue {
+                assert!(stale.issue(1).unwrap_err().contains("session ended"));
+            } else {
+                drop(stale);
+            }
+            assert!(csms.defer_signing("CP").is_err());
+            assert!(current.issue(1).unwrap_err().contains("received 0"));
+        }
     }
 
     #[tokio::test]
@@ -3128,7 +3543,7 @@ mod tests {
                 .inner
                 .register(
                     "CP",
-                    "127.0.0.1:1".parse().unwrap(),
+                    Peer::new("127.0.0.1:1".parse().unwrap(), None),
                     Some("ocpp2.0.1".to_owned()),
                     admission,
                     tx,
@@ -3161,16 +3576,13 @@ mod tests {
         csms.shutdown().await;
     }
 
-    #[tokio::test]
-    async fn a_reply_selected_after_its_call_deadline_is_too_late() {
+    async fn test_session(
+        csms: &CsmsHandle,
+    ) -> (Session<tokio::io::DuplexStream>, tokio::io::DuplexStream) {
         use tokio_tungstenite::tungstenite::protocol::Role;
 
-        let csms = CsmsServer::start(CsmsConfig::new("127.0.0.1:0".parse().unwrap()))
-            .await
-            .unwrap();
-        let (socket, _peer) = tokio::io::duplex(64);
-        let (reply, mut receiver) = oneshot::channel();
-        let mut session = Session {
+        let (socket, peer) = tokio::io::duplex(4096);
+        let session = Session {
             inner: Arc::clone(&csms.inner),
             link_id: register(&csms.inner, "ocpp2.0.1"),
             protocol: Protocol::V201,
@@ -3179,19 +3591,188 @@ mod tests {
             socket: WebSocketStream::from_raw_socket(socket, Role::Server, None).await,
             slots: Arc::default(),
             queue: VecDeque::new(),
-            in_flight: Some(InFlight {
-                id: "1".to_owned(),
-                action: "Reset".to_owned(),
-                timeout: Duration::from_secs(1),
-                deadline: Instant::now(),
-                abandoned: false,
-                reply,
-            }),
+            in_flight: None,
             relay: None,
             last_seen: Instant::now(),
             ping_sent: None,
             gate: RegistrationGate::default(),
         };
+        (session, peer)
+    }
+
+    fn attach_commands(csms: &CsmsHandle) -> mpsc::UnboundedReceiver<SessionCmd> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let mut state = csms.inner.lock();
+        let link = state
+            .stations
+            .get_mut("CP")
+            .unwrap()
+            .session
+            .as_mut()
+            .unwrap();
+        link.accepted_boot = true;
+        link.tx = tx;
+        rx
+    }
+
+    #[tokio::test]
+    async fn cancelled_rotation_cannot_commit_a_late_acceptance() {
+        use futures_util::FutureExt;
+        let mut config = CsmsConfig::new("127.0.0.1:0".parse().unwrap());
+        config.security.profile = SecurityProfile::BasicAuth;
+        let fresh = || uuid::Uuid::new_v4().simple().to_string();
+        config.security.default_key = Some(fresh());
+        let csms = CsmsServer::start(config).await.unwrap();
+        let (mut session, _peer) = test_session(&csms).await;
+        let mut rx = attach_commands(&csms);
+        let token = csms.connected_session("CP").unwrap();
+        let replacement = fresh();
+        for _ in 0..2 {
+            let mut change =
+                Box::pin(csms.rotate_basic_password(&token, &replacement, Duration::from_secs(5)));
+            assert!(change.as_mut().now_or_never().is_none());
+            let SessionCmd::Call(queued) = rx.try_recv().unwrap() else {
+                panic!("no update queued")
+            };
+            session.queue.push_back(queued);
+            assert!(session.pump().await.is_none());
+            drop(change);
+            let id = session.in_flight.as_ref().unwrap().id.clone();
+            let reply = Frame::call_result(
+                id,
+                json!({"setVariableResult":[{
+                    "component":{"name":"SecurityCtrlr"}, "variable":{"name":"BasicAuthPassword"},
+                    "attributeStatus":"Accepted"
+                }]}),
+            );
+            assert!(
+                session
+                    .on_text(reply.to_json_string().into())
+                    .await
+                    .is_none()
+            );
+            assert!(csms.inner.lock().rotation.active_for("CP").is_none());
+        }
+        csms.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn timed_reconnect_releases_admission_if_the_upgrade_write_fails() {
+        use futures_util::FutureExt;
+        use tokio::io::AsyncWriteExt;
+        let mut config = CsmsConfig::new("127.0.0.1:0".parse().unwrap());
+        config.subprotocol = crate::SubprotocolPolicy::Require("ocpp2.0.1".to_owned());
+        let csms = CsmsServer::start(config).await.unwrap();
+        let old = register(&csms.inner, "ocpp2.0.1");
+        let _rx = attach_commands(&csms);
+        let token = csms.connected_session("CP").unwrap();
+        let mut probe =
+            std::pin::pin!(csms.measure_reconnect(&token, false, Duration::from_secs(5)));
+        assert!(probe.as_mut().now_or_never().is_none());
+        csms.inner.lock().closing("CP", old);
+        csms.inner
+            .session_ended("CP", old, DisconnectReason::Closed);
+        let (mut peer, stream) = tokio::io::duplex(4096);
+        peer.write_all(
+            concat!(
+                "GET /ocpp/CP HTTP/1.1\r\nHost: localhost\r\n",
+                "Upgrade: websocket\r\nConnection: Upgrade\r\n",
+                "Sec-WebSocket-Protocol: ocpp2.0.1\r\nSec-WebSocket-Version: 13\r\n",
+                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+        drop(peer);
+        assert!(
+            timeout(
+                Duration::from_secs(2),
+                accept_station(
+                    stream,
+                    "127.0.0.1:1".parse().unwrap(),
+                    PeerIdentity::Plain,
+                    &csms.inner,
+                    WebSocketConfig::default()
+                )
+            )
+            .await
+            .unwrap()
+            .is_none()
+        );
+        assert!(matches!(
+            probe.as_mut().now_or_never(),
+            Some(Err(CsmsError::NotConnected { .. }))
+        ));
+        assert!(matches!(
+            csms.inner.lock().admit_upgrade("CP", Some("ocpp2.0.1"), 4),
+            Ok(Admission::Open(_))
+        ));
+        csms.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn report_acceptance_precedes_the_next_part_even_before_the_caller_resumes() {
+        let csms = CsmsServer::start(CsmsConfig::new("127.0.0.1:0".parse().unwrap()))
+            .await
+            .unwrap();
+        let (mut session, _peer) = test_session(&csms).await;
+        let part = |seq| {
+            let payload = json!({
+                "requestId":7, "generatedAt":"2026-01-01T00:00:00Z", "seqNo":seq, "tbc":seq==0
+            });
+            Frame::call(format!("part-{seq}"), "NotifyReport", payload)
+                .to_json_string()
+                .into()
+        };
+        assert!(session.on_text(part(0)).await.is_none());
+        let (reply, mut receiver) = oneshot::channel();
+        let wait = Duration::from_secs(5);
+        session.queue.push_back(QueuedCall {
+            request: CallRequest {
+                action: "GetBaseReport".to_owned(),
+                replacement: None,
+                payload: json!({"requestId":7, "reportBase":"FullInventory"}),
+                timeout: wait,
+                deadline: Instant::now() + wait,
+                reply,
+            },
+            _slot: session.slots.reserve().unwrap(),
+        });
+        assert!(session.pump().await.is_none());
+        let id = session.in_flight.as_ref().unwrap().id.clone();
+        let answer = Frame::call_result(id, json!({"status":"Accepted"}));
+        assert!(
+            session
+                .on_text(answer.to_json_string().into())
+                .await
+                .is_none()
+        );
+        assert!(session.on_text(part(1)).await.is_none());
+        let report = csms.state("CP").unwrap().v2.unwrap().last_report.unwrap();
+        assert!(report.incomplete);
+        assert_eq!(report.seq_no, 1);
+        assert!(matches!(receiver.try_recv(), Ok(Ok(_))));
+        csms.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_reply_selected_after_its_call_deadline_is_too_late() {
+        let csms = CsmsServer::start(CsmsConfig::new("127.0.0.1:0".parse().unwrap()))
+            .await
+            .unwrap();
+        let (mut session, _peer) = test_session(&csms).await;
+        let (reply, mut receiver) = oneshot::channel();
+        session.in_flight = Some(InFlight {
+            id: "1".to_owned(),
+            replacement: None,
+            action: "Reset".to_owned(),
+            report_request_id: None,
+            timeout: Duration::from_secs(1),
+            deadline: Instant::now(),
+            abandoned: false,
+            reply,
+        });
         // The socket branch won the select before the timer could expire this CALL.
         let answer = Frame::call_result("1", json!({"status":"Accepted"}));
         assert!(
@@ -3221,7 +3802,7 @@ mod tests {
             inner
                 .register(
                     "CP",
-                    "127.0.0.1:1".parse().unwrap(),
+                    Peer::new("127.0.0.1:1".parse().unwrap(), None),
                     Some("ocpp2.0.1".to_owned()),
                     admission,
                     tx,

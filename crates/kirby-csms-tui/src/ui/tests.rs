@@ -140,6 +140,9 @@ pub(crate) fn app_v2_on(protocol: &str) -> App {
             seq_no: 2,
             tbc: true,
             at: at(30),
+            rows: std::sync::Arc::default(),
+            truncated: false,
+            incomplete: false,
         }),
         ev_charging_needs: std::collections::BTreeMap::new(),
         v21: kirby_csms_core::State21::default(),
@@ -812,6 +815,39 @@ mod commands {
             screen.contains("60") && !screen.contains("hidden"),
             "{screen}"
         );
+    }
+
+    #[test]
+    fn short_fault_forms_keep_the_active_field_and_error_visible() {
+        let mut app = app_v2_on("ocpp2.1");
+        open(&mut app, 'i');
+        press(&mut app, KeyCode::Tab);
+        type_text(&mut app, "heart");
+        press(&mut app, KeyCode::Tab);
+        type_text(&mut app, "r");
+        press(&mut app, KeyCode::Enter);
+        let screen = render(&app, 40, 12);
+        for expected in [
+            "CALLRESULT",
+            "Invalid",
+            "Heartbeat",
+            "response.",
+            "Enter send",
+        ] {
+            assert!(screen.contains(expected), "{expected} in {screen}");
+        }
+        press(&mut app, KeyCode::Tab);
+        type_text(&mut app, "CP-1");
+        for (w, h) in [(24, 8), (40, 12), (80, 24)] {
+            let screen = render(&app, w, h);
+            assert!(
+                screen
+                    .lines()
+                    .any(|l| l.contains("station") && l.contains("CP-1")),
+                "{screen}"
+            );
+            assert!(screen.contains("Enter send"), "{screen}");
+        }
     }
 
     #[test]

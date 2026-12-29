@@ -21,6 +21,7 @@ pub(super) const fn field(
         name,
         label,
         ty,
+        min: None,
         choices: &[],
         default: None,
         required,
@@ -34,7 +35,10 @@ pub(super) const fn text(name: &'static str, label: &'static str, required: bool
 }
 
 pub(super) const fn number(name: &'static str, label: &'static str, required: bool) -> FieldSpec {
-    field(name, label, FieldType::Integer, required)
+    FieldSpec {
+        min: Some(0),
+        ..field(name, label, FieldType::Integer, required)
+    }
 }
 
 pub(super) const fn json(name: &'static str, label: &'static str, required: bool) -> FieldSpec {

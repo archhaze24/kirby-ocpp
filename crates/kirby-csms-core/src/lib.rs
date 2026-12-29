@@ -84,10 +84,11 @@ pub use rules::{
     MAX_RULES_PER_STATION, MAX_SCOPED_RULES, RuleInfo, Scope, reply_kind,
 };
 pub use server::{
-    ConnectedSession, CsmsHandle, CsmsServer, HistoryPage, InitError, MAX_STATION_ID_LEN,
-    OfflineHold, OutstandingCall, StartOptions, event_frame, station_id_from_path,
+    ConnectedSession, CsmsHandle, CsmsServer, DeferredSigning, HistoryPage, InitError,
+    MAX_DEFERRED_REQUESTS, MAX_STATION_ID_LEN, OfflineHold, OutstandingCall, PasswordChange,
+    ProfileRoute, ProfileWatch, ReconnectTiming, StartOptions, event_frame, station_id_from_path,
 };
-pub use signing::{DEFAULT_VALID_DAYS, MAX_VALID_DAYS, SignOptions, SigningCa};
+pub use signing::{CheckedCsr, DEFAULT_VALID_DAYS, MAX_VALID_DAYS, SignOptions, SigningCa};
 pub use state::{ActiveTransaction, InferredStop, TransactionId, TransactionRow};
 pub use state::{
     BootInfo, CertificateRequest, ConnectorState, InstalledCertificates, LogReport,
@@ -102,7 +103,7 @@ pub use state21::{
     SwapBattery21, VatNumber21,
 };
 pub use state201::{
-    Connector2State, Counters2, EvseState, MAX_METER_EVSES, MAX_SEQ_RANGES, MeterReading,
-    ReportInfo, SeqTracker, StationState2, Tx2Record, TxCost, TxLimit,
+    Connector2State, Counters2, EvseState, MAX_METER_EVSES, MAX_REPORT_ROWS, MAX_SEQ_RANGES,
+    MeterReading, ReportInfo, ReportRow, SeqTracker, StationState2, Tx2Record, TxCost, TxLimit,
 };
 pub use tls::{server_config_from_pem, server_config_with_client_ca};

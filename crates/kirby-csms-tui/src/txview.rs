@@ -3,7 +3,9 @@
 //! transaction popup share these functions, so they always agree.
 
 use chrono::{DateTime, Utc};
-use kirby_csms_core::{TransactionRecord, TransactionStatus, Tx2Record, TxCost, TxLimit};
+use kirby_csms_core::{
+    InferredStop, TransactionRecord, TransactionStatus, Tx2Record, TxCost, TxLimit,
+};
 use kirby_ocpp_core::ocpp::v2::types::WireEnum;
 use kirby_ocpp_tui::text::{sanitize, truncate};
 
@@ -100,10 +102,11 @@ pub fn cost_short(cost: &TxCost) -> Option<String> {
 
 /// The running cost of all active transactions together, when each of them reported a cost in
 /// one and the same currency.
-pub fn running_cost<'a>(costs: impl Iterator<Item = &'a TxCost>) -> Option<String> {
+pub fn running_cost<'a>(costs: impl Iterator<Item = Option<&'a TxCost>>) -> Option<String> {
     let mut sum = 0.0;
     let mut unit: Option<String> = None;
     for cost in costs {
+        let cost = cost?;
         let value = total(cost)?;
         let cur = currency(cost);
         if unit.as_ref().is_some_and(|u| *u != cur) {
@@ -115,8 +118,9 @@ pub fn running_cost<'a>(costs: impl Iterator<Item = &'a TxCost>) -> Option<Strin
     unit.map(|u| money(sum, &u))
 }
 
-/// `3.20 EUR incl. tax, 2.67 EUR excl. tax`, with `running` or `final` after it.
-fn cost_long(cost: &TxCost, ended: bool) -> Option<String> {
+/// A price remains provisional until the station reports the end.
+fn cost_long(tx: &Tx2Record) -> Option<String> {
+    let cost = tx.cost.as_ref()?;
     let cur = currency(cost);
     let mut parts = Vec::new();
     if let Some(v) = cost.total_incl_tax {
@@ -125,13 +129,14 @@ fn cost_long(cost: &TxCost, ended: bool) -> Option<String> {
     if let Some(v) = cost.total_excl_tax {
         parts.push(format!("{} excl. tax", money(v, &cur)));
     }
-    (!parts.is_empty()).then(|| {
-        format!(
-            "{} ({})",
-            parts.join(", "),
-            if ended { "final" } else { "running" }
-        )
-    })
+    let status = if tx.inferred_stop.is_some() {
+        "last reported"
+    } else if tx.status == TransactionStatus::Stopped {
+        "final"
+    } else {
+        "running"
+    };
+    (!parts.is_empty()).then(|| format!("{} ({status})", parts.join(", ")))
 }
 
 /// The limits the station reported, as `max energy 10000 Wh, max time 3600 s`.
@@ -187,7 +192,15 @@ pub fn summary_1x(tx: &TransactionRecord) -> Vec<String> {
     let ended = tx.status == TransactionStatus::Stopped;
     let mut out = Vec::new();
     row(&mut out, "Transaction", tx.id.to_string());
-    row(&mut out, "State", if ended { "ended" } else { "active" });
+    let state = match tx.inferred_stop {
+        Some(InferredStop::Available) => "end inferred from connector status Available",
+        Some(InferredStop::NewTransaction) => {
+            "end inferred from a new transaction on this connector"
+        }
+        None if ended => "ended",
+        None => "active",
+    };
+    row(&mut out, "State", state);
     row(&mut out, "Connector", tx.connector.to_string());
     row(&mut out, "idTag", &tx.id_tag);
     row(&mut out, "Started", time(tx.started_at));
@@ -210,7 +223,9 @@ pub fn summary_2x(tx: &Tx2Record) -> Vec<String> {
     row(
         &mut out,
         "State",
-        if ended {
+        if tx.inferred_stop.is_some() {
+            "end inferred from a new transaction on this EVSE".to_owned()
+        } else if ended {
             format!("ended {}", tx.stopped_reason.map_or("-", |r| r.as_str()))
         } else {
             "active".to_owned()
@@ -250,7 +265,7 @@ pub fn summary_2x(tx: &Tx2Record) -> Vec<String> {
     {
         row(&mut out, "Limit", text);
     }
-    if let Some(text) = tx.cost.as_ref().and_then(|c| cost_long(c, ended)) {
+    if let Some(text) = cost_long(tx) {
         row(&mut out, "Cost", text);
     }
     if tx.priority_charging {
@@ -263,6 +278,8 @@ pub fn summary_2x(tx: &Tx2Record) -> Vec<String> {
 pub fn state_cell_2x(tx: &Tx2Record, width: usize) -> String {
     let state = if tx.status == TransactionStatus::Active {
         "active".to_owned()
+    } else if tx.inferred_stop.is_some() {
+        "ended (inferred)".to_owned()
     } else {
         format!("ended {}", tx.stopped_reason.map_or("-", |r| r.as_str()))
     };

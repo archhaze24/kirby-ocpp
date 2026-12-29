@@ -54,6 +54,53 @@ async fn hold_closes_only_the_selected_station_and_keeps_its_boot_and_history() 
 }
 
 #[tokio::test]
+async fn reconnect_timing_refuses_one_matching_upgrade_and_ignores_other_protocols() {
+    let csms = start(|_| {}).await;
+    let mut cp = Client::connect(&csms, "CP", V201).await;
+    result_of(cp.call("BootNotification", boot_payload()).await);
+    let mut session = csms.connected_session("CP").unwrap();
+    for refuse_first in [false, true] {
+        let mut events = csms.subscribe();
+        let mut probe = Box::pin(csms.measure_reconnect(&session, refuse_first, STEP));
+        assert!(probe.as_mut().now_or_never().is_none());
+        timeout(STEP, async {
+            while !matches!(events.recv().await.unwrap(), CsmsEvent::Disconnected { station, .. } if station == "CP") {}
+        }).await.unwrap();
+        assert_eq!(
+            timeout(STEP, handshake(&csms, "CP", V21))
+                .await
+                .unwrap()
+                .err(),
+            Some(503)
+        );
+        if refuse_first {
+            assert_eq!(
+                timeout(STEP, handshake(&csms, "CP", V201))
+                    .await
+                    .unwrap()
+                    .err(),
+                Some(503)
+            );
+            assert!(probe.as_mut().now_or_never().is_none());
+        }
+        cp = Client::connect(&csms, "CP", V201).await;
+        let timing = probe.await.unwrap();
+        assert_eq!(timing.retry.is_some(), refuse_first);
+        assert_ne!(timing.session, session);
+        assert_eq!(csms.connected_session("CP").as_ref(), Some(&timing.session));
+        assert!(csms.measure_reconnect(&session, true, STEP).await.is_err());
+        result_of(cp.call("Heartbeat", json!({})).await);
+        session = timing.session;
+    }
+    let mut probe = Box::pin(csms.measure_reconnect(&session, true, STEP));
+    assert!(probe.as_mut().now_or_never().is_none());
+    drop(probe);
+    let mut replacement = Client::connect(&csms, "CP", V201).await;
+    result_of(replacement.call("Heartbeat", json!({})).await);
+    csms.shutdown().await;
+}
+
+#[tokio::test]
 async fn reconnect_probe_precedes_the_answer_to_an_immediate_station_call() {
     let csms = start(|c| c.validate_inbound = true).await;
     for protocol in [V201, V21] {

@@ -136,7 +136,7 @@ impl Condition {
 pub enum FieldType {
     /// Free text.
     Text,
-    /// A whole number (optionally with a lower bound given in the hint).
+    /// A signed 32-bit integer with the lower bound in [`FieldSpec::min`].
     Integer,
     /// One of the listed choices; an empty list means the choices are known only at run
     /// time (for example the active transactions of a station).
@@ -162,6 +162,8 @@ pub struct FieldSpec {
     pub label: &'static str,
     /// The type of the value.
     pub ty: FieldType,
+    /// Inclusive lower bound for integer input. Other field types have no bound.
+    pub min: Option<i32>,
     /// The allowed values of a [`FieldType::Choice`] field, in menu order.
     pub choices: &'static [&'static str],
     /// The initial value, when there is a fixed one.
@@ -326,6 +328,22 @@ mod tests {
     fn input(protocol: &str, name: &str) -> ActionInput {
         let spec = csms_action(protocol, name).expect("registered action");
         takes_input(protocol, spec)
+    }
+
+    #[test]
+    fn integer_inputs_have_a_lower_bound() {
+        for protocol in ["ocpp1.6", "ocpp2.0.1", "ocpp2.1"] {
+            for action in protocol_actions(protocol).unwrap().csms_actions {
+                for field in action.fields {
+                    let min = match (action.name, field.name, field.ty) {
+                        ("AFRRSignal", "signal", _) => Some(i32::MIN),
+                        (_, _, FieldType::Integer) => Some(0),
+                        _ => None,
+                    };
+                    assert_eq!(field.min, min, "{protocol} {}.{}", action.name, field.name);
+                }
+            }
+        }
     }
 
     #[test]

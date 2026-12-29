@@ -93,6 +93,9 @@ pub struct StationState {
     /// 2.1 `NotifyPriorityCharging` notices for transactions not seen yet, oldest first.
     #[serde(skip)]
     pub pending_priority: VecDeque<(String, bool)>,
+    /// A new request reused the latest report's ID. Keep the report until the next part arrives.
+    #[serde(skip)]
+    pub report_superseded: bool,
 }
 
 /// An answered `GetInstalledCertificateIds`.
@@ -577,10 +580,8 @@ impl StationState {
         true
     }
 
-    /// Folds the answer of a CSMS-originated CALL into the state. `response` is the
-    /// CALLRESULT payload. Returns whether the state changed.
-    /// Whether `apply_result` folds the answer of `action`; the request of such a call is
-    /// kept until the answer comes.
+    /// Whether the caller keeps the request to fold the result. The session tracks
+    /// report requests separately so their answers take effect in wire order.
     pub(crate) fn folds_result(action: &str) -> bool {
         matches!(
             action,
@@ -588,6 +589,21 @@ impl StationState {
         )
     }
 
+    /// Only the request ID is needed to tell two reports apart.
+    pub(crate) fn report_request_id(
+        protocol: Protocol,
+        action: &str,
+        request: &Value,
+    ) -> Option<i32> {
+        match (protocol, action) {
+            (Protocol::V201 | Protocol::V21, "GetReport" | "GetBaseReport") => {
+                i32::try_from(request.get("requestId")?.as_i64()?).ok()
+            }
+            _ => None,
+        }
+    }
+
+    /// Folds the answer of a CSMS-originated CALL. Returns whether the visible state changed.
     pub(crate) fn apply_result(
         &mut self,
         protocol: Protocol,
@@ -596,6 +612,18 @@ impl StationState {
         response: &Value,
         now: DateTime<Utc>,
     ) -> bool {
+        if let Some(id) = Self::report_request_id(protocol, action, request) {
+            if response.get("status").and_then(Value::as_str) == Some("Accepted")
+                && self
+                    .v2
+                    .as_ref()
+                    .and_then(|v2| v2.last_report.as_ref())
+                    .is_some_and(|report| report.tbc && report.request_id == id)
+            {
+                self.report_superseded = true;
+            }
+            return false;
+        }
         match (protocol, action) {
             (Protocol::V16, "GetInstalledCertificateIds") => {
                 self.on_installed_certificates(request, response, now)

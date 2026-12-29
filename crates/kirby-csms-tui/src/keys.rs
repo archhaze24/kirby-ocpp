@@ -28,7 +28,21 @@ pub fn handle(app: &mut App, key: KeyEvent, fx: &mut Vec<Effect>) {
                 app.mode = Mode::Help(state);
             }
         }
-        Mode::Detail(detail) => detail_mode(app, detail, key, fx),
+        Mode::Detail(mut detail) => {
+            if detail_key(app, &mut detail, key, fx) {
+                app.mode = Mode::Detail(detail);
+            }
+        }
+        Mode::Report(mut view) => {
+            if let Some(detail) = &mut view.detail {
+                if !detail_key(app, detail, key, fx) {
+                    view.detail = None;
+                }
+            } else if !view.key(key) {
+                return;
+            }
+            app.mode = Mode::Report(view);
+        }
         Mode::Palette(p) => {
             let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
             actions::palette_key(app, p, key.code, ctrl, fx);
@@ -73,6 +87,7 @@ pub fn paste(app: &mut App, text: &str, fx: &mut Vec<Effect>) {
             apply_input(app, target, &value, fx);
         }
         Mode::Form(form) => form.paste(&one_line),
+        Mode::Report(view) => view.paste(&one_line),
         Mode::Palette(p) => {
             p.query.insert_str(&one_line);
             p.refresh();
@@ -108,6 +123,11 @@ fn normal(app: &mut App, key: KeyEvent, fx: &mut Vec<Effect>) {
         }
         // The zoom follows the focus: another pane is zoomed once the focus moves to it.
         KeyCode::Char('z') => app.zoom = !app.zoom,
+        KeyCode::Char('o') if app.focus == Focus::Details => {
+            if let Some(overview) = crate::ui::overview(app) {
+                app.mode = Mode::Detail(overview);
+            }
+        }
         KeyCode::Up | KeyCode::Char('k') => step(app, -1, fx),
         KeyCode::Down | KeyCode::Char('j') => step(app, 1, fx),
         KeyCode::PageUp => step(app, -PAGE, fx),
@@ -119,7 +139,7 @@ fn normal(app: &mut App, key: KeyEvent, fx: &mut Vec<Effect>) {
         },
         KeyCode::End => match app.focus {
             Focus::Stations => app.select_row(app.visible_len().saturating_sub(1), fx),
-            Focus::Details => app.transaction_selection = transaction_count(app).saturating_sub(1),
+            Focus::Details => app.transaction_selection = app.transaction_count().saturating_sub(1),
             Focus::Log => app.log_mut().follow_tail(),
         },
         KeyCode::Char('G') => app.log_mut().follow_tail(),
@@ -170,6 +190,9 @@ fn normal(app: &mut App, key: KeyEvent, fx: &mut Vec<Effect>) {
             }
         }
         KeyCode::Enter if app.focus == Focus::Log => app.open_detail(),
+        KeyCode::Enter if app.focus == Focus::Details && app.transaction_count() == 0 => {
+            app.notify(NoticeLevel::Info, "no transactions for this station");
+        }
         // Only a row that is on screen is acted on.
         KeyCode::Enter if app.focus == Focus::Details && visible_transaction_rows(app) == 0 => {
             app.notify(
@@ -209,17 +232,10 @@ fn step(app: &mut App, delta: isize, fx: &mut Vec<Effect>) {
             app.transaction_selection = app
                 .transaction_selection
                 .saturating_add_signed(delta)
-                .min(transaction_count(app).saturating_sub(1));
+                .min(app.transaction_count().saturating_sub(1));
         }
         Focus::Log => app.log_mut().move_selection(delta),
     }
-}
-
-fn transaction_count(app: &App) -> usize {
-    app.state.as_ref().map_or(0, |s| match &s.v2 {
-        Some(v2) => v2.transactions.len(),
-        None => s.transactions.len(),
-    })
 }
 
 /// Rows of the transaction table that are on screen now.
@@ -292,12 +308,14 @@ fn text_input(app: &mut App, mut input: Input, key: KeyEvent, fx: &mut Vec<Effec
     app.mode = Mode::Input(input);
 }
 
-fn detail_mode(app: &mut App, mut d: Detail, key: KeyEvent, fx: &mut Vec<Effect>) {
+fn detail_key(app: &App, d: &mut Detail, key: KeyEvent, fx: &mut Vec<Effect>) -> bool {
     // The popup wraps long lines: scroll over the rows it draws.
     let rows = crate::ui::detail_rows(&d.lines, app.size.0).len();
-    let max = rows.max(d.lines.len()).saturating_sub(1);
+    let height = kirby_ocpp_tui::ui::content_height(app.size.1, rows);
+    let max = rows.saturating_sub(usize::from(height.saturating_sub(2)));
+    d.scroll = d.scroll.min(max);
     match key.code {
-        KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => return,
+        KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => return false,
         KeyCode::Up | KeyCode::Char('k') => d.scroll = d.scroll.saturating_sub(1),
         KeyCode::Down | KeyCode::Char('j') => d.scroll = (d.scroll + 1).min(max),
         KeyCode::PageUp => d.scroll = d.scroll.saturating_sub(10),
@@ -310,7 +328,7 @@ fn detail_mode(app: &mut App, mut d: Detail, key: KeyEvent, fx: &mut Vec<Effect>
         }),
         _ => {}
     }
-    app.mode = Mode::Detail(d);
+    true
 }
 
 fn form_mode(app: &mut App, mut form: Form, key: KeyEvent, fx: &mut Vec<Effect>) {

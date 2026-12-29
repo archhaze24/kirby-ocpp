@@ -574,6 +574,7 @@ fn tui_options(cli: &cli::Cli, web_url: Option<String>) -> kirby_csms_tui::TuiOp
         time: cli.time.mode(),
         web_url,
         upstream: cli.upstream.as_ref().map(cli::upstream_example),
+        signing_ca: cli.signing_ca_cert.is_some() && cli.signing_ca_key.is_some(),
         ..kirby_csms_tui::TuiOptions::default()
     }
 }
@@ -943,11 +944,20 @@ fn print_report(report: &ScenarioReport, out: &Output) {
     }
     // Texts from stations (CALLERROR descriptions) end up in step names and reasons: one line
     // each, so a station cannot forge `PASS` lines.
-    let mut human = format!("script {}", sanitize(&report.scenario));
+    let mut human = format!(
+        "script {}",
+        report
+            .test_case
+            .as_ref()
+            .map_or_else(|| sanitize(&report.scenario), ToString::to_string)
+    );
     for step in &report.steps {
         let (mark, detail) = match &step.status {
             StepStatus::Passed => ("PASS", String::new()),
-            StepStatus::Failed(reason) => ("FAIL", format!(": {}", sanitize(reason))),
+            StepStatus::Failed(reason) => (
+                "FAIL",
+                format!(": {}{}", sanitize(reason), step.comparison()),
+            ),
             StepStatus::Skipped => ("SKIP", String::new()),
         };
         let _ = write!(

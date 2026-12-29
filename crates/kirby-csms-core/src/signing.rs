@@ -30,6 +30,9 @@ use x509_parser::prelude::FromDer as _;
 
 use crate::error::CsmsError;
 
+mod check;
+pub use check::CheckedCsr;
+
 /// Validity of a signed certificate when none is asked for, in days.
 pub const DEFAULT_VALID_DAYS: u32 = 365;
 /// Longest validity [`SignOptions::valid_days`] accepts, in days (ten years).
@@ -38,7 +41,7 @@ pub const MAX_VALID_DAYS: u32 = 3650;
 const MAX_CHAIN_LEN: usize = 10_000;
 /// Longest CSR the engine tries to sign (twice the 5500-character schema limit, for a station
 /// that sends more while inbound validation is off).
-const MAX_CSR_LEN: usize = 11_000;
+pub(crate) const MAX_CSR_LEN: usize = 11_000;
 /// Longest Common Name quoted in a refusal.
 const MAX_QUOTED_NAME: usize = 64;
 
