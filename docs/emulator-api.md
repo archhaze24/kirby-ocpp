@@ -63,6 +63,7 @@ Connector or EVSE cards:
 - **Line of facts:** meter (while it differs from the transaction energy), offered power (2.x) or error code (1.6) and reservation. When the station reports them it adds the operation mode of the transaction (2.1), the exported energy, the answer to the EV's ISO 15118 charging needs, the battery in a battery swap slot, a card payment (PSP reference and reserved amount) and a web payment hold. The QR code URL of a web payment has a line of its own with a copy button.
 - **Power:** a 2.x transaction shows its power while it draws or gives back energy (a 2.1 transaction always, with its operation mode); negative, with `Discharging to the grid`, while a V2X EV gives energy back.
 - **Quick actions,** grouped by task: Plug in or Unplug (one button that follows the cable), a token with Present token, Stop transaction, Meter sample with the energy to add, and under "Status and faults" a status, a fault and Clear fault.
+- On OCPP 2.x, **Refuse power** and **Accept power** change the EV's readiness. With `--detachable-cable`, the card shows the socket state and offers **Insert loose plug** or **Remove cable** as appropriate.
 - Every action is one scenario step. A button that cannot work now is off, and its tooltip says why. The result of each action shows in a dismissible toast unless the Results list is on screen; a passed one goes away by itself.
 
 Light and dark theme, and a layout down to phone width.
@@ -175,6 +176,8 @@ A station object has these keys:
 | `active_transactions` | Running transactions |
 
 `state` in `GET /v1/stations/{id}` is the full live snapshot (connectors or EVSEs, transactions, configuration or device-model variables, ...). It follows the station's model and protocol, so the golden-shape rule does not cover it.
+
+On OCPP 2.x each EVSE has an `ev_ready` boolean. Its connector reports `ev_connected` for the EV end and `socket_cable` for the station end. The latter is `null` for an attached cable or one of `empty`, `unlocked`, `locked`, `loose` and `lock_failed` for a socket. A plug in the socket can keep the connector occupied after the EV disconnects.
 
 ## Steps
 

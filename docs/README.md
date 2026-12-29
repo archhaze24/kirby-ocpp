@@ -13,7 +13,7 @@ Contents: [By task](#by-task) · [By reader](#by-reader) · [Pages](#pages)
 | Check a CSMS with ready-made scenarios | [Cookbook](cookbook.md#check-a-csms-with-the-built-in-scenarios), [Built-in scenarios](scenarios.md#built-in-scenarios) |
 | Write a scenario or a CSMS script | [Scenarios](scenarios.md) |
 | Test charge point firmware | [CSMS](csms.md), [Cookbook: script the central system](cookbook.md#script-the-central-system) |
-| Check a charging station against Part 6 charging-station test cases | [Station checks](scenarios.md#station-checks), [Station checks in CI](ci.md#station-checks) |
+| Check a charging station with the 1.6J scripts or 2.x Part 6 test cases | [Station checks](scenarios.md#station-checks), [Station checks in CI](ci.md#station-checks) |
 | Run checks in GitHub Actions or GitLab CI | [CI](ci.md), [Exit codes](configuration.md#exit-codes) |
 | Read a JSON or JUnit report | [Reports](scenarios.md#reports) |
 | Debug a station that does not connect | [Cookbook: debug a connection](cookbook.md#debug-a-connection), [Connection errors](emulator.md#connection-errors) |

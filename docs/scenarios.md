@@ -617,7 +617,9 @@ Steps that read and write as in 1.6: `connect`, `disconnect`, `reconnect`, `boot
 
 | Action | Fields | What it does |
 | --- | --- | --- |
-| `plug`, `unplug` | `evse` (1 or more) | EV plugs in or out |
+| `plug`, `unplug` | `evse` (1 or more) | Connect or disconnect the EV. With `--detachable-cable`, the station end stays in its socket after `unplug`. |
+| `plug_loose`, `unplug_station` | `evse` (1 or more) | With `--detachable-cable`, insert a plug that fails to lock on authorization or remove an unlocked plug from the station. |
+| `ev_ready` | `evse`, `ready` (boolean) | Set whether the EV accepts power, even before plugging in. A waiting EV reports `SuspendedEV` when offered power. Unplugging restores readiness. |
 | `park`, `unpark` | `evse` (1 or more) | An EV drives into or out of the parking bay of the EVSE; with `TxStartPoint` or `TxStopPoint` `ParkingBayOccupancy` this starts (`EVDetected`) or ends (`EVDeparted`) the transaction |
 | `authorize` | `id_token`, `type` (default `ISO14443`) | Send Authorize; implicitly expects `Accepted` |
 | `start_tx` (alias `start_session`) | `evse`, `id_token`, `type` | Present the token on the EVSE and start a transaction; implicitly expects `Accepted` and fails when no transaction started |
@@ -647,7 +649,7 @@ Steps that read and write as in 1.6: `connect`, `disconnect`, `reconnect`, `boot
 | Action | Fields | What it does |
 | --- | --- | --- |
 | `external_limit` | `evse` (0 is the whole station), `limit` (a table: a `ChargingScheduleType`, or a whole charging profile), `local_generation` (default `false`; `true` only in a 2.1 file) | The external system (an energy management system) limits the EVSE: the station installs a `ChargingStationExternalConstraints` profile (with `local_generation`, a `LocalGeneration` profile added on top of the other limits) and sends `NotifyChargingLimit`; the step's answer is the CSMS answer to it |
-| `update_external_limit` (2.1) | `evse` (0 is the whole station), optional `profile_id`, `limit` (0 or more), `unit` (`W` or `A`; the unit of a new profile, default `W`; for an existing profile it must be that profile's unit), `local_generation` (default `false`), optional `setpoint` (any number, negative discharges) | The external system updates a Dynamic limit (K29): the profile `profile_id`, else a Dynamic `TxProfile` or `TxDefaultProfile` of the CSMS on the EVSE with `operationMode` `ExternalLimits` or `ExternalSetpoint`, else such a `TxDefaultProfile` on EVSE 0, else its own Dynamic profile on the EVSE. Without one, `limit` becomes a new Dynamic profile of the external system. Without `limit` the profile is renewed as it is. `setpoint` sets the setpoint of the profile, which must have `operationMode` `ExternalSetpoint` (V2X, Q05). A change by more than `LimitChangeSignificance`, or a profile that counts again, sends `NotifyChargingLimit` |
+| `update_external_limit` (2.1) | `evse` (0 is the whole station), optional `profile_id`, `limit` (0 or more), `unit` (`W` or `A`; the unit of a new profile, default `W`; for an existing profile it must be that profile's unit), `local_generation` (default `false`), optional `setpoint` (any number, negative discharges) | The external system updates a Dynamic limit (K29): the profile `profile_id`, else a Dynamic `TxProfile` or `TxDefaultProfile` of the CSMS on the EVSE with `operationMode` `ExternalLimits` or `ExternalSetpoint`, else such a `TxDefaultProfile` on EVSE 0, else its own Dynamic profile on the EVSE. Without one, `limit` becomes a new Dynamic profile of the external system. Without `limit` the profile is renewed as it is. `setpoint` sets the setpoint of the profile, which must have `operationMode` `ExternalSetpoint` (V2X, Q05). The station sends `NotifyChargingLimit` when the limit changes by more than `LimitChangeSignificance` or an expired profile takes effect again |
 | `clear_external_limit` | `evse` (0 is the whole station) | The external system releases its limits on the EVSE, local generation included, and the station sends `ClearedChargingLimit` |
 | `ev_charging_needs` | `evse` (1 or more), optional `departure_s` (seconds from now), `target_soc` (1 to 100) | The ISO 15118 EV of the transaction on the EVSE announces a new departure time and/or target SoC and sends its charging needs again (`NotifyEVChargingNeeds`, K20.FR.01); the step's answer is the CSMS answer to it, or none when the needs wait for the connection or for queued events. Needs `--ev-iso15118`, `ISO15118Ctrlr.Enabled` and a transaction with the EV connected that has sent its token, see [ISO 15118 charging needs](emulator.md#iso-15118-charging-needs) |
 
@@ -867,7 +869,7 @@ Against `kirby-csms`, its [`ctl call`](api.md#command-line-client) sends the exa
 
 ```bash
 kirby-ocpp --url ws://127.0.0.1:9000/ocpp --id CP-CHECK --protocol ocpp2.0.1 --no-tui \
-  suite conformance/csms/v201/manual --on-manual-action \
+  suite conformance/csms/v201/manual --skip-tag variant --on-manual-action \
   'kirby-csms ctl call "$KIRBY_OCPP_ACTION_STATION" "$KIRBY_OCPP_ACTION_CALL" --payload "$KIRBY_OCPP_ACTION_EXAMPLE"'
 ```
 
@@ -943,8 +945,10 @@ The CSMS checks test a central system: `kirby-ocpp suite` plays a station and ch
 | Directory | Protocol, tag | Scenario names |
 | --- | --- | --- |
 | `conformance/csms/v201/` | OCPP 2.0.1, `ocpp2.0.1` | The CSMS test case of OCPP Part 6 each follows (`TC_B_01_CSMS`; the ids and titles of OCPP 2.1 Edition 2 Part 6), with the test case title as its `description`; `csms-v201-heartbeat` has no test case of its own |
-| `conformance/csms/v21/` | OCPP 2.1, `ocpp2.1` | The 2.0.1 files with the version swapped (`csms-v21-heartbeat` for the heartbeat check), for a station started with `--protocol ocpp2.1`. A test keeps the two sets equal; `manual/` also holds checks of test cases that exist only in 2.1 |
+| `conformance/csms/v21/` | OCPP 2.1, `ocpp2.1` | The 2.0.1 files with the version swapped (`csms-v21-heartbeat` for the heartbeat check), for a station started with `--protocol ocpp2.1`. `manual/` also holds checks that exist only in 2.1 |
 | `conformance/csms/v16/` | OCPP 1.6, `ocpp1.6` | `csms-<topic>` |
+
+Some OCPP 2.x checks need a different station setup. Use `--skip-tag variant` for the default station. To include `TC_B_25_CSMS` to `TC_B_27_CSMS`, start `kirby-ocpp` with `--evse-reset` and select `--tag evse-reset`. For `TC_G_20_CSMS` in the top-level directory, use `--detachable-cable` and `--tag detachable-cable`. The signed meter checks examine fields on the wire. They do not authenticate a meter.
 
 Each set has two subdirectories that `suite DIR` does not enter (it reads only the files directly inside a directory), so the commands below stay unattended:
 
@@ -953,7 +957,7 @@ Each set has two subdirectories that `suite DIR` does not enter (it reads only t
 
 ```bash
 kirby-ocpp --url wss://csms.example.com/ocpp --id CP-CHECK --protocol ocpp2.0.1 --no-tui \
-  suite conformance/csms/v201 --var valid_token=04A2B3C4D5 --var blocked_token=04BLOCKED \
+  suite conformance/csms/v201 --skip-tag variant --var valid_token=04A2B3C4D5 --var blocked_token=04BLOCKED \
   --var expired_token=04EXPIRED --var invalid_token=04UNKNOWN --junit csms-checks.xml
 kirby-ocpp --url ws://127.0.0.1:9000/ocpp --id CP-CHECK --no-tui suite conformance/csms/v16
 ```
@@ -1025,7 +1029,7 @@ Variables (the defaults are the tokens [`kirby-csms`](csms.md#connecting-station
 | `csms-authorize-blocked` | Authorize with `blocked_tag` | `Blocked` or `Invalid` |
 | `csms-data-transfer-unknown-vendor` | As `TC_P_02_CSMS` | As `TC_P_02_CSMS` |
 
-"Every message" means a CALLRESULT that is valid against the response schema; a CALLERROR fails the step. A failing check names the step and the answer the central system gave (`FAIL TC_C_06_CSMS: the CSMS answers Authorize with Blocked or Invalid - send_raw: response {"idTokenInfo":{"status":"Accepted"}} does not contain ...`). How the 2.0.1 set follows the test cases, and what it leaves out, is listed in [OCPP 2.0.1 conformance notes](OCPP_2.0.1_CONFORMANCE.md#csms-checks); every Part 6 CSMS test case with its requirement ids and its check, or why it has none, is in [CSMS check coverage](csms-coverage.md). A test in the `kirby-csms` crate (`tests/csms_checks.rs`) runs every set against the real `kirby-csms` binary, the operator steps included.
+"Every message" means a CALLRESULT that is valid against the response schema; a CALLERROR fails the step. A failing check names the step and the answer the central system gave (`FAIL TC_C_06_CSMS: the CSMS answers Authorize with Blocked or Invalid - send_raw: response {"idTokenInfo":{"status":"Accepted"}} does not contain ...`). How the 2.0.1 set follows the test cases, and what it leaves out, is listed in [OCPP 2.0.1 conformance notes](OCPP_2.0.1_CONFORMANCE.md#csms-checks); every Part 6 CSMS test case with its requirement ids and its check, or why it has none, is in [CSMS check coverage](csms-coverage.md).
 
 #### Checks with an operator
 
@@ -1033,11 +1037,11 @@ The scenarios in `manual/` wait for commands of the central system with [`manual
 
 ```bash
 kirby-ocpp --url wss://csms.example.com/ocpp --id CP-CHECK --protocol ocpp2.0.1 --no-tui \
-  suite conformance/csms/v201/manual --filter 'TC_B_*' --var valid_token=04A2B3C4D5
+  suite conformance/csms/v201/manual --skip-tag variant --filter 'TC_B_*' --var valid_token=04A2B3C4D5
 ```
 
 - The per-scenario `--timeout` does not count the time the operator takes, so the default 60 s still bounds the automatic part.
-- Every operator step has an `example`: the command a central system that follows the text sends. A central system with an API can be driven from it instead of by hand: `--on-manual-action` runs a command that sends `call` with `example` (see [Unattended manual actions](#unattended-manual-actions); against `kirby-csms` all three `manual/` sets pass this way). The `kirby-csms` self-test does the same through the [stdin commands](csms.md#commands-on-stdin).
+- Every operator step has an `example`: the command a central system that follows the text sends. A central system with an API can be driven from it instead of by hand: `--on-manual-action` runs a command that sends `call` with `example` (see [Unattended manual actions](#unattended-manual-actions); against `kirby-csms` all three `manual/` sets pass this way).
 - Some scenarios make the station answer in a given way first with a [`reply`](#reply) step (`TC_C_38_CSMS` refuses to clear its cache, `TC_H_22_CSMS` rejects the reservation), or set a device-model variable (`TC_F_02_CSMS` turns `AuthorizeRemoteStart` on).
 
 | Scenarios | The operator makes the central system send | The check |
@@ -1288,17 +1292,19 @@ Every step takes an optional `name`. `timeout_ms` must be between 1 and 86400000
 | Action | Fields | What it does |
 | --- | --- | --- |
 | `wait_station` | optional `station`, `count`, `booted` (default `false`), `timeout_ms` (default 30000) | Wait until `station` is connected and/or at least `count` stations are (default: 1). `booted = true` also needs the BootNotification, not only the open socket |
+| `disconnect` | `station`, optional `timeout_ms` (default 5000) | Close this station's connection and refuse its reconnect attempts until released. |
+| `reconnect` | `station`, optional `timeout_ms` (default 30000) | Let the station back in and wait for its next connection on the same OCPP version. |
 | `wait_call` | `call`, optional `station`, `payload_contains`, `after`, `capture`, `timeout_ms` (default 5000) | Wait for an inbound CALL (from a given station, matching `payload_contains`); `capture` stores values of the matched payload. `call` is an action name or an array of 1 to 32 names (any of them matches) |
 | `expect_no_call` | `call`, `within_ms`, optional `station`, `payload_contains`, `after` | Pass when no matching inbound CALL arrives within `within_ms` (1 to 86400000) from the start of this step, or of the `after` step. Fails as soon as one arrives, naming it. `call` as in `wait_call`. `within_ms` may also be one variable, such as `"${retry_window_ms}"`, read when the step runs: a number, or a string of digits as `--var` gives it |
-| `manual_action` | `text`, `call`, optional `station`, `payload_contains`, `capture`, `example`, `timeout_ms` (default 300000) | Ask for an action at the station (`text`), then wait for the CALL it causes; only CALLs received after the step started count. See [Manual actions](#manual-actions) |
+| `manual_action` | `text`, either `call` or `confirm = true`, optional `station`, `payload_contains`, `capture`, `example`, `timeout_ms` (default 300000) | [Ask for an action at the station](#manual-actions). Wait for the resulting CALL or for confirmation. |
 | `sleep` | `ms` | Wait (at most 86400000) |
-| `set_time` | `var`, optional `offset_s` (seconds, may be negative, within 10 years), `base` | Set the variable `var` to a date-time: `base` plus `offset_s`, or the central system's clock plus `offset_s` without `base`. `base` is an RFC 3339 date-time and is substituted, so `base = "${station_time}"` counts from a time captured from the station. The result is an RFC 3339 UTC string such as `2026-12-04T12:01:00Z` (with milliseconds when the clock is used), ready for `expiryDateTime`, `startSchedule` or `validTo`. A bad `base` fails the step |
+| `set_time` | `var`, optional `offset_s` (integer seconds or a variable, positive or negative, within 10 years), `base` | Set the variable `var` to a date-time: `base` plus `offset_s`, or the central system's clock plus `offset_s` without `base`. `base` is an RFC 3339 date-time and is substituted, so `base = "${station_time}"` counts from a time captured from the station. The result is an RFC 3339 UTC string such as `2026-12-04T12:01:00Z` (with milliseconds when the clock is used), ready for `expiryDateTime`, `startSchedule` or `validTo`. A bad `base` fails the step |
 
 **Sending commands**
 
 | Action | Fields | What it does |
 | --- | --- | --- |
-| `call` | `station`, `call`, `payload` (default `{}`), `expect_status`, `expect_payload`, `expect_error`, `capture`, `timeout_ms` (default 5000) | Send a CALL to a connected station and check the answer, see below |
+| `call` | `station`, `call`, `payload` (default `{}`), `expect_status`, `expect_payload`, `expect_error`, `capture`, `on_reconnect`, `timeout_ms` (default 5000) | Send a CALL and check the answer. With `on_reconnect = true`, send it as soon as the station reconnects. |
 | `sign_certificate` | `station`, optional `valid_days` (1 to 3650, default 365), `expired` (default `false`), `expect_status`, `expect_error`, `timeout_ms` (default 5000) | Sign the last CSR the station sent in a `SignCertificate` again with the signing CA (`--signing-ca-cert`) and send `CertificateSigned`, then check the answer like `call`. `expired = true` issues a certificate that has already expired. Fails without a signing CA or a CSR; see [Signing CA](csms.md#signing-ca) |
 
 **Shaping the answers to the stations**
@@ -1378,11 +1384,42 @@ payload_contains = { eventType = "Started" }
 within_ms = 5000
 ```
 
+### Testing a connection loss
+
+Use `disconnect` on a connected station. The server closes its WebSocket with code 1001 and rejects new connections for that station with HTTP 503. Other stations stay online. The station must retry on its own. Use `reconnect` to let it back in. The script releases any remaining stations before cleanup and also on cancellation.
+
+To inspect the station's queue before it can drain, replace `reconnect` with a `call` that sets `on_reconnect = true`. The server sends this first command on the new connection before processing the station's queued messages. The timeout covers both reconnecting and answering the command. Either form releases the station once.
+
+```toml
+[[steps]]
+action = "disconnect"
+station = "CP-1"
+
+[[steps]]
+action = "manual_action"
+station = "CP-1"
+text = "Unplug the EV and confirm."
+confirm = true
+example = { action = "unplug", evse = 1 }
+
+[[steps]]
+action = "call"
+station = "CP-1"
+on_reconnect = true
+call = "GetTransactionStatus"
+expect_payload = { messagesInQueue = true }
+timeout_ms = 30000
+```
+
+This example assumes an active OCPP 2.x transaction that ends on unplug. The check of `messagesInQueue` fails if the station queued no event.
+
 ### Manual actions
 
-`manual_action` asks for something only a person (or a program driving the station) can do, such as presenting a card or plugging in a cable, and then waits for the CALL the station sends because of it.
+`manual_action` asks a person or a program to do something at the station, such as presenting a card or plugging in a cable.
 
-- `text` (required, 1 to 1000 characters) says what to do. `call` (required) is the action the step waits for, or an array of 1 to 32 actions as in `wait_call`; `payload_contains` and `capture` work as in `wait_call`.
+- `text` (required, 1 to 1000 characters) says what to do. Use `call` for the expected action or an array of 1 to 32 actions. `payload_contains` and `capture` work as in `wait_call`.
+- For actions with no immediate message, use `confirm = true` without `call`, `payload_contains` or `capture`. Press Enter on an empty line after the prompt. With `--on-manual-action`, an exit status of 0 confirms the step. Without the hook, `--stdin` would compete for the same input and the script will not load. The prompt's `call` is an empty string.
+- With `after` pointing to a confirmation step, `expect_no_call` checks messages received since the prompt appeared and for the full `within_ms` after confirmation.
 - Only CALLs the server received after the step started count, so an earlier CALL of the same action (from before the prompt) cannot satisfy it.
 - `example` (optional) is an emulator step that does the same thing, a table with a string `action` such as `{ action = "plug", evse = 1 }`. The script checks only that shape and hands it on with the prompt.
 - `timeout_ms` (1 to 86400000, default 300000: five minutes) bounds the whole step, the action and the wait for the CALL.
@@ -1403,7 +1440,7 @@ While the step waits for a person, the script `--timeout` does not run down.
 - The command runs through the system shell (`sh -c`, on Windows `cmd /C`) once per step, after the prompt is printed.
 - Its stdin is the prompt's JSON object (the line `--json` prints, the same keys as the `kirby-ocpp` `manual_action` line) followed by a newline. Its environment adds `KIRBY_CSMS_ACTION_SCENARIO` (the script's `name`), `KIRBY_CSMS_ACTION_STATION` (empty when the step names none), `KIRBY_CSMS_ACTION_STEP` (from 1), `KIRBY_CSMS_ACTION_CALL` (several actions joined with `|`), `KIRBY_CSMS_ACTION_EXAMPLE` (the `example` as JSON, empty when the step has none) and `KIRBY_CSMS_ACTION_TEXT`, all with variables substituted.
 - Its stdout and stderr go to the stderr of `kirby-csms`, so the events, the report and the `--json` lines on stdout stay clean.
-- The step waits for the command to exit, then for the CALL. A CALL the station sends while the command still runs counts. A command that cannot start or exits with a status other than 0 fails the step at once: `the manual action was not done: --on-manual-action command exited with status 3 (its output is on stderr)`. Exiting 0 changes nothing else: the step passes only when the CALL arrives and matches. The command and the wait share the step's `timeout_ms`; a command still running then is stopped and the step fails.
+- With `call`, the step waits for the command to exit, then for the CALL. A CALL the station sends while the command still runs counts. A command that cannot start or exits with a status other than 0 fails the step at once: `the manual action was not done: --on-manual-action command exited with status 3 (its output is on stderr)`. Exiting 0 changes nothing else: the step passes only when the CALL arrives and matches. The command and the wait share the step's `timeout_ms`; a command still running then is stopped and the step fails.
 - Nobody is waited for, so the script `--timeout` keeps running.
 
 Against `kirby-ocpp`, its [`ctl step`](configuration.md#kirby-ocpp-ctl) runs the example on the station (start `kirby-ocpp` with `--api-listen 127.0.0.1:9200`):
@@ -1487,7 +1524,7 @@ Scripts have the same variables as [emulator scenarios](#variables), with these 
 
 - `[vars]` at the top level declares variables (strings, numbers, booleans). `kirby-csms --script FILE --var NAME=VALUE` (repeatable, needs `--script`; a bad name is a usage error, exit 2) overrides or adds one; `true`/`false`/numbers keep their type, except for a variable whose `[vars]` default is a string: it stays text as written, so `--var aligned_interval=1` sends `"1"` where OCPP wants a string such as `attributeValue`.
 - `${name}` is replaced when the step runs, in `station`, `expect_status`, the `text` of `manual_action` and the JSON of `payload`, `payload_contains`, `expect_payload`, `example` and the payloads of `respond` and `inject_fault` (object keys are not substituted). A string that is exactly `"${name}"` keeps the variable's JSON type; `$${` is a literal `${`.
-- Action names (`call`, also in `wait_call`, `expect_no_call`, `manual_action`, `respond`, `clear_respond`, `inject_fault`), `after` and typed fields (`ms`, `times`, `count`, `booted`, `timeout_ms`, `expect_error`) are not substituted; `within_ms` takes one whole variable (see `expect_no_call`). An unknown variable fails that step with a reason naming it (a cleanup step is skipped instead).
+- Action names (`call`, also in `wait_call`, `expect_no_call`, `manual_action`, `respond`, `clear_respond`, `inject_fault`), `after` and typed fields (`ms`, `times`, `count`, `booted`, `timeout_ms`, `expect_error`) are not substituted; `within_ms` and `offset_s` also accept a whole variable such as `"${delay}"`. An unknown variable fails that step with a reason naming it (a cleanup step is skipped instead).
 - One substitution may produce at most about 1 MiB, and CSMS values in failure reasons are cut to about 200 characters.
 - `capture = { name = "/json/pointer" }` on `call` stores a value of the CALLRESULT payload, on `wait_call` and `manual_action` a value of the matched CALL payload (the payload is then kept even without `payload_contains`). The empty pointer `""` captures the whole payload. A missing pointer fails the step. Names and pointers are checked when the script loads.
 - `expect_payload = { ... }` on `call`: the CALLRESULT payload must contain this JSON, with the same subset rule and [match operators](#match-operators) as `payload_contains` (objects by key, arrays element by element and equal length, anything else equal). It works together with `expect_status`; the order of checks is status, payload, capture.
@@ -1526,32 +1563,42 @@ capture = { result = "/status" }
 
 ## Station checks
 
-Station checks test a charging station. Each one is a [CSMS script](#csms-scripts) that follows one charging-station test case (`_CS`) of OCPP Part 6: `kirby-csms` plays the central system of the test case, sends its commands, answers the station with its [default replies](csms.md#default-replies) and checks the answers and messages of the station wherever a central system can see what the tool validations of the test case ask for. The files are in `conformance/station/` of the source tree:
+Use `conformance/station/v201/` to test a station's firmware. The separate `conformance/v201/` set [tests the emulator](#ocpp-201-conformance-family). A station check is a [CSMS script](#csms-scripts). `kirby-csms` sends commands to the station, answers its requests with [default replies](csms.md#default-replies) or scripted responses and checks the messages on the wire. First [install both tools](../README.md#install). With Node.js 18 or newer, run `npm install -g kirby-ocpp kirby-csms`. Run the checks from the repository root. Download the source archive for the matching tag from [Releases](https://github.com/archhaze24/kirby-ocpp/releases) and unpack it first. For example, `kirby-csms --version` showing `X.Y.Z` needs the source for `vX.Y.Z`. For a development build, use the same checkout that built the binaries.
 
 | Directory | Protocol, tags | Checks |
 | --- | --- | --- |
+| `conformance/station/v16/` | OCPP 1.6J, `station-check`, `ocpp1.6` | [Checks by topic](OCPP_1.6J_CONFORMANCE.md#station-checks), such as `station-get-configuration` |
 | `conformance/station/v201/` | OCPP 2.0.1, `station-check`, `ocpp2.0.1` | Test cases of OCPP 2.0.1 Edition 4 Part 6 ([which ones](station-coverage.md)) |
-| `conformance/station/v21/` | OCPP 2.1, `station-check`, `ocpp2.1` | The 2.0.1 checks with `ocpp_version = "2.1"`, plus smart charging test cases that exist only in OCPP 2.1 Edition 2 Part 6 |
-| `conformance/station/v201/manual/`, `v21/manual/` | as above, plus `manual` | Test cases that need a person at the station to present an idToken or connect and disconnect an EV ([Checks that need a person](#checks-that-need-a-person)) |
+| `conformance/station/v21/` | OCPP 2.1, `station-check`, `ocpp2.1` | The 2.0.1 checks with `ocpp_version = "2.1"`, plus cases specific to OCPP 2.1 Edition 2 Part 6, including payment, transaction limits and smart charging |
+| `conformance/station/v16/manual/`, `v201/manual/`, `v21/manual/` | as above, plus `manual` | Test cases that need a person at the station to present an idToken or connect and disconnect an EV ([Checks that need a person](#checks-that-need-a-person)) |
 
-- The file name and the script `name` are the test case id (`TC_B_06_CS`); `description` is the test case title.
+- For 2.x, the file name and the script `name` are the Part 6 test case id (`TC_B_06_CS`); `description` is the test case title.
 - Every check sets `check_schemas = true`: each answer and each CALL of the station while the check runs must be valid against the OCPP schemas ([Schema checks](#schema-checks)).
 - A check that passes shows that the station answered as the test case expects in that run. Passing the checks is not an OCPP certification and does not replace the certification test tool: some validations need an EV, a person at the station or a server setup that a script does not have. Where a check leaves part of its test case out or reads it differently, its header comment says so, and the conformance pages list the differences ([2.0.1](OCPP_2.0.1_CONFORMANCE.md#station-checks), [2.1](OCPP_2.1_CONFORMANCE.md#station-checks)).
 
 ### Run the station checks
 
-Start `kirby-csms` with the set for the station's OCPP version, then point the station at it:
+For a quick 1.6J check, run this command and connect the station to `ws://127.0.0.1:9000/ocpp/CP-1` on the same host. If it appends the station ID itself, enter `ws://127.0.0.1:9000/ocpp` and `CP-1` separately. It reads a configuration key and checks how the station reports an unknown key.
+
+```bash
+kirby-csms --listen 127.0.0.1:9000 --no-tui --var station=CP-1 \
+  --script conformance/station/v16/station-get-configuration.toml
+```
+
+For the full 1.6J set, read the [prerequisites](OCPP_1.6J_CONFORMANCE.md#station-checks) first. Use a test station. The checks include hard and soft resets.
+
+For OCPP 2.0.1, start with the following command. It runs the automatic checks except the five [groups with special prerequisites](#check-prerequisites). For OCPP 2.1, replace `v201` with `v21`. The command does not descend into `manual/`, so it skips the payment and 300 s time limit checks.
 
 ```bash
 kirby-csms --listen 0.0.0.0:9000 --no-tui --script conformance/station/v201 --var station=CP-1 \
-  --timeout 300 --report station-checks.json --junit station-checks.xml
+  --skip-tag variant --timeout 300 --report station-checks.json --junit station-checks.xml
 ```
 
-1. Configure the station with the URL `ws://<host>:9000/ocpp` and the id `CP-1` (the id is the last path segment, see [Connecting stations](csms.md#connecting-stations)) and OCPP 2.0.1 for `v201`, OCPP 2.1 for `v21`. A station that negotiated another version than the set fails the first check, with a reason that names both versions.
-2. Once `kirby-csms` prints `listening on`, make the station boot: power it on or restart it. Every check starts with `wait_station booted = true` (30 s), and the first one needs a BootNotification that this `kirby-csms` process received: an OCPP 2.x station that only reconnects sends none. The first check waits 30 s for that BootNotification, so make the station boot right after the `listening on` line. A station that takes longer to boot fails `TC_B_01_CS`, whatever the `--timeout`.
+1. Connect to `ws://<host>:9000/ocpp/CP-1` using the host running `kirby-csms`. If the station appends its [ID](csms.md#connecting-stations), enter `ws://<host>:9000/ocpp` and `CP-1` separately. Choose OCPP 2.0.1 for `v201` or OCPP 2.1 for `v21`. A station that negotiated another version than the set fails the first check, with a reason that names both versions.
+2. When `kirby-csms` prints `listening on`, start or restart the station. The server needs a BootNotification. Simply reconnecting a 2.x station may send none.
 3. The checks run one after another, in file order, on the same station and in the same process. The run ends with `suite: N/N scripts passed` and exits like any [script suite](#script-suites): 0 when every check passed, 1 when one failed.
 
-`--timeout` bounds each check on its own. The checks that reset the station wait up to 300 s for its next BootNotification, so a station that takes longer than the default 60 s to reboot needs a higher `--timeout`. Against `kirby-ocpp` the whole 2.0.1 set takes about 40 seconds.
+Each check starts with `wait_station` and `booted = true`. The first boot has 30 s by default. For a slower station, set `timeout_ms = 120000` in the first `[[steps]]` block of the first script you run, such as `TC_B_01_CS.toml`, to allow two minutes. The separate `--timeout` applies to the whole check, including later resets. A check that resets the station can wait up to 300 s for the next boot. Increase `--timeout` to cover both waits.
 
 `--var station=<id>` names the station in every check. Every check declares its other variables in `[vars]`, with defaults that fit the default station of `kirby-ocpp`. The ones a real station most often needs:
 
@@ -1572,7 +1619,7 @@ kirby-csms --listen 0.0.0.0:9000 --no-tui --script conformance/station/v201 --va
 | `aligned_window_ms` | `15000` | `TC_J_06_CS` (`manual/`) | how long no clock-aligned value may come during the transaction, in milliseconds: longer than `aligned_interval` (the default adds 5 s) |
 | `unknown_transaction_id` | a fixed id | `TC_E_28_CS` | a fresh random value when the station could know the default |
 | `csms_url`, `security_profile`, `ocpp_interface`, `message_timeout` | `ws://127.0.0.1:9000/ocpp`, `1`, `Wired0`, `30` | `TC_B_43_CS` | values the station takes in a connection profile (the check sends it for a slot the station must refuse) |
-| `id_token`, `id_token2`, `other_id_token`, `master_pass_id_token`; `invalid_id_token`, `blocked_id_token`, `expired_id_token` | one token per check (`E01A0001`, ...); `INVALIDAUTH`, `BADTAG`, `EXPIREDAUTH` | the checks in `manual/` | the idTokens the person presents (each prompt names the value). `kirby-csms` answers every idToken `Accepted` except its [test tokens](csms.md#test-tokens), so the rejected ones must be test tokens, entered at a station that takes an idToken by hand |
+| `id_token`, `id_token2`, `other_id_token`, `master_pass_id_token`; `invalid_id_token`, `blocked_id_token`, `expired_id_token` | one token per check (`E01A0001`, ...); `INVALIDAUTH`, `BADTAG`, `EXPIREDAUTH` | the checks in `manual/` | the IDs the station sends for your cards. For example, give `kirby-csms` `--var blocked_id_token=04AB09CD` for that card. The 2.x checks set the rejection status for the next `Authorize`. Set `--var id_token_type=ISO14443` for an ISO 14443 card |
 | `ev_connection_timeout` | `5` | `TC_F_04_CS`; `TC_C_100_CS`, `TC_E_05_CS`, `TC_E_27_CS`, `TC_E_39_CS` (`manual/`) | the `TxCtrlr.EVConnectionTimeOut` the check sets, in seconds |
 | `aligned_tx_ended_interval`, `sampled_tx_ended_interval`, `sampled_interval` | `1`, `1`, `2` | `TC_J_03_CS`, `TC_J_10_CS`, `TC_J_09_CS` (`manual/`), `TC_E_100_CS`, `TC_E_104_CS` (2.1, `manual/`) | the meter value intervals the checks set, in seconds |
 | `retry_window_ms` | `35000` | `TC_E_41_CS`, `TC_E_42_CS` (`manual/`) | how long no further transmission of the retried message may come, in milliseconds: at least the station's `OCPPCommCtrlr.MessageTimeout` plus the attempt interval of 1 s |
@@ -1584,19 +1631,37 @@ A `--var` is set in every check of the run; a check that does not use it prints 
 The selection flags of [script suites](#script-suites) work on the test case ids, so the block letter selects a Part 6 block:
 
 ```bash
-kirby-csms --listen 0.0.0.0:9000 --no-tui --var station=CP-1 --script conformance/station/v201 --filter 'TC_B_*'
+kirby-csms --listen 0.0.0.0:9000 --no-tui --var station=CP-1 --script conformance/station/v201 --skip-tag variant --filter 'TC_B_*'
 kirby-csms --listen 0.0.0.0:9000 --no-tui --var station=CP-1 --script conformance/station/v201 \
   --skip TC_M_03_CS --skip TC_M_04_CS --skip TC_M_14_CS --skip TC_M_16_CS   # a station without ISO 15118
 kirby-csms --listen 0.0.0.0:9000 --no-tui --var station=CP-1 --script conformance/station/v201/TC_B_06_CS.toml
 ```
 
 - `--filter` and `--skip` take globs over the test case id (`*` and `?`) and repeat. A single file without a suite flag runs on its own and writes a single script report.
-- Every check carries the tags `station-check` and `ocpp2.0.1` (`ocpp2.1`), so `--tag station-check` picks them out of a run that also names your own scripts (`--script conformance/station/v201 --script my-checks/`).
+- Every check carries `station-check` and a protocol tag (`ocpp1.6`, `ocpp2.0.1` or `ocpp2.1`), so `--tag station-check` picks them out of a run that also names your own scripts (`--script conformance/station/v201 --script my-checks/`).
 - `--fail-fast` stops after the first failed check and reports the rest as SKIP.
 
 ### Check prerequisites
 
-Each check starts with a comment that says what it needs from the station and how it sets up its test case. Read it before running the check, and again when the check fails:
+On real hardware, choose checks by the last column and the prerequisites in each file. For example, run `--tag detachable-cable` on a station with a socket. For a mix of capabilities, select individual cases with `--filter`. The `basic` tag groups checks that expect a missing capability. It describes an emulator configuration. In both 2.x sets `--skip-tag variant` excludes all five groups below, which suits the default emulator. The command does not detect the capabilities of a station. To run one group with the emulator, start `kirby-ocpp` with `--no-persist` and the listed options, then select that tag on `kirby-csms`. Include both the edition directory and its `manual/` directory when selecting checks in both.
+
+| Tag | Extra `kirby-ocpp` options | What the check needs |
+| --- | --- | --- |
+| `detachable-cable` | `--detachable-cable` | A socket and a plug lock. `TC_G_20_CS` needs a plug that fails to lock. |
+| `evse-reset` | `--evse-reset` | Reset a single EVSE while the station stays online. |
+| `basic` | `--station-profile basic` | Depending on the case, no SummaryInventory, Problem filter or SignCombinedCertificate trigger, EVSE-specific reservations only, or schedules in amperes only. |
+| `multi-evse` | `--connectors 2` | Two EVSEs on the same station. |
+| `iso15118` | `--ev-battery-wh 60000 --ev-iso15118 2` | An EV that communicates over ISO 15118. |
+
+These tags select other groups on a default station. Set `--timeout` on `kirby-csms` long enough for the check.
+
+- `offline` uses [a connection loss](#testing-a-connection-loss). The server must see the station reconnect. `replay_window_ms` defaults to 5000 where the check waits for queued messages.
+- `reservation-expiry` uses a 60 s reservation and checks the first 55 s for early expiry. Allow 90 s.
+- `time-limit` on 2.1 lowers a 3600 s limit to 300 s and checks the first 298 s for an early stop. Allow 360 s.
+- `payment` on 2.1 needs test tokens and a payment terminal in test mode or a QR flow. For the cost checks, start without tariffs. The scripts install and clear their test tariff. Allow 180 s. These checks cover OCPP messages. They cannot verify a bank transfer, printed receipt or displayed QR code.
+
+
+Each check includes a comment that says what it needs from the station and how it sets up its test case. Read it before running the check, and again when the check fails:
 
 - What the station must support or be doing, such as "Needs a station without a transaction" or "For a station that supports security profile 2 or 3". A check whose prerequisite the station does not meet fails; leave it out with `--skip`.
 - How the check reaches the preparations of the test case (Configuration State, Memory State, Reusable State), for example the Reusable State Booted with a `Reset` instead of a power cycle, and which preparation it leaves out.
@@ -1606,30 +1671,32 @@ Each check starts with a comment that says what it needs from the station and ho
 
 The checks send real commands: `Reset`, `SetVariables`, `ChangeAvailability`, `SendLocalList`, `ReserveNow`, `SetChargingProfile`, `InstallCertificate`, `SetNetworkProfile` and more. Run them against a station in a test setup, not one in service.
 
-- Each check puts back what it changed, in its [`[[cleanup]]`](#cleanup-steps) steps: it reads a variable before setting it and writes the old value back, makes EVSEs and connectors operative again, cancels its reservations, clears its charging profiles by id and deletes the certificates it installed. Certificate checks never delete a certificate the station held before. The cleanup runs whether the check passed or failed; a failing cleanup step fails the check.
-- A cleanup cannot restore the local authorization list: `TC_D_01_CS` to `TC_D_08_CS`, and `TC_C_27_CS` to `TC_C_31_CS`, `TC_C_40_CS` and `TC_C_43_CS` in `manual/`, replace the list and leave the station with an empty list of version `list_version`. The entries and the version the station held before are gone.
-- Many checks in `manual/` clear the authorization cache (`ClearCache`) first, so that the station asks for the idToken with an `Authorize`; the cached entries are gone after the run. The transactions they start are ended in their cleanup: `RequestStopTransaction` and a prompt to disconnect the EV.
+- Read the script's [cleanup steps](#cleanup-steps) before a run. Where possible they restore saved variables, make connectors operative, cancel reservations and clear test profiles, certificates and tariffs. A failed cleanup step fails the check. Check the station before reusing it.
+- Cleanup cannot restore the local authorization list. For example, `TC_D_01_CS` to `TC_D_08_CS`, and `TC_C_27_CS` to `TC_C_31_CS`, `TC_C_40_CS` and `TC_C_43_CS` in `manual/`, replace the list and leave the station with an empty list of version `list_version`. The entries and the version the station held before are gone.
+- Many checks in `manual/` clear the authorization cache (`ClearCache`) first, so that the station asks for the idToken with an `Authorize`; the cached entries are gone after the run. Check any remaining transaction and disconnect the EV before running the next check.
 - Stopping the run (SIGINT, SIGTERM) runs no cleanup: the station keeps what the running check changed.
 - On the server side, each check ends by removing the response rules and faults it set, so the next check starts from the server's own answers.
 
 ### The central system the checks assume
 
-The checks rely on the [default replies](csms.md#default-replies) of `kirby-csms`: BootNotification `Accepted`, the documented answers to the other station messages and a CALLERROR for an invalid CALL ([`--validate-inbound`](csms.md#validation-and-unknown-actions) on). No check sets a `respond` rule. Where a test case needs another answer, the check sets it for the next messages with an `inject_fault` step: kind `result` for an answer the test tokens do not give (`TC_B_30_CS` answers one BootNotification `Rejected`; `TC_C_12_CS`, `TC_C_34_CS`, `TC_C_36_CS`, `TC_C_42_CS` to `TC_C_44_CS`, `TC_C_56_CS` and `TC_C_57_CS` answer an Authorize or a TransactionEvent with another status), kind `silence` to leave TransactionEvents unanswered (`TC_E_41_CS`, `TC_E_42_CS`) and kind `call_error` to answer them with a CALLERROR (`TC_E_50_CS`, `TC_E_51_CS`). Start `kirby-csms` for the checks without a configuration file whose `[[rule]]` entries change these answers.
+The checks rely on the [default replies](csms.md#default-replies) of `kirby-csms`: BootNotification `Accepted`, the documented answers to the other station messages and a CALLERROR for an invalid CALL ([`--validate-inbound`](csms.md#validation-and-unknown-actions) on). The `inject_fault` step changes the reply for a fixed number of calls. For example, `TC_C_06_CS` returns `Blocked` for the next `Authorize` with `kind = "result"`. `TC_E_41_CS` uses `silence` to leave a `TransactionEvent` unanswered and `TC_E_50_CS` uses `call_error` to send a CALLERROR. Start `kirby-csms` for the checks without a configuration file whose `[[rule]]` entries change these answers.
 
 ### Station check reports
 
+In `station-checks.json`, find the failed check in `scenarios` and read the first failed step in its `report.steps`. For a single script, read `steps` at the top level. A failure while waiting for the initial boot points to the connection, version or startup time. For a later mismatch, compare the expected and actual messages with the prerequisites. A name starting with `cleanup:` means the script failed while restoring the test setup.
+
 - On stdout every check prints `script TC_B_06_CS`, one line per step (`PASS  3 OfflineThreshold set to 300 (1 ms)`, cleanup steps as `cleanup: <name>`) and `PASSED` or `FAILED`; the run ends with the `suite:` line. `kirby-csms` also prints every frame it exchanges with the station; `--log-file` keeps them in a file as JSON lines.
 - `--report` writes the suite summary: one entry per check under `scenarios`, each with its script report under `report` (`source` is the check file, `station` the station id). A failed step carries `expected` and `actual`: the answer of the station, or the newest CALL of the awaited action that did not match, with secrets redacted.
-- `--junit` writes one `<testsuite>` per check, named after the test case id, with one test case per step and the class name `ocpp2.0.1.TC_B_06_CS` (`ocpp2.1.` for the 2.1 set).
+- `--junit` writes one `<testsuite>` per check, named after the test case id, with one test case per step and the class name `ocpp2.0.1.TC_B_06_CS` (`ocpp2.1.` for 2.1 and `ocpp1.6.` for 1.6J).
 - `--summary-md` and `--github-annotations` are for CI, see [Station checks in CI](ci.md#station-checks).
 
 The report and JUnit shapes are those of every script suite: [Reports](#reports).
 
 ### Checks that need a person
 
-The checks in `conformance/station/v201/` and `v21/` run without anyone at the station. Where such a test case goes on with an authorization or a transaction that needs a person and an EV (`TC_H_08_CS`, for example), the check stops before that part and its header says so.
+The checks in `conformance/station/v16/`, `v201/` and `v21/` run without anyone at the station. Where such a test case goes on with an authorization or a transaction that needs a person and an EV (`TC_H_08_CS`, for example), the check stops before that part and its header says so.
 
-The checks in `manual/` follow test cases that need someone at the station to present an idToken, connect or disconnect the EV (or an EV simulator), or let the EV pause charging. Each of those steps is a [`manual_action`](#manual-actions): it prints what to do and waits up to five minutes for the message the station sends because of it:
+The checks in `manual/` follow test cases that need someone at the station to present an idToken, connect or disconnect the EV (or an EV simulator), or let the EV pause charging. Each [`manual_action`](#manual-actions) prints what to do. It waits up to five minutes for a message from the station or for you to press Enter when the prompt asks for confirmation.
 
 ```text
 ACTION TC_E_01_CS [CP-1]: Connect the EV to EVSE 1, connector 1. Waiting up to 300 s for StatusNotification or NotifyEvent.
@@ -1644,27 +1711,23 @@ kirby-csms --listen 0.0.0.0:9000 --no-tui --script conformance/station/v201/manu
 
 - A directory does not include its subdirectories: `--script conformance/station/v201 --script conformance/station/v201/manual` runs both sets in one process.
 - The `--timeout` of a check does not run down while a prompt waits for the person. `TC_E_41_CS` and `TC_E_42_CS` wait for the station to send a TransactionEvent again after its MessageTimeout, so they need a `--timeout` of at least 120 s.
-- A check that starts a transaction ends it in its cleanup, also after a failed step: it sends `RequestStopTransaction` and asks to disconnect the EV.
-- Each prompt carries an `example`: the emulator step that does the same on `kirby-ocpp` (`present_token`, `plug`, `unplug`, `charging_state`, `meter`). A station or test bench that a program can drive can act on the prompts through [`--on-manual-action`](#manual-actions) instead of a person; the repository's own tests run every check in `manual/` against the emulator this way.
+- After a failed step the script still runs its cleanup. Check the report before reusing a test station. A failed stop or an unanswered prompt can leave a transaction open.
+- Each prompt gives an `example` step for `kirby-ocpp`, such as `present_token`, `plug` or `ev_ready`. A station or test bench that a program can drive can act on the prompts through [`--on-manual-action`](#manual-actions) instead of a person.
 
 ### Station check coverage
 
 [Station check coverage](station-coverage.md) lists the 578 charging-station test cases of OCPP 2.1 Edition 2 Part 6 (424 of them are also in OCPP 2.0.1 Edition 4), with the requirement ids of each and the check for each edition. A case without a check shows "Not checked yet", or "Not checked" with the reason from `conformance/station/coverage.toml`:
 
 - it needs the server set up for Basic Authentication or TLS, or a change of security profile;
-- it needs the connection to the station lost for a while;
-- it is for a station that lacks a feature `kirby-ocpp` has (the SummaryInventory report, EVSE-specific reservations only, ...), so a check could not be verified against the emulator;
 - it needs an EV that communicates with the station over ISO 15118.
-
-The page is generated from `conformance/station/test-cases.toml` (every case with its title and requirement ids), the reasons and the checks; a test fails when it is out of date.
 
 ### Try the checks against kirby-ocpp
 
-The emulator passes every check, which makes it a quick way to see a run before pointing a real station at `kirby-csms`. In one terminal:
+Start with the checks for the default station. Run this in one terminal.
 
 ```bash
 kirby-csms --listen 127.0.0.1:9000 --no-tui --script conformance/station/v201 --var station=CP-1 \
-  --junit station-checks.xml --report station-checks.json
+  --skip-tag variant --junit station-checks.xml --report station-checks.json
 ```
 
 In a second one, once the first prints `listening on`:
@@ -1679,13 +1742,11 @@ The checks in `manual/` run against the emulator too: start `kirby-ocpp` with `-
 
 ```bash
 kirby-csms --listen 127.0.0.1:9000 --no-tui --script conformance/station/v201/manual --var station=CP-1 \
-  --timeout 120 \
+  --skip-tag variant --timeout 360 \
   --on-manual-action 'kirby-ocpp ctl --url http://127.0.0.1:9200 step "$KIRBY_CSMS_ACTION_STATION" "$KIRBY_CSMS_ACTION_EXAMPLE"'
 ```
 
 `--var aligned_interval=1 --var aligned_window_ms=3000` shortens `TC_J_02_CS` and `TC_J_06_CS`.
-
-The repository's own tests run every block of checks against the emulator in file order and in reverse order on one station ([Testing](testing.md)).
 
 ## Reports
 

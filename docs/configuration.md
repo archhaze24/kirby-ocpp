@@ -64,6 +64,9 @@ Flags marked **1.6 only** (`--rule`, `--authorization-key-encoding`, `--security
 | --- | --- | --- | --- |
 | `-c, --connector <ID>` | | `1` | Initial connector id, at least 1 |
 | `--connectors <COUNT>` | | `1` | Number of connectors, at least 1; raised to `--connector` if smaller. With `ocpp2.0.1` and `ocpp2.1` it is the number of EVSEs, each with one connector, at most 64 |
+| `--station-profile <PROFILE>` | `OCPP_STATION_PROFILE` | `full` | OCPP 2.x. Use `basic` to test a station that accepts charging limits in amperes only and requires an EVSE for each reservation. It omits SummaryInventory, the Problem report criterion, the SignCombinedCertificate trigger and the extra 2.1 profile purposes. |
+| `--detachable-cable` | `OCPP_DETACHABLE_CABLE` | off | OCPP 2.x only. Give each EVSE a Type 2 socket (`sType2`) with a plug lock. The default is an attached cable (`cType2`). Use `unplug` at the EV and `unplug_station` at the socket. |
+| `--evse-reset` | `OCPP_EVSE_RESET` | off | OCPP 2.x only. Set `EVSE.AllowReset` to true so a CSMS can reset one EVSE while the station stays online. |
 | `--heartbeat <SECONDS>` | | `30` | Fallback heartbeat interval, at least 1; the interval of the BootNotification answer wins |
 | `--nominal-power-w <WATTS>` | | `7200` | Nominal charging power per connector, at least 1; charging profiles can only lower it |
 | `--voltage-v <VOLTS>` | | `230` | Voltage per phase, at least 1; used for A to W conversion and the `Voltage` reading |
@@ -423,7 +426,7 @@ For every setting: command-line flag, then environment variable, then the select
 | --- | --- |
 | `[connection]` | `url`, `ws_subprotocol`, `ws_ping`, `call_timeout_ms` |
 | `[identity]` | `id`, `vendor`, `model`, `serial`, `firmware_version` |
-| `[station]` | `connector`, `connectors`, `heartbeat`, `nominal_power_w`, `voltage_v`, `phases`, `no_persist`, `state_dir` |
+| `[station]` | `connector`, `connectors`, `station_profile`, `detachable_cable`, `evse_reset`, `heartbeat`, `nominal_power_w`, `voltage_v`, `phases`, `no_persist`, `state_dir` |
 | `[ev]` | `ev_battery_wh`, `ev_soc`, `ev_target_soc`, `ev_max_power_w`, `ev_iso15118` (a string: `"none"`, `"2"` or `"20"`), `ev_control_mode`, `ev_departure_s`, `ev_max_discharge_w`, `ev_min_soc` |
 | `[fleet]` | `count`, `id_template`, `first_index`, `stagger_ms` |
 | `[reconnect]` | `reconnect`, `no_reconnect`, `reconnect_initial_ms`, `reconnect_max_ms`, `reconnect_max_attempts` |
@@ -592,7 +595,7 @@ See [Relay to an upstream CSMS](csms.md#relay-to-an-upstream-csms).
 | `--log-file <PATH>` | `KIRBY_CSMS_LOG_FILE` | none | Append every event as a JSON line. A new file is `0600` on unix, an existing file keeps its mode. A helper thread writes it; late lines are dropped and a `note` line counts them |
 | `--record <PATH>` | | none | Record all station frames to one JSON-lines file; secrets are always redacted. An existing file needs `--record-overwrite`; symlinks are refused. An incomplete recording exits 1 unless the run already failed with another code. Not a configuration file key; see [CSMS recording](csms.md#recording) |
 | `--record-overwrite` | | off | Replace the recording when it exists; needs `--record`. A run that records nothing keeps the existing file |
-| `--stdin` | `KIRBY_CSMS_STDIN` | auto | Read JSON-line commands from stdin, also on a terminal (automatic when stdin is not a terminal and there is no `--script` or `--replay`) |
+| `--stdin` | `KIRBY_CSMS_STDIN` | auto | Read JSON-line commands from stdin, also on a terminal (automatic when stdin is not a terminal and there is no `--script` or `--replay`). A script that needs confirmation on stdin requires `--on-manual-action` when this flag is set. |
 | `--no-tui` | `KIRBY_CSMS_NO_TUI` | auto | Never open the UI; print events to stdout (automatic when stdout or stdin is not a terminal, and with `--json`, `--script`, `--replay` or `--stdin`) |
 | `--color <WHEN>` | `KIRBY_CSMS_COLOR` | `auto` | Color of the terminal UI: `auto` (color unless `NO_COLOR` is set and not empty), `always` (wins over `NO_COLOR`) or `never`. Without color the UI uses reverse video, bold and text markers. Headless output is never colored |
 | `--time <ZONE>` | `KIRBY_CSMS_TIME` | `utc` | Clock in front of log rows in the terminal UI and event lines in headless output: `utc` (`HH:MM:SS.mmm`), `local` (this machine's time zone) or `none`. `--json` timestamps, log copy and export are unchanged |
@@ -611,7 +614,7 @@ None of these flags is a configuration file key.
 | `--junit <PATH>` | | none | Script report as JUnit XML; a suite writes one test suite per script that ran; needs `--script` |
 | `--var <NAME=VALUE>` | | none | Set a script variable, repeatable: `${NAME}` in the script becomes VALUE. Overrides `[vars]`; `true`/`false`/numbers keep their type, except for a variable whose `[vars]` default is a string, which stays text as written; needs `--script`. A suite sets it in every script and prints a `warning:` line for each script that does not use it |
 | `--timeout <SECONDS>` | | `60` | Fail the script or the replay after this long, 1 to 86400; needs `--script` or `--replay`. Per script in a suite. Paused while a `manual_action` step waits for a person (not with `--on-manual-action`). The `[[cleanup]]` steps of a script still run afterwards, for at least 10 s. A recording whose CALLs span more recorded time than this is refused (exit 2) |
-| `--on-manual-action <COMMAND>` | | none | Run this shell command (`sh -c`, on Windows `cmd /C`) for every `manual_action` step instead of waiting for a person. It gets the prompt as one JSON line on stdin and in `KIRBY_CSMS_ACTION_*` variables; a non-zero exit fails the step. Needs `--script`. See [Manual actions](scenarios.md#manual-actions) |
+| `--on-manual-action <COMMAND>` | | none | Run this shell command (`sh -c`, on Windows `cmd /C`) for every `manual_action` step instead of waiting for a person. It gets the prompt as one JSON line on stdin and in `KIRBY_CSMS_ACTION_*` variables; a non-zero exit fails the step. Exit 0 confirms a step with `confirm = true`. Needs `--script`. See [Manual actions](scenarios.md#manual-actions) |
 | `--fail-fast` | | off | Stop a suite after the first failed script; the rest are reported as SKIP. Needs `--script` |
 | `--filter <GLOB>` | | none | Run only scripts whose `name` matches the glob (`*` any run of characters, `?` one character); repeatable, any match selects. Needs `--script` |
 | `--skip <GLOB>` | | none | Leave out scripts whose `name` matches the glob, repeatable; applied after `--filter`. Needs `--script` |

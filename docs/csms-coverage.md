@@ -9,15 +9,15 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | Block | 2.0.1 cases | 2.0.1 checked | 2.1 cases | 2.1 checked |
 | --- | --- | --- | --- | --- |
 | [A Security](#a-security) | 13 | 0 | 13 | 0 |
-| [B Provisioning](#b-provisioning) | 22 | 17 | 27 | 18 |
+| [B Provisioning](#b-provisioning) | 22 | 20 | 27 | 23 |
 | [C Authorization](#c-authorization) | 16 | 11 | 29 | 11 |
 | [D Local authorization list management](#d-local-authorization-list-management) | 6 | 6 | 6 | 6 |
-| [E Transactions](#e-transactions) | 27 | 26 | 36 | 26 |
+| [E Transactions](#e-transactions) | 27 | 27 | 36 | 27 |
 | [F Remote control](#f-remote-control) | 15 | 15 | 16 | 16 |
 | [G Availability](#g-availability) | 10 | 10 | 10 | 10 |
 | [H Reservation](#h-reservation) | 9 | 8 | 9 | 8 |
 | [I Tariff and cost](#i-tariff-and-cost) | 2 | 0 | 12 | 5 |
-| [J Meter values](#j-meter-values) | 9 | 7 | 9 | 7 |
+| [J Meter values](#j-meter-values) | 9 | 9 | 9 | 9 |
 | [K Smart charging](#k-smart-charging) | 32 | 27 | 45 | 32 |
 | [L Firmware management](#l-firmware-management) | 19 | 0 | 19 | 0 |
 | [M ISO 15118 certificate management](#m-iso-15118-certificate-management) | 18 | 15 | 20 | 16 |
@@ -27,7 +27,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 13 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 2 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 2 | 0 |
-| All | 251 | 144 | 329 | 157 |
+| All | 251 | 150 | 329 | 165 |
 
 ## A Security
 
@@ -65,17 +65,17 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_B_20_CSMS` | Reset Charging Station - Without ongoing transaction - OnIdle | B11.FR.04 | [2.0.1](../conformance/csms/v201/manual/TC_B_20_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_20_CSMS.toml) |
 | `TC_B_21_CSMS` | Reset Charging Station - With Ongoing Transaction - OnIdle | B12.FR.01, B12.FR.03, E07.FR.03 | [2.0.1](../conformance/csms/v201/manual/TC_B_21_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_21_CSMS.toml) |
 | `TC_B_22_CSMS` | Reset Charging Station - With Ongoing Transaction - Immediate | use case B12 | [2.0.1](../conformance/csms/v201/manual/TC_B_22_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_22_CSMS.toml) |
-| `TC_B_25_CSMS` | Reset EVSE - Without ongoing transaction | B11.FR.04 | Not checked: The station rejects a Reset of a single EVSE. |
-| `TC_B_26_CSMS` | Reset EVSE - With Ongoing Transaction - OnIdle | B12.FR.07 | Not checked: The station rejects a Reset of a single EVSE. |
-| `TC_B_27_CSMS` | Reset EVSE - With Ongoing Transaction - Immediate | use case B12 | Not checked: The station rejects a Reset of a single EVSE. |
+| `TC_B_25_CSMS` | Reset EVSE - Without ongoing transaction | B11.FR.04 | [2.0.1](../conformance/csms/v201/manual/TC_B_25_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_25_CSMS.toml) |
+| `TC_B_26_CSMS` | Reset EVSE - With Ongoing Transaction - OnIdle | B12.FR.07 | [2.0.1](../conformance/csms/v201/manual/TC_B_26_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_26_CSMS.toml) |
+| `TC_B_27_CSMS` | Reset EVSE - With Ongoing Transaction - Immediate | use case B12 | [2.0.1](../conformance/csms/v201/manual/TC_B_27_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_27_CSMS.toml) |
 | `TC_B_30_CSMS` | Cold Boot Charging Station - Pending/Rejected - SecurityError | B02.FR.09, B03.FR.07 | [2.0.1](../conformance/csms/v201/registration/TC_B_30_CSMS.toml), [2.1](../conformance/csms/v21/registration/TC_B_30_CSMS.toml) |
 | `TC_B_31_CSMS` | Cold Boot Charging Station - Pending/Rejected - TriggerMessage | use case B02, F06 | [2.0.1](../conformance/csms/v201/registration/TC_B_31_CSMS.toml), [2.1](../conformance/csms/v21/registration/TC_B_31_CSMS.toml) |
 | `TC_B_42_CSMS` | Set new NetworkConnectionProfile - Accepted | B09.FR.01 | [2.0.1](../conformance/csms/v201/manual/TC_B_42_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_42_CSMS.toml) |
 | `TC_B_44_CSMS` | Set new NetworkConnectionProfile - Failed | B09.FR.03 | [2.0.1](../conformance/csms/v201/manual/TC_B_44_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_44_CSMS.toml) |
 | `TC_B_58_CSMS` | WebSocket Subprotocol validation | none named | Not checked: A scenario cannot offer several WebSocket subprotocols; `kirby-ocpp check --protocol ocpp2.0.1 --ws-subprotocol ocpp0.1` covers the refused offer. |
 | `TC_B_100_CSMS` (2.1 only) | Set new NetworkConnectionProfile - Identity and password | B09.FR.01, B09.FR.14 | [2.1](../conformance/csms/v21/manual/TC_B_100_CSMS.toml) |
-| `TC_B_103_CSMS` (2.1 only) | Reset ImmediateAndResume - With Ongoing Transaction - Resuming Energy Transfer | B13.FR.31 | Not checked yet |
-| `TC_B_104_CSMS` (2.1 only) | Reset ImmediateAndResume - Without ongoing transaction | use case B13 | Not checked yet |
+| `TC_B_103_CSMS` (2.1 only) | Reset ImmediateAndResume - With Ongoing Transaction - Resuming Energy Transfer | B13.FR.31 | [2.1](../conformance/csms/v21/manual/TC_B_103_CSMS.toml) |
+| `TC_B_104_CSMS` (2.1 only) | Reset ImmediateAndResume - Without ongoing transaction | use case B13 | [2.1](../conformance/csms/v21/manual/TC_B_104_CSMS.toml) |
 | `TC_B_105_CSMS` (2.1 only) | Set new NetworkConnectionProfile - Add new NetworkConfiguration using SetVariables | B09.FR.29, B09.FR.30 | Not checked yet |
 | `TC_B_116_CSMS` (2.1 only) | Reset ImmediateAndResume - With Ongoing Transaction and SmartCharging - resuming energytransfer | B13.FR.31 | Not checked yet |
 
@@ -136,7 +136,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_E_08_CSMS` | Stop transaction options - EnergyTransfer stopped - StopAuthorized | E06.FR.07 | [2.0.1](../conformance/csms/v201/TC_E_08_CSMS.toml), [2.1](../conformance/csms/v21/TC_E_08_CSMS.toml) |
 | `TC_E_09_CSMS` | Start transaction options - EVConnected | E01.FR.02 | [2.0.1](../conformance/csms/v201/TC_E_09_CSMS.toml), [2.1](../conformance/csms/v21/TC_E_09_CSMS.toml) |
 | `TC_E_10_CSMS` | Start transaction options - Authorized - Local | E01.FR.03 | [2.0.1](../conformance/csms/v201/TC_E_10_CSMS.toml), [2.1](../conformance/csms/v21/TC_E_10_CSMS.toml) |
-| `TC_E_11_CSMS` | Start transaction options - DataSigned | E01.FR.04 | Not checked: The station does not sign meter values. |
+| `TC_E_11_CSMS` | Start transaction options - DataSigned | E01.FR.04 | [2.0.1](../conformance/csms/v201/TC_E_11_CSMS.toml), [2.1](../conformance/csms/v21/TC_E_11_CSMS.toml) |
 | `TC_E_12_CSMS` | Start transaction options - ParkingBayOccupied | E01.FR.01 | [2.0.1](../conformance/csms/v201/TC_E_12_CSMS.toml), [2.1](../conformance/csms/v21/TC_E_12_CSMS.toml) |
 | `TC_E_14_CSMS` | Stop transaction options - EVDisconnected - Charging Station side | E06.FR.02 | [2.0.1](../conformance/csms/v201/TC_E_14_CSMS.toml), [2.1](../conformance/csms/v21/TC_E_14_CSMS.toml) |
 | `TC_E_15_CSMS` | Stop transaction options - StopAuthorized - Local | E06.FR.03 | [2.0.1](../conformance/csms/v201/TC_E_15_CSMS.toml), [2.1](../conformance/csms/v21/TC_E_15_CSMS.toml) |
@@ -239,12 +239,12 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_J_01_CSMS` | Clock-aligned Meter Values - No transaction ongoing | J01.FR.18 | [2.0.1](../conformance/csms/v201/TC_J_01_CSMS.toml), [2.1](../conformance/csms/v21/TC_J_01_CSMS.toml) |
 | `TC_J_02_CSMS` | Clock-aligned Meter Values - Transaction ongoing | J01.FR.18 | [2.0.1](../conformance/csms/v201/TC_J_02_CSMS.toml), [2.1](../conformance/csms/v21/TC_J_02_CSMS.toml) |
 | `TC_J_03_CSMS` | Clock-aligned Meter Values - EventType Ended | J01.FR.18 | [2.0.1](../conformance/csms/v201/TC_J_03_CSMS.toml), [2.1](../conformance/csms/v21/TC_J_03_CSMS.toml) |
-| `TC_J_04_CSMS` | Clock-aligned Meter Values - Signed | J01.FR.21 | Not checked: The station does not sign meter values. |
+| `TC_J_04_CSMS` | Clock-aligned Meter Values - Signed | J01.FR.21 | [2.0.1](../conformance/csms/v201/TC_J_04_CSMS.toml), [2.1](../conformance/csms/v21/TC_J_04_CSMS.toml) |
 | `TC_J_07_CSMS` | Sampled Meter Values - EventType Started - EVSE known | J02.FR.19 | [2.0.1](../conformance/csms/v201/TC_J_07_CSMS.toml), [2.1](../conformance/csms/v21/TC_J_07_CSMS.toml) |
 | `TC_J_08_CSMS` | Sampled Meter Values - Context Transaction.Begin - EVSE not known | J02.FR.19 | [2.0.1](../conformance/csms/v201/TC_J_08_CSMS.toml), [2.1](../conformance/csms/v21/TC_J_08_CSMS.toml) |
 | `TC_J_09_CSMS` | Sampled Meter Values - EventType Updated | J02.FR.19 | [2.0.1](../conformance/csms/v201/TC_J_09_CSMS.toml), [2.1](../conformance/csms/v21/TC_J_09_CSMS.toml) |
 | `TC_J_10_CSMS` | Sampled Meter Values - EventType Ended | J02.FR.19 | [2.0.1](../conformance/csms/v201/TC_J_10_CSMS.toml), [2.1](../conformance/csms/v21/TC_J_10_CSMS.toml) |
-| `TC_J_11_CSMS` | Sampled Meter Values - Signed | J02.FR.21 | Not checked: The station does not sign meter values. |
+| `TC_J_11_CSMS` | Sampled Meter Values - Signed | J02.FR.21 | [2.0.1](../conformance/csms/v201/TC_J_11_CSMS.toml), [2.1](../conformance/csms/v21/TC_J_11_CSMS.toml) |
 
 ## K Smart charging
 

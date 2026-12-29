@@ -122,6 +122,14 @@ Local edits (TUI data browser, `Command::SetConfiguration`, `SetLocalListEntry`,
 - The local list version is the one thing they decide themselves: an edit is a differential update with version `current + 1` (a CSMS that tracks versions sees a mismatch, which is the point of testing it), and a local clear is a full update with an empty list and version `0` ("no list").
 - Nothing is sent to the CSMS after a local edit.
 
+## Station checks
+
+Use [station checks](scenarios.md#station-checks) to test a 1.6J charge point with `kirby-csms`. The scripts in `conformance/station/v16/` use `station-<topic>` names. The Part 6 coverage tables apply to OCPP 2.x.
+
+Start with an idle test station. Choose a free connector with `--var connector=1` and match the station ID with `--var station=CP-1`. The checks read and change configuration, set availability, trigger messages, reserve and release a connector, test remote commands and reset the station. A hard reset must allow the station to reconnect. Use `--skip 'station-reset-*'` to omit both resets. Check the comments in each script for the required profiles.
+
+Run `conformance/station/v16/manual/` separately for authorization and transaction checks. Use dedicated test tags and keep other connectors idle. A script can assign a transaction ID in a one-shot `StartTransaction` answer. The offline check requires automatic reconnection and local authorization while disconnected. A [manual action hook](scenarios.md#manual-actions) can operate the emulator instead of a person.
+
 ## Security Whitepaper behavior (certificates, logs, extended trigger)
 
 - **Certificate store**: Central System and Manufacturer root certificates (PEM, one per `InstallCertificate`, at most 5500 characters, at most `CertificateStoreMaxLength` = 8 in total).

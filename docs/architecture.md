@@ -179,11 +179,12 @@ The station does not connect by itself: the caller sends `Command::Connect`.
 | Suite runs (several scenarios, summary, JUnit) | `kirby-ocpp/src/suite.rs` (running, retries, output files); `kirby-ocpp-core/src/suite_report.rs` (selection, `suite_report` JSON, annotations, Markdown summary) |
 | Fleet mode | `kirby-ocpp-core/src/fleet.rs`, `kirby-ocpp-core/src/fleet2.rs`, `kirby-ocpp-tui/src/fleet.rs`, `kirby-ocpp/src/fleet.rs` |
 | Persistence | `kirby-ocpp-core/src/store.rs`, `persist_driver.rs`, `station/persistence.rs` |
-| CSMS engine, typed commands, faults, scoped rules, auth | `kirby-csms-core/src/` (`server.rs`, `typed.rs`, `fault.rs`, `rules.rs`, `auth.rs`, `tls.rs`, `ids.rs`, `defaults.rs`/`defaults201.rs`/`defaults21.rs`, `state.rs`/`state201.rs`/`state21.rs`) |
+| OCPP 2.x socket, component faults, signed readings and reset | `kirby-ocpp-core/src/station2/` (`cable.rs`, `problems.rs`, `signed_meter.rs`, `reset.rs`) |
+| CSMS engine, typed commands, faults, scoped rules, auth | `kirby-csms-core/src/` (`server.rs`, `server/offline.rs`, `typed.rs`, `fault.rs`, `rules.rs`, `auth.rs`, `tls.rs`, `ids.rs`, `defaults.rs`/`defaults201.rs`/`defaults21.rs`, `state.rs`/`state201.rs`/`state21.rs`) |
 | Per-protocol action registry (names, forms, palette texts, rule targets) | `kirby-csms-core/src/registry/` (`mod.rs` types and lookups, `ocpp16.rs`, `ocpp201.rs` and `ocpp21.rs` tables) |
 | CSMS script and stdin commands | `kirby-csms/src/script.rs`, `stdin_cmd.rs`, shared `commands.rs` |
 | Script suites and `--on-manual-action` | `kirby-csms/src/suite.rs`, `operator.rs` |
-| Station checks (Part 6 charging-station test cases as CSMS scripts) | `conformance/station/v201/`, `v21/` (one script per test case), `test-cases.toml` (every case), `coverage.toml` (why a case has no check); generated `docs/station-coverage.md`; self-test `kirby-csms/tests/station_checks.rs`; [scenarios.md](scenarios.md#station-checks) |
+| Station checks (CSMS scripts) | `conformance/station/v16/` (one script per topic), `v201/` and `v21/` (one per Part 6 case), `test-cases.toml` (every case), `coverage.toml` (why a case has no check); generated `docs/station-coverage.md`; self-test `kirby-csms/tests/station_checks.rs`; [scenarios.md](scenarios.md#station-checks) |
 | CSMS HTTP control API (routes) | `kirby-csms/src/api/`, [api.md](api.md) |
 | Emulator HTTP control API (routes, startup) | `kirby-ocpp/src/api/`; protocol-neutral JSON (event objects, station summary, one step from JSON) in `kirby-ocpp-core/src/control/mod.rs`, the step catalog of `GET /v1/steps` in `kirby-ocpp-core/src/control/steps.rs`; [emulator-api.md](emulator-api.md) |
 | `ctl` clients and MCP servers | `kirby-ocpp-http/src/ctl/` (HTTP client, event tail, MCP engine); flags, routes and tool tables in `kirby-csms/src/ctl/` and `kirby-ocpp/src/ctl/` |

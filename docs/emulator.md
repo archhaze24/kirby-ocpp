@@ -248,6 +248,8 @@ Recordings of OCPP 2.0.1 and 2.1 stations convert into a scenario with the recor
 | --- | --- |
 | `connect`, `reconnect`, `disconnect`, `boot`, `heartbeat` | as for 1.6 |
 | `plug_in`, `unplug` | `plug`, `unplug` with `evse` |
+| `plug_loose`, `unplug_station` | Same name, with `evse`. Requires `--detachable-cable`. |
+| `set_ev_ready` | `ev_ready` with `evse` and `ready` |
 | `park`, `unpark` | `park`, `unpark` with `evse` |
 | `present_token` | `present_token` (no expected outcome) |
 | `authorize` | `authorize`; a rejected token becomes `expect = { status = "..." }` |
@@ -472,7 +474,7 @@ With `--protocol ocpp2.0.1` (or `ocpp2.1`, which shows `OCPP 2.1` where this sec
 | Tab | Actions (accelerator) |
 | --- | --- |
 | Station | BootNotification `b`, Heartbeat `h`, Reconnect `r`, Disconnect `x`, Connect `c`, device model `K`, security event `S`, request certificate `C`, certificate status (OCSP) `O`, EV contract certificate `E`; on 2.1 also DER alarm `A` |
-| EVSE | plug / unplug `p`, fault / clear fault `f`, StatusNotification `n`, set external limit `l`, clear external limit `L`; on 2.1 also update external limit `u`, battery in `i`, battery out `o`, battery swap `s` |
+| EVSE | plug / unplug `p`, toggle EV readiness `v`, insert loose plug `g`, remove cable `r`, fault / clear fault `f`, StatusNotification `n`, set external limit `l`, clear external limit `L`; on 2.1 also update external limit `u`, battery in `i`, battery out `o`, battery swap `s` |
 | Transaction | Authorize `a`, present token `t` (the token type defaults to `ISO14443`, like the `kirby-csms` forms), stop transaction with reason `e`, meter +120 Wh `m`, meter custom `c`, charging state `g`, EV charging needs `n`; on 2.1 also transaction limit `i`, priority charging `P`, pay by card `y`, validate VAT number `V`, web payment URL `u` |
 | Data | DataTransfer `d` (data is any JSON value), vendor ping `v`, raw CALL `r` (checked against the 2.0.1 schemas); on 2.1 also open event stream `o`, close event stream `O` |
 | Logs, Scenarios | as for 1.6; the Scenarios tab lists the 2.0.1 built-ins |
@@ -494,6 +496,8 @@ With `--protocol ocpp2.0.1` (or `ocpp2.1`, which shows `OCPP 2.1` where this sec
 **Actions in detail.**
 
 - `t` presents a token at the selected EVSE. Whether that starts a transaction depends on `TxCtrlr.TxStartPoint`, so the token may come before the cable. `m` advances the meter and sends a sample right away.
+- `v` sets whether the EV accepts power. Press it before connecting to simulate a car that refuses the first energy offer. The EVSE reports `SuspendedEV` when it offers power. Press `v` again to accept power. Unplugging resets the EV to ready.
+- With `--detachable-cable`, `p` disconnects the EV but leaves the cable in the station socket. The connector stays occupied. Press `r` to remove the cable once unlocked. To simulate a bad connection, press `g` with the socket empty and present a token. The lock fails and the station sends a `NotifyEvent`. Removing the plug clears the fault.
 - `b` on the EVSE tab (2.x) drives an EV into the parking bay of the selected EVSE, or out of it when one is parked; the details then show `parking bay: EV parked`. With `TxStartPoint` `ParkingBayOccupancy` parking starts a transaction (`EVDetected`), with `TxStopPoint` `ParkingBayOccupancy` leaving ends it (`EVDeparted`).
 - `K` opens the station-level variables of the device model with their count: `/` filters, `Enter` edits a `ReadWrite` variable as `SetVariables` would, with the focus on the value; write-only values show as `(hidden)`. EVSE and connector variables are read with `GetVariables` from the CSMS.
 - `C` requests a certificate: pick `ChargingStationCertificate`, `V2GCertificate` (needs `ISO15118Ctrlr.SeccId`) or `combined`; the status line shows the answer to the first `SignCertificate`. `O` sends `GetCertificateStatus` for the V2G chain, and `E` sends `Get15118EVCertificate` (`Install` or `Update`, the EXI request in base64, an optional schema version and, on 2.1, `max chains`); both show the answer in a popup.
@@ -604,6 +608,7 @@ These flags map to the 2.0.1 station: `--connectors` (EVSE count), `--connector`
 - With `AlignedDataCtrlr.Interval` above 0, evseId 0 (the main meter, the sum of the EVSEs) and every EVSE without a transaction send clock-aligned values in `MeterValues` at every multiple of the interval, while registered.
 - The `Ended` event carries the `Transaction.Begin` and `Transaction.End` samples of `SampledDataCtrlr.TxEndedMeasurands`. With `SampledDataCtrlr.TxEndedInterval` above 0 it also carries one `Sample.Periodic` value per interval since the start, and with `AlignedDataCtrlr.TxEndedInterval` above 0 one `Sample.Clock` value per clock-aligned interval of `AlignedDataCtrlr.TxEndedMeasurands`, oldest first. At most 120 intermediate values per kind are kept: when the list is full, every second value is dropped and the spacing doubles, so a long transaction stays bounded. Intermediate values are not sent anywhere else and do not survive a restart. Empty `TxEndedMeasurands` put no sampled values into the event.
 - The energy register of each EVSE grows while it charges and survives a restart.
+- For [signed readings](OCPP_2.0.1_CONFORMANCE.md#signed-meter-readings), set `SampledDataCtrlr.SignReadings` or `AlignedDataCtrlr.SignReadings` to `true`. With the first setting, `TxCtrlr.TxStartPoint` can use `DataSigned` to wait for a signed reading before the transaction starts.
 - Transaction events go out in order, one at a time. Events created while the link is down carry `offline: true` and are sent after the reconnect. A failed delivery is retried `OCPPCommCtrlr.MessageAttempts` times, `MessageAttemptInterval` times the attempt number apart. The queue holds 4096 events; when it is full, `Updated` events are dropped first. `GetTransactionStatus` reports the queue.
 
 **Authorization.**
@@ -616,7 +621,8 @@ These flags map to the 2.0.1 station: `--connectors` (EVSE count), `--connector`
 
 **Reservations.**
 
-- `ReserveNow` (a specific EVSE, or any EVSE, with the connector type `cType2` when given) and `CancelReservation`; a reservation with a known id replaces that one. Reservations survive a restart.
+- `--station-profile basic` requires an EVSE on every reservation and accepts schedules in amperes only. It also disables `SummaryInventory` and the `Problem` filter on reports. Use the default `full` profile for those checks.
+- `ReserveNow` (one EVSE or any EVSE, with connector type `cType2` for the attached cable or `sType2` for the socket) and `CancelReservation`; a reservation with a known id replaces that one. Reservations survive a restart.
 - A held EVSE reports `Reserved` through `StatusNotification` (when as many reservations for any EVSE exist as free EVSEs, every free EVSE does).
 - Only the reserving `idToken`, or a token whose `groupIdToken` matches the reserved one, starts there; another token gets the status `NotAtThisLocation`, and a remote start is rejected. The log names the reason: `EVSE 1 is reserved for token A of type Central (presented as ISO14443)` when only the token type differs (`requested as` for a remote start), `is reserved for another token` otherwise.
 - The first `TransactionEvent` after the reservation is used carries its `reservationId`. A reservation ends with `ReservationStatusUpdate` `Expired` at its expiry, or `Removed` when its EVSE becomes faulted or unavailable.
@@ -636,7 +642,7 @@ These flags map to the 2.0.1 station: `--connectors` (EVSE count), `--connector`
 **Restart and reset.**
 
 - A transaction that was running when the process stopped is ended with `stoppedReason` `PowerLoss` after the next accepted boot; queued events survive a restart. On 2.1 with `TxCtrlr.TxResumptionTimeout` above 0, a transaction is resumed instead when the restart comes within that many seconds of the last state write (a normal exit writes the state).
-- A `Reset` of the station closes the link and boots again: the `BootNotification` carries `RemoteReset`, or `ScheduledReset` when the reset was answered `Scheduled` (`OnIdle` with a transaction running). A reset with an EVSE is rejected.
+- A `Reset` of the station closes the link and boots again: the `BootNotification` carries `RemoteReset`, or `ScheduledReset` when the reset was answered `Scheduled` (`OnIdle` with a transaction running). With `--evse-reset`, a reset that names one EVSE leaves the station connected and the other EVSEs running. Otherwise the station rejects it.
 
 **Network profiles (B09, B10).** `SetNetworkProfile` stores a CSMS URL and security profile in slot 0, 1 or 2 (slot 0 is the command line until the CSMS writes it), and `OCPPCommCtrlr.NetworkConfigurationPriority` lists the slots to try in order. After a reset, a manual connect or a lost link the station starts at the first entry and moves to the next one after `NetworkProfileConnectionAttempts` failed attempts. A connection over another slot than the registered one boots again, so a priority change followed by a `Reset` migrates the station to another CSMS. On 2.1 the profile may carry an identity (Basic Auth user and last URL path segment) and a password, and the `NetworkConfiguration` component exposes the slots as variables. The station id of the state files stays the one of the command line; the snapshot shows the slots under `network`. Details: [OCPP 2.0.1 conformance](OCPP_2.0.1_CONFORMANCE.md#network-profiles).
 

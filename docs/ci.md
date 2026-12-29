@@ -122,7 +122,7 @@ The [CSMS checks](scenarios.md#csms-checks) test the answers of your central sys
 
 ```bash
 kirby-ocpp --url "$CSMS_URL" --id CP-CHECK --protocol ocpp2.0.1 --no-tui \
-  suite conformance/csms/v201 --var valid_token="$VALID_TOKEN" --var blocked_token="$BLOCKED_TOKEN" \
+  suite conformance/csms/v201 --skip-tag variant --var valid_token="$VALID_TOKEN" --var blocked_token="$BLOCKED_TOKEN" \
   --var expired_token="$EXPIRED_TOKEN" --var invalid_token="$INVALID_TOKEN" \
   --junit csms-checks.xml --github-annotations
 ```
@@ -132,7 +132,7 @@ kirby-ocpp --url "$CSMS_URL" --id CP-CHECK --protocol ocpp2.0.1 --no-tui \
 
 ```bash
 kirby-ocpp --url "$CSMS_URL" --id CP-CHECK --protocol ocpp2.0.1 --no-tui \
-  suite conformance/csms/v201/manual --var valid_token="$VALID_TOKEN" \
+  suite conformance/csms/v201/manual --skip-tag variant --var valid_token="$VALID_TOKEN" \
   --on-manual-action ./ci/send-to-csms.sh --junit csms-manual.xml --github-annotations
 ```
 - `registration/` needs a central system set up to answer the first boot of the station `Pending`; run it in its own step with its own `--id`.
@@ -164,7 +164,7 @@ The [station checks](scenarios.md#station-checks) test a charging station agains
       - name: Run the station checks
         run: |
           kirby-csms --listen 127.0.0.1:9000 --no-tui --script conformance/station/v201 \
-            --var station=CP-1 --timeout 300 --junit station-checks.xml --report station-checks.json \
+            --var station=CP-1 --skip-tag variant --timeout 300 --junit station-checks.xml --report station-checks.json \
             --summary-md station-checks.md --github-annotations > csms.log 2>&1 &
           CSMS=$!
           for _ in $(seq 50); do
@@ -200,10 +200,11 @@ The [station checks](scenarios.md#station-checks) test a charging station agains
 ```
 
 - Check out the tag of the release you install: the checks and the script engine that runs them change together.
-- A real station has to reach the runner: use a self-hosted runner on the station's network and `--listen 0.0.0.0:9000`. Start or restart the station right after the `listening on` line: the first check needs a BootNotification that this `kirby-csms` received and waits 30 s for it. A station that takes longer to boot fails `TC_B_01_CS`, whatever the `--timeout`.
+- A real station has to reach the runner: use a self-hosted runner on the station's network and `--listen 0.0.0.0:9000`. Start or restart the station right after the `listening on` line: the first check needs a BootNotification that this `kirby-csms` received and waits 30 s for it. For a slower boot, [increase the first step's timeout](scenarios.md#run-the-station-checks) as well as `--timeout`.
+- `--skip-tag variant` leaves out checks that need a [different station setup](scenarios.md#check-prerequisites). Run each group separately with its station options.
 - `--timeout 300` leaves room for the checks that reset the station. Pick checks for the station with `--filter` and `--skip` ([Select checks](scenarios.md#select-checks)) and set the variables it needs with `--var` ([Run the station checks](scenarios.md#run-the-station-checks)).
 - `kirby-csms` writes its output, frames included, to `csms.log`; the workflow commands of `--github-annotations` are among those lines, so the step prints them again to put them on the run page. The Markdown summary goes to the job summary by itself (`GITHUB_STEP_SUMMARY`) and to `--summary-md`.
-- For OCPP 2.1, use `conformance/station/v21` (and `--protocol ocpp2.1` for `kirby-ocpp`).
+- For OCPP 2.1, use `conformance/station/v21` and `--protocol ocpp2.1` on `kirby-ocpp`. For [1.6J](OCPP_1.6J_CONFORMANCE.md#station-checks), use `conformance/station/v16` and `--protocol ocpp1.6`.
 
 Your own scripts can ask for an action at the station with [`manual_action`](scenarios.md#manual-actions) steps, such as plugging in a cable. In CI, `--on-manual-action` carries them out. Against `kirby-ocpp`, start the station with its HTTP API and let `kirby-ocpp ctl step` run the `example` of each step on it:
 
