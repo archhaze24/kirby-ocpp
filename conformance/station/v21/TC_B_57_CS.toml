@@ -1,0 +1,97 @@
+name = "TC_B_57_CS"
+ocpp_version = "2.1"
+description = "Network Reconnection - After connection loss"
+tags = ["station-check", "ocpp2.1", "variant", "backoff"]
+check_schemas = true
+
+# Use an idle station with automatic reconnect and one active network profile.
+# The listener closes two connections and refuses one upgrade with HTTP 503.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "read the configured initial delay"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "RetryBackOffWaitMinimum" } }] }
+expect_payload = { getVariableResult = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "RetryBackOffWaitMinimum" }, attributeStatus = "Accepted", attributeValue = { "$integer" = { "$gte" = 1, "$lte" = 29 } } }] }
+capture = { minimum = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "save NetworkProfileConnectionAttempts"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkProfileConnectionAttempts" } }] }
+expect_payload = { getVariableResult = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkProfileConnectionAttempts" }, attributeStatus = "Accepted", attributeValue = { "$type" = "string" } }] }
+capture = { old_NetworkProfileConnectionAttempts = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "save RetryBackOffRepeatTimes"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "RetryBackOffRepeatTimes" } }] }
+expect_payload = { getVariableResult = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "RetryBackOffRepeatTimes" }, attributeStatus = "Accepted", attributeValue = { "$type" = "string" } }] }
+capture = { old_RetryBackOffRepeatTimes = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "save RetryBackOffRandomRange"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "RetryBackOffRandomRange" } }] }
+expect_payload = { getVariableResult = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "RetryBackOffRandomRange" }, attributeStatus = "Accepted", attributeValue = { "$type" = "string" } }] }
+capture = { old_RetryBackOffRandomRange = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "use three attempts and two doublings without jitter"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkProfileConnectionAttempts" }, attributeValue = "3" },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "RetryBackOffRepeatTimes" }, attributeValue = "2" },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "RetryBackOffRandomRange" }, attributeValue = "0" },
+] }
+expect_payload = { setVariableResult = { "$size" = 3, "$contains" = [
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkProfileConnectionAttempts" }, attributeStatus = "Accepted" },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "RetryBackOffRepeatTimes" }, attributeStatus = "Accepted" },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "RetryBackOffRandomRange" }, attributeStatus = "Accepted" },
+] } }
+
+[[steps]]
+name = "backoff restarts on success and doubles after a refusal"
+action = "check_backoff"
+station = "${station}"
+minimum_s = "${minimum}"
+timeout_ms = 120000
+
+[[cleanup]]
+name = "wait for the station to reconnect"
+action = "wait_station"
+station = "${station}"
+timeout_ms = 60000
+
+[[cleanup]]
+name = "restore the reconnect settings"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkProfileConnectionAttempts" }, attributeValue = "${old_NetworkProfileConnectionAttempts}" },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "RetryBackOffRepeatTimes" }, attributeValue = "${old_RetryBackOffRepeatTimes}" },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "RetryBackOffRandomRange" }, attributeValue = "${old_RetryBackOffRandomRange}" },
+] }
+expect_payload = { setVariableResult = { "$size" = 3, "$contains" = [
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkProfileConnectionAttempts" }, attributeStatus = "Accepted" },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "RetryBackOffRepeatTimes" }, attributeStatus = "Accepted" },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "RetryBackOffRandomRange" }, attributeStatus = "Accepted" },
+] } }

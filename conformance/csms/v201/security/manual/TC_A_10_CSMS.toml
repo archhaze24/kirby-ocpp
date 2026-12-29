@@ -1,0 +1,66 @@
+name = "TC_A_10_CSMS"
+ocpp_version = "2.0.1"
+description = "Update Charging Station Password for HTTP Basic Authentication - Rejected"
+tags = ["csms-check", "ocpp2.0.1", "security", "manual"]
+
+# Use a fresh station with one connector, persistence off and Basic authentication required.
+# The scripted reply answers the next SetVariables call. Send only the requested update.
+
+[[steps]]
+name = "the station used Basic authentication for its first boot"
+action = "wait_for"
+condition = { kind = "basic_auth", current_boot = true }
+timeout_ms = 1000
+
+[[steps]]
+name = "reject the password update without changing the station password"
+action = "reply"
+call = "SetVariables"
+result = { setVariableResult = [{ component = { name = "SecurityCtrlr" }, variable = { name = "BasicAuthPassword" }, attributeStatus = "Rejected" }] }
+must_fire = true
+
+[[steps]]
+name = "the CSMS requests a password update"
+action = "manual_action"
+text = "At the test CSMS, send one SetVariables request to station ${station_id} with an empty string for SecurityCtrlr.BasicAuthPassword. Leave the login credentials unchanged."
+call = "SetVariables"
+# The station masks the password in recorded frames.
+match = { setVariableData = [{ component = { name = "SecurityCtrlr", instance = { "$exists" = false }, evse = { "$exists" = false } }, variable = { name = "BasicAuthPassword", instance = { "$exists" = false } }, attributeType = { "$or" = [{ "$exists" = false }, "Actual"] }, attributeValue = { "$type" = "string" } }] }
+example = { setVariableData = [{ component = { name = "SecurityCtrlr" }, variable = { name = "BasicAuthPassword" }, attributeValue = "" }] }
+
+[[steps]]
+name = "the CSMS answers a heartbeat after the rejection"
+action = "heartbeat"
+expect = { payload = { currentTime = { "$datetime" = true } } }
+
+[[steps]]
+name = "the station closes the first connection"
+action = "disconnect"
+
+[[steps]]
+name = "the station is offline"
+action = "wait_for"
+condition = { kind = "disconnected" }
+timeout_ms = 3000
+
+[[steps]]
+name = "the station reconnects with its original credentials"
+action = "connect"
+
+[[steps]]
+name = "the station sends a new boot over the authenticated connection"
+action = "wait_for"
+condition = { kind = "basic_auth", current_boot = true }
+timeout_ms = 30000
+
+[[steps]]
+name = "the CSMS accepts the new boot"
+action = "expect_reply"
+call = "BootNotification"
+match = { status = "Accepted", interval = { "$type" = "integer", "$gte" = 0 }, currentTime = { "$datetime" = true } }
+
+[[steps]]
+name = "the CSMS acknowledges the connector status after the new boot"
+action = "expect_reply"
+call = "StatusNotification"
+request = { evseId = 1, connectorId = 1 }

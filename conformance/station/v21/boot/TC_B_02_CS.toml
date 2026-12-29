@@ -1,0 +1,130 @@
+name = "TC_B_02_CS"
+ocpp_version = "2.1"
+description = "Cold Boot Charging Station - Pending"
+tags = ["station-check", "ocpp2.1", "boot"]
+check_schemas = true
+
+# Run this file alone with --timeout 300. Keep the station off until the
+# boot_ready prompt. Use one available connector with no EV attached.
+# Run TC_B_06_CS, TC_B_09_CS and TC_B_13_CS first. The check restores
+# OfflineThreshold after registration.
+[vars]
+station = "CP-1"
+evse_id = 1
+connector_id = 1
+request_id = 201
+remote_start_id = 202
+id_token = "B02A0001"
+id_token_type = "ISO14443"
+
+[[steps]]
+name = "time for the first boot response"
+action = "set_time"
+var = "boot_time"
+
+[[steps]]
+name = "answer the first boot Pending"
+action = "inject_fault"
+station = "${station}"
+call = "BootNotification"
+kind = "result"
+times = 1
+payload = { status = "Pending", interval = 120, currentTime = "${boot_time}" }
+
+[[steps]]
+name = "power up"
+action = "wait_call"
+station = "${station}"
+call = "BootNotification"
+payload_contains = { reason = "PowerUp" }
+boot = { response = "Pending", interval = 120, first = true }
+timeout_ms = 120000
+
+[[steps]]
+name = "read the original OfflineThreshold"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted", component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" } }] }
+capture = { offline_threshold = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "set OfflineThreshold while pending"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeValue = "300" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted", component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" } }] }
+
+[[steps]]
+name = "read back OfflineThreshold"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted", attributeValue = "300", component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" } }] }
+
+[[steps]]
+name = "request full inventory"
+action = "call"
+station = "${station}"
+call = "GetBaseReport"
+payload = { requestId = "${request_id}", reportBase = "FullInventory" }
+expect_status = "Accepted"
+mark_reply = true
+
+[[steps]]
+name = "wait for the last part of the inventory"
+action = "wait_call"
+station = "${station}"
+call = "NotifyReport"
+after = "request full inventory"
+payload_contains = { requestId = "${request_id}", tbc = { "$or" = [{ "$exists" = false }, false] }, reportData = { "$size" = { "$gt" = 0 } } }
+timeout_ms = 30000
+
+[[steps]]
+name = "reject a remote start while pending"
+action = "call"
+station = "${station}"
+call = "RequestStartTransaction"
+payload = { remoteStartId = "${remote_start_id}", evseId = "${evse_id}", idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+expect_status = "Rejected"
+
+[[steps]]
+name = "request a new boot"
+action = "call"
+station = "${station}"
+call = "TriggerMessage"
+payload = { requestedMessage = "BootNotification" }
+expect_payload = { status = { "$in" = ["Accepted", "NotImplemented"] } }
+mark_reply = true
+
+[[steps]]
+name = "registration accepted"
+action = "wait_call"
+station = "${station}"
+call = "BootNotification"
+after = "request a new boot"
+boot = { response = "Accepted", retry = "Pending" }
+timeout_ms = 140000
+
+[[steps]]
+name = "connector available after registration"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "registration accepted"
+payload_contains = { "$or" = [
+  { connectorStatus = "Available", evseId = "${evse_id}", connectorId = "${connector_id}" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}", connectorId = "${connector_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000
+
+[[cleanup]]
+name = "restore OfflineThreshold"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeValue = "${offline_threshold}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }

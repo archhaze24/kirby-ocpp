@@ -1,0 +1,93 @@
+name = "TC_E_111_CSMS"
+ocpp_version = "2.1"
+description = "Transactions with fixed cost, energy or time - CSMS specifies time limit"
+tags = ["csms-check", "ocpp2.1", "configured", "transaction-limit"]
+
+# Set time_limit_s for this token at the CSMS. This check ends after the
+# CSMS acknowledges the time limit. TC_E_107_CSMS runs until expiry.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+token_type = "ISO14443"
+time_limit_s = 120
+
+[[steps]]
+name = "start the transaction when energy flows"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStartPoint"
+value = "EnergyTransfer"
+
+[[steps]]
+name = "connect the EV"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "start charging with the token"
+action = "start_tx"
+evse = 1
+id_token = "${valid_token}"
+type = "${token_type}"
+capture = { transaction_id = "/transaction_id" }
+
+[[steps]]
+name = "the CSMS accepts the token"
+action = "expect_reply"
+call = "Authorize"
+request = { idToken = { idToken = "${valid_token}", type = "${token_type}" } }
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "the CSMS supplies the time limit on Started"
+action = "expect_reply"
+call = "TransactionEvent"
+
+[steps.request]
+eventType = "Started"
+triggerReason = "ChargingStateChanged"
+idToken = { idToken = "${valid_token}", type = "${token_type}" }
+evse = { id = 1, connectorId = 1 }
+transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging", transactionLimit = { "$exists" = false } }
+
+[steps.match]
+idTokenInfo.status = "Accepted"
+
+[steps.match.transactionLimit]
+maxEnergy = { "$exists" = false }
+maxTime = { "$gt" = 0, "$gte" = "${time_limit_s}", "$lte" = "${time_limit_s}" }
+maxCost = { "$exists" = false }
+maxSoC = { "$exists" = false }
+
+[[steps]]
+name = "the CSMS accepts the time limit confirmation without repeating it"
+action = "expect_reply"
+call = "TransactionEvent"
+
+[steps.request]
+eventType = "Updated"
+triggerReason = "LimitSet"
+transactionInfo.transactionId = "${transaction_id}"
+
+[steps.request.transactionInfo.transactionLimit]
+maxEnergy = { "$exists" = false }
+maxTime = { "$gt" = 0, "$gte" = "${time_limit_s}", "$lte" = "${time_limit_s}" }
+maxCost = { "$exists" = false }
+maxSoC = { "$exists" = false }
+
+[steps.match]
+transactionLimit = { "$exists" = false }
+
+[[steps]]
+name = "unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "no messages remain pending"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

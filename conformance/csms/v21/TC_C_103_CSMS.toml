@@ -1,0 +1,68 @@
+name = "TC_C_103_CSMS"
+ocpp_version = "2.1"
+description = "Authorization with prepaid card - success"
+tags = ["csms-check", "ocpp2.1", "configured", "prepaid"]
+
+# Assign prepaid_token a positive balance of max_cost. Use a fresh transaction_id
+# for each run. Heartbeat bounds the expiry on the CSMS clock (C17.FR.01).
+# Send the events directly so the expired token is authorized only once.
+[vars]
+prepaid_token = "C1030001"
+token_type = "ISO14443"
+max_cost = 10.0
+transaction_id = "C103-PREPAID-1"
+
+[[steps]]
+name = "CSMS time before authorization"
+action = "send_raw"
+call = "Heartbeat"
+capture = { before = "/currentTime" }
+
+[[steps]]
+name = "prepaid card accepted"
+action = "send_raw"
+call = "Authorize"
+payload = { idToken = { idToken = "${prepaid_token}", type = "${token_type}" } }
+expect = { payload = { idTokenInfo = { status = "Accepted", cacheExpiryDateTime = { "$gte" = "${before}" } } } }
+capture = { expires = "/idTokenInfo/cacheExpiryDateTime" }
+
+[[steps]]
+name = "authorization already expired on the CSMS clock"
+action = "send_raw"
+call = "Heartbeat"
+expect = { payload = { currentTime = { "$gte" = "${expires}" } } }
+capture = { started_at = "/currentTime" }
+
+[[steps]]
+name = "same expiry and prepaid balance on Started"
+action = "send_raw"
+call = "TransactionEvent"
+capture = { amount = "/transactionLimit/maxCost" }
+
+[steps.payload]
+eventType = "Started"
+timestamp = "${started_at}"
+triggerReason = "ChargingStateChanged"
+seqNo = 0
+evse = { id = 1, connectorId = 1 }
+idToken = { idToken = "${prepaid_token}", type = "${token_type}" }
+transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging" }
+
+[steps.expect.payload]
+idTokenInfo = { status = "Accepted", cacheExpiryDateTime = { "$gte" = "${expires}", "$lte" = "${expires}" } }
+transactionLimit.maxCost = { "$gt" = 0, "$gte" = "${max_cost}", "$lte" = "${max_cost}" }
+
+# The CSMS supplies the prepaid limit once (C17.FR.03).
+[[steps]]
+name = "the CSMS accepts the confirmed amount without repeating the limit"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Updated", timestamp = "${started_at}", triggerReason = "LimitSet", seqNo = 1, transactionInfo = { transactionId = "${transaction_id}", transactionLimit = { maxCost = "${amount}" } } }
+expect = { payload = { transactionLimit = { "$exists" = false } } }
+
+[[steps]]
+name = "close the prepaid transaction"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Ended", timestamp = "${started_at}", triggerReason = "EVCommunicationLost", seqNo = 2, transactionInfo = { transactionId = "${transaction_id}", chargingState = "Idle", stoppedReason = "EVDisconnected" } }
+expect = { payload = { transactionLimit = { "$exists" = false } } }

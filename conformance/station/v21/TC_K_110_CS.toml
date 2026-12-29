@@ -1,0 +1,95 @@
+name = "TC_K_110_CS"
+ocpp_version = "2.1"
+description = "EMS Control - Set Charging Profile - MaxExternalConstraintsId - validations"
+tags = ["station-check", "ocpp2.1", "ems"]
+check_schemas = true
+
+# Use an idle station with no profiles. Set limit_6 in rate_unit. All three
+# requests use the same EVSE, purpose and stack level. Cleanup clears that
+# slot and restores MaxExternalConstraintsId.
+[vars]
+station = "CP-1"
+evse_id = 1
+rate_unit = "A"
+limit_6 = 6.0
+initial_request_id = 11000
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "station has no charging profiles"
+action = "call"
+station = "${station}"
+call = "GetChargingProfiles"
+payload = { requestId = "${initial_request_id}", chargingProfile = {} }
+expect_payload = { status = "NoProfiles" }
+
+[[steps]]
+name = "previous maximum profile ID saved"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "SmartChargingCtrlr" }, variable = { name = "MaxExternalConstraintsId" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted", variable = { name = "MaxExternalConstraintsId" } }] }
+capture = { previous_max = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "maximum external profile ID set to 99"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "SmartChargingCtrlr" }, variable = { name = "MaxExternalConstraintsId" }, attributeValue = "99" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { configured = "/setVariableResult/0/attributeStatus" }
+
+[[steps]]
+name = "station rejects the ID at the maximum"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = "${evse_id}", chargingProfile = { id = 99, stackLevel = 0, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Relative", chargingSchedule = [
+  { id = 1, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}" }] },
+] } }
+expect_payload = { status = "Rejected", statusInfo = { reasonCode = "InvalidProfileId" } }
+
+[[steps]]
+name = "station rejects an ID below the maximum"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = "${evse_id}", chargingProfile = { id = 50, stackLevel = 0, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Relative", chargingSchedule = [
+  { id = 1, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}" }] },
+] } }
+expect_payload = { status = "Rejected", statusInfo = { reasonCode = "InvalidProfileId" } }
+
+[[steps]]
+name = "station accepts the first ID above the maximum"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = "${evse_id}", chargingProfile = { id = 100, stackLevel = 0, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Relative", chargingSchedule = [
+  { id = 1, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}" }] },
+] } }
+expect_payload = { status = "Accepted" }
+
+# The captured Accepted status keeps cleanup from clearing a preexisting
+# profile if the station failed the initial check.
+[[cleanup]]
+name = "test profile cleared if present"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileCriteria = { evseId = "${evse_id}", chargingProfilePurpose = "TxDefaultProfile", stackLevel = 0 } }
+expect_payload = { status = { "$in" = ["${configured}", "Unknown"] } }
+
+[[cleanup]]
+name = "previous maximum profile ID restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "SmartChargingCtrlr" }, variable = { name = "MaxExternalConstraintsId" }, attributeValue = "${previous_max}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }

@@ -1,0 +1,213 @@
+name = "TC_E_108_CSMS"
+ocpp_version = "2.1"
+description = "Transactions with fixed cost, energy or time - CS calculates costs and specifies limit"
+tags = ["csms-check", "ocpp2.1", "manual", "configured", "transaction-limit"]
+
+# Start with a fresh station and a token the CSMS accepts without a driver
+# tariff. Allow at least 150 s after installing the tariff. Keep four cost
+# intervals per EUR 2 when changing the rate and interval together.
+# I12.FR.02 and I12.FR.03 allow a separate running cost event. The station
+# reports the first euro just before LimitSet. Compare amounts in ranges
+# because the meter keeps running while the CSMS answers.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+token_type = "ISO14443"
+price_108 = 1.0
+running_interval_s = "30"
+
+[[steps]]
+name = "start the transaction when energy flows"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStartPoint"
+value = "EnergyTransfer"
+
+[[steps]]
+name = "end the transaction when energy transfer stops"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStopPoint"
+value = "EnergyTransfer"
+
+[[steps]]
+name = "turn off periodic meter updates"
+action = "set_variable"
+component = "SampledDataCtrlr"
+variable = "TxUpdatedInterval"
+value = "0"
+
+[[steps]]
+name = "enable tariffs"
+action = "set_variable"
+component = "TariffCostCtrlr"
+variable = { name = "Enabled", instance = "Tariff" }
+value = "true"
+
+[[steps]]
+name = "calculate cost at the station"
+action = "set_variable"
+component = "TariffCostCtrlr"
+variable = { name = "Enabled", instance = "Cost" }
+value = "true"
+
+[[steps]]
+name = "report the running cost"
+action = "set_variable"
+component = "TariffCostCtrlr"
+variable = { name = "Enabled", instance = "RunningCost" }
+value = "true"
+
+[[steps]]
+name = "set the cost interval"
+action = "set_variable"
+component = "TariffCostCtrlr"
+variable = { name = "Interval", instance = "Cost" }
+value = "${running_interval_s}"
+
+[[steps]]
+name = "default charging tariff in EUR"
+action = "manual_action"
+text = "At the CSMS, set a default tariff on EVSE 0 of station ${station_id}. Charge EUR ${price_108} per minute of charging time with no tax or other fees."
+call = "SetDefaultTariff"
+capture = { tariff_id = "/tariff/tariffId" }
+
+[steps.match]
+evseId = 0
+tariff.tariffId = { "$type" = "string", "$ne" = "" }
+tariff.currency = "EUR"
+tariff.chargingTime.prices = [{ priceMinute = { "$gte" = "${price_108}", "$lte" = "${price_108}" } }]
+
+[steps.example]
+evseId = 0
+tariff = { tariffId = "E108-MINUTE", currency = "EUR", chargingTime = { prices = [{ priceMinute = "${price_108}" }] } }
+
+[[steps]]
+name = "connect the EV"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "start charging with the token"
+action = "start_tx"
+evse = 1
+id_token = "${valid_token}"
+type = "${token_type}"
+capture = { transaction_id = "/transaction_id" }
+
+[[steps]]
+name = "the CSMS accepts the token"
+action = "expect_reply"
+call = "Authorize"
+request = { idToken = { idToken = "${valid_token}", type = "${token_type}" } }
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "the CSMS accepts the charging transaction"
+action = "expect_reply"
+call = "TransactionEvent"
+
+[steps.request]
+eventType = "Started"
+triggerReason = "ChargingStateChanged"
+idToken = { idToken = "${valid_token}", type = "${token_type}" }
+evse = { id = 1, connectorId = 1 }
+transactionInfo = { tariffId = "${tariff_id}", transactionId = "${transaction_id}", chargingState = "Charging", transactionLimit = { "$exists" = false } }
+
+[steps.match]
+idTokenInfo.status = "Accepted"
+totalCost = { "$exists" = false }
+transactionLimit = { "$exists" = false }
+
+[[steps]]
+name = "the station reports the first euro"
+action = "expect_reply"
+call = "TransactionEvent"
+timeout_ms = 90000
+
+[steps.request]
+eventType = "Updated"
+triggerReason = "RunningCost"
+transactionInfo = { transactionId = "${transaction_id}", transactionLimit = { "$exists" = false } }
+costDetails.totalUsage = { chargingTime = { "$gt" = 0 }, idleTime = { "$gte" = 0 } }
+
+[steps.request.costDetails.totalCost]
+currency = "EUR"
+typeOfCost = "NormalCost"
+chargingTime.inclTax = { "$gte" = 1, "$lt" = 1.5 }
+total.inclTax = { "$gte" = 1, "$lt" = 1.5 }
+
+[steps.match]
+totalCost = { "$exists" = false }
+transactionLimit = { "$exists" = false }
+
+[[steps]]
+name = "set a driver limit of EUR 2"
+action = "set_transaction_limit"
+evse = 1
+max_cost = 2.0
+
+[[steps]]
+name = "the CSMS accepts the local cost limit"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Updated", triggerReason = "LimitSet", transactionInfo = { transactionId = "${transaction_id}", transactionLimit = { maxCost = { "$gte" = 2, "$lte" = 2 } } } }
+match = { transactionLimit = { "$exists" = false }, totalCost = { "$exists" = false } }
+
+[[steps]]
+name = "the CSMS accepts the running cost below the limit"
+action = "expect_reply"
+call = "TransactionEvent"
+timeout_ms = 60000
+
+[steps.request]
+eventType = "Updated"
+triggerReason = "RunningCost"
+transactionInfo = { transactionId = "${transaction_id}", transactionLimit = { "$exists" = false } }
+costDetails.totalUsage = { chargingTime = { "$gt" = 0 }, idleTime = { "$gte" = 0 } }
+
+[steps.request.costDetails.totalCost]
+currency = "EUR"
+typeOfCost = "NormalCost"
+chargingTime.inclTax = { "$gte" = 1.5, "$lt" = 2 }
+total.inclTax = { "$gte" = 1.5, "$lt" = 2 }
+
+[steps.match]
+totalCost = { "$exists" = false }
+transactionLimit = { "$exists" = false }
+
+[[steps]]
+name = "the CSMS accepts the final cost at the limit"
+action = "expect_reply"
+call = "TransactionEvent"
+timeout_ms = 60000
+
+[steps.request]
+eventType = "Ended"
+triggerReason = "CostLimitReached"
+transactionInfo = { transactionId = "${transaction_id}", transactionLimit = { "$exists" = false } }
+costDetails.totalUsage = { chargingTime = { "$gt" = 0 }, idleTime = { "$gte" = 0 } }
+
+[steps.request.costDetails.totalCost]
+currency = "EUR"
+typeOfCost = "NormalCost"
+chargingTime.inclTax = { "$gte" = 2 }
+total.inclTax = { "$gte" = 2 }
+
+[steps.match]
+totalCost = { "$exists" = false }
+transactionLimit = { "$exists" = false }
+
+[[steps]]
+name = "unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "no messages remain pending"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

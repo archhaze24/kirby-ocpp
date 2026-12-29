@@ -3,10 +3,8 @@ ocpp_version = "2.0.1"
 description = "GetReport with component criteria, with a component and variable, with both, with a criterion nothing meets, and with selectors for one or all variable instances and EVSEs"
 tags = ["conformance", "ocpp2.0.1"]
 
-# The CSMS script sends one GetReport after the other and waits for the report of each one.
-# The station refuses a request while it still sends the previous report, so the scenario
-# sends a ready message once the report went out; its next message reaches the CSMS after the
-# answer to the last chunk.
+# The station refuses a new report request while a report is in progress.
+# Signal readiness only after the CSMS acknowledges the last NotifyReport.
 
 [[steps]]
 name = "tell the CSMS the station is ready"
@@ -38,6 +36,14 @@ direction = "out"
 match = { requestId = 41, seqNo = 0 }
 
 [[steps]]
+name = "the CSMS acknowledges the last part of report 41"
+action = "expect_reply"
+call = "NotifyReport"
+request = { requestId = 41, tbc = { "$or" = [false, { "$exists" = false }] } }
+match = {}
+timeout_ms = 10000
+
+[[steps]]
 name = "let the CSMS send the next report request"
 action = "data_transfer"
 vendor_id = "kirby-ocpp.conformance"
@@ -60,6 +66,14 @@ direction = "out"
 match = { requestId = 42, seqNo = 0, reportData = [{ component = { name = "EVSE", evse = { id = 1 } }, variable = { name = "AvailabilityState" }, variableCharacteristics = { dataType = "OptionList" }, variableAttribute = [{ type = "Actual", mutability = "ReadOnly" }] }] }
 
 [[steps]]
+name = "the CSMS acknowledges the last part of report 42"
+action = "expect_reply"
+call = "NotifyReport"
+request = { requestId = 42, tbc = { "$or" = [false, { "$exists" = false }] } }
+match = {}
+timeout_ms = 10000
+
+[[steps]]
 name = "let the CSMS send the next report request"
 action = "data_transfer"
 vendor_id = "kirby-ocpp.conformance"
@@ -80,6 +94,14 @@ action = "expect_call"
 call = "NotifyReport"
 direction = "out"
 match = { requestId = 43, seqNo = 0, reportData = [{ component = { name = "EVSE", evse = { id = 1 } }, variable = { name = "AvailabilityState" } }] }
+
+[[steps]]
+name = "the CSMS acknowledges the last part of report 43"
+action = "expect_reply"
+call = "NotifyReport"
+request = { requestId = 43, tbc = { "$or" = [false, { "$exists" = false }] } }
+match = {}
+timeout_ms = 10000
 
 [[steps]]
 name = "let the CSMS send the next report request"
@@ -111,6 +133,14 @@ direction = "out"
 match = { requestId = 45, seqNo = 0, reportData = [{ variable = { name = "ItemsPerMessage", instance = "GetReport" } }] }
 
 [[steps]]
+name = "the CSMS acknowledges the last part of report 45"
+action = "expect_reply"
+call = "NotifyReport"
+request = { requestId = 45, tbc = { "$or" = [false, { "$exists" = false }] } }
+match = {}
+timeout_ms = 10000
+
+[[steps]]
 name = "let the CSMS send the next report request"
 action = "data_transfer"
 vendor_id = "kirby-ocpp.conformance"
@@ -133,6 +163,14 @@ direction = "out"
 match = { requestId = 46, seqNo = 0, reportData = [{ variable = { name = "ItemsPerMessage", instance = "GetReport" } }, { variable = { name = "ItemsPerMessage", instance = "GetVariables" } }, { variable = { name = "ItemsPerMessage", instance = "SetVariables" } }] }
 
 [[steps]]
+name = "the CSMS acknowledges the last part of report 46"
+action = "expect_reply"
+call = "NotifyReport"
+request = { requestId = 46, tbc = { "$or" = [false, { "$exists" = false }] } }
+match = {}
+timeout_ms = 10000
+
+[[steps]]
 name = "let the CSMS send the next report request"
 action = "data_transfer"
 vendor_id = "kirby-ocpp.conformance"
@@ -151,6 +189,14 @@ action = "expect_call"
 call = "NotifyReport"
 direction = "out"
 match = { requestId = 47, seqNo = 0, reportData = [{ component = { name = "EVSE", evse = { id = 1 } }, variable = { name = "AvailabilityState" } }] }
+
+[[steps]]
+name = "the CSMS acknowledges the last part of report 47"
+action = "expect_reply"
+call = "NotifyReport"
+request = { requestId = 47, tbc = { "$or" = [false, { "$exists" = false }] } }
+match = {}
+timeout_ms = 10000
 
 [[steps]]
 name = "tell the CSMS the scenario is over"

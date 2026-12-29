@@ -1,0 +1,44 @@
+name = "station-security-offline-event"
+ocpp_version = "1.6"
+description = "The station reports a critical event raised while disconnected"
+tags = ["station-check", "ocpp1.6", "security", "manual", "offline"]
+check_schemas = true
+
+# A04.FR.01 and A04.FR.02. Use a test station with automatic reconnect and a simulated tamper sensor.
+[vars]
+station = "CP-1"
+marker = "simulated-offline-event-1604"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "hold the station offline"
+action = "disconnect"
+station = "${station}"
+
+[[steps]]
+name = "raise a test event while offline"
+action = "manual_action"
+station = "${station}"
+text = "Simulate TamperDetectionActivated with techInfo ${marker} at the disconnected test station and confirm."
+confirm = true
+example = { action = "security_event", event_type = "TamperDetectionActivated", tech_info = "${marker}" }
+
+[[steps]]
+name = "allow the station to reconnect"
+action = "reconnect"
+station = "${station}"
+timeout_ms = 60000
+
+[[steps]]
+name = "queued event delivered"
+action = "wait_call"
+station = "${station}"
+call = "SecurityEventNotification"
+after = "allow the station to reconnect"
+payload_contains = { type = "TamperDetectionActivated", timestamp = { "$datetime" = true }, techInfo = "${marker}" }
+timeout_ms = 30000

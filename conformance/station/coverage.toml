@@ -3,11 +3,90 @@
 # generated from both files and the checks; a test keeps them in step.
 
 [[not_checked]]
-reason = "Needs the server set up for Basic Authentication or TLS, or a change of security profile; station checks run against a plain WebSocket server"
+reason = "The script cannot select and test each required TLS cipher suite separately"
+cases = ["TC_A_04_CS", "TC_A_07_CS"]
+
+[[not_checked]]
+reason = "The script needs to change the TLS settings between connection attempts and verify a failed handshake"
+cases = ["TC_A_05_CS", "TC_A_06_CS"]
+
+[[not_checked]]
+reason = "The check needs a listener that changes security profiles during the run and verifies the switch on the next connection"
+cases = ["TC_A_19_CS"]
+
+[[not_checked]]
+reason = "The profile check uses a single TLS listener. These cases need a second CSMS with a different root certificate"
+cases = ["TC_B_47_CS", "TC_B_50_CS"]
+
+[[not_checked]]
+reason = "The emulator does not expose SecurityCtrlr.Identity or support switching the active station identity"
+cases = ["TC_B_109_CS"]
+
+[[not_checked]]
+reason = "The emulator does not support enabling SecurityCtrlr.AllowSecurityProfileDowngrade"
+cases = ["TC_B_110_CS", "TC_B_111_CS"]
+
+[[not_checked]]
+reason = "The emulator reports only Idle for triggered log and firmware status requests. These cases need an upload or download in progress"
+cases = ["TC_F_16_CS", "TC_F_19_CS"]
+
+[[not_checked]]
+reason = "The emulator returns NotImplemented for CustomTrigger"
+cases = ["TC_F_100_CS"]
+
+[[not_checked]]
+reason = "The emulator does not implement UpdateFirmware"
 cases = [
-    "TC_A_01_CS", "TC_A_04_CS", "TC_A_05_CS", "TC_A_06_CS", "TC_A_07_CS", "TC_A_19_CS",
-    "TC_A_20_CS", "TC_A_21_CS", "TC_A_22_CS", "TC_M_30_CS", "TC_M_31_CS",
+    "TC_L_01_CS", "TC_L_02_CS", "TC_L_03_CS", "TC_L_05_CS", "TC_L_06_CS", "TC_L_07_CS",
+    "TC_L_08_CS", "TC_L_10_CS", "TC_L_11_CS", "TC_L_12_CS", "TC_L_13_CS", "TC_L_14_CS",
+    "TC_L_15_CS", "TC_L_16_CS", "TC_L_18_CS",
 ]
+
+[[not_checked]]
+reason = "The built-in signing CA does not add an OCSP responder URL to the V2G leaf certificate"
+cases = ["TC_M_24_CS", "TC_M_25_CS"]
+
+[[not_checked]]
+reason = "The emulator does not implement GetLog"
+cases = [
+    "TC_N_25_CS", "TC_N_26_CS", "TC_N_34_CS", "TC_N_35_CS", "TC_N_36_CS", "TC_N_100_CS",
+    "TC_N_101_CS", "TC_N_102_CS", "TC_N_103_CS",
+]
+
+[[not_checked]]
+reason = "The emulator does not implement CustomerInformation"
+cases = [
+    "TC_N_27_CS", "TC_N_28_CS", "TC_N_29_CS", "TC_N_30_CS", "TC_N_31_CS", "TC_N_32_CS",
+    "TC_N_33_CS", "TC_N_62_CS", "TC_N_63_CS",
+]
+
+[[not_checked]]
+reason = "The emulator does not implement the configurable monitoring controller or its monitoring commands"
+cases = [
+    "TC_N_01_CS", "TC_N_02_CS", "TC_N_03_CS", "TC_N_04_CS", "TC_N_05_CS", "TC_N_06_CS",
+    "TC_N_07_CS", "TC_N_08_CS", "TC_N_09_CS", "TC_N_10_CS", "TC_N_11_CS", "TC_N_12_CS",
+    "TC_N_13_CS", "TC_N_15_CS", "TC_N_16_CS", "TC_N_17_CS", "TC_N_18_CS", "TC_N_19_CS",
+    "TC_N_20_CS", "TC_N_21_CS", "TC_N_22_CS", "TC_N_23_CS", "TC_N_24_CS", "TC_N_37_CS",
+    "TC_N_38_CS", "TC_N_39_CS", "TC_N_40_CS", "TC_N_41_CS", "TC_N_43_CS", "TC_N_44_CS",
+    "TC_N_45_CS", "TC_N_47_CS", "TC_N_48_CS", "TC_N_51_CS", "TC_N_52_CS", "TC_N_53_CS",
+    "TC_N_56_CS", "TC_N_61_CS", "TC_N_104_CS", "TC_N_105_CS", "TC_N_106_CS", "TC_N_108_CS",
+    "TC_N_109_CS",
+]
+
+[[not_checked]]
+reason = "The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage"
+cases = [
+    "TC_O_01_CS", "TC_O_02_CS", "TC_O_03_CS", "TC_O_04_CS", "TC_O_05_CS", "TC_O_06_CS",
+    "TC_O_07_CS", "TC_O_08_CS", "TC_O_09_CS", "TC_O_10_CS", "TC_O_11_CS", "TC_O_12_CS",
+    "TC_O_13_CS", "TC_O_14_CS", "TC_O_17_CS", "TC_O_18_CS", "TC_O_19_CS", "TC_O_20_CS",
+    "TC_O_22_CS", "TC_O_24_CS", "TC_O_27_CS", "TC_O_28_CS", "TC_O_30_CS", "TC_O_32_CS",
+    "TC_O_33_CS", "TC_O_34_CS", "TC_O_35_CS", "TC_O_36_CS", "TC_O_37_CS", "TC_O_38_CS",
+    "TC_O_39_CS", "TC_O_100_CS", "TC_O_101_CS",
+]
+
+[[not_checked]]
+reason = "The script cannot change the certificate chain during the run"
+cases = ["TC_M_30_CS", "TC_M_31_CS"]
 
 [[not_checked]]
 reason = "Needs an EV that communicates with the station over ISO 15118"
@@ -18,3 +97,11 @@ cases = [
     "TC_M_100_CS", "TC_Q_101_CS", "TC_Q_102_CS", "TC_Q_103_CS", "TC_Q_104_CS", "TC_Q_107_CS",
     "TC_Q_130_CS",
 ]
+
+[[not_checked]]
+reason = "The emulator omits ClockCtrlr.TimeOffset and TimeZone and rejects schedules with useLocalTime"
+cases = ["TC_K_103_CS", "TC_K_136_CS"]
+
+[[not_checked]]
+reason = "Part 6 expects ExternalSetpoint and ExternalLimits on a ChargingStationMaxProfile. K01.FR.111 and K01.FR.114 require rejection. K29.FR.03 applies those updates to TxProfile or TxDefaultProfile"
+cases = ["TC_K_125_CS"]

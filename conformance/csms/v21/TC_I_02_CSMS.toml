@@ -1,0 +1,85 @@
+name = "TC_I_02_CSMS"
+ocpp_version = "2.1"
+description = "Show EV Driver Final Total Cost After Charging"
+tags = ["csms-check", "ocpp2.1", "configured", "pricing"]
+
+# Configure an energy tariff for valid_token and use a fresh transaction_id for each run.
+# Raw events keep the 5 kWh difference independent of the time the check takes.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+transaction_id = "I02-ENERGY-1"
+
+[[steps]]
+name = "connector occupied"
+action = "send_raw"
+call = "StatusNotification"
+payload = { timestamp = "2026-01-01T10:00:00Z", evseId = 1, connectorId = 1, connectorStatus = "Occupied" }
+
+[[steps]]
+name = "opening energy reading"
+action = "send_raw"
+call = "TransactionEvent"
+[steps.payload]
+eventType = "Started"
+seqNo = 0
+timestamp = "2026-01-01T10:00:00Z"
+triggerReason = "CablePluggedIn"
+evse = { id = 1, connectorId = 1 }
+transactionInfo = { transactionId = "${transaction_id}", chargingState = "EVConnected" }
+[[steps.payload.meterValue]]
+timestamp = "2026-01-01T10:00:00Z"
+sampledValue = [{ value = 1000, context = "Transaction.Begin", measurand = "Energy.Active.Import.Register", unitOfMeasure = { unit = "Wh" } }]
+
+[[steps]]
+name = "token accepted"
+action = "send_raw"
+call = "Authorize"
+payload = { idToken = { idToken = "${valid_token}", type = "ISO14443" } }
+expect = { payload = { idTokenInfo = { status = "Accepted" } } }
+
+[[steps]]
+name = "token accepted for this transaction"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Updated", seqNo = 1, timestamp = "2026-01-01T10:00:01Z", triggerReason = "Authorized", idToken = { idToken = "${valid_token}", type = "ISO14443" }, transactionInfo = { transactionId = "${transaction_id}" } }
+expect = { payload = { idTokenInfo = { status = "Accepted" } } }
+
+[[steps]]
+name = "energy transfer started"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Updated", seqNo = 2, timestamp = "2026-01-01T10:00:02Z", triggerReason = "ChargingStateChanged", transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging" } }
+
+[[steps]]
+name = "token accepted to stop charging"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Updated", seqNo = 3, timestamp = "2026-01-01T10:30:01Z", triggerReason = "StopAuthorized", idToken = { idToken = "${valid_token}", type = "ISO14443" }, transactionInfo = { transactionId = "${transaction_id}" } }
+expect = { payload = { idTokenInfo = { status = "Accepted" } } }
+
+[[steps]]
+name = "energy transfer stopped"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Updated", seqNo = 4, timestamp = "2026-01-01T10:30:02Z", triggerReason = "ChargingStateChanged", transactionInfo = { transactionId = "${transaction_id}", chargingState = "EVConnected" } }
+
+[[steps]]
+name = "connector available"
+action = "send_raw"
+call = "StatusNotification"
+payload = { timestamp = "2026-01-01T10:30:03Z", evseId = 1, connectorId = 1, connectorStatus = "Available" }
+
+[[steps]]
+name = "final transaction cost"
+action = "send_raw"
+call = "TransactionEvent"
+expect = { payload = { totalCost = { "$type" = "number" } } }
+[steps.payload]
+eventType = "Ended"
+seqNo = 5
+timestamp = "2026-01-01T10:30:03Z"
+triggerReason = "EVCommunicationLost"
+transactionInfo = { transactionId = "${transaction_id}", chargingState = "Idle", stoppedReason = "EVDisconnected" }
+[[steps.payload.meterValue]]
+timestamp = "2026-01-01T10:30:03Z"
+sampledValue = [{ value = 6000, context = "Transaction.End", measurand = "Energy.Active.Import.Register", unitOfMeasure = { unit = "Wh" } }]

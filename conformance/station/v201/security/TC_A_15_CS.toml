@@ -1,0 +1,49 @@
+name = "TC_A_15_CS"
+ocpp_version = "2.0.1"
+description = "Update Charging Station Certificate by request of CSMS - SignCertificateRequest Rejected"
+tags = ["station-check", "ocpp2.0.1", "security", "mutual-tls"]
+check_schemas = true
+
+# Use security profile 3 with no certificate renewal in progress. Cleanup
+# removes the SignCertificate response rule for this station.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station booted over mutual TLS"
+action = "wait_station"
+station = "${station}"
+booted = true
+authentication = "mutual_tls"
+
+[[steps]]
+name = "CSMS ready to reject the signing request"
+action = "respond"
+station = "${station}"
+call = "SignCertificate"
+payload = { status = "Rejected" }
+
+[[steps]]
+name = "station accepts the certificate trigger"
+action = "call"
+station = "${station}"
+call = "TriggerMessage"
+mark_reply = true
+payload = { requestedMessage = "SignChargingStationCertificate" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "station requests a charging station certificate"
+action = "wait_call"
+station = "${station}"
+call = "SignCertificate"
+after = "station accepts the certificate trigger"
+csr = { response = "Rejected" }
+payload_contains = { csr = { "$type" = "string", "$ne" = "" }, certificateType = { "$or" = [{ "$exists" = false }, "ChargingStationCertificate"] } }
+timeout_ms = 60000
+
+[[cleanup]]
+name = "signing response rule cleared"
+action = "clear_respond"
+station = "${station}"
+call = "SignCertificate"

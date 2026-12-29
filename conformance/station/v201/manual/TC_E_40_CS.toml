@@ -6,7 +6,7 @@ check_schemas = true
 
 # Use an idle EVSE with an energy meter and a token accepted by the CSMS.
 # Keep charging until the CSMS receives the queued energy reading.
-# Set replay_window_ms long enough to cover the reconnect delay and queue replay.
+# Set replay_window_ms long enough to cover queue replay after reconnection.
 [vars]
 station = "CP-1"
 replay_window_ms = 5000

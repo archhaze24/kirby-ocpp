@@ -1,0 +1,111 @@
+name = "TC_A_23_CS"
+ocpp_version = "2.0.1"
+description = "Update Charging Station Certificate by request of CSMS - CertificateSignedRequest Timeout"
+tags = ["station-check", "ocpp2.0.1", "security", "mutual-tls"]
+check_schemas = true
+
+# Use a disposable profile 3 station and a signing CA trusted by the
+# station and the listener. Keep other certificate requests idle.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station booted over mutual TLS"
+action = "wait_station"
+station = "${station}"
+booted = true
+authentication = "mutual_tls"
+signing_ca = true
+
+[[steps]]
+name = "read the signing retry settings"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "SecurityCtrlr" }, variable = { name = "CertSigningWaitMinimum" } }, { component = { name = "SecurityCtrlr" }, variable = { name = "CertSigningRepeatTimes" } }] }
+expect_payload = { getVariableResult = [{ component = { name = "SecurityCtrlr" }, variable = { name = "CertSigningWaitMinimum" }, attributeStatus = "Accepted" }, { component = { name = "SecurityCtrlr" }, variable = { name = "CertSigningRepeatTimes" }, attributeStatus = "Accepted" }] }
+capture = { old_wait = "/getVariableResult/0/attributeValue", old_repeats = "/getVariableResult/1/attributeValue" }
+
+[[steps]]
+name = "set a one second wait and one doubling"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "SecurityCtrlr" }, variable = { name = "CertSigningWaitMinimum" }, attributeValue = "1" }, { component = { name = "SecurityCtrlr" }, variable = { name = "CertSigningRepeatTimes" }, attributeValue = "1" }] }
+expect_payload = { setVariableResult = [{ component = { name = "SecurityCtrlr" }, variable = { name = "CertSigningWaitMinimum" }, attributeStatus = "Accepted" }, { component = { name = "SecurityCtrlr" }, variable = { name = "CertSigningRepeatTimes" }, attributeStatus = "Accepted" }] }
+
+[[steps]]
+name = "keep accepted requests pending on this connection"
+action = "defer_signing"
+station = "${station}"
+
+[[steps]]
+name = "station accepts the certificate trigger"
+action = "call"
+station = "${station}"
+call = "TriggerMessage"
+mark_reply = true
+payload = { requestedMessage = "SignChargingStationCertificate" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "first signing request"
+action = "wait_call"
+station = "${station}"
+call = "SignCertificate"
+after = "station accepts the certificate trigger"
+csr = { response = "Accepted", common_name = "${station}" }
+payload_contains = { csr = { "$type" = "string", "$ne" = "" }, certificateType = { "$or" = [{ "$exists" = false }, "ChargingStationCertificate"] } }
+timeout_ms = 10000
+
+[[steps]]
+name = "no first retry before one second"
+action = "expect_no_call"
+station = "${station}"
+call = "SignCertificate"
+after = "first signing request"
+within_ms = 1000
+
+[[steps]]
+name = "first retry"
+action = "wait_call"
+station = "${station}"
+call = "SignCertificate"
+after = "first signing request"
+csr = { response = "Accepted", common_name = "${station}" }
+payload_contains = { csr = { "$type" = "string", "$ne" = "" }, certificateType = { "$or" = [{ "$exists" = false }, "ChargingStationCertificate"] } }
+timeout_ms = 10000
+
+[[steps]]
+name = "no second retry before two seconds"
+action = "expect_no_call"
+station = "${station}"
+call = "SignCertificate"
+after = "first retry"
+within_ms = 2000
+
+[[steps]]
+name = "second retry"
+action = "wait_call"
+station = "${station}"
+call = "SignCertificate"
+after = "first retry"
+csr = { response = "Accepted", common_name = "${station}" }
+payload_contains = { csr = { "$type" = "string", "$ne" = "" }, certificateType = { "$or" = [{ "$exists" = false }, "ChargingStationCertificate"] } }
+timeout_ms = 10000
+
+[[steps]]
+name = "station accepts at least one of the three certificates"
+action = "deliver_certificates"
+station = "${station}"
+count = 3
+min_accepted = 1
+timeout_ms = 60000
+
+[[cleanup]]
+name = "restore the signing retry settings"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "SecurityCtrlr" }, variable = { name = "CertSigningWaitMinimum" }, attributeValue = "${old_wait}" }, { component = { name = "SecurityCtrlr" }, variable = { name = "CertSigningRepeatTimes" }, attributeValue = "${old_repeats}" }] }
+expect_payload = { setVariableResult = [{ component = { name = "SecurityCtrlr" }, variable = { name = "CertSigningWaitMinimum" }, attributeStatus = "Accepted" }, { component = { name = "SecurityCtrlr" }, variable = { name = "CertSigningRepeatTimes" }, attributeStatus = "Accepted" }] }

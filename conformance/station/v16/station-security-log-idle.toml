@@ -1,0 +1,32 @@
+name = "station-security-log-idle"
+ocpp_version = "1.6"
+description = "The station reports an idle log service on request"
+tags = ["station-check", "ocpp1.6", "security"]
+check_schemas = true
+
+# N01.FR.12 and section 5.5. Use a station with no log upload in progress.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "trigger the log status"
+action = "call"
+station = "${station}"
+call = "ExtendedTriggerMessage"
+payload = { requestedMessage = "LogStatusNotification" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "log service idle"
+action = "wait_call"
+station = "${station}"
+call = "LogStatusNotification"
+after = "trigger the log status"
+payload_contains = { status = "Idle" }
+timeout_ms = 15000

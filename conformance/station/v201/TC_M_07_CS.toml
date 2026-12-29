@@ -35,6 +35,7 @@ name = "station connected and booted"
 action = "wait_station"
 station = "${station}"
 booted = true
+bind_calls = true
 
 [[steps]]
 name = "expired certificate rejected"

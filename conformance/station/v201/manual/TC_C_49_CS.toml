@@ -6,9 +6,8 @@ check_schemas = true
 
 # Needs a station with the master pass feature and no master pass user interface, and an idle
 # EVSE evse_id. Configuration State: AuthCtrlr.MasterPassGroupId master_pass_group_id (read,
-# set and restored). master_pass_id_token must be a token the central system answers Accepted
-# with that groupIdToken; the default is the test token that kirby-csms answers with group
-# PARENTTAG. The authorization cache is cleared first, so the master pass token must be sent
+# set and restored). The server returns the configured group for the next card.
+# The authorization cache is cleared first, so the master pass token must be sent
 # in an Authorize. Reusable State EnergyTransferStarted is reached on EVSE evse_id only, with
 # id_token and the EV connected first; on a station with more EVSEs the test case also wants
 # a transaction on a second EVSE, which the check leaves out. The master pass token must end
@@ -84,6 +83,15 @@ payload_contains = { eventType = "Updated", triggerReason = "ChargingStateChange
 timeout_ms = 30000
 
 [[steps]]
+name = "master pass group returned for the next card"
+action = "inject_fault"
+station = "${station}"
+call = "Authorize"
+kind = "result"
+payload = { idTokenInfo = { status = "Accepted", groupIdToken = { idToken = "${master_pass_group_id}", type = "Central" } } }
+times = 1
+
+[[steps]]
 name = "master pass idToken presented"
 action = "manual_action"
 station = "${station}"
@@ -97,10 +105,10 @@ name = "transaction ended by the master pass"
 action = "wait_call"
 station = "${station}"
 call = "TransactionEvent"
-after = "energy transfer started"
+after = "master pass idToken presented"
 payload_contains = { "$or" = [
-  { idToken = { "$exists" = false }, transactionInfo = { transactionId = "${transaction_id}", stoppedReason = "MasterPass" } },
-  { idToken = { idToken = "${master_pass_id_token}", type = "${id_token_type}" }, transactionInfo = { transactionId = "${transaction_id}", stoppedReason = "MasterPass" } },
+  { eventType = "Ended", idToken = { "$exists" = false }, transactionInfo = { transactionId = "${transaction_id}", stoppedReason = "MasterPass" } },
+  { eventType = "Ended", idToken = { idToken = "${master_pass_id_token}", type = "${id_token_type}" }, transactionInfo = { transactionId = "${transaction_id}", stoppedReason = "MasterPass" } },
 ] }
 timeout_ms = 30000
 

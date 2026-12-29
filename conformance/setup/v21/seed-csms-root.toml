@@ -1,0 +1,59 @@
+name = "seed-csms-root"
+ocpp_version = "2.1"
+description = "Prepare a disposable simulator for the CSMS root replacement check"
+tags = ["setup", "security", "simulator"]
+check_schemas = true
+
+# Run immediately before TC_M_09_CS with --fail-fast.
+# Leave the public test root installed until the simulator exits.
+[vars]
+station = "CP-1"
+csms_root_certificate = """-----BEGIN CERTIFICATE-----
+MIIBgTCCASigAwIBAgIUQjHQ7aEnLeGA6y7QRsMdNz4NNEYwCgYIKoZIzj0EAwIw
+JjEkMCIGA1UEAwwba2lyYnktb2NwcCBjb25mb3JtYW5jZSBjc21zMCAXDTI2MTIw
+MTA3MzMzNloYDzIxMjYxMTA3MDczMzM2WjAmMSQwIgYDVQQDDBtraXJieS1vY3Bw
+IGNvbmZvcm1hbmNlIGNzbXMwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASubcYl
+ZtEwzFFgkZ3Lx7mi1lnHS7LLoV/UXiZRTLjIaMM0HWJvU90KBizwImtxbZBd/PiL
+m9UcC/oX+0/JfWFpozIwMDAdBgNVHQ4EFgQUA/jjOU0s00geB1EdU1Ep0NeEbOMw
+DwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNHADBEAiBxh/E1SuP0Np3NQy5/
+DW1ZXakwMiGd57YUJ3WkIHhSrwIge47sC1R31PKCaynzYhhwON+WjObwQzYYt3qn
+y2PBsWw=
+-----END CERTIFICATE-----
+"""
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+bind_calls = true
+
+[[steps]]
+name = "station uses profile 2 or 3 and checks replacement roots"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [
+  { component = { name = "SecurityCtrlr" }, variable = { name = "SecurityProfile" } },
+  { component = { name = "SecurityCtrlr" }, variable = { name = "AdditionalRootCertificateCheck" } },
+] }
+expect_payload = { getVariableResult = { "$size" = 2, "$contains" = [
+  { component = { name = "SecurityCtrlr" }, variable = { name = "SecurityProfile" }, attributeType = { "$or" = [{ "$exists" = false }, "Actual"] }, attributeStatus = "Accepted", attributeValue = { "$in" = ["2", "3"] } },
+  { component = { name = "SecurityCtrlr" }, variable = { name = "AdditionalRootCertificateCheck" }, attributeType = { "$or" = [{ "$exists" = false }, "Actual"] }, attributeStatus = "Accepted", attributeValue = "true" },
+] } }
+
+[[steps]]
+name = "certificate inventory is empty"
+action = "call"
+station = "${station}"
+call = "GetInstalledCertificateIds"
+payload = {}
+expect_payload = { status = "NotFound", certificateHashDataChain = { "$exists" = false } }
+
+[[steps]]
+name = "install the original public test root"
+action = "call"
+station = "${station}"
+call = "InstallCertificate"
+payload = { certificateType = "CSMSRootCertificate", certificate = "${csms_root_certificate}" }
+expect_status = "Accepted"

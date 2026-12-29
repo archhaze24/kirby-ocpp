@@ -1,0 +1,24 @@
+name = "TC_B_53_CS"
+ocpp_version = "2.0.1"
+description = "Get Base Report - Test mandatory DM variables via FullInventory"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Check the Core and Security baseline, including each reported EVSE and connector.
+[vars]
+station = "CP-1"
+request_id = 5301
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "verify the required variables, list values and attribute access"
+action = "check_inventory"
+station = "${station}"
+request_id = "${request_id}"
+report_base = "FullInventory"
+core = true

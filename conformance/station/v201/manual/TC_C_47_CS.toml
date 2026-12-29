@@ -1,0 +1,216 @@
+name = "TC_C_47_CS"
+ocpp_version = "2.0.1"
+description = "Stop Transaction with a Master Pass - With UI - All transactions"
+tags = ["station-check", "ocpp2.0.1", "manual", "multi-evse", "variant"]
+check_schemas = true
+
+# Use two idle EVSEs and a station that offers a choice after accepting a master pass.
+# Clear the authorization cache first so that the station asks about the card.
+[vars]
+station = "CP-1"
+evse_id = 1
+evse_id2 = 2
+connector_id = 1
+connector_id2 = 1
+id_token2 = "C47A0002"
+id_token = "C47A0001"
+master_pass_id_token = "PARENTAUTH"
+id_token_type = "ISO14443"
+master_pass_group_id = "PARENTTAG"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "MasterPassGroupId read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "MasterPassGroupId" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { old_master_pass_group_id = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "MasterPassGroupId set"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "MasterPassGroupId" }, attributeValue = "${master_pass_group_id}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }
+
+[[steps]]
+name = "authorization cache cleared"
+action = "call"
+station = "${station}"
+call = "ClearCache"
+expect_payload = { status = { "$in" = ["Accepted", "Rejected"] } }
+
+[[steps]]
+name = "EV connected"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to EVSE ${evse_id}, connector ${connector_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Occupied" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Occupied", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "plug", evse = "${evse_id}" }
+
+[[steps]]
+name = "idToken presented"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token} (${id_token_type}) at EVSE ${evse_id}."
+call = "TransactionEvent"
+payload_contains = { triggerReason = "Authorized", seqNo = { "$type" = "integer" }, idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+capture = { transaction_id = "/transactionInfo/transactionId", seq_started = "/seqNo" }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+
+[[steps]]
+name = "energy transfer started"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "EV connected"
+payload_contains = { eventType = "Updated", triggerReason = "ChargingStateChanged", seqNo = { "$gt" = "${seq_started}" }, transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging" } }
+timeout_ms = 30000
+
+[[steps]]
+name = "second EV connected"
+action = "manual_action"
+station = "${station}"
+text = "Connect the second EV to EVSE ${evse_id2}, connector ${connector_id2}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id2}", connectorId = "${connector_id2}", connectorStatus = "Occupied" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Occupied", component = { name = "Connector", evse = { id = "${evse_id2}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "plug", evse = "${evse_id2}" }
+
+[[steps]]
+name = "second idToken presented"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token2} (${id_token_type}) at EVSE ${evse_id2}."
+call = "TransactionEvent"
+payload_contains = { triggerReason = "Authorized", seqNo = { "$type" = "integer" }, idToken = { idToken = "${id_token2}", type = "${id_token_type}" } }
+capture = { transaction_id2 = "/transactionInfo/transactionId", seq_started2 = "/seqNo" }
+example = { action = "present_token", evse = "${evse_id2}", id_token = "${id_token2}", type = "${id_token_type}" }
+
+[[steps]]
+name = "second energy transfer started"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "second EV connected"
+payload_contains = { eventType = "Updated", triggerReason = "ChargingStateChanged", seqNo = { "$gt" = "${seq_started2}" }, transactionInfo = { transactionId = "${transaction_id2}", chargingState = "Charging" } }
+timeout_ms = 30000
+
+[[steps]]
+name = "master pass group returned for the next card"
+action = "inject_fault"
+station = "${station}"
+call = "Authorize"
+kind = "result"
+payload = { idTokenInfo = { status = "Accepted", groupIdToken = { idToken = "${master_pass_group_id}", type = "Central" } } }
+times = 1
+
+[[steps]]
+name = "master pass idToken presented"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${master_pass_id_token} (${id_token_type}) at the station."
+call = "Authorize"
+payload_contains = { idToken = { idToken = "${master_pass_id_token}", type = "${id_token_type}" } }
+example = { action = "present_master_pass", id_token = "${master_pass_id_token}", type = "${id_token_type}" }
+
+[[steps]]
+name = "both transactions stay open before the selection"
+action = "expect_no_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "master pass idToken presented"
+payload_contains = { eventType = "Ended" }
+within_ms = 1500
+
+[[steps]]
+name = "transactions selected"
+action = "manual_action"
+station = "${station}"
+text = "On the master pass screen, stop all transactions. Then confirm."
+confirm = true
+example = { action = "select_master_pass", evse = 0 }
+
+[[steps]]
+name = "transaction ended by the master pass"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "transactions selected"
+payload_contains = { "$or" = [
+  { eventType = "Ended", idToken = { "$exists" = false }, transactionInfo = { transactionId = "${transaction_id}", stoppedReason = "MasterPass" } },
+  { eventType = "Ended", idToken = { idToken = "${master_pass_id_token}", type = "${id_token_type}" }, transactionInfo = { transactionId = "${transaction_id}", stoppedReason = "MasterPass" } },
+] }
+timeout_ms = 30000
+
+[[steps]]
+name = "second transaction ended by the master pass"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "transactions selected"
+payload_contains = { "$or" = [
+  { eventType = "Ended", idToken = { "$exists" = false }, transactionInfo = { transactionId = "${transaction_id2}", stoppedReason = "MasterPass" } },
+  { eventType = "Ended", idToken = { idToken = "${master_pass_id_token}", type = "${id_token_type}" }, transactionInfo = { transactionId = "${transaction_id2}", stoppedReason = "MasterPass" } },
+] }
+timeout_ms = 30000
+
+[[steps]]
+name = "EV disconnected"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from EVSE ${evse_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "unplug", evse = "${evse_id}" }
+
+[[steps]]
+name = "second EV disconnected"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the second EV from EVSE ${evse_id2}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id2}", connectorId = "${connector_id2}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id2}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "unplug", evse = "${evse_id2}" }
+
+[[cleanup]]
+name = "transaction ended if it still runs"
+action = "call"
+station = "${station}"
+call = "RequestStopTransaction"
+payload = { transactionId = "${transaction_id}" }
+
+[[cleanup]]
+name = "second transaction ended if it still runs"
+action = "call"
+station = "${station}"
+call = "RequestStopTransaction"
+payload = { transactionId = "${transaction_id2}" }
+
+[[cleanup]]
+name = "MasterPassGroupId restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "MasterPassGroupId" }, attributeValue = "${old_master_pass_group_id}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }

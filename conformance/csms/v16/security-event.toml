@@ -1,0 +1,17 @@
+name = "csms-security-event"
+ocpp_version = "1.6"
+description = "The central system acknowledges a simulated maintenance event"
+tags = ["csms-check", "ocpp1.6", "security"]
+
+# A04.FR.03 and section 8. Use a test central system with alerts isolated from production.
+[[steps]]
+name = "simulate a maintenance login"
+action = "security_event"
+event_type = "MaintenanceLoginAccepted"
+tech_info = "Simulated maintenance event 160403"
+
+[[steps]]
+name = "maintenance event acknowledged"
+action = "expect_reply"
+call = "SecurityEventNotification"
+request = { type = "MaintenanceLoginAccepted", timestamp = { "$datetime" = true }, techInfo = "Simulated maintenance event 160403" }

@@ -1,0 +1,67 @@
+name = "TC_A_14_CSMS"
+ocpp_version = "2.1"
+description = "Update Charging Station Certificate by request of CSMS - Invalid certificate"
+tags = ["csms-check", "ocpp2.1", "security", "manual"]
+
+# A02. Use a fresh station without persistence and a test CSMS that supports security profile 3.
+# Disable automatic signing so the CSMS can return an invalid chain.
+
+[[steps]]
+name = "keep the CSR pending while the CSMS returns the chain"
+action = "set_variable"
+component = "SecurityCtrlr"
+variable = "CertSigningWaitMinimum"
+value = "600"
+
+[[steps]]
+name = "the CSMS requests a new charging station certificate"
+action = "manual_action"
+text = "At the CSMS, trigger a charging station certificate request on station ${station_id}."
+call = "TriggerMessage"
+match = { requestedMessage = "SignChargingStationCertificate" }
+example = { requestedMessage = "SignChargingStationCertificate" }
+
+[[steps]]
+name = "the station sends its charging station CSR"
+action = "expect_call"
+direction = "out"
+call = "SignCertificate"
+match = { certificateType = "ChargingStationCertificate", csr = { "$type" = "string", "$ne" = "" } }
+capture = { csr = "/csr", request_id = "/requestId" }
+
+[[steps]]
+name = "the CSMS accepts this CSR"
+action = "expect_reply"
+call = "SignCertificate"
+for_last_call = true
+request = { certificateType = "ChargingStationCertificate", csr = "${csr}", requestId = "${request_id}" }
+match = { status = "Accepted" }
+
+[[steps]]
+name = "the CSMS sends an invalid charging station certificate"
+action = "manual_action"
+text = "At the CSMS, return an invalid certificate chain for the pending request from station ${station_id}."
+call = "CertificateSigned"
+match = { certificateChain = { "$type" = "string", "$ne" = "" }, certificateType = { "$or" = ["ChargingStationCertificate", { "$exists" = false }] }, requestId = "${request_id}" }
+example = { certificateType = "ChargingStationCertificate", certificateChain = "invalid test chain", requestId = "${request_id}" }
+
+[[steps]]
+name = "the station rejects the invalid chain"
+action = "expect_reply"
+call = "CertificateSigned"
+for_last_call = true
+match = { status = "Rejected" }
+
+[[steps]]
+name = "the station reports the rejected certificate"
+action = "expect_call"
+direction = "out"
+call = "SecurityEventNotification"
+match = { type = "InvalidChargingStationCertificate", timestamp = { "$datetime" = true } }
+
+[[steps]]
+name = "the CSMS acknowledges the certificate rejection"
+action = "expect_reply"
+call = "SecurityEventNotification"
+for_last_call = true
+request = { type = "InvalidChargingStationCertificate" }

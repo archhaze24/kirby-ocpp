@@ -1,0 +1,157 @@
+name = "TC_E_116_CS"
+ocpp_version = "2.1"
+description = "Resuming transaction after interruption - Powerloss - TxResumptionTimeout expired"
+tags = ["station-check", "ocpp2.1", "manual", "power-loss"]
+check_schemas = true
+
+# Use an isolated test bench with one idle connector and TxStartPoint = PowerPathClosed.
+# Keep the EV connected through the simulated outage.
+# The outage exceeds the one second timeout by one second.
+[vars]
+station = "CP-1"
+evse_id = 1
+connector_id = 1
+id_token = "E1160001"
+id_token_type = "ISO14443"
+outage_ms = 2000
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "read the resumption settings"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxResumptionTimeout" } },
+] }
+expect_payload = { getVariableResult = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxResumptionTimeout" }, attributeStatus = "Accepted" },
+] }
+capture = { timeout_before = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "configure transaction resumption"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxResumptionTimeout" }, attributeValue = "1" },
+] }
+expect_payload = { setVariableResult = { "$size" = 1, "$every" = { attributeStatus = "Accepted" } } }
+
+[[steps]]
+name = "EV connected"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to EVSE ${evse_id}, connector ${connector_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Occupied" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Occupied", component = { name = "Connector", evse = { id = "${evse_id}", connectorId = "${connector_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "plug", evse = "${evse_id}" }
+
+[[steps]]
+name = "energy transfer started"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token} (${id_token_type}) at EVSE ${evse_id} to start charging."
+call = "TransactionEvent"
+payload_contains = { eventType = { "$in" = ["Started", "Updated"] }, transactionInfo = { chargingState = "Charging" } }
+capture = { transaction_id = "/transactionInfo/transactionId", charging_seq = "/seqNo" }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+
+[[steps]]
+name = "power interrupted"
+action = "manual_action"
+station = "${station}"
+text = "Simulate a station power loss on the test bench. Leave the EV connected and confirm when the station is off."
+confirm = true
+example = { action = "power_off" }
+
+[[steps]]
+name = "no boot during the outage"
+action = "expect_no_call"
+station = "${station}"
+call = "BootNotification"
+after = "power interrupted"
+within_ms = "${outage_ms}"
+
+[[steps]]
+name = "power restored"
+action = "manual_action"
+station = "${station}"
+text = "Restore simulated power to the station with the EV still connected."
+call = "BootNotification"
+example = { action = "power_on" }
+
+[[steps]]
+name = "new boot accepted"
+action = "wait_station"
+station = "${station}"
+booted = true
+timeout_ms = 30000
+
+[[steps]]
+name = "connector occupied after boot"
+action = "wait_call"
+station = "${station}"
+after = "power restored"
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Occupied" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Occupied", component = { name = "Connector", evse = { id = "${evse_id}", connectorId = "${connector_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000
+
+[[steps]]
+name = "startup security event"
+action = "wait_call"
+station = "${station}"
+call = "SecurityEventNotification"
+after = "power restored"
+payload_contains = { type = { "$in" = ["StartupOfTheDevice", "ResetOrReboot"] } }
+timeout_ms = 30000
+
+[[steps]]
+name = "interrupted transaction ended"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "power restored"
+payload_contains = { eventType = "Ended", triggerReason = "AbnormalCondition", seqNo = { "$gt" = "${charging_seq}" }, transactionInfo = { transactionId = "${transaction_id}", stoppedReason = "PowerLoss" } }
+timeout_ms = 30000
+
+[[cleanup]]
+name = "stop the transaction if still active"
+action = "call"
+station = "${station}"
+call = "RequestStopTransaction"
+payload = { transactionId = "${transaction_id}" }
+
+[[cleanup]]
+name = "EV disconnected"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from EVSE ${evse_id} after transaction ${transaction_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}", connectorId = "${connector_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "unplug", evse = "${evse_id}" }
+
+[[cleanup]]
+name = "restore the resumption settings"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxResumptionTimeout" }, attributeValue = "${timeout_before}" },
+] }
+expect_payload = { setVariableResult = { "$size" = 1, "$every" = { attributeStatus = "Accepted" } } }

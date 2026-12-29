@@ -1,0 +1,153 @@
+name = "TC_B_107_CS"
+ocpp_version = "2.1"
+description = "Set new NetworkConnectionProfile - Add and remove slot from NetworkConfigurationPriority"
+tags = ["station-check", "ocpp2.1", "security", "basic-auth", "network-profile", "simulator"]
+check_schemas = true
+
+# Use a fresh, idle simulator on loopback with profile 2 and persistence off.
+# This check overwrites slot 1 and leaves its generated password in memory.
+[vars]
+station = "CP-1"
+spare_port = 9001
+message_timeout = "47"
+
+[[steps]]
+name = "station booted with Basic authentication"
+action = "wait_station"
+station = "${station}"
+booted = true
+authentication = "basic"
+
+[[steps]]
+name = "slot 0 is active on profile 2 and the message limits allow the test"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" } },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "ActiveNetworkProfile" } },
+  { component = { name = "SecurityCtrlr" }, variable = { name = "SecurityProfile" } },
+  { component = { name = "DeviceDataCtrlr" }, variable = { name = "ItemsPerMessage", instance = "GetVariables" } },
+  { component = { name = "DeviceDataCtrlr" }, variable = { name = "ItemsPerMessage", instance = "SetVariables" } },
+] }
+expect_payload = { getVariableResult = { "$size" = 5, "$contains" = [
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" }, attributeStatus = "Accepted", attributeValue = "0" },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "ActiveNetworkProfile" }, attributeStatus = "Accepted", attributeValue = "0" },
+  { component = { name = "SecurityCtrlr" }, variable = { name = "SecurityProfile" }, attributeStatus = "Accepted", attributeValue = "2" },
+  { component = { name = "DeviceDataCtrlr" }, variable = { name = "ItemsPerMessage", instance = "GetVariables" }, attributeStatus = "Accepted", attributeValue = { "$integer" = { "$gte" = 9 } } },
+  { component = { name = "DeviceDataCtrlr" }, variable = { name = "ItemsPerMessage", instance = "SetVariables" }, attributeStatus = "Accepted", attributeValue = { "$integer" = { "$gte" = 9 } } },
+] } }
+
+[[steps]]
+name = "stage a profile 2 slot with a plain WebSocket URL"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+generate_slot_password = true
+payload = { setVariableData = [
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "OcppCsmsUrl" }, attributeValue = "ws://127.0.0.1:${spare_port}/ocpp" },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "OcppInterface" }, attributeValue = "Any" },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "OcppTransport" }, attributeValue = "JSON" },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "OcppVersion" }, attributeValue = "OCPP21" },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "MessageTimeout" }, attributeValue = "${message_timeout}" },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "SecurityProfile" }, attributeValue = "2" },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "BasicAuthPassword" }, attributeValue = "" },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "VpnEnabled" }, attributeValue = "false" },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "ApnEnabled" }, attributeValue = "false" },
+] }
+expect_payload = { setVariableResult = { "$size" = 9, "$contains" = [
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "OcppCsmsUrl" }, attributeStatus = "Accepted" },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "OcppInterface" }, attributeStatus = "Accepted" },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "OcppTransport" }, attributeStatus = "Accepted" },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "OcppVersion" }, attributeStatus = "Accepted" },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "MessageTimeout" }, attributeStatus = "Accepted" },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "SecurityProfile" }, attributeStatus = "Accepted" },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "BasicAuthPassword" }, attributeStatus = "Accepted" },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "VpnEnabled" }, attributeStatus = { "$in" = ["Accepted", "Rejected"] } },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "ApnEnabled" }, attributeStatus = { "$in" = ["Accepted", "Rejected"] } },
+] } }
+
+[[steps]]
+name = "save the priority before testing slot 1"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" } }] }
+expect_payload = { getVariableResult = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" }, attributeStatus = "Accepted", attributeValue = "0" }] }
+capture = { original_priority = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "the station refuses a profile 2 slot without TLS"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" }, attributeValue = "0,1" }] }
+expect_payload = { setVariableResult = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" }, attributeStatus = "Rejected", attributeStatusInfo = { reasonCode = "InvalidNetworkConf" } }] }
+
+[[steps]]
+name = "the invalid slot stays out of the priority list"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" } },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "ActiveNetworkProfile" } },
+] }
+expect_payload = { getVariableResult = { "$size" = 2, "$contains" = [
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" }, attributeStatus = "Accepted", attributeValue = "0" },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "ActiveNetworkProfile" }, attributeStatus = "Accepted", attributeValue = "0" },
+] } }
+
+[[steps]]
+name = "correct the URL of slot 1"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "OcppCsmsUrl" }, attributeValue = "wss://127.0.0.1:${spare_port}/ocpp" }] }
+expect_payload = { setVariableResult = [{ component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "OcppCsmsUrl" }, attributeStatus = "Accepted" }] }
+
+[[steps]]
+name = "the station accepts slot 1 as a fallback"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" }, attributeValue = "0,1" }] }
+expect_payload = { setVariableResult = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" }, attributeStatus = "Accepted" }] }
+
+[[steps]]
+name = "slot 1 is the fallback and slot 0 stays active"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" } },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "ActiveNetworkProfile" } },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "OcppCsmsUrl" } },
+] }
+expect_payload = { getVariableResult = { "$size" = 3, "$contains" = [
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" }, attributeStatus = "Accepted", attributeValue = "0,1" },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "ActiveNetworkProfile" }, attributeStatus = "Accepted", attributeValue = "0" },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "OcppCsmsUrl" }, attributeStatus = "Accepted", attributeValue = "wss://127.0.0.1:${spare_port}/ocpp" },
+] } }
+
+[[cleanup]]
+name = "remove slot 1 from the priority list"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" }, attributeValue = "${original_priority}" }] }
+expect_payload = { setVariableResult = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" }, attributeStatus = "Accepted" }] }
+
+[[cleanup]]
+name = "verify the restored priority and the active slot"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" } },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "ActiveNetworkProfile" } },
+] }
+expect_payload = { getVariableResult = { "$size" = 2, "$contains" = [
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" }, attributeStatus = "Accepted", attributeValue = "${original_priority}" },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "ActiveNetworkProfile" }, attributeStatus = "Accepted", attributeValue = "0" },
+] } }

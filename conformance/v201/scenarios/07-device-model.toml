@@ -3,9 +3,9 @@ ocpp_version = "2.0.1"
 description = "GetVariables and SetVariables for known, unknown, read-only and unsupported-attribute variables, and GetBaseReport with ConfigurationInventory and FullInventory"
 tags = ["conformance", "ocpp2.0.1"]
 
-# The CSMS script sends the commands below one after the other and checks every answer
-# (statuses, values and the echoed component and variable). The scenario asserts that the
-# commands arrive in that order and that the station sends the two reports.
+# The CSMS sends one command at a time and checks each answer.
+# The station checks the command order and waits for the CSMS to acknowledge
+# the last part of each report before it signals that it is ready.
 
 [[steps]]
 name = "tell the CSMS the station is ready"
@@ -112,6 +112,14 @@ direction = "out"
 match = { requestId = 31, seqNo = 0 }
 
 [[steps]]
+name = "the CSMS acknowledges the last part of report 31"
+action = "expect_reply"
+call = "NotifyReport"
+request = { requestId = 31, tbc = { "$or" = [false, { "$exists" = false }] } }
+match = {}
+timeout_ms = 10000
+
+[[steps]]
 name = "let the CSMS send the next report request"
 action = "data_transfer"
 vendor_id = "kirby-ocpp.conformance"
@@ -130,6 +138,14 @@ action = "expect_call"
 call = "NotifyReport"
 direction = "out"
 match = { requestId = 32, seqNo = 0 }
+
+[[steps]]
+name = "the CSMS acknowledges the last part of report 32"
+action = "expect_reply"
+call = "NotifyReport"
+request = { requestId = 32, tbc = { "$or" = [false, { "$exists" = false }] } }
+match = {}
+timeout_ms = 10000
 
 [[steps]]
 name = "tell the CSMS the scenario is over"

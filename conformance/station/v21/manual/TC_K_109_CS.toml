@@ -1,0 +1,101 @@
+name = "TC_K_109_CS"
+ocpp_version = "2.1"
+description = "EMS Control - Set Charging Profile - MaxExternalConstraintsId"
+tags = ["station-check", "ocpp2.1", "manual", "ems"]
+check_schemas = true
+
+# Use an idle station with no profiles. Set limit_6 in rate_unit. The station
+# assigns the profile ID. The EMS supplies only the schedule. Cleanup releases
+# the EMS limit and restores MaxExternalConstraintsId.
+[vars]
+station = "CP-1"
+evse_id = 1
+rate_unit = "A"
+limit_6 = 6.0
+initial_request_id = 10900
+request_id = 10901
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "station has no charging profiles"
+action = "call"
+station = "${station}"
+call = "GetChargingProfiles"
+payload = { requestId = "${initial_request_id}", chargingProfile = {} }
+expect_payload = { status = "NoProfiles" }
+
+[[steps]]
+name = "previous maximum profile ID saved"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "SmartChargingCtrlr" }, variable = { name = "MaxExternalConstraintsId" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted", variable = { name = "MaxExternalConstraintsId" } }] }
+capture = { previous_max = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "maximum external profile ID set to 10"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "SmartChargingCtrlr" }, variable = { name = "MaxExternalConstraintsId" }, attributeValue = "10" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }
+
+[[steps]]
+name = "station confirms the configured maximum"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "SmartChargingCtrlr" }, variable = { name = "MaxExternalConstraintsId" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted", variable = { name = "MaxExternalConstraintsId" }, attributeValue = "10" }] }
+
+[[steps]]
+name = "start of the EMS check recorded"
+action = "set_time"
+var = "started"
+
+[[steps]]
+name = "EMS limit applied without a profile ID"
+action = "manual_action"
+station = "${station}"
+text = "Use the EMS to limit EVSE ${evse_id} to ${limit_6} ${rate_unit}. Let the station choose the profile ID. Press Enter when the limit takes effect."
+confirm = true
+example = { action = "external_limit", evse = "${evse_id}", limit = { id = 1, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}" }] } }
+
+[[steps]]
+name = "external constraints requested"
+action = "call"
+station = "${station}"
+call = "GetChargingProfiles"
+payload = { requestId = "${request_id}", chargingProfile = { chargingProfilePurpose = "ChargingStationExternalConstraints" } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "all reported external profile IDs are at most 10"
+action = "wait_call"
+station = "${station}"
+call = "ReportChargingProfiles"
+after = "external constraints requested"
+payload_contains = { requestId = "${request_id}", evseId = "${evse_id}", tbc = { "$or" = [false, { "$exists" = false }] }, chargingProfile = { "$size" = { "$gt" = 0 }, "$every" = { chargingProfilePurpose = "ChargingStationExternalConstraints", id = { "$lte" = 10 } } } }
+timeout_ms = 30000
+
+[[cleanup]]
+name = "external limit released"
+action = "manual_action"
+station = "${station}"
+text = "Remove the EMS limit applied to EVSE ${evse_id} since ${started}. Press Enter when the limit is gone."
+confirm = true
+example = { action = "clear_external_limit", evse = "${evse_id}" }
+
+[[cleanup]]
+name = "previous maximum profile ID restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "SmartChargingCtrlr" }, variable = { name = "MaxExternalConstraintsId" }, attributeValue = "${previous_max}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }

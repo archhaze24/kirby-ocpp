@@ -1,0 +1,56 @@
+name = "TC_B_03_CS"
+ocpp_version = "2.0.1"
+description = "Cold Boot Charging Station - Rejected"
+tags = ["station-check", "ocpp2.0.1", "boot"]
+check_schemas = true
+
+# Run this file alone with --timeout 300. Keep the station off until the
+# boot_ready prompt. Use one available connector with no EV attached.
+[vars]
+station = "CP-1"
+evse_id = 1
+connector_id = 1
+
+[[steps]]
+name = "time for the first boot response"
+action = "set_time"
+var = "boot_time"
+
+[[steps]]
+name = "answer the first boot Rejected"
+action = "inject_fault"
+station = "${station}"
+call = "BootNotification"
+kind = "result"
+times = 1
+payload = { status = "Rejected", interval = 2, currentTime = "${boot_time}" }
+
+[[steps]]
+name = "power up"
+action = "wait_call"
+station = "${station}"
+call = "BootNotification"
+payload_contains = { reason = "PowerUp" }
+boot = { response = "Rejected", interval = 2, first = true }
+timeout_ms = 120000
+
+[[steps]]
+name = "registration accepted"
+action = "wait_call"
+station = "${station}"
+call = "BootNotification"
+after = "power up"
+boot = { response = "Accepted", retry = "Rejected" }
+timeout_ms = 30000
+
+[[steps]]
+name = "connector available after registration"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "registration accepted"
+payload_contains = { "$or" = [
+  { connectorStatus = "Available", evseId = "${evse_id}", connectorId = "${connector_id}" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}", connectorId = "${connector_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000

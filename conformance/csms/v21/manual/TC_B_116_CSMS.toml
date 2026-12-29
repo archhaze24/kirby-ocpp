@@ -1,0 +1,206 @@
+name = "TC_B_116_CSMS"
+ocpp_version = "2.1"
+description = "Reset ImmediateAndResume - With Ongoing Transaction and SmartCharging - resuming energytransfer"
+tags = ["csms-check", "ocpp2.1", "manual", "configured"]
+
+# Use a fresh station with one connector. The station reports the connector
+# with StatusNotification and advertises ChargingProfilePersistence as false
+# for TxProfile. The single relative period stays valid across the reset.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+token_type = "ISO14443"
+
+[[steps]]
+name = "start the transaction when energy flows"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStartPoint"
+value = "EnergyTransfer"
+
+[[steps]]
+name = "enable transaction resumption"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxResumptionTimeout"
+value = "60"
+
+[[steps]]
+name = "allow energy transfer to resume"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxAllowEnergyTransferResumption"
+value = "true"
+
+[[steps]]
+name = "connect the EV"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "start charging with the token"
+action = "start_tx"
+evse = 1
+id_token = "${valid_token}"
+type = "${token_type}"
+
+[[steps]]
+name = "the CSMS accepts the token"
+action = "expect_reply"
+call = "Authorize"
+request = { idToken = { idToken = "${valid_token}", type = "${token_type}" } }
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "charging starts on EVSE 1"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Started", evse = { id = 1, connectorId = 1 }, transactionInfo = { chargingState = "Charging" }, idToken = { idToken = "${valid_token}", type = "${token_type}" } }
+capture = { transaction_id = "/transactionInfo/transactionId", charging_seq = "/seqNo" }
+
+[[steps]]
+name = "the CSMS accepts the charging transaction"
+action = "expect_reply"
+call = "TransactionEvent"
+for_last_call = true
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "the CSMS sets a TxProfile on the charging transaction"
+action = "manual_action"
+text = "At the CSMS, set a relative TxProfile for transaction ${transaction_id} on EVSE 1 of station ${station_id}. Use a single 10 A period with no end time. Let the CSMS restore the profile automatically when charging resumes."
+call = "SetChargingProfile"
+capture = { profile = "/chargingProfile" }
+
+[steps.match]
+evseId = 1
+chargingProfile.chargingProfilePurpose = "TxProfile"
+chargingProfile.chargingProfileKind = "Relative"
+chargingProfile.transactionId = "${transaction_id}"
+chargingProfile.validTo = { "$exists" = false }
+chargingProfile.chargingSchedule = [{ duration = { "$exists" = false }, chargingRateUnit = "A", chargingSchedulePeriod = [{ startPeriod = 0, limit = { "$in" = [10, 10.0] } }] }]
+
+[steps.example]
+evseId = 1
+chargingProfile = { id = 116, stackLevel = 0, chargingProfilePurpose = "TxProfile", chargingProfileKind = "Relative", transactionId = "${transaction_id}", chargingSchedule = [{ id = 1, chargingRateUnit = "A", chargingSchedulePeriod = [{ startPeriod = 0, limit = 10.0 }] }] }
+
+[[steps]]
+name = "the station accepts the initial profile"
+action = "expect_reply"
+call = "SetChargingProfile"
+for_last_call = true
+match = { status = "Accepted" }
+
+[[steps]]
+name = "the CSMS requests ImmediateAndResume for the whole station"
+action = "manual_action"
+text = "At the CSMS, reset station ${station_id} with type ImmediateAndResume. Leave the EVSE field empty."
+call = "Reset"
+match = { type = "ImmediateAndResume", evseId = { "$exists" = false } }
+example = { type = "ImmediateAndResume" }
+
+[[steps]]
+name = "the station accepts the reset"
+action = "expect_reply"
+call = "Reset"
+for_last_call = true
+match = { status = "Accepted" }
+
+[[steps]]
+name = "the station suspends charging for the reset"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Updated", triggerReason = "ResetCommand", seqNo = { "$gt" = "${charging_seq}" }, transactionInfo = { transactionId = "${transaction_id}", chargingState = "SuspendedEVSE" }, idToken = { "$exists" = false } }
+capture = { reset_seq = "/seqNo" }
+timeout_ms = 10000
+
+[[steps]]
+name = "the CSMS acknowledges ResetCommand"
+action = "expect_reply"
+call = "TransactionEvent"
+for_last_call = true
+
+[[steps]]
+name = "the station boots after the remote reset"
+action = "expect_call"
+call = "BootNotification"
+direction = "out"
+match = { reason = "RemoteReset" }
+timeout_ms = 15000
+
+[[steps]]
+name = "the CSMS accepts the new boot"
+action = "expect_reply"
+call = "BootNotification"
+for_last_call = true
+match = { status = "Accepted" }
+
+[[steps]]
+name = "the connector is still occupied"
+action = "expect_call"
+call = "StatusNotification"
+direction = "out"
+match = { evseId = 1, connectorId = 1, connectorStatus = "Occupied" }
+
+[[steps]]
+name = "the CSMS acknowledges the connector status after boot"
+action = "expect_reply"
+call = "StatusNotification"
+for_last_call = true
+
+[[steps]]
+name = "charging resumes in the original transaction without a token"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Updated", triggerReason = "TxResumed", seqNo = { "$gt" = "${reset_seq}" }, transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging" }, idToken = { "$exists" = false } }
+
+[[steps]]
+name = "the CSMS acknowledges TxResumed"
+action = "expect_reply"
+call = "TransactionEvent"
+for_last_call = true
+
+# A single value in $in compares the whole profile, including optional fields.
+[[steps]]
+name = "the CSMS restores the original TxProfile after TxResumed"
+action = "expect_call"
+call = "SetChargingProfile"
+direction = "in"
+match = { evseId = 1, chargingProfile = { "$in" = ["${profile}"] } }
+timeout_ms = 15000
+
+[[steps]]
+name = "the station accepts the restored profile"
+action = "expect_reply"
+call = "SetChargingProfile"
+for_last_call = true
+match = { status = "Accepted" }
+
+[[steps]]
+name = "the CSMS acknowledges the reboot security event"
+action = "expect_reply"
+call = "SecurityEventNotification"
+request = { type = "ResetOrReboot" }
+
+[[steps]]
+name = "disconnect the EV"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "the CSMS acknowledges the end of the resumed transaction"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Ended", transactionInfo = { transactionId = "${transaction_id}" } }
+
+[[steps]]
+name = "the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "no messages remain pending"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

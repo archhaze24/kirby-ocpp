@@ -1,0 +1,30 @@
+name = "TC_C_104_CSMS"
+ocpp_version = "2.1"
+description = "Authorization with prepaid card - no credit"
+tags = ["csms-check", "ocpp2.1", "configured", "prepaid"]
+
+# Use a valid prepaid card with zero balance. Heartbeat bounds the expiry
+# on the CSMS clock (C17.FR.02).
+[vars]
+empty_token = "C1040001"
+token_type = "ISO14443"
+
+[[steps]]
+name = "CSMS time before authorization"
+action = "send_raw"
+call = "Heartbeat"
+capture = { before = "/currentTime" }
+
+[[steps]]
+name = "prepaid card declined for lack of credit"
+action = "send_raw"
+call = "Authorize"
+payload = { idToken = { idToken = "${empty_token}", type = "${token_type}" } }
+expect = { payload = { idTokenInfo = { status = "NoCredit", cacheExpiryDateTime = { "$gte" = "${before}" } } } }
+capture = { expires = "/idTokenInfo/cacheExpiryDateTime" }
+
+[[steps]]
+name = "authorization already expired on the CSMS clock"
+action = "send_raw"
+call = "Heartbeat"
+expect = { payload = { currentTime = { "$gte" = "${expires}" } } }

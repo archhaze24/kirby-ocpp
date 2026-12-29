@@ -1,0 +1,49 @@
+name = "TC_B_08_CSMS"
+ocpp_version = "2.0.1"
+description = "Get Variables - limit to maximum number of values"
+tags = ["csms-check", "ocpp2.0.1", "manual", "variant", "basic", "configured"]
+
+# Start the station with --station-profile basic. The second example describes
+# the whole selection. The CSMS has to split it according to the advertised limit.
+[[steps]]
+name = "the CSMS reads the station's request limit"
+action = "manual_action"
+text = "At the CSMS, read DeviceDataCtrlr.ItemsPerMessage[GetVariables] on station ${station_id}."
+call = "GetVariables"
+match = { getVariableData = [{ component = { name = "DeviceDataCtrlr" }, variable = { name = "ItemsPerMessage", instance = "GetVariables" }, attributeType = { "$or" = [{ "$exists" = false }, "Actual"] } }] }
+example = { getVariableData = [{ component = { name = "DeviceDataCtrlr" }, variable = { name = "ItemsPerMessage", instance = "GetVariables" } }] }
+
+[[steps]]
+name = "the station advertises four variables per request"
+action = "expect_reply"
+call = "GetVariables"
+for_last_call = true
+match = { getVariableResult = [{ component = { name = "DeviceDataCtrlr" }, variable = { name = "ItemsPerMessage", instance = "GetVariables" }, attributeStatus = "Accepted", attributeValue = "4" }] }
+
+[[steps]]
+name = "the CSMS splits the five variables without dropping or duplicating a selection"
+action = "manual_action"
+text = "At the CSMS, request five variables together on ${station_id}. Select ItemsPerMessage and BytesPerMessage for both GetReport and GetVariables on DeviceDataCtrlr, plus AuthCtrlr.AuthorizeRemoteStart. Let the CSMS choose the request sizes."
+call = "GetVariables"
+batch = { field = "getVariableData", sizes = [4, 1] }
+match = { getVariableData = { "$size" = 5, "$contains" = [
+  { component = { name = "DeviceDataCtrlr" }, variable = { name = "ItemsPerMessage", instance = "GetReport" }, attributeType = { "$or" = [{ "$exists" = false }, "Actual"] } },
+  { component = { name = "DeviceDataCtrlr" }, variable = { name = "ItemsPerMessage", instance = "GetVariables" }, attributeType = { "$or" = [{ "$exists" = false }, "Actual"] } },
+  { component = { name = "DeviceDataCtrlr" }, variable = { name = "BytesPerMessage", instance = "GetReport" }, attributeType = { "$or" = [{ "$exists" = false }, "Actual"] } },
+  { component = { name = "DeviceDataCtrlr" }, variable = { name = "BytesPerMessage", instance = "GetVariables" }, attributeType = { "$or" = [{ "$exists" = false }, "Actual"] } },
+  { component = { name = "AuthCtrlr" }, variable = { name = "AuthorizeRemoteStart", instance = { "$exists" = false } }, attributeType = { "$or" = [{ "$exists" = false }, "Actual"] } },
+] } }
+example = { getVariableData = [
+  { component = { name = "DeviceDataCtrlr" }, variable = { name = "ItemsPerMessage", instance = "GetReport" } },
+  { component = { name = "DeviceDataCtrlr" }, variable = { name = "ItemsPerMessage", instance = "GetVariables" } },
+  { component = { name = "DeviceDataCtrlr" }, variable = { name = "BytesPerMessage", instance = "GetReport" } },
+  { component = { name = "DeviceDataCtrlr" }, variable = { name = "BytesPerMessage", instance = "GetVariables" } },
+  { component = { name = "AuthCtrlr" }, variable = { name = "AuthorizeRemoteStart" } },
+] }
+
+[[steps]]
+name = "the station answers the last request"
+action = "expect_reply"
+call = "GetVariables"
+for_last_call = true
+match = { getVariableResult = { "$every" = { attributeStatus = "Accepted" } } }

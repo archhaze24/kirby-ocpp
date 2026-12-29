@@ -1,0 +1,66 @@
+name = "TC_A_09_CSMS"
+ocpp_version = "2.0.1"
+description = "Update Charging Station Password for HTTP Basic Authentication - Accepted"
+tags = ["csms-check", "ocpp2.0.1", "security", "manual"]
+
+# Use a fresh station with one connector, --bootstrap-basic-auth and --no-persist.
+# Require Basic authentication at the loopback test CSMS. Keep both passwords in memory.
+
+[[steps]]
+name = "the station connected with its initial test password"
+action = "wait_for"
+condition = { kind = "basic_auth", updated = false }
+timeout_ms = 1000
+
+[[steps]]
+name = "the CSMS requests a new password"
+action = "manual_action"
+text = "At the loopback test CSMS, send station ${station_id} one SetVariables request that sets SecurityCtrlr.BasicAuthPassword to a different disposable password. Require that password after the station accepts the update."
+call = "SetVariables"
+match = { setVariableData = [{ component = { name = "SecurityCtrlr", instance = { "$exists" = false }, evse = { "$exists" = false } }, variable = { name = "BasicAuthPassword", instance = { "$exists" = false } }, attributeType = { "$or" = [{ "$exists" = false }, "Actual"] }, attributeValue = { "$type" = "string" } }] }
+
+[[steps]]
+name = "the station accepts that password update"
+action = "expect_reply"
+call = "SetVariables"
+for_last_call = true
+match = { setVariableResult = [{ component = { name = "SecurityCtrlr" }, variable = { name = "BasicAuthPassword" }, attributeStatus = "Accepted" }] }
+
+[[steps]]
+name = "the station reconnects with the new password"
+action = "wait_for"
+condition = { kind = "basic_auth", updated = true }
+timeout_ms = 30000
+
+# The automatic reconnect keeps the registration. Start a new session for the boot.
+[[steps]]
+name = "the station closes the connection"
+action = "disconnect"
+
+[[steps]]
+name = "the station is offline"
+action = "wait_for"
+condition = { kind = "disconnected" }
+timeout_ms = 3000
+
+[[steps]]
+name = "the station starts a new session"
+action = "connect"
+
+[[steps]]
+name = "the station sends a new boot after using the new password"
+action = "wait_for"
+condition = { kind = "basic_auth", updated = true, current_boot = true }
+timeout_ms = 30000
+
+[[steps]]
+name = "the CSMS accepts the new boot"
+action = "expect_reply"
+call = "BootNotification"
+match = { status = "Accepted", interval = { "$type" = "integer", "$gte" = 0 }, currentTime = { "$datetime" = true } }
+
+[[steps]]
+name = "the CSMS acknowledges the connector status after the new boot"
+action = "expect_reply"
+call = "StatusNotification"
+request = { evseId = 1, connectorId = 1 }

@@ -1,0 +1,77 @@
+name = "TC_B_112_CS"
+ocpp_version = "2.1"
+description = "Set new NetworkConnectionProfile - AllowSecurityDowngrade is false"
+tags = ["station-check", "ocpp2.1", "security", "mutual-tls", "network-profile", "simulator"]
+check_schemas = true
+
+# Use an idle, disposable simulator on profile 3 with only slot 0 in priority.
+# Reserve slot 1 for the test. It must report SecurityProfile 0 or 3.
+# A failed check can overwrite it.
+# B09.FR.04 also applies when the station omits AllowSecurityProfileDowngrade.
+# Give secondary_url a local TLS test address without credentials. This
+# check omits the optional Basic Auth password.
+[vars]
+station = "CP-1"
+secondary_url = "wss://127.0.0.1:9001/ocpp"
+message_timeout = 30
+
+[[steps]]
+name = "station booted over mutual TLS"
+action = "wait_station"
+station = "${station}"
+booted = true
+authentication = "mutual_tls"
+
+[[steps]]
+name = "only slot 0 is in use and downgrades are disabled"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" } },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "ActiveNetworkProfile" } },
+  { component = { name = "SecurityCtrlr" }, variable = { name = "SecurityProfile" } },
+  { component = { name = "SecurityCtrlr" }, variable = { name = "AllowSecurityProfileDowngrade" } },
+] }
+expect_payload = { getVariableResult = { "$contains" = [
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" }, attributeStatus = "Accepted", attributeValue = "0" },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "ActiveNetworkProfile" }, attributeStatus = "Accepted", attributeValue = "0" },
+  { component = { name = "SecurityCtrlr" }, variable = { name = "SecurityProfile" }, attributeStatus = "Accepted", attributeValue = "3" },
+  { "$or" = [
+    { component = { name = "SecurityCtrlr" }, variable = { name = "AllowSecurityProfileDowngrade" }, attributeStatus = "Accepted", attributeValue = "false" },
+    { component = { name = "SecurityCtrlr" }, variable = { name = "AllowSecurityProfileDowngrade" }, attributeStatus = "UnknownVariable", attributeValue = { "$exists" = false } },
+  ] },
+] } }
+
+[[steps]]
+name = "read the security profile of the spare slot"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "SecurityProfile" } }] }
+expect_payload = { getVariableResult = [{ component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "SecurityProfile" }, attributeStatus = "Accepted", attributeValue = { "$in" = ["0", "3"] } }] }
+capture = { spare_profile = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "station rejects the profile 2 configuration for slot 1"
+action = "call"
+station = "${station}"
+call = "SetNetworkProfile"
+payload = { configurationSlot = 1, connectionData = { messageTimeout = "${message_timeout}", ocppCsmsUrl = "${secondary_url}", ocppInterface = "Any", ocppVersion = "OCPP21", ocppTransport = "JSON", securityProfile = 2 } }
+expect_payload = { status = "Rejected", statusInfo = { reasonCode = "NoSecurityDowngrade" } }
+
+[[steps]]
+name = "both security profiles and the priority list remain unchanged"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [
+  { component = { name = "SecurityCtrlr" }, variable = { name = "SecurityProfile" } },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "SecurityProfile" } },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" } },
+] }
+expect_payload = { getVariableResult = { "$contains" = [
+  { component = { name = "SecurityCtrlr" }, variable = { name = "SecurityProfile" }, attributeStatus = "Accepted", attributeValue = "3" },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "SecurityProfile" }, attributeStatus = "Accepted", attributeValue = "${spare_profile}" },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" }, attributeStatus = "Accepted", attributeValue = "0" },
+] } }

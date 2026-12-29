@@ -1,0 +1,76 @@
+name = "TC_A_11_CSMS"
+ocpp_version = "2.1"
+description = "Update Charging Station Certificate by request of CSMS - Success - Charging Station Certificate"
+tags = ["csms-check", "ocpp2.1", "security", "manual"]
+
+# A02.FR.11, A02.FR.14, F06.FR.01. Use a fresh station without persistence, verified mutual TLS
+# and a test CSMS that signs the CSR automatically. Set csms_root_certificate to the exact
+# public PEM of the test root that signs the new client certificate.
+
+[[steps]]
+name = "the initial connection uses a client certificate"
+action = "wait_for"
+condition = { kind = "client_certificate" }
+
+[[steps]]
+name = "install the configured CSMS test root"
+action = "manual_action"
+text = "At the CSMS, install the CSMS test root on station ${station_id}."
+call = "InstallCertificate"
+match = { certificateType = "CSMSRootCertificate", certificate = "${csms_root_certificate}" }
+example = { certificateType = "CSMSRootCertificate", certificate = "${csms_root_certificate}" }
+
+[[steps]]
+name = "the station trusts the CSMS test root"
+action = "wait_for"
+condition = { kind = "certificate_installed", certificate_type = "CSMSRootCertificate" }
+
+[[steps]]
+name = "keep the CSR pending while the CSMS returns the chain"
+action = "set_variable"
+component = "SecurityCtrlr"
+variable = "CertSigningWaitMinimum"
+value = "600"
+
+[[steps]]
+name = "the CSMS requests a charging station certificate"
+action = "manual_action"
+text = "At the CSMS, trigger a charging station certificate request on station ${station_id}."
+call = "TriggerMessage"
+match = { requestedMessage = "SignChargingStationCertificate" }
+example = { requestedMessage = "SignChargingStationCertificate" }
+
+[[steps]]
+name = "the station sends its charging station CSR"
+action = "expect_call"
+direction = "out"
+call = "SignCertificate"
+match = { certificateType = "ChargingStationCertificate", csr = { "$type" = "string", "$ne" = "" } }
+capture = { csr = "/csr", request_id = "/requestId" }
+
+[[steps]]
+name = "the CSMS accepts this CSR"
+action = "expect_reply"
+call = "SignCertificate"
+for_last_call = true
+request = { certificateType = "ChargingStationCertificate", csr = "${csr}", requestId = "${request_id}" }
+match = { status = "Accepted" }
+
+[[steps]]
+name = "the CSMS returns the charging station certificate chain"
+action = "expect_call"
+direction = "in"
+call = "CertificateSigned"
+match = { certificateType = "ChargingStationCertificate", certificateChain = { "$type" = "string", "$ne" = "" }, requestId = "${request_id}" }
+capture = { chain = "/certificateChain" }
+timeout_ms = 60000
+
+[[steps]]
+name = "the station reconnects with the issued certificate for this CSR"
+action = "wait_for"
+condition = { kind = "client_certificate", certificate_chain = "${chain}", csr = "${csr}", root_certificate = "${csms_root_certificate}" }
+timeout_ms = 30000
+
+[[steps]]
+name = "the CSMS answers a heartbeat on the renewed connection"
+action = "heartbeat"

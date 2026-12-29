@@ -1,0 +1,53 @@
+name = "seed-mtls-fallback"
+ocpp_version = "2.1"
+description = "Prepare a second mutual TLS profile for TC_B_108_CS"
+tags = ["setup", "security", "simulator"]
+check_schemas = true
+
+# Run only on a fresh disposable simulator with --no-persist.
+# Slot 1 stays in the priority list until the simulator exits.
+[vars]
+station = "CP-1"
+secondary_url = "wss://127.0.0.1:9000/ocpp/fallback"
+
+[[steps]]
+name = "station booted over mutual TLS"
+action = "wait_station"
+station = "${station}"
+booted = true
+authentication = "mutual_tls"
+bind_calls = true
+
+[[steps]]
+name = "only slot 0 is in use and slot 1 is empty"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" } },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "ActiveNetworkProfile" } },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "SecurityProfile" } },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "OcppCsmsUrl" } },
+] }
+expect_payload = { getVariableResult = { "$size" = 4, "$contains" = [
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" }, attributeType = { "$or" = ["Actual", { "$exists" = false }] }, attributeStatus = "Accepted", attributeValue = "0" },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "ActiveNetworkProfile" }, attributeType = { "$or" = ["Actual", { "$exists" = false }] }, attributeStatus = "Accepted", attributeValue = "0" },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "SecurityProfile" }, attributeType = { "$or" = ["Actual", { "$exists" = false }] }, attributeStatus = "Accepted", attributeValue = "0" },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "OcppCsmsUrl" }, attributeType = { "$or" = ["Actual", { "$exists" = false }] }, attributeStatus = "Accepted", attributeValue = "" },
+] } }
+
+[[steps]]
+name = "install the fallback profile in slot 1"
+action = "call"
+station = "${station}"
+call = "SetNetworkProfile"
+payload = { configurationSlot = 1, connectionData = { ocppVersion = "OCPP21", ocppInterface = "Any", ocppTransport = "JSON", messageTimeout = 47, ocppCsmsUrl = "${secondary_url}", securityProfile = 3 } }
+expect_status = "Accepted"
+
+[[steps]]
+name = "add the fallback after the active profile"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" }, attributeValue = "0,1" }] }
+expect_payload = { setVariableResult = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" }, attributeType = { "$or" = ["Actual", { "$exists" = false }] }, attributeStatus = "Accepted" }] }

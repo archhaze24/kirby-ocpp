@@ -1,0 +1,24 @@
+name = "TC_A_12_CS"
+ocpp_version = "2.1"
+description = "Update Charging Station Certificate by request of CSMS - Success - V2G Certificate"
+tags = ["station-check", "ocpp2.1", "security", "v2g-certificate"]
+check_schemas = true
+
+# Use a disposable ISO 15118 station and a trusted V2G test CA.
+# Keep other inventory and signing requests idle.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station booted and the signing CA is ready"
+action = "wait_station"
+station = "${station}"
+booted = true
+signing_ca = true
+
+[[steps]]
+name = "renew the V2G certificate for each reported SECC"
+action = "renew_v2g_certificates"
+station = "${station}"
+request_id = 12
+timeout_ms = 90000

@@ -1,0 +1,31 @@
+name = "TC_A_09_CS"
+ocpp_version = "2.0.1"
+description = "Update Charging Station Password for HTTP Basic Authentication - Accepted"
+tags = ["station-check", "ocpp2.0.1", "security", "basic-auth", "simulator"]
+check_schemas = true
+
+# Run one disposable simulator on loopback with persistence off and one idle connector.
+# Set KIRBY_CSMS_NEXT_AUTH_KEY to ID=KEY only for this process. Do not put keys in this file.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "the station boots on an authenticated connection"
+action = "wait_station"
+station = "${station}"
+authentication = "basic"
+booted = true
+
+[[steps]]
+name = "the first connector is idle"
+action = "wait_call"
+station = "${station}"
+after = "the station boots on an authenticated connection"
+call = "StatusNotification"
+payload_contains = { evseId = 1, connectorId = 1, connectorStatus = "Available" }
+
+[[steps]]
+name = "the station accepts the replacement and reconnects with it"
+action = "rotate_basic_password"
+station = "${station}"
+timeout_ms = 30000

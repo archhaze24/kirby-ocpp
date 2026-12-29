@@ -1,0 +1,81 @@
+name = "TC_A_10_CS"
+ocpp_version = "2.1"
+description = "Update Charging Station Password for HTTP Basic Authentication - Rejected"
+tags = ["station-check", "ocpp2.1", "security", "basic-auth"]
+check_schemas = true
+
+# Run only on a test station whose credentials you can restore. Start with one
+# idle connector. This check tries an empty password, reconnects and resets the
+# station. The listener continues to require the original password.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station authenticated and booted on this connection"
+action = "wait_station"
+station = "${station}"
+booted = true
+authentication = "basic"
+
+[[steps]]
+name = "station rejects an empty password"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "SecurityCtrlr" }, variable = { name = "BasicAuthPassword" }, attributeValue = "" }] }
+expect_payload = { setVariableResult = [{ component = { name = "SecurityCtrlr" }, variable = { name = "BasicAuthPassword" }, attributeStatus = "Rejected" }] }
+
+[[steps]]
+name = "close the authenticated session"
+action = "disconnect"
+station = "${station}"
+
+[[steps]]
+name = "station reconnects with the original credentials"
+action = "reconnect"
+station = "${station}"
+timeout_ms = 60000
+
+[[steps]]
+name = "station reset"
+action = "call"
+station = "${station}"
+call = "Reset"
+payload = { type = "Immediate" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "station booted again"
+action = "wait_call"
+station = "${station}"
+call = "BootNotification"
+after = "station reset"
+timeout_ms = 300000
+
+[[steps]]
+name = "connector reported available"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "station booted again"
+payload_contains = { "$or" = [
+  { connectorStatus = "Available", evseId = { "$ne" = 0 }, connectorId = { "$ne" = 0 } },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector" }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 60000
+
+[[steps]]
+name = "startup reported as a security event"
+action = "wait_call"
+station = "${station}"
+call = "SecurityEventNotification"
+after = "station reset"
+payload_contains = { type = { "$in" = ["StartupOfTheDevice", "ResetOrReboot"] } }
+timeout_ms = 60000
+
+[[steps]]
+name = "new boot accepted with the original password"
+action = "wait_station"
+station = "${station}"
+booted = true
+authentication = "basic"

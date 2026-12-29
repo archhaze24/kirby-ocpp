@@ -164,6 +164,7 @@ pub fn check_consistency(
     reasons: &BTreeMap<String, String>,
     description: impl Fn(&str) -> String,
 ) {
+    compare_references(side, cases);
     let by_id: BTreeMap<&str, &TestCase> =
         cases.iter().map(|case| (case.id.as_str(), case)).collect();
     for (id, files) in checked {
@@ -279,21 +280,48 @@ pub fn coverage_page(
     page
 }
 
+/// Keep the report lookup in the published core crate in sync with the Part 6 index.
+fn compare_references(side: &Side, cases: &[TestCase]) {
+    use std::fmt::Write as _;
+    let mut index = String::new();
+    for case in cases {
+        writeln!(
+            index,
+            "{}|{}|{}|{}",
+            case.id,
+            case.editions.join(","),
+            case.use_cases.join(","),
+            case.requirements.join(",")
+        )
+        .unwrap();
+    }
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../kirby-ocpp-core/src/scenario/references")
+        .join(format!("{}.txt", side.dir));
+    compare_file(side, &path, &index);
+}
+
 /// Fails when `docs/<page>` differs from `page`; with the side's update variable set it
 /// rewrites the file instead.
 pub fn compare_page(side: &Side, page: &str) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../docs")
         .join(side.page);
-    let current = std::fs::read_to_string(&path).unwrap_or_default();
-    if current != page {
+    compare_file(side, &path, page);
+}
+
+fn compare_file(side: &Side, path: &Path, expected: &str) {
+    let current = std::fs::read_to_string(path).unwrap_or_default();
+    if current.replace("\r\n", "\n") != expected {
         if std::env::var_os(side.update_env).is_some() {
-            std::fs::write(&path, page).unwrap();
+            std::fs::write(path, expected).unwrap();
             return;
         }
         panic!(
-            "docs/{} is out of date: run `{}=1 cargo test -p kirby-csms --test {} coverage`",
-            side.page, side.update_env, side.test_binary
+            "{} is out of date: run `{}=1 cargo test -p kirby-csms --test {} coverage`",
+            path.display(),
+            side.update_env,
+            side.test_binary
         );
     }
 }

@@ -1,0 +1,108 @@
+name = "TC_E_110_CSMS"
+ocpp_version = "2.1"
+description = "Transactions with fixed cost, energy or time - CSMS specifies energy limit"
+tags = ["csms-check", "ocpp2.1", "configured", "transaction-limit"]
+
+# Set energy_limit_wh for this token at the CSMS. Match the meter increment
+# below to that amount. E16.FR.03 reports the limit once. E16.FR.05 then
+# requires a suspension when charging reaches the limit.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+token_type = "ISO14443"
+energy_limit_wh = 6000
+
+[[steps]]
+name = "start the transaction when energy flows"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStartPoint"
+value = "EnergyTransfer"
+
+[[steps]]
+name = "connect the EV"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "start charging with the token"
+action = "start_tx"
+evse = 1
+id_token = "${valid_token}"
+type = "${token_type}"
+capture = { transaction_id = "/transaction_id" }
+
+[[steps]]
+name = "the CSMS accepts the token"
+action = "expect_reply"
+call = "Authorize"
+request = { idToken = { idToken = "${valid_token}", type = "${token_type}" } }
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "the CSMS supplies the energy limit on Started"
+action = "expect_reply"
+call = "TransactionEvent"
+
+[steps.request]
+eventType = "Started"
+triggerReason = "ChargingStateChanged"
+idToken = { idToken = "${valid_token}", type = "${token_type}" }
+evse = { id = 1, connectorId = 1 }
+transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging", transactionLimit = { "$exists" = false } }
+
+[steps.match]
+idTokenInfo.status = "Accepted"
+
+[steps.match.transactionLimit]
+maxEnergy = { "$gt" = 0, "$gte" = "${energy_limit_wh}", "$lte" = "${energy_limit_wh}" }
+maxTime = { "$exists" = false }
+maxCost = { "$exists" = false }
+maxSoC = { "$exists" = false }
+
+[[steps]]
+name = "the CSMS accepts the energy limit confirmation without repeating it"
+action = "expect_reply"
+call = "TransactionEvent"
+
+[steps.request]
+eventType = "Updated"
+triggerReason = "LimitSet"
+transactionInfo.transactionId = "${transaction_id}"
+
+[steps.request.transactionInfo.transactionLimit]
+maxEnergy = { "$gt" = 0, "$gte" = "${energy_limit_wh}", "$lte" = "${energy_limit_wh}" }
+maxTime = { "$exists" = false }
+maxCost = { "$exists" = false }
+maxSoC = { "$exists" = false }
+
+[steps.match]
+transactionLimit = { "$exists" = false }
+
+[[steps]]
+name = "reach the configured energy limit"
+action = "meter"
+evse = 1
+wh_delta = 6000
+
+[[steps]]
+name = "the CSMS acknowledges the suspension at the energy limit"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Updated", triggerReason = "EnergyLimitReached", transactionInfo = { transactionId = "${transaction_id}", chargingState = "SuspendedEVSE", transactionLimit = { "$exists" = false } } }
+match = { transactionLimit = { "$exists" = false } }
+timeout_ms = 15000
+
+[[steps]]
+name = "unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "no messages remain pending"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

@@ -32,6 +32,13 @@ use kirby_ocpp_core::{
 };
 use serde_json::{Value, json};
 
+#[path = "station_checks/auth.rs"]
+mod auth;
+#[path = "common/auth.rs"]
+mod auth_fixture;
+#[path = "station_checks/security16.rs"]
+mod security16;
+
 #[path = "common/coverage.rs"]
 mod coverage;
 
@@ -53,6 +60,8 @@ const STATION: Side = Side {
          [`conformance/station/coverage.toml`](../conformance/station/coverage.toml) (why a case has no check) and the checks; \
          `crates/kirby-csms/tests/station_checks.rs` fails when it is out of date.\n\n\
          ## Summary\n\n\
+         Checked totals include partial checks. See the limits for \
+         [2.0.1](OCPP_2.0.1_CONFORMANCE.md#station-checks) and [2.1](OCPP_2.1_CONFORMANCE.md#station-checks).\n\n\
          | Block | 2.0.1 cases | 2.0.1 checked | 2.1 cases | 2.1 checked |\n\
          | --- | --- | --- | --- | --- |\n",
     update_env: "STATION_COVERAGE_UPDATE",
@@ -61,16 +70,22 @@ const STATION: Side = Side {
 
 /// The sets: directory under `conformance/station/`, protocol, Part 6 edition and whether
 /// the set holds the checks that need an action at the station.
-const SETS: [(&str, Protocol, &str, bool); 4] = [
+const SETS: [(&str, Protocol, &str, bool); 8] = [
     ("v201", Protocol::V201, "2.0.1", false),
     ("v201/manual", Protocol::V201, "2.0.1", true),
     ("v21", Protocol::V21, "2.1", false),
     ("v21/manual", Protocol::V21, "2.1", true),
+    ("v201/security", Protocol::V201, "2.0.1", false),
+    ("v21/security", Protocol::V21, "2.1", false),
+    ("v201/boot", Protocol::V201, "2.0.1", false),
+    ("v21/boot", Protocol::V21, "2.1", false),
 ];
 
 /// The blocks that have a test below that runs their checks. A check of another block fails
 /// the lint until its block gets a test.
-const BLOCK_TESTS: [char; 11] = ['B', 'C', 'D', 'E', 'F', 'G', 'H', 'J', 'K', 'M', 'P'];
+const BLOCK_TESTS: [char; 13] = [
+    'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'M', 'P',
+];
 
 /// Longest `kirby-csms` may take to start listening.
 const START_WAIT: Duration = Duration::from_secs(30);
@@ -166,11 +181,31 @@ impl Csms {
     /// Starts `kirby-csms` with JSON output and `args`, and waits for the address it listens
     /// on.
     async fn start(args: &[OsString]) -> (Self, String) {
+        Self::start_with_auth(args, None).await
+    }
+
+    async fn start_with_auth(args: &[OsString], password: Option<&str>) -> (Self, String) {
+        Self::start_with_keys(args, password, None).await
+    }
+
+    async fn start_with_keys(
+        args: &[OsString],
+        password: Option<&str>,
+        next: Option<&str>,
+    ) -> (Self, String) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_kirby-csms"));
         for (key, _) in std::env::vars() {
             if key.starts_with("KIRBY_CSMS_") {
                 command.env_remove(key);
             }
+        }
+        if let Some(key) = password {
+            command
+                .args(["--security-profile", "1"])
+                .env("KIRBY_CSMS_DEFAULT_AUTH_KEY", key);
+        }
+        if let Some(key) = next {
+            command.env("KIRBY_CSMS_NEXT_AUTH_KEY", format!("CP-1={key}"));
         }
         command
             .args(["--listen", "127.0.0.1:0", "--json", "--no-tui"])
@@ -411,7 +446,7 @@ async fn act_on_prompt(
     confirm: bool,
     setup: Setup,
 ) {
-    if confirm && setup == Setup::Offline {
+    if confirm && matches!(setup, Setup::Offline | Setup::OfflineStatus) {
         tokio::time::timeout(
             STEP_WAIT,
             handle.watch_snapshot().wait_for(|snap| {
@@ -606,19 +641,25 @@ enum Setup {
     EvseReset,
     Basic,
     Offline,
+    OfflineStatus,
+    Backoff,
     Payment,
     Iso15118,
     TimeLimit,
     MultiEvse,
     ReservationExpiry,
+    DriverLimit,
+    PowerLoss,
+    Ems,
 }
 
 impl Setup {
     fn for_check(path: &Path) -> Self {
         let table = read_table(path);
-        let mut setups = table["tags"]
-            .as_array()
-            .unwrap()
+        let tags = table["tags"].as_array().unwrap();
+        let basic = tags.iter().any(|t| t.as_str() == Some("basic"));
+        let offline_status = tags.iter().any(|t| t.as_str() == Some("offline-status"));
+        let mut setups = tags
             .iter()
             .filter_map(toml::Value::as_str)
             .filter_map(|tag| match tag {
@@ -629,8 +670,14 @@ impl Setup {
                 "payment" => Some(Self::Payment),
                 "iso15118" => Some(Self::Iso15118),
                 "time-limit" => Some(Self::TimeLimit),
-                "multi-evse" => Some(Self::MultiEvse),
+                "multi-evse" if !offline_status => Some(Self::MultiEvse),
+                "offline-status" => Some(Self::OfflineStatus),
+                "backoff" => Some(Self::Backoff),
                 "reservation-expiry" => Some(Self::ReservationExpiry),
+                "driver-limit" => Some(Self::DriverLimit),
+                // The basic station has no resumption settings (TC_E_114_CS).
+                "power-loss" if !basic => Some(Self::PowerLoss),
+                "ems" => Some(Self::Ems),
                 _ => None,
             });
         let setup = setups.next().unwrap_or(Self::Standard);
@@ -644,7 +691,14 @@ impl Setup {
 
     fn configure(self, station: &mut StationConfig) {
         match self {
-            Self::Standard | Self::Payment | Self::TimeLimit | Self::ReservationExpiry => {}
+            Self::Standard
+            | Self::Backoff
+            | Self::Payment
+            | Self::TimeLimit
+            | Self::ReservationExpiry
+            | Self::Ems
+            | Self::PowerLoss
+            | Self::DriverLimit => {}
             Self::MultiEvse => station.connector_count = 2,
             Self::Iso15118 => {
                 let mut ev = kirby_ocpp_core::EvConfig::new(60_000);
@@ -654,7 +708,10 @@ impl Setup {
             Self::Socket => station.hardware.detachable_cable = true,
             Self::EvseReset => station.hardware.evse_reset = true,
             Self::Basic => station.hardware.basic_profile = true,
-            Self::Offline => {
+            Self::Offline | Self::OfflineStatus => {
+                if self == Self::OfflineStatus {
+                    station.connector_count = 2;
+                }
                 station.reconnect.initial_delay_ms = 200;
                 station.reconnect.max_delay_ms = 200;
             }
@@ -733,6 +790,64 @@ async fn block_run(
     run_group(&id, protocol, &forward, part.setup()).await
 }
 
+/// Keep the same thresholds and message order while shortening long timed checks.
+fn group_variables(args: &mut Vec<OsString>, forward: &[PathBuf], setup: Setup) {
+    let declared: BTreeSet<String> = forward
+        .iter()
+        .filter_map(|path| read_table(path).remove("vars"))
+        .filter_map(|vars| {
+            vars.as_table()
+                .map(|vars| vars.keys().cloned().collect::<Vec<_>>())
+        })
+        .flatten()
+        .collect();
+    let mut set = |key: &str, value: &str| {
+        if declared.contains(key) {
+            args.extend(["--var".into(), format!("{key}={value}").into()]);
+        }
+    };
+    // These are card IDs, so the script must arrange the rejection itself.
+    set("invalid_id_token", "040216AE");
+    set("blocked_id_token", "04065B78");
+    set("expired_id_token", "0407FC12");
+    set("aligned_interval", "1");
+    set("aligned_window_ms", "3000");
+    set("retry_window_ms", &RETRY_WINDOW_MS.to_string());
+    match setup {
+        Setup::ReservationExpiry => {
+            set("reserve_s", "4");
+            set("early_ms", "2000");
+        }
+        Setup::TimeLimit => {
+            set("limit_s", "8");
+            set("early_ms", "6000");
+        }
+        Setup::Payment => {
+            set("price_minute", "40.0");
+            set("cost_window_ms", "15000");
+        }
+        Setup::DriverLimit => {
+            set("driver_time_s", "8");
+            set("driver_early_ms", "6000");
+            set("price_103", "600.0");
+            set("price_108", "10.0");
+            set("running_interval_s", "3");
+        }
+        Setup::PowerLoss | Setup::Basic => {
+            // TC_E_116 must exceed its one-second resumption timeout.
+            set("outage_ms", "2000");
+            set("observe_ms", "2000");
+        }
+        Setup::Ems => {
+            set("pull_s", "4");
+            set("pull_early_ms", "2000");
+            set("push_duration_s", "3");
+            set("push_window_ms", "5000");
+        }
+        _ => {}
+    }
+}
+
 async fn run_group(
     id: &str,
     protocol: Protocol,
@@ -750,41 +865,7 @@ async fn run_group(
     for path in forward {
         args.extend(["--script".into(), path.clone().into_os_string()]);
     }
-    // Real RFID cards cannot present the server's built-in rejection tokens.
-    for (variable, id) in [
-        ("invalid_id_token", "040216AE"),
-        ("blocked_id_token", "04065B78"),
-        ("expired_id_token", "0407FC12"),
-    ] {
-        if forward.iter().any(|path| {
-            read_table(path)
-                .get("vars")
-                .is_some_and(|vars| vars.get(variable).is_some())
-        }) {
-            args.extend(["--var".into(), format!("{variable}={id}").into()]);
-        }
-    }
-    // A string default stays a string: SetVariables gets "1", and TC_J_01 runs in seconds.
-    args.extend(["--var".into(), "aligned_interval=1".into()]);
-    if setup == Setup::ReservationExpiry {
-        args.extend(["--var".into(), "reserve_s=4".into()]);
-        args.extend(["--var".into(), "early_ms=2000".into()]);
-    }
-    if setup == Setup::TimeLimit {
-        args.extend(["--var".into(), "limit_s=8".into()]);
-        args.extend(["--var".into(), "early_ms=6000".into()]);
-    }
-    if setup == Setup::Payment {
-        // Reach the same preauthorization thresholds sooner on the simulated meter.
-        args.extend(["--var".into(), "price_minute=40.0".into()]);
-        args.extend(["--var".into(), "cost_window_ms=15000".into()]);
-    }
-    // TC_J_06 waits the interval plus 2 s for clock-aligned values that must not come.
-    args.extend(["--var".into(), "aligned_window_ms=3000".into()]);
-    args.extend([
-        "--var".into(),
-        format!("retry_window_ms={RETRY_WINDOW_MS}").into(),
-    ]);
+    group_variables(&mut args, forward, setup);
     for path in forward.iter().rev() {
         let copy = reverse_dir.join(file_name(path));
         std::fs::copy(path, &copy).unwrap();
@@ -865,6 +946,46 @@ async fn the_1_6_station_checks_pass_in_both_orders() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_1_6_security_simulations_pass_in_both_orders() {
+    let scripts = files("v16/simulator");
+    assert!(!scripts.is_empty(), "no 1.6 security simulations");
+    run_group("CP-16-SEC", Protocol::V16, &scripts, Setup::Standard)
+        .await
+        .unwrap();
+}
+
+#[test]
+fn log_uploads_and_signed_updates_stay_in_the_simulator_directory() {
+    for set in ["v16", "v16/manual", "v16/simulator"] {
+        for path in files(set) {
+            let script = read_table(&path);
+            let isolated = set == "v16/simulator";
+            let tags = script["tags"].as_array().unwrap();
+            assert_eq!(
+                tags.iter().any(|t| t.as_str() == Some("simulator")),
+                isolated,
+                "{}",
+                path.display()
+            );
+            if !isolated {
+                for step in steps_of(&script, "steps")
+                    .into_iter()
+                    .chain(steps_of(&script, "cleanup"))
+                {
+                    for call in calls_of(step) {
+                        assert!(
+                            !matches!(call, "GetLog" | "SignedUpdateFirmware"),
+                            "{} sends {call} outside the simulator directory",
+                            path.display()
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_basic_checks_pass_in_both_orders() {
     variant_test(Setup::Basic).await;
 }
@@ -882,6 +1003,21 @@ async fn the_iso15118_checks_pass_in_both_orders() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_time_limit_checks_pass_in_both_orders() {
     variant_test(Setup::TimeLimit).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_driver_limit_checks_pass_in_both_orders() {
+    variant_test(Setup::DriverLimit).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_power_loss_checks_pass_in_both_orders() {
+    variant_test(Setup::PowerLoss).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_ems_checks_pass_in_both_orders() {
+    variant_test(Setup::Ems).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -912,6 +1048,16 @@ async fn the_fourth_payment_checks_pass_in_both_orders() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_offline_checks_pass_in_both_orders() {
     variant_test(Setup::Offline).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn backoff_checks_pass_in_both_orders() {
+    variant_test(Setup::Backoff).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn offline_status_checks_on_two_evses_pass_in_both_orders() {
+    variant_test(Setup::OfflineStatus).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -972,6 +1118,11 @@ async fn the_second_e_operator_checks_pass_in_both_orders() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_g_checks_pass_in_both_orders() {
     block_test('G').await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_i_checks_pass_in_both_orders() {
+    block_test('I').await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1047,6 +1198,34 @@ fn offline_threshold_answer(value: &Value) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pricing_confirmation_requires_the_matching_amount_transaction_and_phase() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("TC_I_02_CS.toml");
+    let source = std::fs::read_to_string(checks_dir("v201").join("manual/TC_I_02_CS.toml"))
+        .unwrap()
+        .replace("timeout_ms = 5000 }", "timeout_ms = 10 }");
+    for (field, wrong) in [
+        ("total = 4.25", "total = 4.5"),
+        (
+            r#"transaction_id = "${transaction_id}""#,
+            r#"transaction_id = "earlier""#,
+        ),
+        ("final_cost = true", "final_cost = false"),
+    ] {
+        assert!(source.contains(field));
+        std::fs::write(&script, source.replace(field, wrong)).unwrap();
+        let run = single_run(&script, "CP-COST", &[]).await;
+        assert_eq!(run.status.code(), Some(1), "{}", run.describe());
+        assert_eq!(
+            first_failure(&run.report).0,
+            "check the final total",
+            "{}",
+            run.describe()
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_fixed_cable_does_not_pass_tc_e_24() {
     let script = checks_dir("v201").join("manual/TC_E_24_CS.toml");
     let run = single_run(&script, "CP-FIXED-CABLE", &[]).await;
@@ -1091,6 +1270,67 @@ async fn a_working_lock_does_not_pass_tc_g_20() {
         "{}",
         run.describe()
     );
+}
+
+#[tokio::test]
+async fn custom_data_checks_refuse_another_attribute_or_an_unchanged_threshold() {
+    let path = checks_dir("v201").join("TC_P_03_CS.toml");
+    let mut target = offline_threshold_answer(&json!("200"));
+    target["getVariableResult"][0]["attributeType"] = json!("Target");
+    let wrong = Prep::Answer {
+        call: "GetVariables",
+        payload: target,
+    };
+    let run = single_run(&path, "CP-TARGET", &[wrong]).await;
+    assert_eq!(run.status.code(), Some(1), "{}", run.describe());
+    assert_eq!(
+        first_failure(&run.report).0,
+        "read the original OfflineThreshold"
+    );
+    assert_eq!(run.report["steps"][4]["status"], "skipped");
+    let stale = Prep::Step(json!({
+        "action": "reply", "call": "GetVariables", "times": 2,
+        "result": offline_threshold_answer(&json!("90")),
+    }));
+    let run = single_run(&path, "CP-STALE", &[stale]).await;
+    assert_eq!(run.status.code(), Some(1), "{}", run.describe());
+    assert_eq!(
+        first_failure(&run.report).0,
+        "read back 200 with customData"
+    );
+    assert_eq!(run.report["steps"][4]["status"], "passed");
+}
+
+#[tokio::test]
+async fn custom_data_checks_skip_cleanup_without_an_accepted_profile() {
+    let path = checks_dir("v201").join("TC_P_04_CS.toml");
+    for (action, status, step) in [
+        (
+            "GetChargingProfiles",
+            "Accepted",
+            "check that the station has no charging profiles",
+        ),
+        (
+            "SetChargingProfile",
+            "Rejected",
+            "set a TxDefaultProfile with customData",
+        ),
+    ] {
+        let reply = Prep::Answer {
+            call: action,
+            payload: json!({"status":status}),
+        };
+        let run = single_run(&path, "CP-EXISTING", &[reply]).await;
+        assert_eq!(run.status.code(), Some(1), "{}", run.describe());
+        assert_eq!(first_failure(&run.report).0, step, "{}", run.describe());
+        assert_eq!(
+            run.report["steps"][3]["status"],
+            "skipped",
+            "{}",
+            run.describe()
+        );
+        assert!(!run.station_log.contains("ClearChargingProfile"));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1312,9 +1552,44 @@ fn asserts(step: &toml::Table) -> bool {
             .iter()
             .any(|key| step.contains_key(*key)),
         Some("manual_action") => step.contains_key("call"),
-        Some("wait_call" | "expect_no_call") => true,
+        Some(
+            "wait_call"
+            | "expect_no_call"
+            | "renew_v2g_certificates"
+            | "check_inventory"
+            | "check_profile_switch"
+            | "check_backoff"
+            | "rotate_basic_password",
+        ) => true,
         _ => false,
     }
+}
+
+fn waits_for_boot(steps: &[&toml::Table]) -> bool {
+    steps.first().is_some_and(|first| {
+        str_of(first, "action") == Some("wait_station")
+            && first.get("booted").and_then(toml::Value::as_bool) == Some(true)
+    })
+}
+
+fn cold_boot_start(steps: &[&toml::Table]) -> bool {
+    let [clock, fault, first, ..] = steps else {
+        return false;
+    };
+    str_of(clock, "action") == Some("set_time")
+        && str_of(fault, "action") == Some("inject_fault")
+        && str_of(fault, "kind") == Some("result")
+        && fault.get("times").and_then(toml::Value::as_integer) == Some(1)
+        && [*fault, *first].iter().all(|step| {
+            str_of(step, "station") == Some("${station}") && calls_of(step) == ["BootNotification"]
+        })
+        && str_of(first, "action") == Some("wait_call")
+        && !first.contains_key("after")
+        && first
+            .get("boot")
+            .and_then(|b| b.get("first"))
+            .and_then(toml::Value::as_bool)
+            == Some(true)
 }
 
 /// Checks one station check file; returns what is wrong with it.
@@ -1390,13 +1665,11 @@ fn lint(
     }
     let steps = steps_of(&table, "steps");
     let cleanup = steps_of(&table, "cleanup");
-    let first = steps.first();
-    if first.and_then(|s| str_of(s, "action")) != Some("wait_station")
-        || first
-            .and_then(|s| s.get("booted"))
-            .and_then(toml::Value::as_bool)
-            != Some(true)
-    {
+    if path.parent().is_some_and(|p| p.ends_with("boot")) {
+        if !cold_boot_start(&steps) {
+            wrong.push("arm one boot response before waiting for the first boot".to_owned());
+        }
+    } else if !waits_for_boot(&steps) {
         wrong.push("the first step is not `wait_station` with `booted = true`".to_owned());
     }
     if !steps.iter().any(|step| asserts(step)) {
@@ -1484,6 +1757,7 @@ fn every_check_is_named_tagged_and_shaped() {
     for (set, _, version, manual) in SETS.into_iter().chain([
         ("v16", Protocol::V16, "1.6", false),
         ("v16/manual", Protocol::V16, "1.6", true),
+        ("v16/simulator", Protocol::V16, "1.6", false),
     ]) {
         for path in files(set) {
             for problem in lint(&path, version, manual, &cases) {
@@ -1505,7 +1779,12 @@ fn the_2_1_set_mirrors_the_2_0_1_set() {
         .filter(|case| case.editions == ["2.1"] || case.id == "TC_C_127_CS")
         .map(|case| format!("{}.toml", case.id))
         .collect();
-    for (v201, v21) in [("v201", "v21"), ("v201/manual", "v21/manual")] {
+    for (v201, v21) in [
+        ("v201", "v21"),
+        ("v201/manual", "v21/manual"),
+        ("v201/security", "v21/security"),
+        ("v201/boot", "v21/boot"),
+    ] {
         let names =
             |set: &str| -> Vec<String> { files(set).iter().map(|p| file_name(p)).collect() };
         let shared: Vec<String> = names(v21)

@@ -1,0 +1,123 @@
+name = "TC_I_01_CSMS"
+ocpp_version = "2.1"
+description = "Show EV Driver running total cost during charging - costUpdatedRequest"
+tags = ["csms-check", "ocpp2.1", "configured", "pricing"]
+
+# Set a flat rate of 0.25 per kWh including tax, with no other fees.
+# Return totalCost in each sample reply. Use a fresh transaction_id for each run.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+transaction_id = "I01-ENERGY-1"
+
+# The two samples carry timestamps 30 seconds apart. The check sends them without waiting.
+[[steps]]
+name = "set the sampling interval to 30 seconds"
+action = "set_variable"
+component = "SampledDataCtrlr"
+variable = "TxUpdatedInterval"
+value = "30"
+
+# Arrival starts the transaction so the token can update it before the cable connects.
+[[steps]]
+name = "start transactions when the parking bay is occupied"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStartPoint"
+value = "ParkingBayOccupancy"
+
+[[steps]]
+name = "vehicle arrived"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Started", seqNo = 0, timestamp = "2026-01-01T10:00:00Z", triggerReason = "EVDetected", transactionInfo = { transactionId = "${transaction_id}", chargingState = "Idle" } }
+
+[[steps]]
+name = "token accepted"
+action = "send_raw"
+call = "Authorize"
+payload = { idToken = { idToken = "${valid_token}", type = "ISO14443" } }
+expect = { payload = { idTokenInfo = { status = "Accepted" } } }
+
+[[steps]]
+name = "token accepted for this transaction"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Updated", seqNo = 1, timestamp = "2026-01-01T10:00:01Z", triggerReason = "Authorized", idToken = { idToken = "${valid_token}", type = "ISO14443" }, transactionInfo = { transactionId = "${transaction_id}" } }
+expect = { payload = { idTokenInfo = { status = "Accepted" } } }
+
+[[steps]]
+name = "connector occupied"
+action = "send_raw"
+call = "StatusNotification"
+payload = { timestamp = "2026-01-01T10:00:02Z", evseId = 1, connectorId = 1, connectorStatus = "Occupied" }
+
+[[steps]]
+name = "cable connected and opening energy reading reported"
+action = "send_raw"
+call = "TransactionEvent"
+[steps.payload]
+eventType = "Updated"
+seqNo = 2
+timestamp = "2026-01-01T10:00:02Z"
+triggerReason = "CablePluggedIn"
+evse = { id = 1, connectorId = 1 }
+transactionInfo = { transactionId = "${transaction_id}", chargingState = "EVConnected" }
+[[steps.payload.meterValue]]
+timestamp = "2026-01-01T10:00:00Z"
+sampledValue = [{ value = 1000, context = "Transaction.Begin", measurand = "Energy.Active.Import.Register", unitOfMeasure = { unit = "Wh" } }]
+
+[[steps]]
+name = "energy transfer started"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Updated", seqNo = 3, timestamp = "2026-01-01T10:00:03Z", triggerReason = "ChargingStateChanged", transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging" } }
+
+[[steps]]
+name = "running cost after 1 kWh"
+action = "send_raw"
+call = "TransactionEvent"
+expect = { payload = { totalCost = 0.25 } }
+[steps.payload]
+eventType = "Updated"
+seqNo = 4
+timestamp = "2026-01-01T10:00:30Z"
+triggerReason = "MeterValuePeriodic"
+transactionInfo = { transactionId = "${transaction_id}" }
+[[steps.payload.meterValue]]
+timestamp = "2026-01-01T10:00:30Z"
+sampledValue = [{ value = 2000, context = "Sample.Periodic", measurand = "Energy.Active.Import.Register", unitOfMeasure = { unit = "Wh" } }]
+
+[[steps]]
+name = "running cost after 2 kWh"
+action = "send_raw"
+call = "TransactionEvent"
+expect = { payload = { totalCost = 0.50 } }
+[steps.payload]
+eventType = "Updated"
+seqNo = 5
+timestamp = "2026-01-01T10:01:00Z"
+triggerReason = "MeterValuePeriodic"
+transactionInfo = { transactionId = "${transaction_id}" }
+[[steps.payload.meterValue]]
+timestamp = "2026-01-01T10:01:00Z"
+sampledValue = [{ value = 3000, context = "Sample.Periodic", measurand = "Energy.Active.Import.Register", unitOfMeasure = { unit = "Wh" } }]
+
+[[steps]]
+name = "connector available"
+action = "send_raw"
+call = "StatusNotification"
+payload = { timestamp = "2026-01-01T10:01:01Z", evseId = 1, connectorId = 1, connectorStatus = "Available" }
+
+[[steps]]
+name = "close the transaction after disconnect"
+action = "send_raw"
+call = "TransactionEvent"
+[steps.payload]
+eventType = "Ended"
+seqNo = 6
+timestamp = "2026-01-01T10:01:01Z"
+triggerReason = "EVCommunicationLost"
+transactionInfo = { transactionId = "${transaction_id}", chargingState = "Idle", stoppedReason = "EVDisconnected" }
+[[steps.payload.meterValue]]
+timestamp = "2026-01-01T10:01:01Z"
+sampledValue = [{ value = 3000, context = "Transaction.End", measurand = "Energy.Active.Import.Register", unitOfMeasure = { unit = "Wh" } }]

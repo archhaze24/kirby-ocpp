@@ -1,0 +1,118 @@
+name = "TC_K_120_CS"
+ocpp_version = "2.1"
+description = "EMS Control - Smart Charging with EMS and LocalGeneration"
+tags = ["station-check", "ocpp2.1", "manual", "ems"]
+check_schemas = true
+
+# Use one EVSE with no EMS limits. Set limit_6, limit_7 and limit_16 in
+# rate_unit. Apply each change separately so its notification identifies
+# the source and amount. Cleanup releases all EMS limits on the EVSE.
+[vars]
+station = "CP-1"
+evse_id = 1
+rate_unit = "A"
+limit_6 = 6.0
+limit_7 = 7.0
+limit_16 = 16.0
+initial_request_id = 12000
+local_request_id = 12001
+request_id = 12002
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "station reports schedules for every limit change"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [
+  { component = { name = "SmartChargingCtrlr" }, variable = { name = "LimitChangeSignificance" } },
+  { component = { name = "SmartChargingCtrlr" }, variable = { name = "NotifyChargingLimitWithSchedules" } },
+] }
+expect_payload = { getVariableResult = { "$contains" = [
+  { variable = { name = "LimitChangeSignificance" }, attributeStatus = "Accepted", attributeValue = { "$in" = ["0", "0.0", "0.00", "0.000"] } },
+  { variable = { name = "NotifyChargingLimitWithSchedules" }, attributeStatus = "Accepted", attributeValue = "true" },
+] } }
+
+[[steps]]
+name = "no external constraint on the EVSE"
+action = "call"
+station = "${station}"
+call = "GetChargingProfiles"
+payload = { requestId = "${initial_request_id}", evseId = "${evse_id}", chargingProfile = { chargingProfilePurpose = "ChargingStationExternalConstraints" } }
+expect_payload = { status = "NoProfiles" }
+
+[[steps]]
+name = "no local generation on the EVSE"
+action = "call"
+station = "${station}"
+call = "GetChargingProfiles"
+payload = { requestId = "${local_request_id}", evseId = "${evse_id}", chargingProfile = { chargingProfilePurpose = "LocalGeneration" } }
+expect_payload = { status = "NoProfiles" }
+
+[[steps]]
+name = "start of the EMS check recorded"
+action = "set_time"
+var = "started"
+
+[[steps]]
+name = "station notifies the CSMS of local generation"
+action = "manual_action"
+station = "${station}"
+text = "Use the EMS to supply ${limit_6} ${rate_unit} of local generation to EVSE ${evse_id}."
+call = "NotifyChargingLimit"
+payload_contains = { evseId = "${evse_id}", chargingLimit = { chargingLimitSource = { "$in" = ["EMS", "Other"] }, isLocalGeneration = true }, chargingSchedule = [
+  { chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = { "$gte" = "${limit_6}", "$lte" = "${limit_6}" } }] },
+] }
+example = { action = "external_limit", evse = "${evse_id}", local_generation = true, limit = { id = 1, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}" }] } }
+
+[[steps]]
+name = "local generation profile requested"
+action = "call"
+station = "${station}"
+call = "GetChargingProfiles"
+payload = { requestId = "${request_id}", evseId = "${evse_id}", chargingProfile = { chargingProfilePurpose = "LocalGeneration" } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "station reports one local generation profile"
+action = "wait_call"
+station = "${station}"
+call = "ReportChargingProfiles"
+after = "local generation profile requested"
+payload_contains = { requestId = "${request_id}", evseId = "${evse_id}", tbc = { "$or" = [false, { "$exists" = false }] }, chargingProfile = [{ chargingProfilePurpose = "LocalGeneration" }] }
+timeout_ms = 30000
+
+[[steps]]
+name = "station reports the increase in local generation"
+action = "manual_action"
+station = "${station}"
+text = "Use the EMS to raise local generation on EVSE ${evse_id} to ${limit_7} ${rate_unit}."
+call = "NotifyChargingLimit"
+payload_contains = { evseId = "${evse_id}", chargingLimit = { chargingLimitSource = { "$in" = ["EMS", "Other"] }, isLocalGeneration = true }, chargingSchedule = [
+  { chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = { "$gte" = "${limit_7}", "$lte" = "${limit_7}" } }] },
+] }
+example = { action = "external_limit", evse = "${evse_id}", local_generation = true, limit = { id = 2, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_7}" }] } }
+
+[[steps]]
+name = "station reports the external constraint separately"
+action = "manual_action"
+station = "${station}"
+text = "Use the EMS to limit EVSE ${evse_id} to ${limit_16} ${rate_unit}. Keep local generation at ${limit_7} ${rate_unit}."
+call = "NotifyChargingLimit"
+payload_contains = { evseId = "${evse_id}", chargingLimit = { chargingLimitSource = { "$in" = ["EMS", "Other"] }, isLocalGeneration = { "$or" = [false, { "$exists" = false }] } }, chargingSchedule = [
+  { chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = { "$gte" = "${limit_16}", "$lte" = "${limit_16}" } }] },
+] }
+example = { action = "external_limit", evse = "${evse_id}", limit = { id = 3, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_16}" }] } }
+
+[[cleanup]]
+name = "EMS limits released"
+action = "manual_action"
+station = "${station}"
+text = "Remove the EMS limits and local generation applied to EVSE ${evse_id} since ${started}. Press Enter when both are gone."
+confirm = true
+example = { action = "clear_external_limit", evse = "${evse_id}" }

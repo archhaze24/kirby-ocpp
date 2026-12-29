@@ -1,0 +1,82 @@
+name = "TC_M_101_CS"
+ocpp_version = "2.1"
+description = "Install CA certificate - OEMRootCertificate"
+tags = ["station-check", "ocpp2.1", "security", "simulator"]
+check_schemas = true
+
+# Use a fresh simulator that supports ISO 15118-20. Start with an empty inventory.
+# DeleteCertificate identifies a certificate by hash alone, regardless of type.
+# If you replace the test certificate, set its hash variables to match.
+[vars]
+station = "CP-1"
+hash_algorithm = "SHA256"
+oem_root_certificate = """-----BEGIN CERTIFICATE-----
+MIIBgTCCASigAwIBAgIUQjHQ7aEnLeGA6y7QRsMdNz4NNEYwCgYIKoZIzj0EAwIw
+JjEkMCIGA1UEAwwba2lyYnktb2NwcCBjb25mb3JtYW5jZSBjc21zMCAXDTI2MTIw
+MTA3MzMzNloYDzIxMjYxMTA3MDczMzM2WjAmMSQwIgYDVQQDDBtraXJieS1vY3Bw
+IGNvbmZvcm1hbmNlIGNzbXMwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASubcYl
+ZtEwzFFgkZ3Lx7mi1lnHS7LLoV/UXiZRTLjIaMM0HWJvU90KBizwImtxbZBd/PiL
+m9UcC/oX+0/JfWFpozIwMDAdBgNVHQ4EFgQUA/jjOU0s00geB1EdU1Ep0NeEbOMw
+DwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNHADBEAiBxh/E1SuP0Np3NQy5/
+DW1ZXakwMiGd57YUJ3WkIHhSrwIge47sC1R31PKCaynzYhhwON+WjObwQzYYt3qn
+y2PBsWw=
+-----END CERTIFICATE-----
+"""
+oem_root_issuer_name_hash = "0b184e9b4b172cb71894ec3e8374d9997a8a36caddd3dfeeb7e64b9f53cc001a"
+oem_root_issuer_key_hash = "4d3a5125e5251a8547fa0b6f934b5844b7b180c8c815916a1856293126a3d847"
+oem_root_serial_number = "4231d0eda1272de180eb2ed046c31d373e0d3446"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+bind_calls = true
+
+[[steps]]
+name = "certificate inventory is empty"
+action = "call"
+station = "${station}"
+call = "GetInstalledCertificateIds"
+payload = {}
+expect_payload = { status = "NotFound", certificateHashDataChain = { "$exists" = false } }
+
+[[steps]]
+name = "station installs the OEM root"
+action = "call"
+station = "${station}"
+call = "InstallCertificate"
+payload = { certificateType = "OEMRootCertificate", certificate = "${oem_root_certificate}" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "station lists the installed OEM root"
+action = "call"
+station = "${station}"
+call = "GetInstalledCertificateIds"
+payload = { certificateType = ["OEMRootCertificate"] }
+expect_payload = { status = "Accepted", certificateHashDataChain = [
+  { certificateType = "OEMRootCertificate", childCertificateHashData = { "$exists" = false }, certificateHashData = {
+    hashAlgorithm = "${hash_algorithm}",
+    issuerNameHash = "${oem_root_issuer_name_hash}",
+    issuerKeyHash = "${oem_root_issuer_key_hash}",
+    serialNumber = "${oem_root_serial_number}",
+  } },
+] }
+capture = { installed_oem_hash = "/certificateHashDataChain/0/certificateHashData" }
+
+[[steps]]
+name = "station deletes the verified OEM root"
+action = "call"
+station = "${station}"
+call = "DeleteCertificate"
+payload = { certificateHashData = "${installed_oem_hash}" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "certificate inventory is empty again"
+action = "call"
+station = "${station}"
+call = "GetInstalledCertificateIds"
+payload = {}
+expect_payload = { status = "NotFound", certificateHashDataChain = { "$exists" = false } }

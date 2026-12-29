@@ -1,0 +1,38 @@
+name = "TC_A_01_CS"
+ocpp_version = "2.1"
+description = "Basic Authentication - Valid username/password combination"
+tags = ["station-check", "ocpp2.1", "security", "basic-auth"]
+check_schemas = true
+
+# Start this check before the station boots. Use security profile 1 or 2
+# and one idle connector. Configure the password outside the script.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station authenticated and booted on this connection"
+action = "wait_station"
+station = "${station}"
+booted = true
+authentication = "basic"
+
+[[steps]]
+name = "connector reported available"
+action = "wait_call"
+after = "station authenticated and booted on this connection"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { connectorStatus = "Available", evseId = { "$ne" = 0 }, connectorId = { "$ne" = 0 } },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector" }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 60000
+
+[[steps]]
+name = "startup reported as a security event"
+action = "wait_call"
+after = "station authenticated and booted on this connection"
+station = "${station}"
+call = "SecurityEventNotification"
+payload_contains = { type = { "$in" = ["StartupOfTheDevice", "ResetOrReboot"] } }
+timeout_ms = 60000

@@ -1,0 +1,110 @@
+name = "TC_K_121_CS"
+ocpp_version = "2.1"
+description = "Dynamic charging profiles from CSMS - Pull"
+tags = ["station-check", "ocpp2.1", "ems"]
+check_schemas = true
+
+# Use an idle station with DynamicProfiles, no charging profiles and a clock
+# synchronized with the CSMS. Set limit_6 and limit_8 in rate_unit. The station
+# should pull after 30 seconds. Allow a second for clock precision and delivery.
+# Cleanup clears profile_id and the station's PullDynamicScheduleUpdate rule.
+[vars]
+station = "CP-1"
+profile_id = 123
+request_id = 12101
+rate_unit = "A"
+limit_6 = 6.0
+limit_8 = 8.0
+pull_s = 30
+pull_early_ms = 29000
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "CSMS ready to return a lower limit"
+action = "respond"
+station = "${station}"
+call = "PullDynamicScheduleUpdate"
+payload = { status = "Accepted", scheduleUpdate = { limit = "${limit_6}" } }
+
+[[steps]]
+name = "initial update time recorded"
+action = "set_time"
+var = "initial_time"
+
+[[steps]]
+name = "dynamic profile with a pull interval installed"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = 0, chargingProfile = { id = "${profile_id}", stackLevel = 0, chargingProfilePurpose = "ChargingStationMaxProfile", chargingProfileKind = "Dynamic", dynUpdateTime = "${initial_time}", dynUpdateInterval = "${pull_s}", chargingSchedule = [
+  { id = 1, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_8}" }] },
+] } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "station waits for the pull interval"
+action = "expect_no_call"
+station = "${station}"
+call = "PullDynamicScheduleUpdate"
+after = "dynamic profile with a pull interval installed"
+payload_contains = { chargingProfileId = "${profile_id}" }
+within_ms = "${pull_early_ms}"
+
+[[steps]]
+name = "station requests the update for this profile"
+action = "wait_call"
+station = "${station}"
+call = "PullDynamicScheduleUpdate"
+after = "dynamic profile with a pull interval installed"
+payload_contains = { chargingProfileId = "${profile_id}" }
+timeout_ms = 10000
+
+[[steps]]
+name = "earliest update time recorded"
+action = "set_time"
+var = "earliest"
+offset_s = -1
+
+[[steps]]
+name = "updated profile requested"
+action = "call"
+station = "${station}"
+call = "GetChargingProfiles"
+payload = { requestId = "${request_id}", chargingProfile = { chargingProfileId = ["${profile_id}"] } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "latest update time recorded"
+action = "set_time"
+var = "latest"
+offset_s = 1
+
+[[steps]]
+name = "station reports the lower limit and the time of the pull"
+action = "wait_call"
+station = "${station}"
+call = "ReportChargingProfiles"
+after = "updated profile requested"
+payload_contains = { requestId = "${request_id}", evseId = 0, tbc = { "$or" = [false, { "$exists" = false }] }, chargingProfile = [
+  { id = "${profile_id}", chargingProfilePurpose = "ChargingStationMaxProfile", chargingProfileKind = "Dynamic", dynUpdateTime = { "$gte" = "${earliest}", "$lte" = "${latest}", "$gt" = "${initial_time}" }, chargingSchedule = [{ chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = { "$gte" = "${limit_6}", "$lte" = "${limit_6}" } }] }] },
+] }
+timeout_ms = 10000
+
+[[cleanup]]
+name = "dynamic profile cleared"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }
+
+[[cleanup]]
+name = "pull response rule cleared"
+action = "clear_respond"
+station = "${station}"
+call = "PullDynamicScheduleUpdate"

@@ -1,0 +1,150 @@
+name = "TC_C_126_CSMS"
+ocpp_version = "2.1"
+description = "Ad hoc payment via stand-alone payment terminal - local cost calculation"
+tags = ["csms-check", "ocpp2.1", "manual", "configured", "payment", "kiosk"]
+
+# Use a local kiosk simulator and fresh test references for each run.
+# The station reports a fixed EUR 15 fee plus 21% tax in costDetails.
+# The check sends five seconds of events without waiting. Check settlement in
+# the simulator log after the run. OCPP does not carry that request.
+[vars]
+# An empty prefix keeps numeric --var overrides as strings in OCPP IDs.
+empty = ""
+psp_ref = "TEST-PSP-126"
+card_last4 = "0042"
+transaction_id = "C126-KIOSK-1"
+
+[[steps]]
+name = "use the kiosk authorization"
+action = "set_variable"
+component = "AuthCtrlr"
+variable = "AuthorizeRemoteStart"
+value = "false"
+
+[[steps]]
+name = "calculate the cost at the station"
+action = "set_variable"
+component = "TariffCostCtrlr"
+variable = { name = "Enabled", instance = "Cost" }
+value = "true"
+
+# Send the events directly to keep the simulated charge and usage exact.
+[[steps]]
+name = "accept one remote start"
+action = "reply"
+call = "RequestStartTransaction"
+result = { status = "Accepted" }
+must_fire = true
+
+[[steps]]
+name = "kiosk remote start"
+action = "manual_action"
+text = "In the local kiosk simulator, approve EUR 25 for EVSE 1 of station ${station_id}. Use test reference ${psp_ref} and a simulated card ending in ${card_last4}. After the run, find ${psp_ref} in the simulator log. Confirm that the CSMS requested settlement of EUR 18.15 including tax."
+call = "RequestStartTransaction"
+capture = { remote_start_id = "/remoteStartId", payment_token = "/idToken" }
+
+[steps.match]
+evseId = 1
+remoteStartId = { "$type" = "integer" }
+idToken.idToken = { "$type" = "string", "$ne" = "", "$in" = ["${empty}${psp_ref}"] }
+idToken.type = "DirectPayment"
+idToken.additionalInfo = { "$contains" = [{ type = "CardLast4Digits", additionalIdToken = "${empty}${card_last4}" }] }
+
+[steps.example]
+evseId = 1
+remoteStartId = 126
+idToken = { idToken = "${empty}${psp_ref}", type = "DirectPayment", additionalInfo = [{ type = "CardLast4Digits", additionalIdToken = "${empty}${card_last4}" }] }
+
+[[steps]]
+name = "the station accepted this start"
+action = "expect_reply"
+call = "RequestStartTransaction"
+for_last_call = true
+match = { status = "Accepted" }
+
+[[steps]]
+name = "start time"
+action = "set_time"
+var = "started_at"
+
+[[steps]]
+name = "connector occupied"
+action = "send_raw"
+call = "StatusNotification"
+payload = { timestamp = "${started_at}", evseId = 1, connectorId = 1, connectorStatus = "Occupied" }
+
+[[steps]]
+name = "approved cost limit"
+action = "send_raw"
+call = "TransactionEvent"
+capture = { amount = "/transactionLimit/maxCost" }
+
+[steps.payload]
+eventType = "Started"
+seqNo = 0
+timestamp = "${started_at}"
+triggerReason = "RemoteStart"
+evse = { id = 1, connectorId = 1 }
+idToken = "${payment_token}"
+transactionInfo = { transactionId = "${empty}${transaction_id}", remoteStartId = "${remote_start_id}", chargingState = "Charging" }
+
+[steps.expect.payload]
+idTokenInfo.status = "Accepted"
+totalCost = { "$exists" = false }
+transactionLimit.maxCost = 25
+transactionLimit.maxEnergy = { "$exists" = false }
+transactionLimit.maxTime = { "$exists" = false }
+transactionLimit.maxSoC = { "$exists" = false }
+
+# C24.FR.03 confirms the limit once, on LimitSet.
+[[steps]]
+name = "cost limit confirmation"
+action = "send_raw"
+call = "TransactionEvent"
+payload = { eventType = "Updated", seqNo = 1, timestamp = "${started_at}", triggerReason = "LimitSet", transactionInfo = { transactionId = "${empty}${transaction_id}", transactionLimit = { maxCost = "${amount}" } } }
+
+[steps.expect.payload]
+transactionLimit = { "$exists" = false }
+idTokenInfo = { "$or" = [{ "$exists" = false }, { status = "Accepted" }] }
+totalCost = { "$exists" = false }
+
+[[steps]]
+name = "end time"
+action = "set_time"
+base = "${started_at}"
+offset_s = 5
+var = "ended_at"
+
+[[steps]]
+name = "connector available"
+action = "send_raw"
+call = "StatusNotification"
+payload = { timestamp = "${ended_at}", evseId = 1, connectorId = 1, connectorStatus = "Available" }
+
+[[steps]]
+name = "final cost"
+action = "send_raw"
+call = "TransactionEvent"
+
+[steps.payload]
+eventType = "Ended"
+seqNo = 2
+timestamp = "${ended_at}"
+triggerReason = "EVCommunicationLost"
+idToken = "${payment_token}"
+transactionInfo = { transactionId = "${empty}${transaction_id}", chargingState = "Idle", stoppedReason = "EVDisconnected", timeSpentCharging = 5 }
+
+[steps.payload.costDetails]
+# Usage is in Wh and seconds.
+totalUsage = { energy = 123, chargingTime = 5, idleTime = 0 }
+
+[steps.payload.costDetails.totalCost]
+currency = "EUR"
+typeOfCost = "NormalCost"
+fixed = { exclTax = 15.00, inclTax = 18.15, taxRates = [{ type = "MyTax", tax = 21 }] }
+total = { exclTax = 15.00, inclTax = 18.15 }
+
+[steps.expect.payload]
+transactionLimit = { "$exists" = false }
+idTokenInfo = { "$or" = [{ "$exists" = false }, { status = "Accepted" }] }
+totalCost = { "$or" = [{ "$exists" = false }, 18.15] }

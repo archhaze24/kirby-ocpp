@@ -1,0 +1,184 @@
+name = "TC_K_122_CS"
+ocpp_version = "2.1"
+description = "Dynamic charging profiles from CSMS - Push"
+tags = ["station-check", "ocpp2.1", "ems"]
+check_schemas = true
+
+# Use an idle station with DynamicProfiles, no charging profiles and a clock
+# synchronized with the CSMS. Set limit_6 and limit_8 in rate_unit. The higher
+# stack level expires after 15 seconds without an update. Check the fallback
+# after 20 seconds, then renew the profile. Cleanup clears both profiles.
+[vars]
+station = "CP-1"
+evse_id = 1
+fallback_id = 122
+profile_id = 123
+request_id = 12201
+request_id2 = 12202
+rate_unit = "A"
+limit_6 = 6.0
+limit_8 = 8.0
+push_duration_s = 15
+push_window_ms = 20000
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "fallback profile installed without a duration"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = 0, chargingProfile = { id = "${fallback_id}", stackLevel = 0, chargingProfilePurpose = "ChargingStationMaxProfile", chargingProfileKind = "Dynamic", chargingSchedule = [
+  { id = 1, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}" }] },
+] } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "earliest installation time recorded"
+action = "set_time"
+var = "install_from"
+offset_s = -1
+
+[[steps]]
+name = "dynamic profile installed at the higher stack level"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = 0, chargingProfile = { id = "${profile_id}", stackLevel = 1, chargingProfilePurpose = "ChargingStationMaxProfile", chargingProfileKind = "Dynamic", chargingSchedule = [
+  { id = 2, duration = "${push_duration_s}", chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_8}" }] },
+] } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "latest installation time recorded"
+action = "set_time"
+var = "install_to"
+offset_s = 1
+
+[[steps]]
+name = "new profile requested"
+action = "call"
+station = "${station}"
+call = "GetChargingProfiles"
+payload = { requestId = "${request_id}", chargingProfile = { chargingProfileId = ["${profile_id}"] } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "station reports the installation time"
+action = "wait_call"
+station = "${station}"
+call = "ReportChargingProfiles"
+after = "new profile requested"
+payload_contains = { requestId = "${request_id}", evseId = 0, tbc = { "$or" = [false, { "$exists" = false }] }, chargingProfile = [
+  { id = "${profile_id}", chargingProfileKind = "Dynamic", stackLevel = 1, dynUpdateTime = { "$gte" = "${install_from}", "$lte" = "${install_to}" } },
+] }
+capture = { installed = "/chargingProfile/0/dynUpdateTime" }
+timeout_ms = 10000
+
+# Separate the timestamps even on a station with a whole second clock.
+[[steps]]
+name = "station waits for the CSMS to push the first update"
+action = "expect_no_call"
+station = "${station}"
+call = "PullDynamicScheduleUpdate"
+payload_contains = { chargingProfileId = { "$in" = ["${fallback_id}", "${profile_id}"] } }
+within_ms = 1100
+
+[[steps]]
+name = "earliest update time recorded"
+action = "set_time"
+var = "push_from"
+offset_s = -1
+
+[[steps]]
+name = "CSMS renews the higher limit"
+action = "call"
+station = "${station}"
+call = "UpdateDynamicSchedule"
+payload = { chargingProfileId = "${profile_id}", scheduleUpdate = { limit = "${limit_8}" } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "latest update time recorded"
+action = "set_time"
+var = "push_to"
+offset_s = 1
+
+[[steps]]
+name = "renewed profile requested"
+action = "call"
+station = "${station}"
+call = "GetChargingProfiles"
+payload = { requestId = "${request_id2}", chargingProfile = { chargingProfileId = ["${profile_id}"] } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "station reports a later update time for the same limit"
+action = "wait_call"
+station = "${station}"
+call = "ReportChargingProfiles"
+after = "renewed profile requested"
+payload_contains = { requestId = "${request_id2}", evseId = 0, tbc = { "$or" = [false, { "$exists" = false }] }, chargingProfile = [
+  { id = "${profile_id}", chargingProfileKind = "Dynamic", dynUpdateTime = { "$gt" = "${installed}", "$gte" = "${push_from}", "$lte" = "${push_to}" }, chargingSchedule = [{ duration = "${push_duration_s}", chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = { "$gte" = "${limit_8}", "$lte" = "${limit_8}" } }] }] },
+] }
+timeout_ms = 10000
+
+[[steps]]
+name = "higher limit applies before expiry"
+action = "call"
+station = "${station}"
+call = "GetCompositeSchedule"
+payload = { evseId = "${evse_id}", duration = 900, chargingRateUnit = "${rate_unit}" }
+expect_payload = { status = "Accepted", schedule = { evseId = "${evse_id}", chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = { "$contains" = [{ startPeriod = 0, limit = { "$gte" = "${limit_8}", "$lte" = "${limit_8}" } }] } } }
+
+[[steps]]
+name = "station lets the higher profile expire without pulling an update"
+action = "expect_no_call"
+station = "${station}"
+call = "PullDynamicScheduleUpdate"
+payload_contains = { chargingProfileId = { "$in" = ["${fallback_id}", "${profile_id}"] } }
+within_ms = "${push_window_ms}"
+
+[[steps]]
+name = "fallback limit applies after expiry"
+action = "call"
+station = "${station}"
+call = "GetCompositeSchedule"
+payload = { evseId = "${evse_id}", duration = 900, chargingRateUnit = "${rate_unit}" }
+expect_payload = { status = "Accepted", schedule = { evseId = "${evse_id}", chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = { "$contains" = [{ startPeriod = 0, limit = { "$gte" = "${limit_6}", "$lte" = "${limit_6}" } }] } } }
+
+[[steps]]
+name = "CSMS renews the expired profile"
+action = "call"
+station = "${station}"
+call = "UpdateDynamicSchedule"
+payload = { chargingProfileId = "${profile_id}", scheduleUpdate = { limit = "${limit_8}" } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "higher limit applies again"
+action = "call"
+station = "${station}"
+call = "GetCompositeSchedule"
+payload = { evseId = "${evse_id}", duration = 900, chargingRateUnit = "${rate_unit}" }
+expect_payload = { status = "Accepted", schedule = { evseId = "${evse_id}", chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = { "$contains" = [{ startPeriod = 0, limit = { "$gte" = "${limit_8}", "$lte" = "${limit_8}" } }] } } }
+
+[[cleanup]]
+name = "higher profile cleared"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }
+
+[[cleanup]]
+name = "fallback profile cleared"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${fallback_id}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }

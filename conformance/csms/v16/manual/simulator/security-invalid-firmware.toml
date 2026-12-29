@@ -1,0 +1,33 @@
+name = "csms-security-invalid-firmware"
+ocpp_version = "1.6"
+description = "The central system acknowledges a firmware certificate error"
+tags = ["csms-check", "ocpp1.6", "security", "manual", "simulator"]
+
+# A04.FR.03 and L01.FR.02. Use only a simulator that never fetches or installs firmware.
+[[steps]]
+name = "simulate a malformed firmware signing certificate"
+action = "manual_action"
+text = "At the test central system, send the example SignedUpdateFirmware request with a malformed signing certificate to simulator ${station_id}."
+call = "SignedUpdateFirmware"
+match = { requestId = 160125, firmware = { location = "https://firmware.invalid/test.bin", signingCertificate = "Malformed test certificate" } }
+[steps.example]
+requestId = 160125
+[steps.example.firmware]
+location = "https://firmware.invalid/test.bin"
+retrieveDateTime = "2026-01-01T00:00:00Z"
+signingCertificate = "Malformed test certificate"
+signature = "AA=="
+
+[[steps]]
+name = "the station reports the invalid firmware signing certificate"
+action = "expect_call"
+call = "SecurityEventNotification"
+direction = "out"
+match = { type = "InvalidFirmwareSigningCertificate", timestamp = { "$datetime" = true } }
+
+[[steps]]
+name = "signing certificate error acknowledged"
+action = "expect_reply"
+call = "SecurityEventNotification"
+for_last_call = true
+request = { type = "InvalidFirmwareSigningCertificate", timestamp = { "$datetime" = true } }

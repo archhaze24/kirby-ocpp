@@ -1,0 +1,56 @@
+name = "TC_B_100_CS"
+ocpp_version = "2.1"
+description = "Set new NetworkConnectionProfile - Identity and password"
+tags = ["station-check", "ocpp2.1", "security", "basic-auth", "network-profile", "simulator"]
+check_schemas = true
+
+# Run on a fresh profile 2 loopback simulator without persistence.
+# Slot 1 keeps the new profile and its generated password in memory.
+[vars]
+station = "CP-1"
+spare_port = 9001
+request_id = 10001
+
+[[steps]]
+name = "station booted with Basic authentication"
+action = "wait_station"
+station = "${station}"
+booted = true
+authentication = "basic"
+
+[[steps]]
+name = "slot 0 is the only active profile and uses TLS"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" } },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "ActiveNetworkProfile" } },
+  { component = { name = "SecurityCtrlr" }, variable = { name = "SecurityProfile" } },
+] }
+expect_payload = { getVariableResult = { "$size" = 3, "$contains" = [
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" }, attributeStatus = "Accepted", attributeValue = "0" },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "ActiveNetworkProfile" }, attributeStatus = "Accepted", attributeValue = "0" },
+  { component = { name = "SecurityCtrlr" }, variable = { name = "SecurityProfile" }, attributeStatus = "Accepted", attributeValue = "2" },
+] } }
+
+[[steps]]
+name = "save the profile in slot 1"
+action = "call"
+station = "${station}"
+call = "SetNetworkProfile"
+generate_slot_password = true
+payload = { configurationSlot = 1, connectionData = {
+  identity = "${station}", ocppCsmsUrl = "wss://127.0.0.1:${spare_port}/ocpp",
+  ocppInterface = "Any", ocppTransport = "JSON", ocppVersion = "OCPP21",
+  messageTimeout = 47, securityProfile = 2,
+} }
+expect_status = "Accepted"
+
+[[steps]]
+name = "verify the saved profile and password access in all slots"
+action = "check_inventory"
+station = "${station}"
+request_id = "${request_id}"
+report_base = "FullInventory"
+network_slot = { slot = 1, url = "wss://127.0.0.1:${spare_port}/ocpp", identity = "${station}", message_timeout = 47 }

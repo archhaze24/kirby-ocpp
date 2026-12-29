@@ -1,0 +1,42 @@
+name = "TC_A_11_CS"
+ocpp_version = "2.1"
+description = "Update Charging Station Certificate by request of CSMS - Success - Charging Station Certificate"
+tags = ["station-check", "ocpp2.1", "security", "mutual-tls"]
+check_schemas = true
+
+# Use a disposable profile 3 station and a signing CA trusted by the
+# station and the listener. Keep other certificate requests idle.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station booted over mutual TLS"
+action = "wait_station"
+station = "${station}"
+booted = true
+authentication = "mutual_tls"
+signing_ca = true
+
+[[steps]]
+name = "hold the signing request for validation"
+action = "defer_signing"
+station = "${station}"
+
+[[steps]]
+name = "station accepts the certificate trigger"
+action = "call"
+station = "${station}"
+call = "TriggerMessage"
+mark_reply = true
+payload = { requestedMessage = "SignChargingStationCertificate" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "station accepts its certificate and reconnects with that leaf"
+action = "wait_call"
+station = "${station}"
+call = "SignCertificate"
+after = "station accepts the certificate trigger"
+csr = { response = "Accepted", common_name = "${station}", delivery = "reconnected" }
+payload_contains = { csr = { "$type" = "string", "$ne" = "" }, certificateType = { "$or" = [{ "$exists" = false }, "ChargingStationCertificate"] } }
+timeout_ms = 60000

@@ -1,0 +1,43 @@
+name = "TC_M_23_CS"
+ocpp_version = "2.0.1"
+description = "Delete a certificate from a Charging Station - Unable to delete the Charging Station Certificate"
+tags = ["station-check", "ocpp2.0.1", "security", "mutual-tls", "simulator"]
+check_schemas = true
+
+# Use a fresh simulator without persistence on direct loopback. Use a test
+# signing CA trusted by the listener. If the CSMS root store is empty,
+# this check installs the signing root. Discard the simulator after use.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station booted over mutual TLS"
+action = "wait_station"
+station = "${station}"
+booted = true
+authentication = "mutual_tls"
+signing_ca = true
+
+[[steps]]
+name = "hold the signing request for validation"
+action = "defer_signing"
+station = "${station}"
+
+[[steps]]
+name = "station accepts the certificate trigger"
+action = "call"
+station = "${station}"
+call = "TriggerMessage"
+mark_reply = true
+payload = { requestedMessage = "SignChargingStationCertificate" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "station reconnects, lists its certificates and protects the new leaf"
+action = "wait_call"
+station = "${station}"
+call = "SignCertificate"
+after = "station accepts the certificate trigger"
+csr = { response = "Accepted", common_name = "${station}", delivery = "protected_station" }
+payload_contains = { csr = { "$type" = "string", "$ne" = "" }, certificateType = "ChargingStationCertificate" }
+timeout_ms = 60000

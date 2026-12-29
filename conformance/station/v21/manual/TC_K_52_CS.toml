@@ -1,0 +1,68 @@
+name = "TC_K_52_CS"
+ocpp_version = "2.1"
+description = "EMS Control - Set / Update External Charging Limit (not on a transaction) - ChargingStationExternalConstraints in report"
+tags = ["station-check", "ocpp2.1", "manual", "ems"]
+check_schemas = true
+
+# Use an idle station with no profiles. One EMS sets a limit on one EVSE,
+# so the station can report all external constraints in one message.
+# Set limit_6 in rate_unit. Cleanup releases all EMS limits on that EVSE.
+[vars]
+station = "CP-1"
+evse_id = 1
+rate_unit = "A"
+limit_6 = 6.0
+initial_request_id = 5200
+request_id = 5201
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "station has no charging profiles"
+action = "call"
+station = "${station}"
+call = "GetChargingProfiles"
+payload = { requestId = "${initial_request_id}", chargingProfile = {} }
+expect_payload = { status = "NoProfiles" }
+
+[[steps]]
+name = "start of the EMS check recorded"
+action = "set_time"
+var = "started"
+
+[[steps]]
+name = "external limit applied"
+action = "manual_action"
+station = "${station}"
+text = "Use the EMS to limit EVSE ${evse_id} to ${limit_6} ${rate_unit}. Press Enter when the limit takes effect."
+confirm = true
+example = { action = "external_limit", evse = "${evse_id}", limit = { id = 1, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}" }] } }
+
+[[steps]]
+name = "external constraints requested"
+action = "call"
+station = "${station}"
+call = "GetChargingProfiles"
+payload = { requestId = "${request_id}", chargingProfile = { chargingProfilePurpose = "ChargingStationExternalConstraints" } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "station reports the external constraint on the selected EVSE"
+action = "wait_call"
+station = "${station}"
+call = "ReportChargingProfiles"
+after = "external constraints requested"
+payload_contains = { requestId = "${request_id}", evseId = "${evse_id}", tbc = { "$or" = [false, { "$exists" = false }] }, chargingProfile = { "$size" = { "$gt" = 0 }, "$every" = { chargingProfilePurpose = "ChargingStationExternalConstraints" } } }
+timeout_ms = 30000
+
+[[cleanup]]
+name = "external limit released"
+action = "manual_action"
+station = "${station}"
+text = "Remove the EMS limit applied to EVSE ${evse_id} since ${started}. Press Enter when the limit is gone."
+confirm = true
+example = { action = "clear_external_limit", evse = "${evse_id}" }

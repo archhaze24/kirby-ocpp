@@ -1,0 +1,91 @@
+name = "TC_A_12_CSMS"
+ocpp_version = "2.1"
+description = "Update Charging Station Certificate by request of CSMS - Success - V2G Certificate"
+tags = ["csms-check", "ocpp2.1", "security", "manual"]
+
+# A02.FR.11, F06.FR.01. Use a fresh station without persistence and an ISO 15118 test CSMS.
+# Set v2g_root_certificate to the exact public PEM the CSMS installs. Enable automatic signing
+# with that test root or one of its subordinate CAs.
+[vars]
+secc_id = "TEST-SECC"
+country = "US"
+organization = "Test operator"
+
+[[steps]]
+name = "set the SECC ID for the CSR"
+action = "set_variable"
+component = "ISO15118Ctrlr"
+variable = "SeccId"
+value = "${secc_id}"
+
+[[steps]]
+name = "set the country for the CSR"
+action = "set_variable"
+component = "ISO15118Ctrlr"
+variable = "CountryName"
+value = "${country}"
+
+[[steps]]
+name = "set the organization for the CSR"
+action = "set_variable"
+component = "ISO15118Ctrlr"
+variable = "OrganizationName"
+value = "${organization}"
+
+[[steps]]
+name = "install the configured V2G test root"
+action = "manual_action"
+text = "At the CSMS, install the configured V2G test root on station ${station_id}."
+call = "InstallCertificate"
+match = { certificateType = "V2GRootCertificate", certificate = "${v2g_root_certificate}" }
+example = { certificateType = "V2GRootCertificate", certificate = "${v2g_root_certificate}" }
+
+[[steps]]
+name = "the station trusts the V2G test root"
+action = "wait_for"
+condition = { kind = "certificate_installed", certificate_type = "V2GRootCertificate" }
+
+[[steps]]
+name = "keep the CSR pending while the CSMS returns the chain"
+action = "set_variable"
+component = "SecurityCtrlr"
+variable = "CertSigningWaitMinimum"
+value = "600"
+
+[[steps]]
+name = "the CSMS requests a new V2G certificate"
+action = "manual_action"
+text = "At the CSMS, trigger a V2G certificate request on station ${station_id}."
+call = "TriggerMessage"
+match = { requestedMessage = "SignV2GCertificate" }
+example = { requestedMessage = "SignV2GCertificate" }
+
+[[steps]]
+name = "the station sends its V2G CSR"
+action = "expect_call"
+direction = "out"
+call = "SignCertificate"
+match = { certificateType = "V2GCertificate", csr = { "$type" = "string", "$ne" = "" } }
+capture = { csr = "/csr", request_id = "/requestId" }
+
+[[steps]]
+name = "the CSMS accepts this CSR"
+action = "expect_reply"
+call = "SignCertificate"
+for_last_call = true
+request = { certificateType = "V2GCertificate", csr = "${csr}", requestId = "${request_id}" }
+match = { status = "Accepted" }
+
+[[steps]]
+name = "the CSMS returns the signed V2G chain"
+action = "expect_call"
+direction = "in"
+call = "CertificateSigned"
+match = { certificateChain = { "$type" = "string", "$ne" = "" }, certificateType = { "$or" = ["V2GCertificate", { "$exists" = false }] }, requestId = "${request_id}" }
+capture = { chain = "/certificateChain" }
+timeout_ms = 60000
+
+[[steps]]
+name = "the station verifies the requested key and chain before installing the V2G certificate"
+action = "wait_for"
+condition = { kind = "certificate_installed", certificate_type = "V2GCertificate", certificate_chain = "${chain}", csr = "${csr}", root_certificate = "${v2g_root_certificate}" }

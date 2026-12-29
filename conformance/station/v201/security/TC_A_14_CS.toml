@@ -1,0 +1,46 @@
+name = "TC_A_14_CS"
+ocpp_version = "2.0.1"
+description = "Update Charging Station Certificate by request of CSMS - Invalid certificate"
+tags = ["station-check", "ocpp2.0.1", "security", "mutual-tls"]
+check_schemas = true
+
+# Use a disposable station on profile 3. Disable automatic signing and
+# keep other renewals idle until the station reports the rejected chain.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station booted over mutual TLS"
+action = "wait_station"
+station = "${station}"
+booted = true
+authentication = "mutual_tls"
+signing_ca = false
+
+[[steps]]
+name = "station accepts the certificate trigger"
+action = "call"
+station = "${station}"
+call = "TriggerMessage"
+mark_reply = true
+payload = { requestedMessage = "SignChargingStationCertificate" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "station requests a certificate and rejects the invalid chain"
+action = "wait_call"
+station = "${station}"
+call = "SignCertificate"
+after = "station accepts the certificate trigger"
+csr = { response = "Accepted", delivery = "invalid" }
+payload_contains = { csr = { "$type" = "string", "$ne" = "" }, certificateType = { "$or" = [{ "$exists" = false }, "ChargingStationCertificate"] } }
+timeout_ms = 60000
+
+[[steps]]
+name = "station reports the invalid certificate"
+action = "wait_call"
+station = "${station}"
+call = "SecurityEventNotification"
+after = "station requests a certificate and rejects the invalid chain"
+payload_contains = { type = "InvalidChargingStationCertificate", timestamp = { "$datetime" = true } }
+timeout_ms = 30000

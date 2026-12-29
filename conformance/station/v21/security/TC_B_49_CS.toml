@@ -1,0 +1,26 @@
+name = "TC_B_49_CS"
+ocpp_version = "2.1"
+description = "Migrate to new ConnectionProfile - Fallback after NetworkProfileConnectionAttempts per NetworkConfigurationPriority failed - Same CSMS Root"
+tags = ["station-check", "ocpp2.1", "security", "basic-auth", "network-profile", "simulator"]
+check_schemas = true
+
+# Start a fresh simulator for each check with --no-persist and --bootstrap-basic-auth.
+# Use one idle EVSE and profile 2 on loopback at /ocpp. Both paths use the same TLS root.
+# This check overwrites slot 1 and leaves the new priority in place.
+# Use --reconnect-initial-ms 1000. The check sets one attempt per slot
+# and disables jitter and doubling. The listener refuses each path once.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station booted with Basic authentication"
+action = "wait_station"
+station = "${station}"
+booted = true
+authentication = "basic"
+
+[[steps]]
+name = "retry slot 1 after both slots fail and the minimum delay elapses"
+action = "check_profile_switch"
+station = "${station}"
+mode = "cycle"

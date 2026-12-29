@@ -1,0 +1,34 @@
+name = "csms-security-log-idle"
+ocpp_version = "1.6"
+description = "The central system requests and acknowledges the idle log status"
+tags = ["csms-check", "ocpp1.6", "security", "manual"]
+
+# N01.FR.12 and section 5.14. Use a station with no active log upload.
+[[steps]]
+name = "request the log status"
+action = "manual_action"
+text = "At the central system, send ExtendedTriggerMessage for LogStatusNotification to station ${station_id}."
+call = "ExtendedTriggerMessage"
+match = { requestedMessage = "LogStatusNotification" }
+example = { requestedMessage = "LogStatusNotification" }
+
+[[steps]]
+name = "the station accepts the log status request"
+action = "expect_reply"
+call = "ExtendedTriggerMessage"
+for_last_call = true
+match = { status = "Accepted" }
+
+[[steps]]
+name = "the station reports an idle log service"
+action = "expect_call"
+call = "LogStatusNotification"
+direction = "out"
+match = { status = "Idle", requestId = { "$exists" = false } }
+
+[[steps]]
+name = "idle log status acknowledged"
+action = "expect_reply"
+call = "LogStatusNotification"
+for_last_call = true
+request = { status = "Idle", requestId = { "$exists" = false } }

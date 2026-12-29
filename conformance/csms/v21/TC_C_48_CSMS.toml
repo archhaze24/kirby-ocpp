@@ -1,0 +1,113 @@
+name = "TC_C_48_CSMS"
+ocpp_version = "2.1"
+description = "Stop Transaction with a Master Pass - With UI - With UI - Specific transactions"
+tags = ["csms-check", "ocpp2.1", "multi-evse", "variant"]
+
+# valid_token and valid_token2 must be different ISO14443 tokens the CSMS accepts. master_pass_token must be a token
+# the CSMS accepts with the group master_pass_group_id.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+valid_token2 = "C4820002"
+master_pass_token = "PARENTAUTH"
+master_pass_group_id = "PARENTTAG"
+
+# Use --connectors 2 and a station ID the CSMS knows.
+[[steps]]
+name = "configure the master pass group"
+action = "set_variable"
+component = "AuthCtrlr"
+variable = "MasterPassGroupId"
+value = "${master_pass_group_id}"
+
+[[steps]]
+name = "connect EV 1"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "start the transaction on EVSE 1"
+action = "start_tx"
+evse = 1
+id_token = "${valid_token}"
+capture = { tx1 = "/transaction_id" }
+
+[[steps]]
+name = "EVSE 1 is charging"
+action = "wait_for"
+condition = { kind = "charging_state", evse = 1, state = "Charging" }
+
+[[steps]]
+name = "connect EV 2"
+action = "plug"
+evse = 2
+
+[[steps]]
+name = "start the transaction on EVSE 2"
+action = "start_tx"
+evse = 2
+id_token = "${valid_token2}"
+capture = { tx2 = "/transaction_id" }
+
+[[steps]]
+name = "EVSE 2 is charging"
+action = "wait_for"
+condition = { kind = "charging_state", evse = 2, state = "Charging" }
+
+[[steps]]
+name = "present the master pass"
+action = "present_master_pass"
+id_token = "${master_pass_token}"
+
+[[steps]]
+name = "the CSMS accepts the master pass with the master pass group"
+action = "expect_reply"
+call = "Authorize"
+request = { idToken = { idToken = "${master_pass_token}" } }
+match = { idTokenInfo = { status = "Accepted", groupIdToken = { idToken = "${master_pass_group_id}" } } }
+
+[[steps]]
+name = "stop only the transaction on EVSE 1 with the master pass"
+action = "select_master_pass"
+evse = 1
+
+[[steps]]
+name = "the central system accepts the master pass for the transaction on EVSE 1"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Ended", transactionInfo = { transactionId = "${tx1}", stoppedReason = "MasterPass" }, idToken = { idToken = "${master_pass_token}" } }
+match = { idTokenInfo = { status = "Accepted", groupIdToken = { idToken = "${master_pass_group_id}" } } }
+
+[[steps]]
+name = "EVSE 2 is still charging"
+action = "wait_for"
+condition = { kind = "charging_state", evse = 2, state = "Charging" }
+
+[[steps]]
+name = "stop the second transaction"
+action = "stop_tx"
+evse = 2
+
+[[steps]]
+name = "the transaction on EVSE 1 ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "disconnect EV 1"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "the transaction on EVSE 2 ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 2 }
+
+[[steps]]
+name = "disconnect EV 2"
+action = "unplug"
+evse = 2
+
+[[steps]]
+name = "the central system answered every event"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

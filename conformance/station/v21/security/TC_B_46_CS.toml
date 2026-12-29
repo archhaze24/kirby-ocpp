@@ -1,0 +1,26 @@
+name = "TC_B_46_CS"
+ocpp_version = "2.1"
+description = "Migrate to new ConnectionProfile - Fallback mechanism - Same CSMS Root"
+tags = ["station-check", "ocpp2.1", "security", "basic-auth", "network-profile", "simulator"]
+check_schemas = true
+
+# Start a fresh simulator for each check with --no-persist and --bootstrap-basic-auth.
+# Use one idle EVSE and profile 2 on loopback at /ocpp. Both paths use the same TLS root.
+# This check overwrites slot 1 and leaves the new priority in place.
+# The check sets two attempts per slot and leaves that setting in place.
+# The listener drops both upgrade requests on the alternate path.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station booted with Basic authentication"
+action = "wait_station"
+station = "${station}"
+booted = true
+authentication = "basic"
+
+[[steps]]
+name = "fall back to slot 0 after two attempts on slot 1"
+action = "check_profile_switch"
+station = "${station}"
+mode = "fallback"

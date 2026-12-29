@@ -1,0 +1,79 @@
+name = "TC_M_09_CS"
+ocpp_version = "2.1"
+description = "Install CA certificate - AdditionalRootCertificateCheck - Rejected"
+tags = ["station-check", "ocpp2.1", "security", "simulator"]
+check_schemas = true
+
+# Run on a disposable simulator with --no-persist and --additional-root-certificate-check.
+# Use profile 2 or 3. Run seed-csms-root.toml from conformance/setup for this version first
+# to install the public CSMS root from TC_M_01_CS in an empty store.
+# The proposed replacement is the unrelated test root from TC_M_02_CS.
+# Discard the simulator after the check, even if it accepted the replacement.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+bind_calls = true
+
+[[steps]]
+name = "station uses profile 2 or 3 and checks replacement roots"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [
+  { component = { name = "SecurityCtrlr" }, variable = { name = "SecurityProfile" } },
+  { component = { name = "SecurityCtrlr" }, variable = { name = "AdditionalRootCertificateCheck" } },
+] }
+expect_payload = { getVariableResult = { "$size" = 2, "$contains" = [
+  { component = { name = "SecurityCtrlr" }, variable = { name = "SecurityProfile" }, attributeType = { "$or" = [{ "$exists" = false }, "Actual"] }, attributeStatus = "Accepted", attributeValue = { "$in" = ["2", "3"] } },
+  { component = { name = "SecurityCtrlr" }, variable = { name = "AdditionalRootCertificateCheck" }, attributeType = { "$or" = [{ "$exists" = false }, "Actual"] }, attributeStatus = "Accepted", attributeValue = "true" },
+] } }
+
+[[steps]]
+name = "only the original CSMS root is installed"
+action = "call"
+station = "${station}"
+call = "GetInstalledCertificateIds"
+payload = {}
+expect_payload = { status = "Accepted", certificateHashDataChain = [
+  { certificateType = "CSMSRootCertificate", childCertificateHashData = { "$exists" = false }, certificateHashData = {
+    hashAlgorithm = "SHA256",
+    issuerNameHash = "0b184e9b4b172cb71894ec3e8374d9997a8a36caddd3dfeeb7e64b9f53cc001a",
+    issuerKeyHash = "4d3a5125e5251a8547fa0b6f934b5844b7b180c8c815916a1856293126a3d847",
+    serialNumber = "4231d0eda1272de180eb2ed046c31d373e0d3446",
+  } },
+] }
+capture = { original_root_hash = "/certificateHashDataChain/0/certificateHashData" }
+
+[[steps]]
+name = "station rejects the unrelated CSMS root"
+action = "call"
+station = "${station}"
+call = "InstallCertificate"
+payload = { certificateType = "CSMSRootCertificate", certificate = """-----BEGIN CERTIFICATE-----
+MIIBkjCCATigAwIBAgIUWKN0rh3USwqb007a3qDnu6lhF2AwCgYIKoZIzj0EAwIw
+LjEsMCoGA1UEAwwja2lyYnktb2NwcCBjb25mb3JtYW5jZSBtYW51ZmFjdHVyZXIw
+IBcNMjYxMjAxMDczMzM2WhgPMjEyNjExMDcwNzMzMzZaMC4xLDAqBgNVBAMMI2tp
+cmJ5LW9jcHAgY29uZm9ybWFuY2UgbWFudWZhY3R1cmVyMFkwEwYHKoZIzj0CAQYI
+KoZIzj0DAQcDQgAEwQvap0uwusS9H39KWIykEbb+dLyvy+8qsG0JfHecOERrSArJ
+dvM1R32L1dkL7bhJZ374TjfFAHtCXCQBvN+Xy6MyMDAwHQYDVR0OBBYEFLcwZfeQ
+AvG7uqOPJPXBK7xRJTFOMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSAAw
+RQIhAJshjGJ9VwpEeqipZSm2b/o4RcSq6/umtsXZGQSA8rnlAiABfqX5E6MDjQ6O
+uOA2PSwcBBUNm5obDVSnsOZ7pvBIyQ==
+-----END CERTIFICATE-----
+""" }
+expect_status = "Rejected"
+
+[[steps]]
+name = "the original CSMS root remains the only one"
+action = "call"
+station = "${station}"
+call = "GetInstalledCertificateIds"
+payload = {}
+expect_payload = { status = "Accepted", certificateHashDataChain = [
+  { certificateType = "CSMSRootCertificate", childCertificateHashData = { "$exists" = false }, certificateHashData = "${original_root_hash}" },
+] }

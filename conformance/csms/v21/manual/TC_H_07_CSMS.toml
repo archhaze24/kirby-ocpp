@@ -1,0 +1,56 @@
+name = "TC_H_07_CSMS"
+ocpp_version = "2.1"
+description = "Reserve a specific EVSE - Reservation Ended / not used"
+tags = ["csms-check", "ocpp2.1", "manual", "reservation-expiry"]
+
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+token_type = "ISO14443"
+reservation_s = 30
+
+[[steps]]
+name = "the CSMS acknowledges the initial connector status"
+action = "expect_reply"
+call = "StatusNotification"
+request = { evseId = 1, connectorId = 1, connectorStatus = "Available" }
+
+[[steps]]
+name = "choose an expiry time for the example"
+action = "set_time"
+var = "example_expiry"
+offset_s = "${reservation_s}"
+
+[[steps]]
+name = "the CSMS reserves EVSE 1"
+action = "manual_action"
+text = "Reserve EVSE 1 of station ${station_id} for ${valid_token} (type ${token_type}). Omit the connector type. Set the expiry within the next 40 seconds and let the reservation expire."
+call = "ReserveNow"
+match = { evseId = 1, connectorType = { "$exists" = false }, idToken = { idToken = "${valid_token}", type = "${token_type}" }, expiryDateTime = { "$datetime" = true } }
+example = { id = 207, expiryDateTime = "${example_expiry}", evseId = 1, idToken = { idToken = "${valid_token}", type = "${token_type}" } }
+capture = { reservation_id = "/id", expiry = "/expiryDateTime" }
+
+[[steps]]
+name = "the station accepts this reservation"
+action = "expect_reply"
+call = "ReserveNow"
+for_last_call = true
+match = { status = "Accepted" }
+
+[[steps]]
+name = "the CSMS acknowledges the reserved connector"
+action = "expect_reply"
+call = "StatusNotification"
+request = { evseId = 1, connectorId = 1, connectorStatus = "Reserved" }
+
+[[steps]]
+name = "the CSMS acknowledges the expiry of this reservation"
+action = "expect_reply"
+call = "ReservationStatusUpdate"
+request = { reservationId = "${reservation_id}", reservationUpdateStatus = "Expired" }
+timeout_ms = 45000
+
+[[steps]]
+name = "the CSMS acknowledges the available connector at or after expiry"
+action = "expect_reply"
+call = "StatusNotification"
+request = { evseId = 1, connectorId = 1, connectorStatus = "Available", timestamp = { "$gte" = "${expiry}" } }

@@ -1,0 +1,50 @@
+name = "station-security-invalid-firmware"
+ocpp_version = "1.6"
+description = "The simulator rejects an invalid firmware signing certificate and reports it"
+tags = ["station-check", "ocpp1.6", "security", "simulator"]
+check_schemas = true
+
+# L01.FR.02, L01.FR.23, L01.FR.24. Use only an idle simulator that never fetches or installs firmware.
+[vars]
+station = "CP-1"
+request_id = 160124
+# Allow 2 s for the reply, 2 s for the event and 1 s for late status messages.
+firmware_window_ms = 5000
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "reject a malformed signing certificate"
+action = "call"
+station = "${station}"
+call = "SignedUpdateFirmware"
+expect_status = "InvalidCertificate"
+timeout_ms = 2000
+[steps.payload]
+requestId = "${request_id}"
+[steps.payload.firmware]
+location = "https://firmware.invalid/test.bin"
+retrieveDateTime = "2026-01-01T00:00:00Z"
+signingCertificate = "Malformed test certificate"
+signature = "AA=="
+
+[[steps]]
+name = "invalid signing certificate reported"
+action = "wait_call"
+station = "${station}"
+call = "SecurityEventNotification"
+after = "reject a malformed signing certificate"
+payload_contains = { type = "InvalidFirmwareSigningCertificate", timestamp = { "$datetime" = true } }
+timeout_ms = 2000
+
+[[steps]]
+name = "no download started"
+action = "expect_no_call"
+station = "${station}"
+call = "SignedFirmwareStatusNotification"
+after = "reject a malformed signing certificate"
+within_ms = "${firmware_window_ms}"

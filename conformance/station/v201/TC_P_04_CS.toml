@@ -1,0 +1,70 @@
+name = "TC_P_04_CS"
+ocpp_version = "2.0.1"
+description = "Able to receive customData - ChargingProfile"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Use an idle station with Smart Charging and no charging profiles.
+# Set number_phases for the EVSE. For watts, set rate_unit to W and limit_6 to 6000.
+[vars]
+station = "CP-1"
+evse_id = 1
+profile_id = 4004
+request_id = 14004
+duration = 3600
+rate_unit = "A"
+limit_6 = 6.0
+number_phases = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+bind_calls = true
+
+[[steps]]
+name = "check that the station has no charging profiles"
+action = "call"
+station = "${station}"
+call = "GetChargingProfiles"
+payload = { requestId = "${request_id}", chargingProfile = {} }
+expect_status = "NoProfiles"
+
+[[steps]]
+name = "set a TxDefaultProfile with customData"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+expect_status = "Accepted"
+capture = { p04_set_status = "/status" }
+
+[steps.payload]
+evseId = "${evse_id}"
+
+[steps.payload.chargingProfile]
+id = "${profile_id}"
+stackLevel = 0
+chargingProfilePurpose = "TxDefaultProfile"
+chargingProfileKind = "Relative"
+customData = { vendorId = "org.example.vendor", note = "profile" }
+
+[[steps.payload.chargingProfile.chargingSchedule]]
+id = 1
+duration = "${duration}"
+chargingRateUnit = "${rate_unit}"
+
+[[steps.payload.chargingProfile.chargingSchedule.chargingSchedulePeriod]]
+startPeriod = 0
+limit = "${limit_6}"
+numberPhases = "${number_phases}"
+customData = { vendorId = "org.example.vendor", note = "period" }
+
+# Cleanup skips this call unless the station accepted SetChargingProfile.
+[[cleanup]]
+name = "clear the accepted test profile by ID"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id}" }
+expect_status = "${p04_set_status}"

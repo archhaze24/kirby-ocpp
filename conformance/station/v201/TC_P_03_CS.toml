@@ -1,0 +1,76 @@
+name = "TC_P_03_CS"
+ocpp_version = "2.0.1"
+description = "CustomData - Receive custom data"
+tags = ["station-check", "ocpp2.0.1"]
+check_schemas = true
+
+# Use a station with a writable OCPPCommCtrlr.OfflineThreshold.
+# Cleanup restores the original value without customData.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+bind_calls = true
+
+[[steps]]
+name = "read the original OfflineThreshold"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeType = "Actual" }] }
+capture = { p03_original_threshold = "/getVariableResult/0/attributeValue" }
+
+[[steps.expect_payload.getVariableResult]]
+component = { name = "OCPPCommCtrlr", instance = { "$exists" = false }, evse = { "$exists" = false } }
+variable = { name = "OfflineThreshold", instance = { "$exists" = false } }
+attributeStatus = "Accepted"
+attributeType = { "$or" = [{ "$exists" = false }, "Actual"] }
+attributeValue = { "$integer" = { "$gte" = 0 } }
+
+[[steps]]
+name = "set OfflineThreshold to 200 with customData"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { customData = { vendorId = "org.example.vendor", note = "write" }, setVariableData = [
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeType = "Actual", attributeValue = "200", customData = { vendorId = "org.example.vendor", note = "threshold update" } },
+] }
+
+[[steps.expect_payload.setVariableResult]]
+component = { name = "OCPPCommCtrlr", instance = { "$exists" = false }, evse = { "$exists" = false } }
+variable = { name = "OfflineThreshold", instance = { "$exists" = false } }
+attributeStatus = "Accepted"
+attributeType = { "$or" = [{ "$exists" = false }, "Actual"] }
+
+[[steps]]
+name = "read back 200 with customData"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { customData = { vendorId = "org.example.vendor", note = "read" }, getVariableData = [
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeType = "Actual", customData = { vendorId = "org.example.vendor", note = "threshold query" } },
+] }
+
+[[steps.expect_payload.getVariableResult]]
+component = { name = "OCPPCommCtrlr", instance = { "$exists" = false }, evse = { "$exists" = false } }
+variable = { name = "OfflineThreshold", instance = { "$exists" = false } }
+attributeStatus = "Accepted"
+attributeType = { "$or" = [{ "$exists" = false }, "Actual"] }
+attributeValue = "200"
+
+[[cleanup]]
+name = "restore OfflineThreshold"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "OfflineThreshold" }, attributeType = "Actual", attributeValue = "${p03_original_threshold}" }] }
+
+[[cleanup.expect_payload.setVariableResult]]
+component = { name = "OCPPCommCtrlr", instance = { "$exists" = false }, evse = { "$exists" = false } }
+variable = { name = "OfflineThreshold", instance = { "$exists" = false } }
+attributeStatus = "Accepted"
+attributeType = { "$or" = [{ "$exists" = false }, "Actual"] }

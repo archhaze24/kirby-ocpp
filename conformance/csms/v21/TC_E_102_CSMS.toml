@@ -1,0 +1,130 @@
+name = "TC_E_102_CSMS"
+ocpp_version = "2.1"
+description = "Transactions with fixed cost, energy or time - CSMS and CS both specify limits"
+tags = ["csms-check", "ocpp2.1", "configured", "transaction-limit"]
+
+# Use a token the CSMS accepts with no initial limit. Configure a new CSMS
+# policy for the first meter update after it accepts the driver's 6000 Wh.
+# E16.FR.08 rules out raising the limit in the reply to the driver. Set the
+# new 10000 Wh limit only on the later update (E16.FR.02).
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+token_type = "ISO14443"
+
+[[steps]]
+name = "start the transaction when energy flows"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStartPoint"
+value = "EnergyTransfer"
+
+[[steps]]
+name = "end the transaction when energy transfer stops"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStopPoint"
+value = "EnergyTransfer"
+
+[[steps]]
+name = "turn off periodic meter updates"
+action = "set_variable"
+component = "SampledDataCtrlr"
+variable = "TxUpdatedInterval"
+value = "0"
+
+[[steps]]
+name = "connect the EV"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "start charging with the token"
+action = "start_tx"
+evse = 1
+id_token = "${valid_token}"
+type = "${token_type}"
+capture = { transaction_id = "/transaction_id" }
+
+[[steps]]
+name = "the CSMS accepts the token"
+action = "expect_reply"
+call = "Authorize"
+request = { idToken = { idToken = "${valid_token}", type = "${token_type}" } }
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "the CSMS accepts the charging transaction"
+action = "expect_reply"
+call = "TransactionEvent"
+
+[steps.request]
+eventType = "Started"
+triggerReason = "ChargingStateChanged"
+idToken = { idToken = "${valid_token}", type = "${token_type}" }
+evse = { id = 1, connectorId = 1 }
+transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging", transactionLimit = { "$exists" = false } }
+
+[steps.match]
+idTokenInfo.status = "Accepted"
+transactionLimit = { "$exists" = false }
+
+[[steps]]
+name = "set a driver limit of 6000 Wh"
+action = "set_transaction_limit"
+evse = 1
+max_energy_wh = 6000.0
+
+[[steps]]
+name = "the CSMS accepts the driver energy limit without changing it"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Updated", triggerReason = "LimitSet", transactionInfo = { transactionId = "${transaction_id}", transactionLimit = { maxEnergy = { "$gte" = 6000, "$lte" = 6000 } } } }
+match = { transactionLimit = { "$exists" = false } }
+
+[[steps]]
+name = "send a meter update below the driver limit"
+action = "meter"
+evse = 1
+wh_delta = 1
+
+[[steps]]
+name = "the CSMS sets a new limit of 10000 Wh on the meter update"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Updated", triggerReason = "MeterValuePeriodic", transactionInfo = { transactionId = "${transaction_id}", transactionLimit = { "$exists" = false } } }
+match = { transactionLimit = { maxEnergy = { "$gte" = 10000, "$lte" = 10000 } } }
+
+[[steps]]
+name = "the CSMS accepts the new energy limit without repeating it"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Updated", triggerReason = "LimitSet", transactionInfo = { transactionId = "${transaction_id}", transactionLimit = { maxEnergy = { "$gte" = 10000, "$lte" = 10000 } } } }
+match = { transactionLimit = { "$exists" = false } }
+
+[[steps]]
+name = "reach the new energy limit"
+action = "meter"
+evse = 1
+wh_delta = 9999
+
+[[steps]]
+name = "the CSMS acknowledges the end of charging at the energy limit"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Ended", triggerReason = "EnergyLimitReached", transactionInfo = { transactionId = "${transaction_id}" } }
+timeout_ms = 15000
+
+[[steps]]
+name = "unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "no messages remain pending"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

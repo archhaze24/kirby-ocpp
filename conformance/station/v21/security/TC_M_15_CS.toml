@@ -1,0 +1,69 @@
+name = "TC_M_15_CS"
+ocpp_version = "2.1"
+description = "Retrieve certificates from Charging Station - V2GCertificateChain"
+tags = ["station-check", "ocpp2.1", "security", "v2g-certificate", "simulator"]
+check_schemas = true
+
+# Use a disposable simulator with one station-wide SECC. The signing CA
+# file must contain an intermediate CA and its chain to a self-signed root.
+# The renewed V2G certificate stays installed. Discard the simulator after use.
+[vars]
+station = "CP-1"
+secc_id = "TEST-SECC"
+
+[[steps]]
+name = "station booted and the signing CA is ready"
+action = "wait_station"
+station = "${station}"
+booted = true
+bind_calls = true
+signing_ca = true
+
+[[steps]]
+name = "read the original SECC ID"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "ISO15118Ctrlr" }, variable = { name = "SeccId" } }] }
+expect_payload = { getVariableResult = [{ component = { name = "ISO15118Ctrlr" }, variable = { name = "SeccId" }, attributeType = { "$or" = [{ "$exists" = false }, "Actual"] }, attributeStatus = "Accepted" }] }
+capture = { old_secc = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "set the SECC ID for this request"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "ISO15118Ctrlr" }, variable = { name = "SeccId" }, attributeValue = "${secc_id}" }] }
+expect_payload = { setVariableResult = [{ component = { name = "ISO15118Ctrlr" }, variable = { name = "SeccId" }, attributeType = { "$or" = [{ "$exists" = false }, "Actual"] }, attributeStatus = "Accepted" }] }
+
+[[steps]]
+name = "hold the signing request for validation"
+action = "defer_signing"
+station = "${station}"
+
+[[steps]]
+name = "station accepts the V2G certificate trigger"
+action = "call"
+station = "${station}"
+call = "TriggerMessage"
+mark_reply = true
+payload = { requestedMessage = "SignV2GCertificate" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "station lists the new V2G leaf and each intermediate CA"
+action = "wait_call"
+station = "${station}"
+call = "SignCertificate"
+after = "station accepts the V2G certificate trigger"
+csr = { response = "Accepted", common_name = "${secc_id}", delivery = "listed_v2g" }
+payload_contains = { csr = { "$type" = "string", "$ne" = "" }, certificateType = "V2GCertificate" }
+timeout_ms = 60000
+
+[[cleanup]]
+name = "restore the original SECC ID"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "ISO15118Ctrlr" }, variable = { name = "SeccId" }, attributeValue = "${old_secc}" }] }
+expect_payload = { setVariableResult = [{ component = { name = "ISO15118Ctrlr" }, variable = { name = "SeccId" }, attributeType = { "$or" = [{ "$exists" = false }, "Actual"] }, attributeStatus = "Accepted" }] }

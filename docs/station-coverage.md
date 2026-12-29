@@ -6,57 +6,59 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 
 ## Summary
 
+Checked totals include partial checks. See the limits for [2.0.1](OCPP_2.0.1_CONFORMANCE.md#station-checks) and [2.1](OCPP_2.1_CONFORMANCE.md#station-checks).
+
 | Block | 2.0.1 cases | 2.0.1 checked | 2.1 cases | 2.1 checked |
 | --- | --- | --- | --- | --- |
-| [A Security](#a-security) | 16 | 0 | 16 | 0 |
-| [B Provisioning](#b-provisioning) | 48 | 37 | 61 | 41 |
-| [C Authorization](#c-authorization) | 55 | 46 | 78 | 68 |
+| [A Security](#a-security) | 16 | 11 | 16 | 11 |
+| [B Provisioning](#b-provisioning) | 48 | 46 | 61 | 56 |
+| [C Authorization](#c-authorization) | 55 | 48 | 78 | 72 |
 | [D Local authorization list management](#d-local-authorization-list-management) | 9 | 9 | 9 | 9 |
-| [E Transactions](#e-transactions) | 47 | 46 | 61 | 49 |
+| [E Transactions](#e-transactions) | 47 | 46 | 61 | 60 |
 | [F Remote control](#f-remote-control) | 24 | 22 | 25 | 22 |
 | [G Availability](#g-availability) | 21 | 21 | 21 | 21 |
-| [H Reservation](#h-reservation) | 21 | 17 | 21 | 17 |
-| [I Tariff and cost](#i-tariff-and-cost) | 3 | 0 | 25 | 0 |
+| [H Reservation](#h-reservation) | 21 | 21 | 21 | 21 |
+| [I Tariff and cost](#i-tariff-and-cost) | 3 | 3 | 25 | 3 |
 | [J Meter values](#j-meter-values) | 10 | 10 | 10 | 10 |
-| [K Smart charging](#k-smart-charging) | 44 | 28 | 76 | 39 |
+| [K Smart charging](#k-smart-charging) | 44 | 29 | 76 | 46 |
 | [L Firmware management](#l-firmware-management) | 15 | 0 | 15 | 0 |
-| [M ISO 15118 certificate management](#m-iso-15118-certificate-management) | 25 | 14 | 27 | 14 |
+| [M ISO 15118 certificate management](#m-iso-15118-certificate-management) | 25 | 17 | 27 | 18 |
 | [N Diagnostics](#n-diagnostics) | 52 | 0 | 61 | 0 |
 | [O Display message](#o-display-message) | 31 | 0 | 33 | 0 |
-| [P Data transfer](#p-data-transfer) | 3 | 1 | 3 | 1 |
+| [P Data transfer](#p-data-transfer) | 3 | 3 | 3 | 3 |
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 25 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 8 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 3 | 0 |
-| All | 424 | 251 | 578 | 291 |
+| All | 424 | 286 | 578 | 352 |
 
 ## A Security
 
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
-| `TC_A_01_CS` | Basic Authentication - Valid username/password combination | A00.FR.202, A00.FR.203, A00.FR.204, A00.FR.205, A00.FR.301, A00.FR.302, A00.FR.304, B01.FR.01, B01.FR.05, B01.FR.09 | Not checked: Needs the server set up for Basic Authentication or TLS, or a change of security profile; station checks run against a plain WebSocket server. |
-| `TC_A_04_CS` | TLS - server-side certificate - Valid certificate | A00.FR.309, A00.FR.312, A00.FR.313, A00.FR.319, A00.FR.321, A00.FR.412, A00.FR.422 | Not checked: Needs the server set up for Basic Authentication or TLS, or a change of security profile; station checks run against a plain WebSocket server. |
-| `TC_A_05_CS` | TLS - server-side certificate - Invalid certificate | A00.FR.309, A00.FR.310, A00.FR.311, A00.FR.412, A00.FR.413, A00.FR.414 | Not checked: Needs the server set up for Basic Authentication or TLS, or a change of security profile; station checks run against a plain WebSocket server. |
-| `TC_A_06_CS` | TLS - server-side certificate - TLS version too low | A00.FR.314, A00.FR.316, A00.FR.416, A00.FR.417, A00.FR.419 | Not checked: Needs the server set up for Basic Authentication or TLS, or a change of security profile; station checks run against a plain WebSocket server. |
-| `TC_A_07_CS` | TLS - Client-side certificate - valid certificate | A00.FR.401, A00.FR.402, A00.FR.415, A00.FR.416, A00.FR.422, A00.FR.502, A00.FR.503, A00.FR.507, A00.FR.508, A00.FR.511 | Not checked: Needs the server set up for Basic Authentication or TLS, or a change of security profile; station checks run against a plain WebSocket server. |
-| `TC_A_09_CS` | Update Charging Station Password for HTTP Basic Authentication - Accepted | A01.FR.01, A01.FR.11, A01.FR.12, B01.FR.01 | Not checked yet |
-| `TC_A_10_CS` | Update Charging Station Password for HTTP Basic Authentication - Rejected | A01.FR.01, A01.FR.11, A01.FR.12 | Not checked yet |
-| `TC_A_11_CS` | Update Charging Station Certificate by request of CSMS - Success - Charging Station Certificate | A02.FR.02, A02.FR.03, A02.FR.06, A02.FR.08, A02.FR.09, F06.FR.04, F06.FR.05, F06.FR.10 | Not checked yet |
-| `TC_A_12_CS` | Update Charging Station Certificate by request of CSMS - Success - V2G Certificate | A02.FR.02, A02.FR.03, A02.FR.06, A02.FR.13, A02.FR.15, F06.FR.04, F06.FR.05, F06.FR.10 | Not checked yet |
-| `TC_A_14_CS` | Update Charging Station Certificate by request of CSMS - Invalid certificate | A02.FR.07, A03.FR.07 | Not checked yet |
-| `TC_A_15_CS` | Update Charging Station Certificate by request of CSMS - SignCertificateRequest Rejected | use case A02 | Not checked yet |
-| `TC_A_19_CS` | Upgrade Charging Station Security Profile - Accepted | A05.FR.04, A05.FR.05, A05.FR.06 | Not checked: Needs the server set up for Basic Authentication or TLS, or a change of security profile; station checks run against a plain WebSocket server. |
-| `TC_A_20_CS` | Upgrade Charging Station Security Profile - No valid CSMSRootCertificate installed | A05.FR.02 | Not checked: Needs the server set up for Basic Authentication or TLS, or a change of security profile; station checks run against a plain WebSocket server. |
-| `TC_A_21_CS` | Upgrade Charging Station Security Profile - No valid ChargingStationCertificate installed | A05.FR.03 | Not checked: Needs the server set up for Basic Authentication or TLS, or a change of security profile; station checks run against a plain WebSocket server. |
-| `TC_A_22_CS` | Upgrade Charging Station Security Profile - Downgrade security profile - Rejected | B09.FR.04 | Not checked: Needs the server set up for Basic Authentication or TLS, or a change of security profile; station checks run against a plain WebSocket server. |
-| `TC_A_23_CS` | Update Charging Station Certificate by request of CSMS - CertificateSignedRequest Timeout | A02.FR.17, A02.FR.18 | Not checked yet |
+| `TC_A_01_CS` | Basic Authentication - Valid username/password combination | A00.FR.202, A00.FR.203, A00.FR.204, A00.FR.205, A00.FR.301, A00.FR.302, A00.FR.304, B01.FR.01, B01.FR.05, B01.FR.09 | [2.0.1](../conformance/station/v201/security/TC_A_01_CS.toml), [2.1](../conformance/station/v21/security/TC_A_01_CS.toml) |
+| `TC_A_04_CS` | TLS - server-side certificate - Valid certificate | A00.FR.309, A00.FR.312, A00.FR.313, A00.FR.319, A00.FR.321, A00.FR.412, A00.FR.422 | Not checked: The script cannot select and test each required TLS cipher suite separately. |
+| `TC_A_05_CS` | TLS - server-side certificate - Invalid certificate | A00.FR.309, A00.FR.310, A00.FR.311, A00.FR.412, A00.FR.413, A00.FR.414 | Not checked: The script needs to change the TLS settings between connection attempts and verify a failed handshake. |
+| `TC_A_06_CS` | TLS - server-side certificate - TLS version too low | A00.FR.314, A00.FR.316, A00.FR.416, A00.FR.417, A00.FR.419 | Not checked: The script needs to change the TLS settings between connection attempts and verify a failed handshake. |
+| `TC_A_07_CS` | TLS - Client-side certificate - valid certificate | A00.FR.401, A00.FR.402, A00.FR.415, A00.FR.416, A00.FR.422, A00.FR.502, A00.FR.503, A00.FR.507, A00.FR.508, A00.FR.511 | Not checked: The script cannot select and test each required TLS cipher suite separately. |
+| `TC_A_09_CS` | Update Charging Station Password for HTTP Basic Authentication - Accepted | A01.FR.01, A01.FR.11, A01.FR.12, B01.FR.01 | [2.0.1](../conformance/station/v201/security/TC_A_09_CS.toml), [2.1](../conformance/station/v21/security/TC_A_09_CS.toml) |
+| `TC_A_10_CS` | Update Charging Station Password for HTTP Basic Authentication - Rejected | A01.FR.01, A01.FR.11, A01.FR.12 | [2.0.1](../conformance/station/v201/security/TC_A_10_CS.toml), [2.1](../conformance/station/v21/security/TC_A_10_CS.toml) |
+| `TC_A_11_CS` | Update Charging Station Certificate by request of CSMS - Success - Charging Station Certificate | A02.FR.02, A02.FR.03, A02.FR.06, A02.FR.08, A02.FR.09, F06.FR.04, F06.FR.05, F06.FR.10 | [2.0.1](../conformance/station/v201/security/TC_A_11_CS.toml), [2.1](../conformance/station/v21/security/TC_A_11_CS.toml) |
+| `TC_A_12_CS` | Update Charging Station Certificate by request of CSMS - Success - V2G Certificate | A02.FR.02, A02.FR.03, A02.FR.06, A02.FR.13, A02.FR.15, F06.FR.04, F06.FR.05, F06.FR.10 | [2.0.1](../conformance/station/v201/security/TC_A_12_CS.toml), [2.1](../conformance/station/v21/security/TC_A_12_CS.toml) |
+| `TC_A_14_CS` | Update Charging Station Certificate by request of CSMS - Invalid certificate | A02.FR.07, A03.FR.07 | [2.0.1](../conformance/station/v201/security/TC_A_14_CS.toml), [2.1](../conformance/station/v21/security/TC_A_14_CS.toml) |
+| `TC_A_15_CS` | Update Charging Station Certificate by request of CSMS - SignCertificateRequest Rejected | use case A02 | [2.0.1](../conformance/station/v201/security/TC_A_15_CS.toml), [2.1](../conformance/station/v21/security/TC_A_15_CS.toml) |
+| `TC_A_19_CS` | Upgrade Charging Station Security Profile - Accepted | A05.FR.04, A05.FR.05, A05.FR.06 | Not checked: The check needs a listener that changes security profiles during the run and verifies the switch on the next connection. |
+| `TC_A_20_CS` | Upgrade Charging Station Security Profile - No valid CSMSRootCertificate installed | A05.FR.02 | [2.0.1](../conformance/station/v201/security/TC_A_20_CS.toml), [2.1](../conformance/station/v21/security/TC_A_20_CS.toml) |
+| `TC_A_21_CS` | Upgrade Charging Station Security Profile - No valid ChargingStationCertificate installed | A05.FR.03 | [2.0.1](../conformance/station/v201/security/TC_A_21_CS.toml), [2.1](../conformance/station/v21/security/TC_A_21_CS.toml) |
+| `TC_A_22_CS` | Upgrade Charging Station Security Profile - Downgrade security profile - Rejected | B09.FR.04 | [2.0.1](../conformance/station/v201/security/TC_A_22_CS.toml), [2.1](../conformance/station/v21/security/TC_A_22_CS.toml) |
+| `TC_A_23_CS` | Update Charging Station Certificate by request of CSMS - CertificateSignedRequest Timeout | A02.FR.17, A02.FR.18 | [2.0.1](../conformance/station/v201/security/TC_A_23_CS.toml), [2.1](../conformance/station/v21/security/TC_A_23_CS.toml) |
 
 ## B Provisioning
 
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
 | `TC_B_01_CS` | Cold Boot Charging Station - Accepted | B01.FR.01, B01.FR.05, B01.FR.09 | [2.0.1](../conformance/station/v201/TC_B_01_CS.toml), [2.1](../conformance/station/v21/TC_B_01_CS.toml) |
-| `TC_B_02_CS` | Cold Boot Charging Station - Pending | B02.FR.01, B02.FR.02, B02.FR.04, B02.FR.05, B02.FR.06, B02.FR.08, F06.FR.17 | Not checked yet |
-| `TC_B_03_CS` | Cold Boot Charging Station - Rejected | B03.FR.02, B03.FR.04, B03.FR.06 | Not checked yet |
+| `TC_B_02_CS` | Cold Boot Charging Station - Pending | B02.FR.01, B02.FR.02, B02.FR.04, B02.FR.05, B02.FR.06, B02.FR.08, F06.FR.17 | [2.0.1](../conformance/station/v201/boot/TC_B_02_CS.toml), [2.1](../conformance/station/v21/boot/TC_B_02_CS.toml) |
+| `TC_B_03_CS` | Cold Boot Charging Station - Rejected | B03.FR.02, B03.FR.04, B03.FR.06 | [2.0.1](../conformance/station/v201/boot/TC_B_03_CS.toml), [2.1](../conformance/station/v21/boot/TC_B_03_CS.toml) |
 | `TC_B_06_CS` | Get Variables - single value | B06.FR.01, B06.FR.02, B06.FR.03, B06.FR.04, B06.FR.10, B06.FR.11 | [2.0.1](../conformance/station/v201/TC_B_06_CS.toml), [2.1](../conformance/station/v21/TC_B_06_CS.toml) |
 | `TC_B_07_CS` | Get Variables - multiple values | B06.FR.01, B06.FR.02, B06.FR.03, B06.FR.04, B06.FR.10 | [2.0.1](../conformance/station/v201/TC_B_07_CS.toml), [2.1](../conformance/station/v21/TC_B_07_CS.toml) |
 | `TC_B_09_CS` | Set Variables - single value | B05.FR.01, B05.FR.02, B05.FR.03, B05.FR.10, B05.FR.12 | [2.0.1](../conformance/station/v201/TC_B_09_CS.toml), [2.1](../conformance/station/v21/TC_B_09_CS.toml) |
@@ -90,31 +92,31 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_B_39_CS` | Set Variables - Read-only | B05.FR.09 | [2.0.1](../conformance/station/v201/TC_B_39_CS.toml), [2.1](../conformance/station/v21/TC_B_39_CS.toml) |
 | `TC_B_41_CS` | Reset Charging Station - With multiple ongoing transactions - OnIdle | B12.FR.01, B12.FR.03, E07.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_B_41_CS.toml), [2.1](../conformance/station/v21/manual/TC_B_41_CS.toml) |
 | `TC_B_43_CS` | Set new NetworkConnectionProfile - Rejected | B09.FR.02 | [2.0.1](../conformance/station/v201/TC_B_43_CS.toml), [2.1](../conformance/station/v21/TC_B_43_CS.toml) |
-| `TC_B_45_CS` | Migrate to new ConnectionProfile - Success - Same CSMS Root | B09.FR.01, B10.FR.01, B10.FR.04, B10.FR.06 | Not checked yet |
-| `TC_B_46_CS` | Migrate to new ConnectionProfile - Fallback mechanism - Same CSMS Root | B10.FR.03, B10.FR.04 | Not checked yet |
-| `TC_B_47_CS` | Migrate to new ConnectionProfile - Fallback after NetworkProfileConnectionAttempts per NetworkConfigurationPriority failed - New CSMS Root - New CSMS | B10.FR.07, M05.FR.15, M05.FR.16 | Not checked yet |
-| `TC_B_49_CS` | Migrate to new ConnectionProfile - Fallback after NetworkProfileConnectionAttempts per NetworkConfigurationPriority failed - Same CSMS Root | B10.FR.03, B10.FR.07 | Not checked yet |
-| `TC_B_50_CS` | Migrate to new ConnectionProfile - Success - New CSMS Root - New CSMS | M05.FR.13 | Not checked yet |
-| `TC_B_51_CS` | Status change during offline period - > Offline Threshold | B04.FR.01 | Not checked yet |
-| `TC_B_52_CS` | Status change during offline period - < Offline Threshold | B04.FR.02 | Not checked yet |
-| `TC_B_53_CS` | Get Base Report - Test mandatory DM variables via FullInventory | use case B07 | Not checked yet |
+| `TC_B_45_CS` | Migrate to new ConnectionProfile - Success - Same CSMS Root | B09.FR.01, B10.FR.01, B10.FR.04, B10.FR.06 | [2.0.1](../conformance/station/v201/security/TC_B_45_CS.toml), [2.1](../conformance/station/v21/security/TC_B_45_CS.toml) |
+| `TC_B_46_CS` | Migrate to new ConnectionProfile - Fallback mechanism - Same CSMS Root | B10.FR.03, B10.FR.04 | [2.0.1](../conformance/station/v201/security/TC_B_46_CS.toml), [2.1](../conformance/station/v21/security/TC_B_46_CS.toml) |
+| `TC_B_47_CS` | Migrate to new ConnectionProfile - Fallback after NetworkProfileConnectionAttempts per NetworkConfigurationPriority failed - New CSMS Root - New CSMS | B10.FR.07, M05.FR.15, M05.FR.16 | Not checked: The profile check uses a single TLS listener. These cases need a second CSMS with a different root certificate. |
+| `TC_B_49_CS` | Migrate to new ConnectionProfile - Fallback after NetworkProfileConnectionAttempts per NetworkConfigurationPriority failed - Same CSMS Root | B10.FR.03, B10.FR.07 | [2.0.1](../conformance/station/v201/security/TC_B_49_CS.toml), [2.1](../conformance/station/v21/security/TC_B_49_CS.toml) |
+| `TC_B_50_CS` | Migrate to new ConnectionProfile - Success - New CSMS Root - New CSMS | M05.FR.13 | Not checked: The profile check uses a single TLS listener. These cases need a second CSMS with a different root certificate. |
+| `TC_B_51_CS` | Status change during offline period - > Offline Threshold | B04.FR.01 | [2.0.1](../conformance/station/v201/manual/TC_B_51_CS.toml), [2.1](../conformance/station/v21/manual/TC_B_51_CS.toml) |
+| `TC_B_52_CS` | Status change during offline period - < Offline Threshold | B04.FR.02 | [2.0.1](../conformance/station/v201/manual/TC_B_52_CS.toml), [2.1](../conformance/station/v21/manual/TC_B_52_CS.toml) |
+| `TC_B_53_CS` | Get Base Report - Test mandatory DM variables via FullInventory | use case B07 | [2.0.1](../conformance/station/v201/TC_B_53_CS.toml), [2.1](../conformance/station/v21/TC_B_53_CS.toml) |
 | `TC_B_54_CS` | Get Custom Report - with component/variable, but no instance | B08.FR.01, B08.FR.03, B08.FR.04, B08.FR.11, B08.FR.12, B08.FR.14 | [2.0.1](../conformance/station/v201/TC_B_54_CS.toml), [2.1](../conformance/station/v21/TC_B_54_CS.toml) |
 | `TC_B_55_CS` | Get Custom Report - with component/variable/instance | B08.FR.01, B08.FR.03, B08.FR.04, B08.FR.11, B08.FR.12, B08.FR.14 | [2.0.1](../conformance/station/v201/TC_B_55_CS.toml), [2.1](../conformance/station/v21/TC_B_55_CS.toml) |
 | `TC_B_56_CS` | Get Custom Report - with component/variable, but no evseId | B08.FR.01, B08.FR.03, B08.FR.04, B08.FR.11, B08.FR.12, B08.FR.14 | [2.0.1](../conformance/station/v201/TC_B_56_CS.toml), [2.1](../conformance/station/v21/TC_B_56_CS.toml) |
-| `TC_B_57_CS` | Network Reconnection - After connection loss | none named | Not checked yet |
-| `TC_B_100_CS` (2.1 only) | Set new NetworkConnectionProfile - Identity and password | B09.FR.01, B09.FR.08, B09.FR.09, B09.FR.11, B09.FR.12 | Not checked yet |
+| `TC_B_57_CS` | Network Reconnection - After connection loss | none named | [2.0.1](../conformance/station/v201/TC_B_57_CS.toml), [2.1](../conformance/station/v21/TC_B_57_CS.toml) |
+| `TC_B_100_CS` (2.1 only) | Set new NetworkConnectionProfile - Identity and password | B09.FR.01, B09.FR.08, B09.FR.09, B09.FR.11, B09.FR.12 | [2.1](../conformance/station/v21/security/TC_B_100_CS.toml) |
 | `TC_B_101_CS` (2.1 only) | Reset ImmediateAndResume - With Ongoing Transaction - TxResumptionTimeout 0 or <omitted> - Rejected | B13.FR.01 | [2.1](../conformance/station/v21/manual/TC_B_101_CS.toml) |
 | `TC_B_102_CS` (2.1 only) | Reset ImmediateAndResume - With ongoing transaction - Energy Transfer Suspended | B13.FR.03, B13.FR.04, B13.FR.20, B13.FR.23, B13.FR.25, B13.FR.30 | [2.1](../conformance/station/v21/manual/TC_B_102_CS.toml) |
 | `TC_B_103_CS` (2.1 only) | Reset ImmediateAndResume - With Ongoing Transaction - Resuming Energy Transfer | B13.FR.03, B13.FR.04, B13.FR.20, B13.FR.23, B13.FR.24, B13.FR.30 | [2.1](../conformance/station/v21/manual/TC_B_103_CS.toml) |
 | `TC_B_104_CS` (2.1 only) | Reset ImmediateAndResume - Without ongoing transaction | B13.FR.02 | [2.1](../conformance/station/v21/TC_B_104_CS.toml) |
-| `TC_B_105_CS` (2.1 only) | Set new NetworkConnectionProfile - Add new NetworkConfiguration using SetVariables | B09.FR.10, B09.FR.23 | Not checked yet |
-| `TC_B_107_CS` (2.1 only) | Set new NetworkConnectionProfile - Add and remove slot from NetworkConfigurationPriority | B09.FR.20, B09.FR.33, B09.FR.34 | Not checked yet |
-| `TC_B_108_CS` (2.1 only) | Set new NetworkConnectionProfile - Prevent overwriting configured Network Profile slot | B09.FR.22 | Not checked yet |
-| `TC_B_109_CS` (2.1 only) | Set new NetworkConnectionProfile - When changing SecurityCtrlr.Identity/BasicAuthPassword the NetworkProfiles.Identity/BasicAuthPassword must be cleared | B09.FR.16, B09.FR.18, B09.FR.26, B09.FR.27 | Not checked yet |
-| `TC_B_110_CS` (2.1 only) | Set new NetworkConnectionProfile - No security downgrade to profile #1 | B09.FR.31 | Not checked yet |
-| `TC_B_111_CS` (2.1 only) | Set new NetworkConnectionProfile - No security downgrade to profile #1 - DM | B09.FR.32 | Not checked yet |
-| `TC_B_112_CS` (2.1 only) | Set new NetworkConnectionProfile - AllowSecurityDowngrade is false | B09.FR.04 | Not checked yet |
-| `TC_B_113_CS` (2.1 only) | Set new NetworkConnectionProfile - AllowSecurityDowngrade = false - DM | B09.FR.35 | Not checked yet |
+| `TC_B_105_CS` (2.1 only) | Set new NetworkConnectionProfile - Add new NetworkConfiguration using SetVariables | B09.FR.10, B09.FR.23 | [2.1](../conformance/station/v21/security/TC_B_105_CS.toml) |
+| `TC_B_107_CS` (2.1 only) | Set new NetworkConnectionProfile - Add and remove slot from NetworkConfigurationPriority | B09.FR.20, B09.FR.33, B09.FR.34 | [2.1](../conformance/station/v21/security/TC_B_107_CS.toml) |
+| `TC_B_108_CS` (2.1 only) | Set new NetworkConnectionProfile - Prevent overwriting configured Network Profile slot | B09.FR.22 | [2.1](../conformance/station/v21/security/TC_B_108_CS.toml) |
+| `TC_B_109_CS` (2.1 only) | Set new NetworkConnectionProfile - When changing SecurityCtrlr.Identity/BasicAuthPassword the NetworkProfiles.Identity/BasicAuthPassword must be cleared | B09.FR.16, B09.FR.18, B09.FR.26, B09.FR.27 | Not checked: The emulator does not expose SecurityCtrlr.Identity or support switching the active station identity. |
+| `TC_B_110_CS` (2.1 only) | Set new NetworkConnectionProfile - No security downgrade to profile #1 | B09.FR.31 | Not checked: The emulator does not support enabling SecurityCtrlr.AllowSecurityProfileDowngrade. |
+| `TC_B_111_CS` (2.1 only) | Set new NetworkConnectionProfile - No security downgrade to profile #1 - DM | B09.FR.32 | Not checked: The emulator does not support enabling SecurityCtrlr.AllowSecurityProfileDowngrade. |
+| `TC_B_112_CS` (2.1 only) | Set new NetworkConnectionProfile - AllowSecurityDowngrade is false | B09.FR.04 | [2.1](../conformance/station/v21/security/TC_B_112_CS.toml) |
+| `TC_B_113_CS` (2.1 only) | Set new NetworkConnectionProfile - AllowSecurityDowngrade = false - DM | B09.FR.35 | [2.1](../conformance/station/v21/security/TC_B_113_CS.toml) |
 
 ## C Authorization
 
@@ -161,8 +163,8 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_C_44_CS` | Authorization by GroupId - Invalid status with Authorization Cache | C09.FR.02, C09.FR.03, C09.FR.07 | [2.0.1](../conformance/station/v201/manual/TC_C_44_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_44_CS.toml) |
 | `TC_C_45_CS` | Authorization by GroupId - Master pass - Not able to start transaction + groupId | C16.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_C_45_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_45_CS.toml) |
 | `TC_C_46_CS` | Store Authorization Data in the Authorization Cache - AuthCacheLifeTime | C10.FR.08 | [2.0.1](../conformance/station/v201/manual/TC_C_46_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_46_CS.toml) |
-| `TC_C_47_CS` | Stop Transaction with a Master Pass - With UI - All transactions | C16.FR.01 | Not checked yet |
-| `TC_C_48_CS` | Stop Transaction with a Master Pass - With UI - With UI - Specific transactions | C16.FR.01 | Not checked yet |
+| `TC_C_47_CS` | Stop Transaction with a Master Pass - With UI - All transactions | C16.FR.01 | [2.0.1](../conformance/station/v201/manual/TC_C_47_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_47_CS.toml) |
+| `TC_C_48_CS` | Stop Transaction with a Master Pass - With UI - With UI - Specific transactions | C16.FR.01 | [2.0.1](../conformance/station/v201/manual/TC_C_48_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_48_CS.toml) |
 | `TC_C_49_CS` | Stop Transaction with a Master Pass - Without UI | C16.FR.02 | [2.0.1](../conformance/station/v201/manual/TC_C_49_CS.toml), [2.1](../conformance/station/v21/manual/TC_C_49_CS.toml) |
 | `TC_C_50_CS` | Authorization using Contract Certificates 15118 - Online - Local contract certificate validation - Accepted | C07.FR.01, C07.FR.02 | Not checked: Needs an EV that communicates with the station over ISO 15118. |
 | `TC_C_51_CS` | Authorization using Contract Certificates 15118 - Online - Local contract certificate validation - Rejected | C07.FR.01, C07.FR.02 | Not checked: Needs an EV that communicates with the station over ISO 15118. |
@@ -192,8 +194,8 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_C_120_CS` (2.1 only) | Settlement - is rejected or fails - Rejected | C22.FR.01 | [2.1](../conformance/station/v21/manual/TC_C_120_CS.toml) |
 | `TC_C_121_CS` (2.1 only) | Incremental authorization - increasing enabled | C23.FR.01, C23.FR.02 | [2.1](../conformance/station/v21/manual/TC_C_121_CS.toml) |
 | `TC_C_122_CS` (2.1 only) | Incremental authorization - increasing disabled | C23.FR.01, E16.FR.05, E16.FR.06 | [2.1](../conformance/station/v21/manual/TC_C_122_CS.toml) |
-| `TC_C_123_CS` (2.1 only) | Ad hoc payment via stand-alone payment terminal - local cost calculation | C24.FR.03, C24.FR.04 | Not checked yet |
-| `TC_C_124_CS` (2.1 only) | Ad hoc payment via stand-alone payment terminal - central cost calculation | C24.FR.03, C24.FR.04 | Not checked yet |
+| `TC_C_123_CS` (2.1 only) | Ad hoc payment via stand-alone payment terminal - local cost calculation | C24.FR.03, C24.FR.04 | [2.1](../conformance/station/v21/manual/TC_C_123_CS.toml) |
+| `TC_C_124_CS` (2.1 only) | Ad hoc payment via stand-alone payment terminal - central cost calculation | C24.FR.03, C24.FR.04 | [2.1](../conformance/station/v21/manual/TC_C_124_CS.toml) |
 | `TC_C_127_CS` | Ad hoc payment via static or dynamic QR code - no URL parameters | C25.FR.01, C25.FR.26, C25.FR.27, C25.FR.28 | [2.1](../conformance/station/v21/manual/TC_C_127_CS.toml). OCPP 2.0.1 lacks SetDefaultTariff and NotifyWebPaymentStarted. |
 | `TC_C_128_CS` (2.1 only) | Ad hoc payment via static or dynamic QR code - URL parameter maxTime | C25.FR.01, C25.FR.03, C25.FR.04 | [2.1](../conformance/station/v21/manual/TC_C_128_CS.toml) |
 | `TC_C_129_CS` (2.1 only) | Ad hoc payment via static or dynamic QR code - URL parameter maxCost | C25.FR.01, C25.FR.03, C25.FR.06, C25.FR.58 | [2.1](../conformance/station/v21/manual/TC_C_129_CS.toml) |
@@ -265,19 +267,19 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_E_52_CS` | Local start transaction - Authorization first - DisableRemoteAuthorization | C01.FR.02, C01.FR.05 | [2.0.1](../conformance/station/v201/manual/TC_E_52_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_52_CS.toml) |
 | `TC_E_54_CS` | Stop transaction options - EVDisconnected - EV side (not able to charge IEC 61851-1 EV) | E06.FR.02, E06.FR.15 | [2.0.1](../conformance/station/v201/manual/TC_E_54_CS.toml), [2.1](../conformance/station/v21/manual/TC_E_54_CS.toml) |
 | `TC_E_100_CS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS specifies energy limit | E16.FR.02, E16.FR.05, E16.FR.06, E16.FR.08 | [2.1](../conformance/station/v21/manual/TC_E_100_CS.toml) |
-| `TC_E_101_CS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS calculates costs (through CostUpdatedRequest) and CS specifies limit | E16.FR.03, E16.FR.05, E16.FR.06, E16.FR.08, E16.FR.11 | Not checked yet |
-| `TC_E_102_CS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS and CS both specify limits | E16.FR.02, E16.FR.03, E16.FR.04, E16.FR.05, E16.FR.06, E16.FR.08 | Not checked yet |
-| `TC_E_103_CS` (2.1 only) | Transactions with fixed cost, energy or time - CS calculates costs and CSMS specifies limit | E16.FR.02, E16.FR.05, E16.FR.06, E16.FR.08, E16.FR.11 | Not checked yet |
+| `TC_E_101_CS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS calculates costs (through CostUpdatedRequest) and CS specifies limit | E16.FR.03, E16.FR.05, E16.FR.06, E16.FR.08, E16.FR.11 | [2.1](../conformance/station/v21/manual/TC_E_101_CS.toml) |
+| `TC_E_102_CS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS and CS both specify limits | E16.FR.02, E16.FR.03, E16.FR.04, E16.FR.05, E16.FR.06, E16.FR.08 | [2.1](../conformance/station/v21/manual/TC_E_102_CS.toml) |
+| `TC_E_103_CS` (2.1 only) | Transactions with fixed cost, energy or time - CS calculates costs and CSMS specifies limit | E16.FR.02, E16.FR.05, E16.FR.06, E16.FR.08, E16.FR.11 | [2.1](../conformance/station/v21/manual/TC_E_103_CS.toml) |
 | `TC_E_104_CS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS calculates costs (through TransactionEventResponse) and specifies limit | E16.FR.02, E16.FR.05, E16.FR.06, E16.FR.07, E16.FR.08, E16.FR.11 | [2.1](../conformance/station/v21/manual/TC_E_104_CS.toml) |
 | `TC_E_105_CS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS specifies time limit | E16.FR.02, E16.FR.05, E16.FR.06, E16.FR.08, E16.FR.09 | [2.1](../conformance/station/v21/manual/TC_E_105_CS.toml) |
-| `TC_E_106_CS` (2.1 only) | Transactions with fixed cost, energy or time - CS specifies energy limit | E16.FR.01, E16.FR.05, E16.FR.06 | Not checked yet |
-| `TC_E_107_CS` (2.1 only) | Transactions with fixed cost, energy or time - CS specifies time limit | E16.FR.01, E16.FR.05, E16.FR.06 | Not checked yet |
-| `TC_E_108_CS` (2.1 only) | Transactions with fixed cost, energy or time - CS calculates costs and specifies limit | E16.FR.03, E16.FR.05, E16.FR.06 | Not checked yet |
-| `TC_E_112_CS` (2.1 only) | Resuming transaction after interruption - TxResumptionTimeout not expired - TxAllowEnergyTransferResumption is false | E17.FR.01, E17.FR.10, E17.FR.12, E17.FR.14 | Not checked yet |
-| `TC_E_113_CS` (2.1 only) | Resuming transaction after interruption - TxResumptionTimeout not expired - TxAllowEnergyTransferResumption is true | E17.FR.01, E17.FR.10, E17.FR.11, E17.FR.14 | Not checked yet |
-| `TC_E_114_CS` (2.1 only) | Resuming transaction after interruption - Powerloss - TxResumptionTimeout absent | E17.FR.01 | Not checked yet |
-| `TC_E_115_CS` (2.1 only) | Resuming transaction after interruption - Powerloss - TxResumptionTimeout = 0 | E17.FR.01, E17.FR.20, E17.FR.21, E18.FR.22 | Not checked yet |
-| `TC_E_116_CS` (2.1 only) | Resuming transaction after interruption - Powerloss - TxResumptionTimeout expired | E17.FR.01, E17.FR.20, E17.FR.21 | Not checked yet |
+| `TC_E_106_CS` (2.1 only) | Transactions with fixed cost, energy or time - CS specifies energy limit | E16.FR.01, E16.FR.05, E16.FR.06 | [2.1](../conformance/station/v21/manual/TC_E_106_CS.toml) |
+| `TC_E_107_CS` (2.1 only) | Transactions with fixed cost, energy or time - CS specifies time limit | E16.FR.01, E16.FR.05, E16.FR.06 | [2.1](../conformance/station/v21/manual/TC_E_107_CS.toml) |
+| `TC_E_108_CS` (2.1 only) | Transactions with fixed cost, energy or time - CS calculates costs and specifies limit | E16.FR.03, E16.FR.05, E16.FR.06 | [2.1](../conformance/station/v21/manual/TC_E_108_CS.toml) |
+| `TC_E_112_CS` (2.1 only) | Resuming transaction after interruption - TxResumptionTimeout not expired - TxAllowEnergyTransferResumption is false | E17.FR.01, E17.FR.10, E17.FR.12, E17.FR.14 | [2.1](../conformance/station/v21/manual/TC_E_112_CS.toml) |
+| `TC_E_113_CS` (2.1 only) | Resuming transaction after interruption - TxResumptionTimeout not expired - TxAllowEnergyTransferResumption is true | E17.FR.01, E17.FR.10, E17.FR.11, E17.FR.14 | [2.1](../conformance/station/v21/manual/TC_E_113_CS.toml) |
+| `TC_E_114_CS` (2.1 only) | Resuming transaction after interruption - Powerloss - TxResumptionTimeout absent | E17.FR.01 | [2.1](../conformance/station/v21/manual/TC_E_114_CS.toml) |
+| `TC_E_115_CS` (2.1 only) | Resuming transaction after interruption - Powerloss - TxResumptionTimeout = 0 | E17.FR.01, E17.FR.20, E17.FR.21, E18.FR.22 | [2.1](../conformance/station/v21/manual/TC_E_115_CS.toml) |
+| `TC_E_116_CS` (2.1 only) | Resuming transaction after interruption - Powerloss - TxResumptionTimeout expired | E17.FR.01, E17.FR.20, E17.FR.21 | [2.1](../conformance/station/v21/manual/TC_E_116_CS.toml) |
 
 ## F Remote control
 
@@ -298,16 +300,16 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_F_13_CS` | Trigger message - TransactionEvent - Specific EVSE | F06.FR.02, F06.FR.04, F06.FR.05, F06.FR.07, F06.FR.10 | [2.0.1](../conformance/station/v201/manual/TC_F_13_CS.toml), [2.1](../conformance/station/v21/manual/TC_F_13_CS.toml) |
 | `TC_F_14_CS` | Trigger message - TransactionEvent - All EVSE | F06.FR.04, F06.FR.05, F06.FR.07, F06.FR.10, F06.FR.11 | [2.0.1](../conformance/station/v201/manual/TC_F_14_CS.toml), [2.1](../conformance/station/v21/manual/TC_F_14_CS.toml) |
 | `TC_F_15_CS` | Trigger message - LogStatusNotification - Idle | F06.FR.04, F06.FR.05, F06.FR.10, F06.FR.15 | [2.0.1](../conformance/station/v201/TC_F_15_CS.toml), [2.1](../conformance/station/v21/TC_F_15_CS.toml) |
-| `TC_F_16_CS` | Trigger message - LogStatusNotification - Uploading | F06.FR.04, F06.FR.05, F06.FR.10, F06.FR.14 | Not checked yet |
+| `TC_F_16_CS` | Trigger message - LogStatusNotification - Uploading | F06.FR.04, F06.FR.05, F06.FR.10, F06.FR.14 | Not checked: The emulator reports only Idle for triggered log and firmware status requests. These cases need an upload or download in progress. |
 | `TC_F_17_CS` | Trigger message - FirmwareStatusNotification - Specific EVSE not relevant | F06.FR.03, F06.FR.04, F06.FR.05, F06.FR.10 | [2.0.1](../conformance/station/v201/TC_F_17_CS.toml), [2.1](../conformance/station/v21/TC_F_17_CS.toml) |
 | `TC_F_18_CS` | Trigger message - FirmwareStatusNotification - Idle | F06.FR.04, F06.FR.05, F06.FR.10, F06.FR.16, L01.FR.25 | [2.0.1](../conformance/station/v201/TC_F_18_CS.toml), [2.1](../conformance/station/v21/TC_F_18_CS.toml) |
-| `TC_F_19_CS` | Trigger message - FirmwareStatusNotification - Downloading | F06.FR.04, F06.FR.05, F06.FR.10, L01.FR.26 | Not checked yet |
+| `TC_F_19_CS` | Trigger message - FirmwareStatusNotification - Downloading | F06.FR.04, F06.FR.05, F06.FR.10, L01.FR.26 | Not checked: The emulator reports only Idle for triggered log and firmware status requests. These cases need an upload or download in progress. |
 | `TC_F_20_CS` | Trigger message - Heartbeat | F06.FR.04, F06.FR.05, F06.FR.10 | [2.0.1](../conformance/station/v201/TC_F_20_CS.toml), [2.1](../conformance/station/v21/TC_F_20_CS.toml) |
 | `TC_F_23_CS` | Trigger message - StatusNotification - Specific EVSE - Available | F06.FR.02, F06.FR.04, F06.FR.05, F06.FR.10 | [2.0.1](../conformance/station/v201/TC_F_23_CS.toml), [2.1](../conformance/station/v21/TC_F_23_CS.toml) |
 | `TC_F_24_CS` | Trigger message - StatusNotification - Specific EVSE - Occupied | F06.FR.02, F06.FR.04, F06.FR.05, F06.FR.10 | [2.0.1](../conformance/station/v201/manual/TC_F_24_CS.toml), [2.1](../conformance/station/v21/manual/TC_F_24_CS.toml) |
 | `TC_F_26_CS` | Trigger message - BootNotification - Rejected | F06.FR.04, F06.FR.05, F06.FR.17 | [2.0.1](../conformance/station/v201/TC_F_26_CS.toml), [2.1](../conformance/station/v21/TC_F_26_CS.toml) |
 | `TC_F_27_CS` | Trigger message - NotImplemented | F06.FR.08 | [2.0.1](../conformance/station/v201/TC_F_27_CS.toml), [2.1](../conformance/station/v21/TC_F_27_CS.toml) |
-| `TC_F_100_CS` (2.1 only) | Trigger message - CustomTrigger | F06.FR.04, F06.FR.10, F06.FR.18, F06.FR.19 | Not checked yet |
+| `TC_F_100_CS` (2.1 only) | Trigger message - CustomTrigger | F06.FR.04, F06.FR.10, F06.FR.18, F06.FR.19 | Not checked: The emulator returns NotImplemented for CustomTrigger. |
 
 ## G Availability
 
@@ -339,15 +341,15 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
-| `TC_H_01_CS` | Reserve a specific EVSE - Accepted - Valid idToken | H01.FR.15, H03.FR.01, H03.FR.09, H03.FR.10 | Not checked yet |
-| `TC_H_02_CS` | Reserve a specific EVSE - Accepted - Different idToken | H03.FR.01, F01.FR.22 | Not checked yet |
+| `TC_H_01_CS` | Reserve a specific EVSE - Accepted - Valid idToken | H01.FR.15, H03.FR.01, H03.FR.09, H03.FR.10 | [2.0.1](../conformance/station/v201/manual/TC_H_01_CS.toml), [2.1](../conformance/station/v21/manual/TC_H_01_CS.toml) |
+| `TC_H_02_CS` | Reserve a specific EVSE - Accepted - Different idToken | H03.FR.01, F01.FR.22 | [2.0.1](../conformance/station/v201/manual/TC_H_02_CS.toml), [2.1](../conformance/station/v21/manual/TC_H_02_CS.toml) |
 | `TC_H_03_CS` | Reserve a specific EVSE - Occupied - EVSE Reserved | H01.FR.11 | [2.0.1](../conformance/station/v201/TC_H_03_CS.toml), [2.1](../conformance/station/v21/TC_H_03_CS.toml) |
-| `TC_H_04_CS` | Reserve a specific EVSE - Occupied - EVSE Occupied | H01.FR.13 | Not checked yet |
+| `TC_H_04_CS` | Reserve a specific EVSE - Occupied - EVSE Occupied | H01.FR.13 | [2.0.1](../conformance/station/v201/manual/TC_H_04_CS.toml), [2.1](../conformance/station/v21/manual/TC_H_04_CS.toml) |
 | `TC_H_06_CS` | Reserve a specific EVSE - Unavailable | H01.FR.14 | [2.0.1](../conformance/station/v201/TC_H_06_CS.toml), [2.1](../conformance/station/v21/TC_H_06_CS.toml) |
 | `TC_H_07_CS` | Reserve a specific EVSE - Reservation Ended / not used | H04.FR.01, H04.FR.02, H04.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_H_07_CS.toml), [2.1](../conformance/station/v21/manual/TC_H_07_CS.toml) |
 | `TC_H_08_CS` | Reserve an unspecified EVSE - Accepted | H01.FR.04, H01.FR.07, H01.FR.15, H03.FR.03 | [2.0.1](../conformance/station/v201/TC_H_08_CS.toml), [2.1](../conformance/station/v21/TC_H_08_CS.toml) |
 | `TC_H_09_CS` | Reserve an unspecified EVSE - Occupied - EVSE Reserved | H01.FR.11 | [2.0.1](../conformance/station/v201/TC_H_09_CS.toml), [2.1](../conformance/station/v21/TC_H_09_CS.toml) |
-| `TC_H_10_CS` | Reserve an unspecified EVSE - Occupied - EVSE Occupied | H01.FR.13 | Not checked yet |
+| `TC_H_10_CS` | Reserve an unspecified EVSE - Occupied - EVSE Occupied | H01.FR.13 | [2.0.1](../conformance/station/v201/manual/TC_H_10_CS.toml), [2.1](../conformance/station/v21/manual/TC_H_10_CS.toml) |
 | `TC_H_12_CS` | Reserve an unspecified EVSE - Unavailable | H01.FR.14 | [2.0.1](../conformance/station/v201/TC_H_12_CS.toml), [2.1](../conformance/station/v21/TC_H_12_CS.toml) |
 | `TC_H_13_CS` | Reserve an unspecified EVSE - Rejected | H01.FR.19 | [2.0.1](../conformance/station/v201/TC_H_13_CS.toml), [2.1](../conformance/station/v21/TC_H_13_CS.toml) |
 | `TC_H_14_CS` | Reserve an unspecified EVSE - Amount of EVSEs available equals the amount of reservations | H01.FR.20 | [2.0.1](../conformance/station/v201/TC_H_14_CS.toml), [2.1](../conformance/station/v21/TC_H_14_CS.toml) |
@@ -365,9 +367,9 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
-| `TC_I_01_CS` | Show EV Driver running total cost during charging - costUpdatedRequest | I02.FR.02 | Not checked yet |
-| `TC_I_02_CS` | Show EV Driver Final Total Cost After Charging | I03.FR.01, I03.FR.03 | Not checked yet |
-| `TC_I_07_CS` | Show EV Driver running total cost during charging - transactionEventResponse | I02.FR.02 | Not checked yet |
+| `TC_I_01_CS` | Show EV Driver running total cost during charging - costUpdatedRequest | I02.FR.02 | [2.0.1](../conformance/station/v201/manual/TC_I_01_CS.toml), [2.1](../conformance/station/v21/manual/TC_I_01_CS.toml) |
+| `TC_I_02_CS` | Show EV Driver Final Total Cost After Charging | I03.FR.01, I03.FR.03 | [2.0.1](../conformance/station/v201/manual/TC_I_02_CS.toml), [2.1](../conformance/station/v21/manual/TC_I_02_CS.toml) |
+| `TC_I_07_CS` | Show EV Driver running total cost during charging - transactionEventResponse | I02.FR.02 | [2.0.1](../conformance/station/v201/manual/TC_I_07_CS.toml), [2.1](../conformance/station/v21/manual/TC_I_07_CS.toml) |
 | `TC_I_100_CS` (2.1 only) | Set Default Tariff - validFrom | I07.FR.10, I07.FR.20, I07.FR.21, I07.FR.22, I07.FR.23, I09.FR.02, I09.FR.07, I10.FR.01 | Not checked yet |
 | `TC_I_101_CS` (2.1 only) | Set Default Tariff - startTimeOfDay, endTimeOfDay | I07.FR.10, I07.FR.14, I12.FR.02, I12.FR.03, I12.FR.10, I12.FR.16 | Not checked yet |
 | `TC_I_102_CS` (2.1 only) | Set Default Tariff - TariffMaxElements | I07.FR.02, I07.FR.04 | Not checked yet |
@@ -447,7 +449,7 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_K_41_CS` | Get Composite Schedule - Combining chargingProfilePurposes | K08.FR.02, K08.FR.04 | Not checked yet |
 | `TC_K_42_CS` | Get Composite Schedule - chargingRateUnit not supported | K08.FR.07 | [2.0.1](../conformance/station/v201/TC_K_42_CS.toml), [2.1](../conformance/station/v21/TC_K_42_CS.toml) |
 | `TC_K_47_CS` | Get Composite Schedule - Unknown EVSEId | K08.FR.05 | [2.0.1](../conformance/station/v201/TC_K_47_CS.toml), [2.1](../conformance/station/v21/TC_K_47_CS.toml) |
-| `TC_K_52_CS` | EMS Control - Set / Update External Charging Limit (not on a transaction) - ChargingStationExternalConstraints in report | K12.FR.05 | Not checked yet |
+| `TC_K_52_CS` | EMS Control - Set / Update External Charging Limit (not on a transaction) - ChargingStationExternalConstraints in report | K12.FR.05 | [2.0.1](../conformance/station/v201/manual/TC_K_52_CS.toml), [2.1](../conformance/station/v21/manual/TC_K_52_CS.toml) |
 | `TC_K_53_CS` | Charging with load leveling based on High Level Communication - Success | K15.FR.01, K15.FR.06, K15.FR.09, K15.FR.10 | Not checked yet |
 | `TC_K_54_CS` | Charging with load leveling based on High Level Communication - No SASchedule (rejected) | K15.FR.01, K17.FR.04 | Not checked yet |
 | `TC_K_56_CS` | Charging with load leveling based on High Level Communication - Offline | K15.FR.15, K17.FR.15 | Not checked: Needs an EV that communicates with the station over ISO 15118. |
@@ -457,14 +459,14 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_K_100_CS` (2.1 only) | Set Charging Profile - maxOfflineDuration | K01.FR.101, K01.FR.102, K01.FR.103 | Not checked yet |
 | `TC_K_101_CS` (2.1 only) | Set Charging Profile - Change operation mode | K01.FR.110 | Not checked yet |
 | `TC_K_102_CS` (2.1 only) | Set Charging Profile - limitAtSoc | K01.FR.100 | Not checked yet |
-| `TC_K_103_CS` (2.1 only) | Set Charging Profile - Local time - TimeOffset | K01.FR.90 | Not checked yet |
+| `TC_K_103_CS` (2.1 only) | Set Charging Profile - Local time - TimeOffset | K01.FR.90 | Not checked: The emulator omits ClockCtrlr.TimeOffset and TimeZone and rejects schedules with useLocalTime. |
 | `TC_K_104_CS` (2.1 only) | Set Charging Profile - PriorityCharging | K01.FR.70, K01.FR.71 | [2.1](../conformance/station/v21/TC_K_104_CS.toml) |
 | `TC_K_105_CS` (2.1 only) | Set Charging Profile - ChargingStationMaxProfile persistent over reboot | K01.FR.27 | [2.1](../conformance/station/v21/TC_K_105_CS.toml) |
 | `TC_K_106_CS` (2.1 only) | Set Charging Profile - randomizedDelay | K01.FR.92, K01.FR.93 | Not checked yet |
 | `TC_K_107_CS` (2.1 only) | Set Charging Profile - randomizedDelay - validations | K01.FR.95 | [2.1](../conformance/station/v21/TC_K_107_CS.toml) |
 | `TC_K_108_CS` (2.1 only) | Set Charging Profile - randomizedDelay - random for each tx | K01.FR.92, K01.FR.93 | Not checked yet |
-| `TC_K_109_CS` (2.1 only) | EMS Control - Set Charging Profile - MaxExternalConstraintsId | use case K01 | Not checked yet |
-| `TC_K_110_CS` (2.1 only) | EMS Control - Set Charging Profile - MaxExternalConstraintsId - validations | K01.FR.81 | Not checked yet |
+| `TC_K_109_CS` (2.1 only) | EMS Control - Set Charging Profile - MaxExternalConstraintsId | use case K01 | [2.1](../conformance/station/v21/manual/TC_K_109_CS.toml) |
+| `TC_K_110_CS` (2.1 only) | EMS Control - Set Charging Profile - MaxExternalConstraintsId - validations | K01.FR.81 | [2.1](../conformance/station/v21/TC_K_110_CS.toml) |
 | `TC_K_112_CS` (2.1 only) | Get Composite Schedule - randomizedDelay | K08.FR.06 | Not checked yet |
 | `TC_K_113_CS` (2.1 only) | Renegotiating a Charging Schedule ISO 15118-20 - Initiated by CSMS | K16.FR.01, K16.FR.02, K16.FR.04, K16.FR.05, K16.FR.14 | Not checked: Needs an EV that communicates with the station over ISO 15118. |
 | `TC_K_114_CS` (2.1 only) | Renegotiating a Charging Schedule ISO 15118-20 - Initiated by EV | K17.FR.01, K17.FR.06, K17.FR.09, K17.FR.10, K17.FR.18 | Not checked: Needs an EV that communicates with the station over ISO 15118. |
@@ -472,12 +474,12 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_K_116_CS` (2.1 only) | Renegotiating a Charging Schedule ISO 15118-20 - Adjusting charging schedule when energy needs change | K20.FR.01, K20.FR.02, K17.FR.01, K17.FR.06, K17.FR.09, K17.FR.10 | Not checked: Needs an EV that communicates with the station over ISO 15118. |
 | `TC_K_118_CS` (2.1 only) | Priority Charging - Requesting priority charging remotely | K21.FR.01, K21.FR.02, K21.FR.03, K21.FR.04, K21.FR.05, K21.FR.06, K21.FR.07, K21.FR.08, K21.FR.09 | Not checked yet |
 | `TC_K_119_CS` (2.1 only) | Priority Charging - Requesting priority charging locally | K22.FR.01, K22.FR.02, K22.FR.03, K22.FR.04, K22.FR.05 | Not checked yet |
-| `TC_K_120_CS` (2.1 only) | EMS Control - Smart Charging with EMS and LocalGeneration | K27.FR.01, K27.FR.02, K27.FR.03, K27.FR.04, K27.FR.05 | Not checked yet |
-| `TC_K_121_CS` (2.1 only) | Dynamic charging profiles from CSMS - Pull | K28.FR.08, K28.FR.09, K28.FR.10 | Not checked yet |
-| `TC_K_122_CS` (2.1 only) | Dynamic charging profiles from CSMS - Push | K28.FR.05, K28.FR.06, K28.FR.09, K28.FR.13, K28.FR.14 | Not checked yet |
+| `TC_K_120_CS` (2.1 only) | EMS Control - Smart Charging with EMS and LocalGeneration | K27.FR.01, K27.FR.02, K27.FR.03, K27.FR.04, K27.FR.05 | [2.1](../conformance/station/v21/manual/TC_K_120_CS.toml) |
+| `TC_K_121_CS` (2.1 only) | Dynamic charging profiles from CSMS - Pull | K28.FR.08, K28.FR.09, K28.FR.10 | [2.1](../conformance/station/v21/TC_K_121_CS.toml) |
+| `TC_K_122_CS` (2.1 only) | Dynamic charging profiles from CSMS - Push | K28.FR.05, K28.FR.06, K28.FR.09, K28.FR.13, K28.FR.14 | [2.1](../conformance/station/v21/TC_K_122_CS.toml) |
 | `TC_K_123_CS` (2.1 only) | Dynamic charging profiles from CSMS - validations | K28.FR.01, K28.FR.02, K28.FR.03, K28.FR.04, K28.FR.11 | [2.1](../conformance/station/v21/TC_K_123_CS.toml) |
-| `TC_K_124_CS` (2.1 only) | Dynamic charging profiles by external system - No Dynamic charging profile configured | K29.FR.01, K29.FR.02, K29.FR.04, K29.FR.05, K29.FR.06, K11.FR.06 | Not checked yet |
-| `TC_K_125_CS` (2.1 only) | Dynamic charging profiles by external system - Dynamic charging profile configured | K29.FR.01, K29.FR.02, K29.FR.03, K29.FR.05, K29.FR.06 | Not checked yet |
+| `TC_K_124_CS` (2.1 only) | Dynamic charging profiles by external system - No Dynamic charging profile configured | K29.FR.01, K29.FR.02, K29.FR.04, K29.FR.05, K29.FR.06, K11.FR.06 | [2.1](../conformance/station/v21/manual/TC_K_124_CS.toml) |
+| `TC_K_125_CS` (2.1 only) | Dynamic charging profiles by external system - Dynamic charging profile configured | K29.FR.01, K29.FR.02, K29.FR.03, K29.FR.05, K29.FR.06 | Not checked: Part 6 expects ExternalSetpoint and ExternalLimits on a ChargingStationMaxProfile. K01.FR.111 and K01.FR.114 require rejection. K29.FR.03 applies those updates to TxProfile or TxDefaultProfile. |
 | `TC_K_129_CS` (2.1 only) | Set Charging Profile - PriorityCharging persistent over reboot | K01.FR.27 | [2.1](../conformance/station/v21/TC_K_129_CS.toml) |
 | `TC_K_130_CS` (2.1 only) | Set Charging Profile - PriorityCharging unsupported | K01.FR.120 | [2.1](../conformance/station/v21/TC_K_130_CS.toml) |
 | `TC_K_131_CS` (2.1 only) | Set Charging Profile - LocalGeneration unsupported | K01.FR.120 | [2.1](../conformance/station/v21/TC_K_131_CS.toml) |
@@ -485,27 +487,27 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_K_133_CS` (2.1 only) | Set Charging Profile - RandomizedDelay unsupported | K01.FR.124 | [2.1](../conformance/station/v21/TC_K_133_CS.toml) |
 | `TC_K_134_CS` (2.1 only) | Set Charging Profile - LimitAtSoC unsupported | K01.FR.125 | [2.1](../conformance/station/v21/TC_K_134_CS.toml) |
 | `TC_K_135_CS` (2.1 only) | Idle operationMode - Set Charging Profile - EvseSleep unsupported | K01.FR.126 | [2.1](../conformance/station/v21/TC_K_135_CS.toml) |
-| `TC_K_136_CS` (2.1 only) | Set Charging Profile - Local time - TimeZone | K01.FR.90 | Not checked yet |
+| `TC_K_136_CS` (2.1 only) | Set Charging Profile - Local time - TimeZone | K01.FR.90 | Not checked: The emulator omits ClockCtrlr.TimeOffset and TimeZone and rejects schedules with useLocalTime. |
 
 ## L Firmware management
 
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
-| `TC_L_01_CS` | Secure Firmware Update - Installation successful | L01.FR.01, L01.FR.04, L01.FR.05, L01.FR.09, L01.FR.10, L01.FR.12, L01.FR.13, L01.FR.15, L01.FR.20, L01.FR.21 | Not checked yet |
-| `TC_L_02_CS` | Secure Firmware Update - InstallScheduled | L01.FR.01, L01.FR.04, L01.FR.05, L01.FR.09, L01.FR.10, L01.FR.12, L01.FR.15, L01.FR.16, L01.FR.20, L01.FR.21 | Not checked yet |
-| `TC_L_03_CS` | Secure Firmware Update - DownloadScheduled | L01.FR.01, L01.FR.04, L01.FR.05, L01.FR.09, L01.FR.10, L01.FR.12, L01.FR.13, L01.FR.15, L01.FR.20, L01.FR.21 | Not checked yet |
-| `TC_L_05_CS` | Secure Firmware Update - InvalidCertificate | L01.FR.01, L01.FR.02, L01.FR.10, L01.FR.20, L01.FR.21, L01.FR.22 | Not checked yet |
-| `TC_L_06_CS` | Secure Firmware Update - InvalidSignature | L01.FR.01, L01.FR.03, L01.FR.04, L01.FR.10, L01.FR.20 | Not checked yet |
-| `TC_L_07_CS` | Secure Firmware Update - DownloadFailed | L01.FR.01, L01.FR.10, L01.FR.20 | Not checked yet |
-| `TC_L_08_CS` | Secure Firmware Update - InstallVerificationFailed or InstallationFailed | L01.FR.01, L01.FR.10, L01.FR.12, L01.FR.20 | Not checked yet |
-| `TC_L_10_CS` | Secure Firmware Update - AcceptedCanceled | L01.FR.01, L01.FR.10, L01.FR.20, L01.FR.24 | Not checked yet |
-| `TC_L_11_CS` | Secure Firmware Update - Unable to cancel | L01.FR.01, L01.FR.10, L01.FR.20, L01.FR.27 | Not checked yet |
-| `TC_L_12_CS` | Secure Firmware Update - Unable to download/install firmware with ongoing transaction - AllowNewSessionsPendingFirmwareUpdate is true | L01.FR.01, L01.FR.06, L01.FR.07, L01.FR.10, L01.FR.20 | Not checked yet |
-| `TC_L_13_CS` | Secure Firmware Update - Unable to download/install firmware with ongoing transaction - AllowNewSessionsPendingFirmwareUpdate is false | L01.FR.01, L01.FR.06, L01.FR.07, L01.FR.10, L01.FR.20 | Not checked yet |
-| `TC_L_14_CS` | Secure Firmware Update - Unable to install and activate firmware with ongoing transaction - AllowNewSessionsPendingFirmwareUpdate is true | L01.FR.01, L01.FR.06, L01.FR.07, L01.FR.10, L01.FR.20 | Not checked yet |
-| `TC_L_15_CS` | Secure Firmware Update - Unable to install and activate firmware with ongoing transaction - AllowNewSessionsPendingFirmwareUpdate is false | L01.FR.01, L01.FR.06, L01.FR.07, L01.FR.10, L01.FR.20 | Not checked yet |
-| `TC_L_16_CS` | Secure Firmware Update - Able to update firmware with ongoing transaction | L01.FR.01, L01.FR.06, L01.FR.10, L01.FR.20 | Not checked yet |
-| `TC_L_18_CS` | Secure Firmware Update - Missing firmware signing certificate and signature | use case L01 | Not checked yet |
+| `TC_L_01_CS` | Secure Firmware Update - Installation successful | L01.FR.01, L01.FR.04, L01.FR.05, L01.FR.09, L01.FR.10, L01.FR.12, L01.FR.13, L01.FR.15, L01.FR.20, L01.FR.21 | Not checked: The emulator does not implement UpdateFirmware. |
+| `TC_L_02_CS` | Secure Firmware Update - InstallScheduled | L01.FR.01, L01.FR.04, L01.FR.05, L01.FR.09, L01.FR.10, L01.FR.12, L01.FR.15, L01.FR.16, L01.FR.20, L01.FR.21 | Not checked: The emulator does not implement UpdateFirmware. |
+| `TC_L_03_CS` | Secure Firmware Update - DownloadScheduled | L01.FR.01, L01.FR.04, L01.FR.05, L01.FR.09, L01.FR.10, L01.FR.12, L01.FR.13, L01.FR.15, L01.FR.20, L01.FR.21 | Not checked: The emulator does not implement UpdateFirmware. |
+| `TC_L_05_CS` | Secure Firmware Update - InvalidCertificate | L01.FR.01, L01.FR.02, L01.FR.10, L01.FR.20, L01.FR.21, L01.FR.22 | Not checked: The emulator does not implement UpdateFirmware. |
+| `TC_L_06_CS` | Secure Firmware Update - InvalidSignature | L01.FR.01, L01.FR.03, L01.FR.04, L01.FR.10, L01.FR.20 | Not checked: The emulator does not implement UpdateFirmware. |
+| `TC_L_07_CS` | Secure Firmware Update - DownloadFailed | L01.FR.01, L01.FR.10, L01.FR.20 | Not checked: The emulator does not implement UpdateFirmware. |
+| `TC_L_08_CS` | Secure Firmware Update - InstallVerificationFailed or InstallationFailed | L01.FR.01, L01.FR.10, L01.FR.12, L01.FR.20 | Not checked: The emulator does not implement UpdateFirmware. |
+| `TC_L_10_CS` | Secure Firmware Update - AcceptedCanceled | L01.FR.01, L01.FR.10, L01.FR.20, L01.FR.24 | Not checked: The emulator does not implement UpdateFirmware. |
+| `TC_L_11_CS` | Secure Firmware Update - Unable to cancel | L01.FR.01, L01.FR.10, L01.FR.20, L01.FR.27 | Not checked: The emulator does not implement UpdateFirmware. |
+| `TC_L_12_CS` | Secure Firmware Update - Unable to download/install firmware with ongoing transaction - AllowNewSessionsPendingFirmwareUpdate is true | L01.FR.01, L01.FR.06, L01.FR.07, L01.FR.10, L01.FR.20 | Not checked: The emulator does not implement UpdateFirmware. |
+| `TC_L_13_CS` | Secure Firmware Update - Unable to download/install firmware with ongoing transaction - AllowNewSessionsPendingFirmwareUpdate is false | L01.FR.01, L01.FR.06, L01.FR.07, L01.FR.10, L01.FR.20 | Not checked: The emulator does not implement UpdateFirmware. |
+| `TC_L_14_CS` | Secure Firmware Update - Unable to install and activate firmware with ongoing transaction - AllowNewSessionsPendingFirmwareUpdate is true | L01.FR.01, L01.FR.06, L01.FR.07, L01.FR.10, L01.FR.20 | Not checked: The emulator does not implement UpdateFirmware. |
+| `TC_L_15_CS` | Secure Firmware Update - Unable to install and activate firmware with ongoing transaction - AllowNewSessionsPendingFirmwareUpdate is false | L01.FR.01, L01.FR.06, L01.FR.07, L01.FR.10, L01.FR.20 | Not checked: The emulator does not implement UpdateFirmware. |
+| `TC_L_16_CS` | Secure Firmware Update - Able to update firmware with ongoing transaction | L01.FR.01, L01.FR.06, L01.FR.10, L01.FR.20 | Not checked: The emulator does not implement UpdateFirmware. |
+| `TC_L_18_CS` | Secure Firmware Update - Missing firmware signing certificate and signature | use case L01 | Not checked: The emulator does not implement UpdateFirmware. |
 
 ## M ISO 15118 certificate management
 
@@ -516,140 +518,140 @@ This page is generated from [`conformance/station/test-cases.toml`](../conforman
 | `TC_M_03_CS` | Install CA certificate - V2GRootCertificate | M05.FR.01, M05.FR.02 | [2.0.1](../conformance/station/v201/TC_M_03_CS.toml), [2.1](../conformance/station/v21/TC_M_03_CS.toml) |
 | `TC_M_04_CS` | Install CA certificate - MORootCertificate | M05.FR.01, M05.FR.02 | [2.0.1](../conformance/station/v201/TC_M_04_CS.toml), [2.1](../conformance/station/v21/TC_M_04_CS.toml) |
 | `TC_M_07_CS` | Install CA certificate - Rejected - Certificate invalid | M05.FR.01, M05.FR.07 | [2.0.1](../conformance/station/v201/TC_M_07_CS.toml), [2.1](../conformance/station/v21/TC_M_07_CS.toml) |
-| `TC_M_09_CS` | Install CA certificate - AdditionalRootCertificateCheck - Rejected | M05.FR.10, M05.FR.11 | Not checked yet |
+| `TC_M_09_CS` | Install CA certificate - AdditionalRootCertificateCheck - Rejected | M05.FR.10, M05.FR.11 | [2.0.1](../conformance/station/v201/security/TC_M_09_CS.toml), [2.1](../conformance/station/v21/security/TC_M_09_CS.toml) |
 | `TC_M_12_CS` | Retrieve certificates from Charging Station - CSMSRootCertificate | M03.FR.01, M03.FR.03, M03.FR.04 | [2.0.1](../conformance/station/v201/TC_M_12_CS.toml), [2.1](../conformance/station/v21/TC_M_12_CS.toml) |
 | `TC_M_13_CS` | Retrieve certificates from Charging Station - ManufacturerRootCertificate | M03.FR.01, M03.FR.03, M03.FR.04 | [2.0.1](../conformance/station/v201/TC_M_13_CS.toml), [2.1](../conformance/station/v21/TC_M_13_CS.toml) |
 | `TC_M_14_CS` | Retrieve certificates from Charging Station - V2GRootCertificate | M03.FR.01, M03.FR.03, M03.FR.04 | [2.0.1](../conformance/station/v201/TC_M_14_CS.toml), [2.1](../conformance/station/v21/TC_M_14_CS.toml) |
-| `TC_M_15_CS` | Retrieve certificates from Charging Station - V2GCertificateChain | M03.FR.01, M03.FR.03, M03.FR.04, M03.FR.05 | Not checked yet |
+| `TC_M_15_CS` | Retrieve certificates from Charging Station - V2GCertificateChain | M03.FR.01, M03.FR.03, M03.FR.04, M03.FR.05 | [2.0.1](../conformance/station/v201/security/TC_M_15_CS.toml), [2.1](../conformance/station/v21/security/TC_M_15_CS.toml) |
 | `TC_M_16_CS` | Retrieve certificates from Charging Station - MORootCertificate | M03.FR.01, M03.FR.03, M03.FR.04 | [2.0.1](../conformance/station/v201/TC_M_16_CS.toml), [2.1](../conformance/station/v21/TC_M_16_CS.toml) |
 | `TC_M_17_CS` | Retrieve certificates from Charging Station - CSMSRootCertificate & ManufacturerRootCertificate | M03.FR.01, M03.FR.03, M03.FR.04 | [2.0.1](../conformance/station/v201/TC_M_17_CS.toml), [2.1](../conformance/station/v21/TC_M_17_CS.toml) |
 | `TC_M_18_CS` | Retrieve certificates from Charging Station - All certificateTypes | M03.FR.01, M03.FR.03, M03.FR.04 | [2.0.1](../conformance/station/v201/TC_M_18_CS.toml), [2.1](../conformance/station/v21/TC_M_18_CS.toml) |
 | `TC_M_19_CS` | Retrieve certificates from Charging Station - No matching certificate found | M03.FR.01, M03.FR.02 | [2.0.1](../conformance/station/v201/TC_M_19_CS.toml), [2.1](../conformance/station/v21/TC_M_19_CS.toml) |
 | `TC_M_20_CS` | Delete a certificate from a Charging Station - Success | M04.FR.01, M04.FR.02 | [2.0.1](../conformance/station/v201/TC_M_20_CS.toml), [2.1](../conformance/station/v21/TC_M_20_CS.toml) |
 | `TC_M_22_CS` | Delete a certificate from a Charging Station - No matching certificate found | M04.FR.01, M04.FR.04 | [2.0.1](../conformance/station/v201/TC_M_22_CS.toml), [2.1](../conformance/station/v21/TC_M_22_CS.toml) |
-| `TC_M_23_CS` | Delete a certificate from a Charging Station - Unable to delete the Charging Station Certificate | M04.FR.01, M04.FR.06 | Not checked yet |
-| `TC_M_24_CS` | Get Charging Station Certificate status - Success | M06.FR.06, M06.FR.07 | Not checked yet |
-| `TC_M_25_CS` | Get Charging Station Certificate status - Rejected | M06.FR.04 | Not checked yet |
+| `TC_M_23_CS` | Delete a certificate from a Charging Station - Unable to delete the Charging Station Certificate | M04.FR.01, M04.FR.06 | [2.0.1](../conformance/station/v201/security/TC_M_23_CS.toml), [2.1](../conformance/station/v21/security/TC_M_23_CS.toml) |
+| `TC_M_24_CS` | Get Charging Station Certificate status - Success | M06.FR.06, M06.FR.07 | Not checked: The built-in signing CA does not add an OCSP responder URL to the V2G leaf certificate. |
+| `TC_M_25_CS` | Get Charging Station Certificate status - Rejected | M06.FR.04 | Not checked: The built-in signing CA does not add an OCSP responder URL to the V2G leaf certificate. |
 | `TC_M_26_CS` | Certificate Installation EV - Success | M01.FR.01 | Not checked: Needs an EV that communicates with the station over ISO 15118. |
 | `TC_M_27_CS` | Certificate Installation EV - Failed | M01.FR.01, M01.FR.02 | Not checked: Needs an EV that communicates with the station over ISO 15118. |
 | `TC_M_28_CS` | Certificate Update EV - Success | M02.FR.01 | Not checked: Needs an EV that communicates with the station over ISO 15118. |
 | `TC_M_29_CS` | Certificate Update EV - Failed | M02.FR.01 | Not checked: Needs an EV that communicates with the station over ISO 15118. |
-| `TC_M_30_CS` | Install CA certificate - AdditionalRootCertificateCheck - Reconnect using new CSMS Root - Success | M05.FR.13 | Not checked: Needs the server set up for Basic Authentication or TLS, or a change of security profile; station checks run against a plain WebSocket server. |
-| `TC_M_31_CS` | Install CA certificate - AdditionalRootCertificateCheck - Reconnect using new CSMS Root - Fallback mechanism | M05.FR.14 | Not checked: Needs the server set up for Basic Authentication or TLS, or a change of security profile; station checks run against a plain WebSocket server. |
+| `TC_M_30_CS` | Install CA certificate - AdditionalRootCertificateCheck - Reconnect using new CSMS Root - Success | M05.FR.13 | Not checked: The script cannot change the certificate chain during the run. |
+| `TC_M_31_CS` | Install CA certificate - AdditionalRootCertificateCheck - Reconnect using new CSMS Root - Fallback mechanism | M05.FR.14 | Not checked: The script cannot change the certificate chain during the run. |
 | `TC_M_100_CS` (2.1 only) | Certificate Installation EV - ISO 15118-20 - Success | M01.FR.01, M01.FR.04 | Not checked: Needs an EV that communicates with the station over ISO 15118. |
-| `TC_M_101_CS` (2.1 only) | Install CA certificate - OEMRootCertificate | M05.FR.01, M05.FR.02 | Not checked yet |
+| `TC_M_101_CS` (2.1 only) | Install CA certificate - OEMRootCertificate | M05.FR.01, M05.FR.02 | [2.1](../conformance/station/v21/security/TC_M_101_CS.toml) |
 
 ## N Diagnostics
 
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
-| `TC_N_01_CS` | Get Monitoring Report - with monitoringCriteria | N02.FR.01, N02.FR.03, N02.FR.04, N02.FR.05, N02.FR.06, N02.FR.09, N02.FR.12, N02.FR.13, N02.FR.14, N02.FR.22 | Not checked yet |
-| `TC_N_02_CS` | Get Monitoring Report - with component/variable | N02.FR.01, N02.FR.03, N02.FR.04, N02.FR.05, N02.FR.08, N02.FR.09 | Not checked yet |
-| `TC_N_03_CS` | Get Monitoring Report - with component criteria and component/variable | N02.FR.01, N02.FR.03, N02.FR.04, N02.FR.05, N02.FR.09, N02.FR.10, N02.FR.13 | Not checked yet |
-| `TC_N_04_CS` | Get Monitoring Report - for unknown component criteria | N02.FR.02 | Not checked yet |
-| `TC_N_05_CS` | Set Monitoring Base - success | N03.FR.01, N03.FR.03, N03.FR.04, N03.FR.05 | Not checked yet |
-| `TC_N_06_CS` | Set Monitoring Base - test removal custom monitors | N03.FR.01, N03.FR.05 | Not checked yet |
-| `TC_N_07_CS` | Set Monitoring Base - for unknown base type | N03.FR.02 | Not checked yet |
-| `TC_N_08_CS` | Set Variable Monitoring - one setMonitoringData element | N04.FR.01, N04.FR.02, N04.FR.08, N04.FR.11 | Not checked yet |
-| `TC_N_09_CS` | Set Variable Monitoring - Multiple elements on different component and variable | N04.FR.01, N04.FR.02, N04.FR.08, N04.FR.11 | Not checked yet |
-| `TC_N_10_CS` | Set Variable Monitoring - Multiple monitors on the same component and variable | N04.FR.01, N04.FR.02, N04.FR.08, N04.FR.11 | Not checked yet |
-| `TC_N_11_CS` | Set Variable Monitoring - Unknown component | N04.FR.03 | Not checked yet |
-| `TC_N_12_CS` | Set Variable Monitoring - Value out of range - Delta monitor | N04.FR.14 | Not checked yet |
-| `TC_N_13_CS` | Set Variable Monitoring - Value out of range - Threshold monitor | N04.FR.06 | Not checked yet |
-| `TC_N_15_CS` | Set Variable Monitoring - Duplicate Variable type/severity combination | N04.FR.10 | Not checked yet |
-| `TC_N_16_CS` | Set Monitoring Level - Success | N05.FR.01, N05.FR.03 | Not checked yet |
-| `TC_N_17_CS` | Set Monitoring Level - Out of range | N05.FR.02 | Not checked yet |
-| `TC_N_18_CS` | Clear Monitoring - Success | N06.FR.01, N06.FR.05 | Not checked yet |
-| `TC_N_19_CS` | Clear Monitoring - Not found | N06.FR.02 | Not checked yet |
-| `TC_N_20_CS` | Alert Event - Threshold value exceeded | N07.FR.06, N07.FR.07, N07.FR.16, N07.FR.17 | Not checked yet |
-| `TC_N_21_CS` | Alert Event - Caused by hardwired trigger | use case N07 | Not checked yet |
-| `TC_N_22_CS` | Offline Notification - OfflineMonitoringEventQueuingSeverity set equal or lower than severityLevel of the monitor | N07.FR.04 | Not checked yet |
-| `TC_N_23_CS` | Offline Notification - OfflineMonitoringEventQueuingSeverity set higher than severityLevel of the monitor | N07.FR.04 | Not checked yet |
-| `TC_N_24_CS` | Set Variable Monitoring - Periodic event | N04.FR.01, N04.FR.08, N08.FR.05, N08.FR.06 | Not checked yet |
-| `TC_N_25_CS` | Retrieve Log Information - Diagnostics Log - Success | N01.FR.01, N01.FR.02, N01.FR.04, N01.FR.07, N01.FR.08, N01.FR.09, N01.FR.13 | Not checked yet |
-| `TC_N_26_CS` | Retrieve Log Information - Diagnostics Log - Upload failed | N01.FR.01, N01.FR.02, N01.FR.04, N01.FR.07, N01.FR.08, N01.FR.10, N01.FR.13 | Not checked yet |
-| `TC_N_27_CS` | Get Customer Information - Accepted + data | N09.FR.02, N09.FR.05 | Not checked yet |
-| `TC_N_28_CS` | Get Customer Information - Accepted + no data | N09.FR.02, N09.FR.06 | Not checked yet |
-| `TC_N_29_CS` | Get Customer Information - Not Accepted | N09.FR.03 | Not checked yet |
-| `TC_N_30_CS` | Clear Customer Information - Clear and report + data | N10.FR.01, N10.FR.03 | Not checked yet |
-| `TC_N_31_CS` | Clear Customer Information - Clear and report + no data | N10.FR.01, N10.FR.04 | Not checked yet |
-| `TC_N_32_CS` | Clear Customer Information - Clear and no report | N10.FR.01, N10.FR.06 | Not checked yet |
-| `TC_N_33_CS` | Clear Customer Information - Invalid | N10.FR.01, N10.FR.05 | Not checked yet |
-| `TC_N_34_CS` | Retrieve Log Information - Rejected | N01.FR.05 | Not checked yet |
-| `TC_N_35_CS` | Retrieve Log Information - Security Log - Success | N01.FR.01, N01.FR.02, N01.FR.03, N01.FR.07, N01.FR.08, N01.FR.09, N01.FR.13 | Not checked yet |
-| `TC_N_36_CS` | Retrieve Log Information - Second Request | N01.FR.01, N01.FR.02, N01.FR.03, N01.FR.07, N01.FR.08, N01.FR.09, N01.FR.12, N01.FR.13 | Not checked yet |
-| `TC_N_37_CS` | Set Variable Monitoring - Unknown Variable | N04.FR.04 | Not checked yet |
-| `TC_N_38_CS` | Set Variable Monitoring - Not supported MonitorType | N04.FR.05 | Not checked yet |
-| `TC_N_39_CS` | Set Variable Monitoring - Component/Variable combination does NOT correspond | N04.FR.16 | Not checked yet |
-| `TC_N_40_CS` | Set Variable Monitoring - Replace Variable Monitor | N04.FR.12 | Not checked yet |
-| `TC_N_41_CS` | Set Variable Monitoring - Return to FactoryDefault | N03.FR.04, N04.FR.15 | Not checked yet |
-| `TC_N_43_CS` | Set Variable Monitoring - First SetMonitoringData and third SetMonitoringData are valid, but the second contains an out of range value | use case N04 | Not checked yet |
-| `TC_N_44_CS` | Clear Monitoring - Rejected | N06.FR.03 | Not checked yet |
-| `TC_N_45_CS` | Alert Event - Delta value exceeded | N07.FR.06, N07.FR.07, N07.FR.18, N07.FR.19 | Not checked yet |
-| `TC_N_47_CS` | Get Monitoring report - Report all | N02.FR.01, N02.FR.11 | Not checked yet |
-| `TC_N_48_CS` | Alert Event - Variable monitoring on write only | N07.FR.10 | Not checked yet |
-| `TC_N_51_CS` | Set Variable Monitoring - Modifying a VariableMonitor and trigger | N07.FR.11 | Not checked yet |
-| `TC_N_52_CS` | Set Variable Monitoring - Removing a VariableMonitor | N07.FR.12 | Not checked yet |
-| `TC_N_53_CS` | Alert Event - Persistant over reboot | N07.FR.13 | Not checked yet |
-| `TC_N_56_CS` | Alert Event - Delta value NOT numeric exceeded | N07.FR.06, N07.FR.07, N07.FR.18, N07.FR.19 | Not checked yet |
-| `TC_N_61_CS` | Alert Event - Variable monitoring on numeric | N07.FR.10 | Not checked yet |
-| `TC_N_62_CS` | Clear Customer Information - Clear and report - customerIdentifier | N10.FR.01, N10.FR.03 | Not checked yet |
-| `TC_N_63_CS` | Clear Customer Information - Clear and report - customerCertificate | N10.FR.09 | Not checked yet |
-| `TC_N_100_CS` (2.1 only) | Retrieve Log Information - DataCollectorLog - Success | N01.FR.01, N01.FR.02, N01.FR.07, N01.FR.08, N01.FR.09, N01.FR.13, N01.FR.24 | Not checked yet |
-| `TC_N_101_CS` (2.1 only) | Retrieve Log Information - validations | N01.FR.30 | Not checked yet |
-| `TC_N_102_CS` (2.1 only) | Retrieve Log Information - Authentication - HTTP | N01.FR.01, N01.FR.02, N01.FR.04, N01.FR.07, N01.FR.08, N01.FR.09, N01.FR.13, N01.FR.21, N01.FR.25 | Not checked yet |
-| `TC_N_103_CS` (2.1 only) | Retrieve Log Information - Authentication - HTTPS | N01.FR.01, N01.FR.02, N01.FR.04, N01.FR.07, N01.FR.08, N01.FR.09, N01.FR.13, N01.FR.21, N01.FR.25 | Not checked yet |
-| `TC_N_104_CS` (2.1 only) | Get Monitoring report - TargetDeltaMonitoring | N02.FR.01, N02.FR.03, N02.FR.04, N02.FR.06, N02.FR.09, N02.FR.10, N02.FR.22, N02.FR.23 | Not checked yet |
-| `TC_N_105_CS` (2.1 only) | Set Variable Monitoring - Set Frequent Periodic Variable Monitoring - Periodic | N11.FR.01, N11.FR.02, N12.FR.01, N13.FR.01, N13.FR.03, N13.FR.04, N13.FR.06 | Not checked yet |
-| `TC_N_106_CS` (2.1 only) | Set Variable Monitoring - Set Frequent Periodic Variable Monitoring - CSMS rejects stream | N11.FR.01, N11.FR.02, N11.FR.07 | Not checked yet |
-| `TC_N_108_CS` (2.1 only) | Set Variable Monitoring - Close Periodic Event Streams | N11.FR.01, N11.FR.02, N13.FR.01, N13.FR.03, N13.FR.05 | Not checked yet |
-| `TC_N_109_CS` (2.1 only) | Set Variable Monitoring - Adjust Periodic Event Streams | N11.FR.01, N11.FR.02, N14.FR.03, N15.FR.01, N15.FR.04 | Not checked yet |
+| `TC_N_01_CS` | Get Monitoring Report - with monitoringCriteria | N02.FR.01, N02.FR.03, N02.FR.04, N02.FR.05, N02.FR.06, N02.FR.09, N02.FR.12, N02.FR.13, N02.FR.14, N02.FR.22 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_02_CS` | Get Monitoring Report - with component/variable | N02.FR.01, N02.FR.03, N02.FR.04, N02.FR.05, N02.FR.08, N02.FR.09 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_03_CS` | Get Monitoring Report - with component criteria and component/variable | N02.FR.01, N02.FR.03, N02.FR.04, N02.FR.05, N02.FR.09, N02.FR.10, N02.FR.13 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_04_CS` | Get Monitoring Report - for unknown component criteria | N02.FR.02 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_05_CS` | Set Monitoring Base - success | N03.FR.01, N03.FR.03, N03.FR.04, N03.FR.05 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_06_CS` | Set Monitoring Base - test removal custom monitors | N03.FR.01, N03.FR.05 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_07_CS` | Set Monitoring Base - for unknown base type | N03.FR.02 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_08_CS` | Set Variable Monitoring - one setMonitoringData element | N04.FR.01, N04.FR.02, N04.FR.08, N04.FR.11 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_09_CS` | Set Variable Monitoring - Multiple elements on different component and variable | N04.FR.01, N04.FR.02, N04.FR.08, N04.FR.11 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_10_CS` | Set Variable Monitoring - Multiple monitors on the same component and variable | N04.FR.01, N04.FR.02, N04.FR.08, N04.FR.11 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_11_CS` | Set Variable Monitoring - Unknown component | N04.FR.03 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_12_CS` | Set Variable Monitoring - Value out of range - Delta monitor | N04.FR.14 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_13_CS` | Set Variable Monitoring - Value out of range - Threshold monitor | N04.FR.06 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_15_CS` | Set Variable Monitoring - Duplicate Variable type/severity combination | N04.FR.10 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_16_CS` | Set Monitoring Level - Success | N05.FR.01, N05.FR.03 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_17_CS` | Set Monitoring Level - Out of range | N05.FR.02 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_18_CS` | Clear Monitoring - Success | N06.FR.01, N06.FR.05 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_19_CS` | Clear Monitoring - Not found | N06.FR.02 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_20_CS` | Alert Event - Threshold value exceeded | N07.FR.06, N07.FR.07, N07.FR.16, N07.FR.17 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_21_CS` | Alert Event - Caused by hardwired trigger | use case N07 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_22_CS` | Offline Notification - OfflineMonitoringEventQueuingSeverity set equal or lower than severityLevel of the monitor | N07.FR.04 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_23_CS` | Offline Notification - OfflineMonitoringEventQueuingSeverity set higher than severityLevel of the monitor | N07.FR.04 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_24_CS` | Set Variable Monitoring - Periodic event | N04.FR.01, N04.FR.08, N08.FR.05, N08.FR.06 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_25_CS` | Retrieve Log Information - Diagnostics Log - Success | N01.FR.01, N01.FR.02, N01.FR.04, N01.FR.07, N01.FR.08, N01.FR.09, N01.FR.13 | Not checked: The emulator does not implement GetLog. |
+| `TC_N_26_CS` | Retrieve Log Information - Diagnostics Log - Upload failed | N01.FR.01, N01.FR.02, N01.FR.04, N01.FR.07, N01.FR.08, N01.FR.10, N01.FR.13 | Not checked: The emulator does not implement GetLog. |
+| `TC_N_27_CS` | Get Customer Information - Accepted + data | N09.FR.02, N09.FR.05 | Not checked: The emulator does not implement CustomerInformation. |
+| `TC_N_28_CS` | Get Customer Information - Accepted + no data | N09.FR.02, N09.FR.06 | Not checked: The emulator does not implement CustomerInformation. |
+| `TC_N_29_CS` | Get Customer Information - Not Accepted | N09.FR.03 | Not checked: The emulator does not implement CustomerInformation. |
+| `TC_N_30_CS` | Clear Customer Information - Clear and report + data | N10.FR.01, N10.FR.03 | Not checked: The emulator does not implement CustomerInformation. |
+| `TC_N_31_CS` | Clear Customer Information - Clear and report + no data | N10.FR.01, N10.FR.04 | Not checked: The emulator does not implement CustomerInformation. |
+| `TC_N_32_CS` | Clear Customer Information - Clear and no report | N10.FR.01, N10.FR.06 | Not checked: The emulator does not implement CustomerInformation. |
+| `TC_N_33_CS` | Clear Customer Information - Invalid | N10.FR.01, N10.FR.05 | Not checked: The emulator does not implement CustomerInformation. |
+| `TC_N_34_CS` | Retrieve Log Information - Rejected | N01.FR.05 | Not checked: The emulator does not implement GetLog. |
+| `TC_N_35_CS` | Retrieve Log Information - Security Log - Success | N01.FR.01, N01.FR.02, N01.FR.03, N01.FR.07, N01.FR.08, N01.FR.09, N01.FR.13 | Not checked: The emulator does not implement GetLog. |
+| `TC_N_36_CS` | Retrieve Log Information - Second Request | N01.FR.01, N01.FR.02, N01.FR.03, N01.FR.07, N01.FR.08, N01.FR.09, N01.FR.12, N01.FR.13 | Not checked: The emulator does not implement GetLog. |
+| `TC_N_37_CS` | Set Variable Monitoring - Unknown Variable | N04.FR.04 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_38_CS` | Set Variable Monitoring - Not supported MonitorType | N04.FR.05 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_39_CS` | Set Variable Monitoring - Component/Variable combination does NOT correspond | N04.FR.16 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_40_CS` | Set Variable Monitoring - Replace Variable Monitor | N04.FR.12 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_41_CS` | Set Variable Monitoring - Return to FactoryDefault | N03.FR.04, N04.FR.15 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_43_CS` | Set Variable Monitoring - First SetMonitoringData and third SetMonitoringData are valid, but the second contains an out of range value | use case N04 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_44_CS` | Clear Monitoring - Rejected | N06.FR.03 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_45_CS` | Alert Event - Delta value exceeded | N07.FR.06, N07.FR.07, N07.FR.18, N07.FR.19 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_47_CS` | Get Monitoring report - Report all | N02.FR.01, N02.FR.11 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_48_CS` | Alert Event - Variable monitoring on write only | N07.FR.10 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_51_CS` | Set Variable Monitoring - Modifying a VariableMonitor and trigger | N07.FR.11 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_52_CS` | Set Variable Monitoring - Removing a VariableMonitor | N07.FR.12 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_53_CS` | Alert Event - Persistant over reboot | N07.FR.13 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_56_CS` | Alert Event - Delta value NOT numeric exceeded | N07.FR.06, N07.FR.07, N07.FR.18, N07.FR.19 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_61_CS` | Alert Event - Variable monitoring on numeric | N07.FR.10 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_62_CS` | Clear Customer Information - Clear and report - customerIdentifier | N10.FR.01, N10.FR.03 | Not checked: The emulator does not implement CustomerInformation. |
+| `TC_N_63_CS` | Clear Customer Information - Clear and report - customerCertificate | N10.FR.09 | Not checked: The emulator does not implement CustomerInformation. |
+| `TC_N_100_CS` (2.1 only) | Retrieve Log Information - DataCollectorLog - Success | N01.FR.01, N01.FR.02, N01.FR.07, N01.FR.08, N01.FR.09, N01.FR.13, N01.FR.24 | Not checked: The emulator does not implement GetLog. |
+| `TC_N_101_CS` (2.1 only) | Retrieve Log Information - validations | N01.FR.30 | Not checked: The emulator does not implement GetLog. |
+| `TC_N_102_CS` (2.1 only) | Retrieve Log Information - Authentication - HTTP | N01.FR.01, N01.FR.02, N01.FR.04, N01.FR.07, N01.FR.08, N01.FR.09, N01.FR.13, N01.FR.21, N01.FR.25 | Not checked: The emulator does not implement GetLog. |
+| `TC_N_103_CS` (2.1 only) | Retrieve Log Information - Authentication - HTTPS | N01.FR.01, N01.FR.02, N01.FR.04, N01.FR.07, N01.FR.08, N01.FR.09, N01.FR.13, N01.FR.21, N01.FR.25 | Not checked: The emulator does not implement GetLog. |
+| `TC_N_104_CS` (2.1 only) | Get Monitoring report - TargetDeltaMonitoring | N02.FR.01, N02.FR.03, N02.FR.04, N02.FR.06, N02.FR.09, N02.FR.10, N02.FR.22, N02.FR.23 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_105_CS` (2.1 only) | Set Variable Monitoring - Set Frequent Periodic Variable Monitoring - Periodic | N11.FR.01, N11.FR.02, N12.FR.01, N13.FR.01, N13.FR.03, N13.FR.04, N13.FR.06 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_106_CS` (2.1 only) | Set Variable Monitoring - Set Frequent Periodic Variable Monitoring - CSMS rejects stream | N11.FR.01, N11.FR.02, N11.FR.07 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_108_CS` (2.1 only) | Set Variable Monitoring - Close Periodic Event Streams | N11.FR.01, N11.FR.02, N13.FR.01, N13.FR.03, N13.FR.05 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
+| `TC_N_109_CS` (2.1 only) | Set Variable Monitoring - Adjust Periodic Event Streams | N11.FR.01, N11.FR.02, N14.FR.03, N15.FR.01, N15.FR.04 | Not checked: The emulator does not implement the configurable monitoring controller or its monitoring commands. |
 
 ## O Display message
 
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
-| `TC_O_01_CS` | Set Display Message - Success | O01.FR.12 | Not checked yet |
-| `TC_O_02_CS` | Get all Display Messages - Success | O03.FR.01, O03.FR.02, O03.FR.03, O03.FR.04, O03.FR.05 | Not checked yet |
-| `TC_O_03_CS` | Get all Display Messages - No DisplayMessages configured | O03.FR.06 | Not checked yet |
-| `TC_O_04_CS` | Clear Display Message - Success | O05.FR.01 | Not checked yet |
-| `TC_O_05_CS` | Clear Display Message - Unknown Key | O05.FR.02 | Not checked yet |
-| `TC_O_06_CS` | Set Display Message - Specific transaction - Success | O02.FR.02, O02.FR.14 | Not checked yet |
-| `TC_O_07_CS` | Get a Specific Display Message - Id | O04.FR.01, O04.FR.03, O04.FR.04, O04.FR.05, O04.FR.06 | Not checked yet |
-| `TC_O_08_CS` | Get a Specific Display Message - Priority | O04.FR.01, O04.FR.03, O04.FR.04, O04.FR.05, O04.FR.06 | Not checked yet |
-| `TC_O_09_CS` | Get a Specific Display Message - State | O04.FR.01, O04.FR.03, O04.FR.04, O04.FR.05, O04.FR.06 | Not checked yet |
-| `TC_O_10_CS` | Set Display Message - Specific transaction - UnknownTransaction | O02.FR.01 | Not checked yet |
-| `TC_O_11_CS` | Get a Specific Display Message - Unknown parameters | O04.FR.02 | Not checked yet |
-| `TC_O_12_CS` | Set Display Message - Replace DisplayMessage | O06.FR.01 | Not checked yet |
-| `TC_O_13_CS` | Set Display Message - Display message at StartTime | O01.FR.06 | Not checked yet |
-| `TC_O_14_CS` | Set Display Message - Remove message after EndTime | O01.FR.07 | Not checked yet |
-| `TC_O_17_CS` | Set Display Message - NotSupportedPriority | O02.FR.03, O01.FR.01 | Not checked yet |
-| `TC_O_18_CS` | Set Display Message - NotSupportedState | O02.FR.04, O01.FR.02 | Not checked yet |
-| `TC_O_19_CS` | Set Display Message - NotSupportedMessageFormat | O02.FR.05, O01.FR.03 | Not checked yet |
-| `TC_O_20_CS` | Set Display Message - Persistent over reboot | O01.FR.10 | Not checked yet |
-| `TC_O_22_CS` | Set Display Message - Multiple In front priority | O01.FR.14 | Not checked yet |
-| `TC_O_24_CS` | Set Display Message - Second Alwaysfront priority | O01.FR.16 | Not checked yet |
-| `TC_O_27_CS` | Set Display Message - Specific transaction - Display message at StartTime | O02.FR.06 | Not checked yet |
-| `TC_O_28_CS` | Set Display Message - Specific transaction - Remove message after EndTime | O02.FR.07 | Not checked yet |
-| `TC_O_30_CS` | Set Display Message - Specific transaction - Multiple In front priority | O02.FR.16 | Not checked yet |
-| `TC_O_32_CS` | Set Display Message - Specific transaction - Second Alwaysfront priority | O02.FR.18 | Not checked yet |
-| `TC_O_33_CS` | Get a Specific Display Message - No DisplayMessages configured | O04.FR.07 | Not checked yet |
-| `TC_O_34_CS` | Get a Specific Display Message - Known Id, but not matching State | O04.FR.02 | Not checked yet |
-| `TC_O_35_CS` | Get a Specific Display Message - Known Id, but not matching Priority | O04.FR.02 | Not checked yet |
-| `TC_O_36_CS` | Set Display Message - State Charging | use case O01 | Not checked yet |
-| `TC_O_37_CS` | Set Display Message - State Idle | use case O01 | Not checked yet |
-| `TC_O_38_CS` | Set Display Message - State Unavailable | use case O01 | Not checked yet |
-| `TC_O_39_CS` | Set Display Message - State Faulted | use case O01 | Not checked yet |
-| `TC_O_100_CS` (2.1 only) | Set Display Message - unsupported language | O01.FR.18 | Not checked yet |
-| `TC_O_101_CS` (2.1 only) | Set Display Message - Language preference of the EV Driver | C01.FR.08, O01.FR.08, O01.FR.09 | Not checked yet |
+| `TC_O_01_CS` | Set Display Message - Success | O01.FR.12 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_02_CS` | Get all Display Messages - Success | O03.FR.01, O03.FR.02, O03.FR.03, O03.FR.04, O03.FR.05 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_03_CS` | Get all Display Messages - No DisplayMessages configured | O03.FR.06 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_04_CS` | Clear Display Message - Success | O05.FR.01 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_05_CS` | Clear Display Message - Unknown Key | O05.FR.02 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_06_CS` | Set Display Message - Specific transaction - Success | O02.FR.02, O02.FR.14 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_07_CS` | Get a Specific Display Message - Id | O04.FR.01, O04.FR.03, O04.FR.04, O04.FR.05, O04.FR.06 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_08_CS` | Get a Specific Display Message - Priority | O04.FR.01, O04.FR.03, O04.FR.04, O04.FR.05, O04.FR.06 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_09_CS` | Get a Specific Display Message - State | O04.FR.01, O04.FR.03, O04.FR.04, O04.FR.05, O04.FR.06 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_10_CS` | Set Display Message - Specific transaction - UnknownTransaction | O02.FR.01 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_11_CS` | Get a Specific Display Message - Unknown parameters | O04.FR.02 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_12_CS` | Set Display Message - Replace DisplayMessage | O06.FR.01 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_13_CS` | Set Display Message - Display message at StartTime | O01.FR.06 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_14_CS` | Set Display Message - Remove message after EndTime | O01.FR.07 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_17_CS` | Set Display Message - NotSupportedPriority | O02.FR.03, O01.FR.01 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_18_CS` | Set Display Message - NotSupportedState | O02.FR.04, O01.FR.02 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_19_CS` | Set Display Message - NotSupportedMessageFormat | O02.FR.05, O01.FR.03 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_20_CS` | Set Display Message - Persistent over reboot | O01.FR.10 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_22_CS` | Set Display Message - Multiple In front priority | O01.FR.14 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_24_CS` | Set Display Message - Second Alwaysfront priority | O01.FR.16 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_27_CS` | Set Display Message - Specific transaction - Display message at StartTime | O02.FR.06 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_28_CS` | Set Display Message - Specific transaction - Remove message after EndTime | O02.FR.07 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_30_CS` | Set Display Message - Specific transaction - Multiple In front priority | O02.FR.16 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_32_CS` | Set Display Message - Specific transaction - Second Alwaysfront priority | O02.FR.18 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_33_CS` | Get a Specific Display Message - No DisplayMessages configured | O04.FR.07 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_34_CS` | Get a Specific Display Message - Known Id, but not matching State | O04.FR.02 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_35_CS` | Get a Specific Display Message - Known Id, but not matching Priority | O04.FR.02 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_36_CS` | Set Display Message - State Charging | use case O01 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_37_CS` | Set Display Message - State Idle | use case O01 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_38_CS` | Set Display Message - State Unavailable | use case O01 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_39_CS` | Set Display Message - State Faulted | use case O01 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_100_CS` (2.1 only) | Set Display Message - unsupported language | O01.FR.18 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
+| `TC_O_101_CS` (2.1 only) | Set Display Message - Language preference of the EV Driver | C01.FR.08, O01.FR.08, O01.FR.09 | Not checked: The emulator does not implement SetDisplayMessage, GetDisplayMessages or ClearDisplayMessage. |
 
 ## P Data transfer
 
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
 | `TC_P_01_CS` | Data Transfer to the Charging Station - Rejected / Unknown VendorId / Unknown MessageId | P01.FR.05, P01.FR.06 | [2.0.1](../conformance/station/v201/TC_P_01_CS.toml), [2.1](../conformance/station/v21/TC_P_01_CS.toml) |
-| `TC_P_03_CS` | CustomData - Receive custom data | none named | Not checked yet |
-| `TC_P_04_CS` | Able to receive customData - ChargingProfile | none named | Not checked yet |
+| `TC_P_03_CS` | CustomData - Receive custom data | none named | [2.0.1](../conformance/station/v201/TC_P_03_CS.toml), [2.1](../conformance/station/v21/TC_P_03_CS.toml) |
+| `TC_P_04_CS` | Able to receive customData - ChargingProfile | none named | [2.0.1](../conformance/station/v201/TC_P_04_CS.toml), [2.1](../conformance/station/v21/TC_P_04_CS.toml) |
 
 ## Q Bidirectional power transfer
 

@@ -1,0 +1,215 @@
+name = "TC_E_106_CS"
+ocpp_version = "2.1"
+description = "Transactions with fixed cost, energy or time - CS specifies energy limit"
+tags = ["station-check", "ocpp2.1", "manual", "driver-limit"]
+check_schemas = true
+
+# Use an idle EVSE with local token entry and driver controls for transaction limits.
+# TxCtrlr.SupportedLimits must include maxEnergy.
+# The check clears the authorization cache and restores the variables it changes.
+# Keep the delivered energy below 2 kWh while entering the two limits.
+# Check the changed limit when it is set. E16.FR.01 calls for one report per change.
+[vars]
+station = "CP-1"
+evse_id = 1
+connector_id = 1
+id_token = "E106A0001"
+id_token_type = "ISO14443"
+sampled_interval = "2"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "TxCtrlr.TxStartPoint read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { tx_start_point = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "TxCtrlr.TxStopPoint read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "TxCtrlr" }, variable = { name = "TxStopPoint" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { tx_stop_point = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "AuthCtrlr.LocalPreAuthorize read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { local_pre_authorize = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "SampledDataCtrlr.TxUpdatedMeasurands read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "SampledDataCtrlr" }, variable = { name = "TxUpdatedMeasurands" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { updated_measurands = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "SampledDataCtrlr.TxUpdatedInterval read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "SampledDataCtrlr" }, variable = { name = "TxUpdatedInterval" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { sampled_interval_before = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "transaction settings applied"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "EnergyTransfer" },
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStopPoint" }, attributeValue = "Authorized" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "false" },
+  { component = { name = "SampledDataCtrlr" }, variable = { name = "TxUpdatedMeasurands" }, attributeValue = "Energy.Active.Import.Register" },
+  { component = { name = "SampledDataCtrlr" }, variable = { name = "TxUpdatedInterval" }, attributeValue = "${sampled_interval}" },
+] }
+expect_payload = { setVariableResult = { "$size" = 5, "$every" = { attributeStatus = "Accepted" } } }
+
+[[steps]]
+name = "authorization cache cleared"
+action = "call"
+station = "${station}"
+call = "ClearCache"
+expect_payload = { status = { "$in" = ["Accepted", "Rejected"] } }
+
+[[steps]]
+name = "idToken presented"
+action = "manual_action"
+station = "${station}"
+text = "Without connecting an EV, present idToken ${id_token} (${id_token_type}) at EVSE ${evse_id}."
+call = "Authorize"
+payload_contains = { idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+capture = { presented_token = "/idToken/idToken" }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "EV connected"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to EVSE ${evse_id}, connector ${connector_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Occupied" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Occupied", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "plug", evse = "${evse_id}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "charging started"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "idToken presented"
+payload_contains = { eventType = "Started", evse = { id = "${evse_id}" }, transactionInfo = { chargingState = "Charging", transactionLimit = { "$exists" = false } } }
+capture = { transaction_id = "/transactionInfo/transactionId" }
+timeout_ms = 30000
+
+[[steps]]
+name = "driver energy limit reported"
+action = "manual_action"
+station = "${station}"
+text = "At EVSE ${evse_id}, set the transaction energy limit to 20 kWh."
+call = "TransactionEvent"
+payload_contains = { eventType = "Updated", triggerReason = { "$in" = ["LimitSet", "MeterValuePeriodic"] }, transactionInfo = { transactionId = "${transaction_id}", transactionLimit = { maxEnergy = { "$gte" = 20000, "$lte" = 20000 }, maxTime = { "$exists" = false }, maxCost = { "$exists" = false } } } }
+example = { action = "set_transaction_limit", evse = "${evse_id}", max_energy_wh = 20000 }
+timeout_ms = 300000
+
+[[steps]]
+name = "energy limit omitted on the next sample"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "driver energy limit reported"
+payload_contains = { eventType = "Updated", triggerReason = "MeterValuePeriodic", transactionInfo = { transactionId = "${transaction_id}", transactionLimit = { "$exists" = false } } }
+timeout_ms = 30000
+
+[[steps]]
+name = "driver reduces the energy limit"
+action = "manual_action"
+station = "${station}"
+text = "At EVSE ${evse_id}, lower the transaction energy limit to 2 kWh."
+call = "TransactionEvent"
+payload_contains = { eventType = "Updated", triggerReason = { "$in" = ["LimitSet", "MeterValuePeriodic"] }, transactionInfo = { transactionId = "${transaction_id}", transactionLimit = { maxEnergy = { "$gte" = 2000, "$lte" = 2000 }, maxTime = { "$exists" = false }, maxCost = { "$exists" = false } } } }
+example = { action = "set_transaction_limit", evse = "${evse_id}", max_energy_wh = 2000 }
+timeout_ms = 300000
+
+[[steps]]
+name = "lower limit omitted on the next sample"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "driver reduces the energy limit"
+payload_contains = { eventType = "Updated", triggerReason = "MeterValuePeriodic", transactionInfo = { transactionId = "${transaction_id}", transactionLimit = { "$exists" = false } } }
+timeout_ms = 30000
+
+[[steps]]
+name = "energy transfer suspended at 2 kWh"
+action = "manual_action"
+station = "${station}"
+text = "Let the EV on EVSE ${evse_id} charge until this transaction has delivered 2 kWh."
+call = "TransactionEvent"
+payload_contains = { eventType = "Updated", triggerReason = "EnergyLimitReached", transactionInfo = { transactionId = "${transaction_id}", transactionLimit = { "$exists" = false }, chargingState = "SuspendedEVSE" } }
+example = { action = "meter", evse = "${evse_id}", wh_delta = 2000 }
+timeout_ms = 3600000
+
+[[cleanup]]
+name = "transaction stopped remotely"
+action = "call"
+station = "${station}"
+call = "RequestStopTransaction"
+payload = { transactionId = "${transaction_id}" }
+
+[[cleanup]]
+name = "EV disconnected"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from EVSE ${evse_id}, connector ${connector_id} after using idToken ${presented_token}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "unplug", evse = "${evse_id}" }
+timeout_ms = 300000
+
+[[cleanup]]
+name = "transaction ended"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "transaction stopped remotely"
+payload_contains = { eventType = "Ended", transactionInfo = { transactionId = "${transaction_id}" } }
+timeout_ms = 30000
+
+[[cleanup]]
+name = "transaction settings restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "${tx_start_point}" },
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStopPoint" }, attributeValue = "${tx_stop_point}" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "${local_pre_authorize}" },
+  { component = { name = "SampledDataCtrlr" }, variable = { name = "TxUpdatedMeasurands" }, attributeValue = "${updated_measurands}" },
+  { component = { name = "SampledDataCtrlr" }, variable = { name = "TxUpdatedInterval" }, attributeValue = "${sampled_interval_before}" },
+] }
+expect_payload = { setVariableResult = { "$size" = 5, "$every" = { attributeStatus = "Accepted" } } }

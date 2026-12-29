@@ -20,6 +20,7 @@ name = "station connected and booted"
 action = "wait_station"
 station = "${station}"
 booted = true
+bind_calls = true
 
 [[steps]]
 name = "CSMS root certificates asked for"

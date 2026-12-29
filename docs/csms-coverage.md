@@ -6,17 +6,19 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 
 ## Summary
 
+Checked totals include partial checks.
+
 | Block | 2.0.1 cases | 2.0.1 checked | 2.1 cases | 2.1 checked |
 | --- | --- | --- | --- | --- |
-| [A Security](#a-security) | 13 | 0 | 13 | 0 |
-| [B Provisioning](#b-provisioning) | 22 | 20 | 27 | 23 |
-| [C Authorization](#c-authorization) | 16 | 11 | 29 | 11 |
+| [A Security](#a-security) | 13 | 6 | 13 | 6 |
+| [B Provisioning](#b-provisioning) | 22 | 22 | 27 | 26 |
+| [C Authorization](#c-authorization) | 16 | 13 | 29 | 17 |
 | [D Local authorization list management](#d-local-authorization-list-management) | 6 | 6 | 6 | 6 |
-| [E Transactions](#e-transactions) | 27 | 27 | 36 | 27 |
+| [E Transactions](#e-transactions) | 27 | 27 | 36 | 36 |
 | [F Remote control](#f-remote-control) | 15 | 15 | 16 | 16 |
 | [G Availability](#g-availability) | 10 | 10 | 10 | 10 |
-| [H Reservation](#h-reservation) | 9 | 8 | 9 | 8 |
-| [I Tariff and cost](#i-tariff-and-cost) | 2 | 0 | 12 | 5 |
+| [H Reservation](#h-reservation) | 9 | 9 | 9 | 9 |
+| [I Tariff and cost](#i-tariff-and-cost) | 2 | 2 | 12 | 8 |
 | [J Meter values](#j-meter-values) | 9 | 9 | 9 | 9 |
 | [K Smart charging](#k-smart-charging) | 32 | 27 | 45 | 32 |
 | [L Firmware management](#l-firmware-management) | 19 | 0 | 19 | 0 |
@@ -27,25 +29,25 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | [Q Bidirectional power transfer](#q-bidirectional-power-transfer) | 0 | 0 | 13 | 0 |
 | [R DER control](#r-der-control) | 0 | 0 | 2 | 0 |
 | [S Battery swapping](#s-battery-swapping) | 0 | 0 | 2 | 0 |
-| All | 251 | 150 | 329 | 165 |
+| All | 251 | 163 | 329 | 193 |
 
 ## A Security
 
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
-| `TC_A_01_CSMS` | Basic Authentication - Valid username/password combination | A00.FR.204, B01.FR.02 | Not checked yet |
-| `TC_A_02_CSMS` | Basic Authentication - Username does not equal ChargingStationId | A00.FR.204 | Not checked yet |
-| `TC_A_03_CSMS` | Basic Authentication - Invalid password | A00.FR.204 | Not checked yet |
-| `TC_A_04_CSMS` | TLS - server-side certificate - Valid certificate | A00.FR.306, A00.FR.307, A00.FR.312, A00.FR.318, A00.FR.321, A00.FR.502, A00.FR.503, A00.FR.507, A00.FR.508, A00.FR.510 | Not checked yet |
-| `TC_A_06_CSMS` | TLS - server-side certificate - TLS version too low | A00.FR.314, A00.FR.315, A00.FR.409, A00.FR.416, A00.FR.417, A00.FR.418 | Not checked yet |
-| `TC_A_07_CSMS` | TLS - Client-side certificate - valid certificate | A00.FR.409, A00.FR.410, A00.FR.415, A00.FR.416, A00.FR.421 | Not checked yet |
-| `TC_A_08_CSMS` | TLS - Client-side certificate - Invalid certificate | A00.FR.405, A00.FR.407, A00.FR.409, A00.FR.410 | Not checked yet |
-| `TC_A_09_CSMS` | Update Charging Station Password for HTTP Basic Authentication - Accepted | A01.FR.02, A01.FR.03 | Not checked yet |
-| `TC_A_10_CSMS` | Update Charging Station Password for HTTP Basic Authentication - Rejected | A01.FR.02, A01.FR.04, A01.FR.05 | Not checked yet |
-| `TC_A_11_CSMS` | Update Charging Station Certificate by request of CSMS - Success - Charging Station Certificate | A02.FR.11, A02.FR.14, F06.FR.01 | Not checked yet |
-| `TC_A_12_CSMS` | Update Charging Station Certificate by request of CSMS - Success - V2G Certificate | A02.FR.11, F06.FR.01 | Not checked yet |
-| `TC_A_14_CSMS` | Update Charging Station Certificate by request of CSMS - Invalid certificate | use case A02 | Not checked yet |
-| `TC_A_19_CSMS` | Upgrade Charging Station Security Profile - Accepted | A05.FR.04, A05.FR.07 | Not checked: The station cannot change its security profile (A05). |
+| `TC_A_01_CSMS` | Basic Authentication - Valid username/password combination | A00.FR.204, B01.FR.02 | [2.0.1](../conformance/csms/v201/security/TC_A_01_CSMS.toml), [2.1](../conformance/csms/v21/security/TC_A_01_CSMS.toml) |
+| `TC_A_02_CSMS` | Basic Authentication - Username does not equal ChargingStationId | A00.FR.204 | Not checked: The CSMS must refuse the initial connection, before a scenario can start. |
+| `TC_A_03_CSMS` | Basic Authentication - Invalid password | A00.FR.204 | Not checked: The CSMS must refuse the initial connection, before a scenario can start. |
+| `TC_A_04_CSMS` | TLS - server-side certificate - Valid certificate | A00.FR.306, A00.FR.307, A00.FR.312, A00.FR.318, A00.FR.321, A00.FR.502, A00.FR.503, A00.FR.507, A00.FR.508, A00.FR.510 | Not checked: A successful TLS connection does not verify every required cipher suite. The station cannot offer all of them individually. |
+| `TC_A_06_CSMS` | TLS - server-side certificate - TLS version too low | A00.FR.314, A00.FR.315, A00.FR.409, A00.FR.416, A00.FR.417, A00.FR.418 | Not checked: The CSMS must refuse the initial connection, before a scenario can start. |
+| `TC_A_07_CSMS` | TLS - Client-side certificate - valid certificate | A00.FR.409, A00.FR.410, A00.FR.415, A00.FR.416, A00.FR.421 | Not checked: A successful TLS connection does not verify every required cipher suite. The station cannot offer all of them individually. |
+| `TC_A_08_CSMS` | TLS - Client-side certificate - Invalid certificate | A00.FR.405, A00.FR.407, A00.FR.409, A00.FR.410 | Not checked: The CSMS must refuse the initial connection, before a scenario can start. |
+| `TC_A_09_CSMS` | Update Charging Station Password for HTTP Basic Authentication - Accepted | A01.FR.02, A01.FR.03 | [2.0.1](../conformance/csms/v201/security/manual/TC_A_09_CSMS.toml), [2.1](../conformance/csms/v21/security/manual/TC_A_09_CSMS.toml) |
+| `TC_A_10_CSMS` | Update Charging Station Password for HTTP Basic Authentication - Rejected | A01.FR.02, A01.FR.04, A01.FR.05 | [2.0.1](../conformance/csms/v201/security/manual/TC_A_10_CSMS.toml), [2.1](../conformance/csms/v21/security/manual/TC_A_10_CSMS.toml) |
+| `TC_A_11_CSMS` | Update Charging Station Certificate by request of CSMS - Success - Charging Station Certificate | A02.FR.11, A02.FR.14, F06.FR.01 | [2.0.1](../conformance/csms/v201/security/manual/TC_A_11_CSMS.toml), [2.1](../conformance/csms/v21/security/manual/TC_A_11_CSMS.toml) |
+| `TC_A_12_CSMS` | Update Charging Station Certificate by request of CSMS - Success - V2G Certificate | A02.FR.11, F06.FR.01 | [2.0.1](../conformance/csms/v201/security/manual/TC_A_12_CSMS.toml), [2.1](../conformance/csms/v21/security/manual/TC_A_12_CSMS.toml) |
+| `TC_A_14_CSMS` | Update Charging Station Certificate by request of CSMS - Invalid certificate | use case A02 | [2.0.1](../conformance/csms/v201/security/manual/TC_A_14_CSMS.toml), [2.1](../conformance/csms/v21/security/manual/TC_A_14_CSMS.toml) |
+| `TC_A_19_CSMS` | Upgrade Charging Station Security Profile - Accepted | A05.FR.04, A05.FR.07 | Not checked: After a successful upgrade the station drops the old profile. The scenario cannot check whether the CSMS still accepts that profile. |
 
 ## B Provisioning
 
@@ -55,7 +57,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_B_02_CSMS` | Cold Boot Charging Station - Pending | B02.FR.01, B02.FR.06 | [2.0.1](../conformance/csms/v201/registration/TC_B_02_CSMS.toml), [2.1](../conformance/csms/v21/registration/TC_B_02_CSMS.toml) |
 | `TC_B_06_CSMS` | Get Variables - single value | B06.FR.01, B06.FR.02, B06.FR.03, B06.FR.04, B06.FR.10, B06.FR.11 | [2.0.1](../conformance/csms/v201/manual/TC_B_06_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_06_CSMS.toml) |
 | `TC_B_07_CSMS` | Get Variables - multiple values | B06.FR.01, B06.FR.02, B06.FR.03 | [2.0.1](../conformance/csms/v201/manual/TC_B_07_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_07_CSMS.toml) |
-| `TC_B_08_CSMS` | Get Variables - limit to maximum number of values | B06.FR.05 | Not checked: The station holds `DeviceDataCtrlr.ItemsPerMessage` read-only at 100, so the limit the case needs cannot be set. |
+| `TC_B_08_CSMS` | Get Variables - limit to maximum number of values | B06.FR.05 | [2.0.1](../conformance/csms/v201/manual/TC_B_08_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_08_CSMS.toml) |
 | `TC_B_09_CSMS` | Set Variables - single value | B05.FR.01, B05.FR.02, B05.FR.03, B05.FR.10, B05.FR.12 | [2.0.1](../conformance/csms/v201/manual/TC_B_09_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_09_CSMS.toml) |
 | `TC_B_10_CSMS` | Set Variables - multiple values | B05.FR.01, B05.FR.02, B05.FR.03 | [2.0.1](../conformance/csms/v201/manual/TC_B_10_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_10_CSMS.toml) |
 | `TC_B_12_CSMS` | Get Base Report - ConfigurationInventory | B07.FR.07 | [2.0.1](../conformance/csms/v201/manual/TC_B_12_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_12_CSMS.toml) |
@@ -72,12 +74,12 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_B_31_CSMS` | Cold Boot Charging Station - Pending/Rejected - TriggerMessage | use case B02, F06 | [2.0.1](../conformance/csms/v201/registration/TC_B_31_CSMS.toml), [2.1](../conformance/csms/v21/registration/TC_B_31_CSMS.toml) |
 | `TC_B_42_CSMS` | Set new NetworkConnectionProfile - Accepted | B09.FR.01 | [2.0.1](../conformance/csms/v201/manual/TC_B_42_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_42_CSMS.toml) |
 | `TC_B_44_CSMS` | Set new NetworkConnectionProfile - Failed | B09.FR.03 | [2.0.1](../conformance/csms/v201/manual/TC_B_44_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_B_44_CSMS.toml) |
-| `TC_B_58_CSMS` | WebSocket Subprotocol validation | none named | Not checked: A scenario cannot offer several WebSocket subprotocols; `kirby-ocpp check --protocol ocpp2.0.1 --ws-subprotocol ocpp0.1` covers the refused offer. |
+| `TC_B_58_CSMS` | WebSocket Subprotocol validation | none named | [2.0.1](../conformance/csms/v201/TC_B_58_CSMS.toml), [2.1](../conformance/csms/v21/TC_B_58_CSMS.toml) |
 | `TC_B_100_CSMS` (2.1 only) | Set new NetworkConnectionProfile - Identity and password | B09.FR.01, B09.FR.14 | [2.1](../conformance/csms/v21/manual/TC_B_100_CSMS.toml) |
 | `TC_B_103_CSMS` (2.1 only) | Reset ImmediateAndResume - With Ongoing Transaction - Resuming Energy Transfer | B13.FR.31 | [2.1](../conformance/csms/v21/manual/TC_B_103_CSMS.toml) |
 | `TC_B_104_CSMS` (2.1 only) | Reset ImmediateAndResume - Without ongoing transaction | use case B13 | [2.1](../conformance/csms/v21/manual/TC_B_104_CSMS.toml) |
-| `TC_B_105_CSMS` (2.1 only) | Set new NetworkConnectionProfile - Add new NetworkConfiguration using SetVariables | B09.FR.29, B09.FR.30 | Not checked yet |
-| `TC_B_116_CSMS` (2.1 only) | Reset ImmediateAndResume - With Ongoing Transaction and SmartCharging - resuming energytransfer | B13.FR.31 | Not checked yet |
+| `TC_B_105_CSMS` (2.1 only) | Set new NetworkConnectionProfile - Add new NetworkConfiguration using SetVariables | B09.FR.29, B09.FR.30 | Not checked: The emulator reports ApnEnabled and VpnEnabled as read-only and cannot apply APN settings. |
+| `TC_B_116_CSMS` (2.1 only) | Reset ImmediateAndResume - With Ongoing Transaction and SmartCharging - resuming energytransfer | B13.FR.31 | [2.1](../conformance/csms/v21/manual/TC_B_116_CSMS.toml) |
 
 ## C Authorization
 
@@ -93,22 +95,22 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_C_39_CSMS` | Authorization by GroupId - Success | use case C09 | [2.0.1](../conformance/csms/v201/TC_C_39_CSMS.toml), [2.1](../conformance/csms/v21/TC_C_39_CSMS.toml) |
 | `TC_C_40_CSMS` | Authorization by GroupId - Success with Local Authorization List | use case C09 | [2.0.1](../conformance/csms/v201/TC_C_40_CSMS.toml), [2.1](../conformance/csms/v21/TC_C_40_CSMS.toml) |
 | `TC_C_43_CSMS` | Authorization by GroupId - Invalid status with Local Authorization List | use case C09 | [2.0.1](../conformance/csms/v201/TC_C_43_CSMS.toml), [2.1](../conformance/csms/v21/TC_C_43_CSMS.toml) |
-| `TC_C_47_CSMS` | Stop Transaction with a Master Pass - With UI - All transactions | use case C16 | Not checked: The station has no user interface to choose the transactions a master pass ends; `TC_C_49_CSMS` checks the same answers. |
-| `TC_C_48_CSMS` | Stop Transaction with a Master Pass - With UI - With UI - Specific transactions | use case C16 | Not checked: The station has no user interface to choose the transactions a master pass ends; `TC_C_49_CSMS` checks the same answers. |
+| `TC_C_47_CSMS` | Stop Transaction with a Master Pass - With UI - All transactions | use case C16 | [2.0.1](../conformance/csms/v201/TC_C_47_CSMS.toml), [2.1](../conformance/csms/v21/TC_C_47_CSMS.toml) |
+| `TC_C_48_CSMS` | Stop Transaction with a Master Pass - With UI - With UI - Specific transactions | use case C16 | [2.0.1](../conformance/csms/v201/TC_C_48_CSMS.toml), [2.1](../conformance/csms/v21/TC_C_48_CSMS.toml) |
 | `TC_C_49_CSMS` | Stop Transaction with a Master Pass - Without UI | use case C16 | [2.0.1](../conformance/csms/v201/TC_C_49_CSMS.toml), [2.1](../conformance/csms/v21/TC_C_49_CSMS.toml) |
-| `TC_C_50_CSMS` | Authorization using Contract Certificates 15118 - Online - Local contract certificate validation - Accepted | C07.FR.04 | Not checked yet |
-| `TC_C_51_CSMS` | Authorization using Contract Certificates 15118 - Online - Local contract certificate validation - Rejected | C07.FR.16 | Not checked yet |
-| `TC_C_52_CSMS` | Authorization using Contract Certificates 15118 - Online - Central contract certificate validation - Accepted | C07.FR.04, C07.FR.05 | Not checked yet |
-| `TC_C_103_CSMS` (2.1 only) | Authorization with prepaid card - success | C17.FR.01, C17.FR.03 | Not checked yet |
-| `TC_C_104_CSMS` (2.1 only) | Authorization with prepaid card - no credit | C17.FR.02 | Not checked yet |
+| `TC_C_50_CSMS` | Authorization using Contract Certificates 15118 - Online - Local contract certificate validation - Accepted | C07.FR.04 | Not checked: The emulator cannot perform ISO 15118 contract certificate authorization. |
+| `TC_C_51_CSMS` | Authorization using Contract Certificates 15118 - Online - Local contract certificate validation - Rejected | C07.FR.16 | Not checked: The emulator cannot perform ISO 15118 contract certificate authorization. |
+| `TC_C_52_CSMS` | Authorization using Contract Certificates 15118 - Online - Central contract certificate validation - Accepted | C07.FR.04, C07.FR.05 | Not checked: The emulator cannot perform ISO 15118 contract certificate authorization. |
+| `TC_C_103_CSMS` (2.1 only) | Authorization with prepaid card - success | C17.FR.01, C17.FR.03 | [2.1](../conformance/csms/v21/TC_C_103_CSMS.toml) |
+| `TC_C_104_CSMS` (2.1 only) | Authorization with prepaid card - no credit | C17.FR.02 | [2.1](../conformance/csms/v21/TC_C_104_CSMS.toml) |
 | `TC_C_108_CSMS` (2.1 only) | Integrated Payment Terminal - VAT number validation | C18.FR.09, C18.FR.10 | Not checked yet |
 | `TC_C_113_CSMS` (2.1 only) | Integrated Payment Terminal - Cancelation after start of transaction - stopped by EV driver | C20.FR.05 | Not checked yet |
 | `TC_C_117_CSMS` (2.1 only) | Settlement at end of transaction - settled by CSMS, receipt by CSMS | C21.FR.03, C21.FR.05 | Not checked yet |
 | `TC_C_118_CSMS` (2.1 only) | Settlement at end of transaction - settled by CS, receipt by CSMS | C21.FR.03 | Not checked yet |
 | `TC_C_119_CSMS` (2.1 only) | Settlement - is rejected or fails - Failed | use case C22 | Not checked yet |
 | `TC_C_120_CSMS` (2.1 only) | Settlement - is rejected or fails - Rejected | use case C22 | Not checked yet |
-| `TC_C_125_CSMS` (2.1 only) | Ad hoc payment via stand-alone payment terminal - central cost calculation | C24.FR.01, C24.FR.02, C24.FR.10 | Not checked yet |
-| `TC_C_126_CSMS` (2.1 only) | Ad hoc payment via stand-alone payment terminal - local cost calculation | C24.FR.01, C24.FR.02, C24.FR.10 | Not checked yet |
+| `TC_C_125_CSMS` (2.1 only) | Ad hoc payment via stand-alone payment terminal - central cost calculation | C24.FR.01, C24.FR.02, C24.FR.10 | [2.1](../conformance/csms/v21/manual/TC_C_125_CSMS.toml) |
+| `TC_C_126_CSMS` (2.1 only) | Ad hoc payment via stand-alone payment terminal - local cost calculation | C24.FR.01, C24.FR.02, C24.FR.10 | [2.1](../conformance/csms/v21/manual/TC_C_126_CSMS.toml) |
 | `TC_C_131_CSMS` (2.1 only) | Ad hoc payment via static or dynamic QR code - success | C25.FR.07, C25.FR.09, C25.FR.20, C25.FR.21, C25.FR.23, C25.FR.24, C25.FR.40, C25.FR.41 | Not checked yet |
 | `TC_C_132_CSMS` (2.1 only) | Ad hoc payment via static or dynamic QR code - invalid URL parameters | C25.FR.09 | Not checked yet |
 | `TC_C_133_CSMS` (2.1 only) | Ad hoc payment via static or dynamic QR code - invalid totp | C25.FR.07, C25.FR.08 | Not checked yet |
@@ -155,15 +157,15 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_E_38_CSMS` | Local start transaction - EV not ready | use case E03 | [2.0.1](../conformance/csms/v201/TC_E_38_CSMS.toml), [2.1](../conformance/csms/v21/TC_E_38_CSMS.toml) |
 | `TC_E_39_CSMS` | Stop transaction options - Deauthorized - timeout | E03.FR.04, E03.FR.05, E06.FR.04 | [2.0.1](../conformance/csms/v201/TC_E_39_CSMS.toml), [2.1](../conformance/csms/v21/TC_E_39_CSMS.toml) |
 | `TC_E_53_CSMS` | Reset Sequence Number - CSMS accepting seqNo = 0 at start of transaction | E01.FR.07 | [2.0.1](../conformance/csms/v201/TC_E_53_CSMS.toml), [2.1](../conformance/csms/v21/TC_E_53_CSMS.toml) |
-| `TC_E_102_CSMS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS and CS both specify limits | E16.FR.01, E16.FR.02, E16.FR.03 | Not checked yet |
-| `TC_E_106_CSMS` (2.1 only) | Transactions with fixed cost, energy or time - CS specifies energy limit | use case E16 | Not checked yet |
-| `TC_E_107_CSMS` (2.1 only) | Transactions with fixed cost, energy or time - CS specifies time limit | use case E16 | Not checked yet |
-| `TC_E_108_CSMS` (2.1 only) | Transactions with fixed cost, energy or time - CS calculates costs and specifies limit | use case E16 | Not checked yet |
-| `TC_E_109_CSMS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS calculates costs and specifies cost limit | E16.FR.02, E16.FR.11 | Not checked yet |
-| `TC_E_110_CSMS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS specifies energy limit | E16.FR.02 | Not checked yet |
-| `TC_E_111_CSMS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS specifies time limit | E16.FR.02 | Not checked yet |
-| `TC_E_113_CSMS` (2.1 only) | Resuming transaction after interruption - TxResumptionTimeout not expired - TxAllowEnergyTransferResumption is true | E17.FR.15 | Not checked yet |
-| `TC_E_117_CSMS` (2.1 only) | Set Charging Profile - Resuming transaction after interruption - TxResumptionTimeout not expired - TxAllowEnergyTransferResumption is true | E17.FR.15 | Not checked yet |
+| `TC_E_102_CSMS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS and CS both specify limits | E16.FR.01, E16.FR.02, E16.FR.03 | [2.1](../conformance/csms/v21/TC_E_102_CSMS.toml) |
+| `TC_E_106_CSMS` (2.1 only) | Transactions with fixed cost, energy or time - CS specifies energy limit | use case E16 | [2.1](../conformance/csms/v21/TC_E_106_CSMS.toml) |
+| `TC_E_107_CSMS` (2.1 only) | Transactions with fixed cost, energy or time - CS specifies time limit | use case E16 | [2.1](../conformance/csms/v21/TC_E_107_CSMS.toml) |
+| `TC_E_108_CSMS` (2.1 only) | Transactions with fixed cost, energy or time - CS calculates costs and specifies limit | use case E16 | [2.1](../conformance/csms/v21/manual/TC_E_108_CSMS.toml) |
+| `TC_E_109_CSMS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS calculates costs and specifies cost limit | E16.FR.02, E16.FR.11 | [2.1](../conformance/csms/v21/TC_E_109_CSMS.toml) |
+| `TC_E_110_CSMS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS specifies energy limit | E16.FR.02 | [2.1](../conformance/csms/v21/TC_E_110_CSMS.toml) |
+| `TC_E_111_CSMS` (2.1 only) | Transactions with fixed cost, energy or time - CSMS specifies time limit | E16.FR.02 | [2.1](../conformance/csms/v21/TC_E_111_CSMS.toml) |
+| `TC_E_113_CSMS` (2.1 only) | Resuming transaction after interruption - TxResumptionTimeout not expired - TxAllowEnergyTransferResumption is true | E17.FR.15 | [2.1](../conformance/csms/v21/TC_E_113_CSMS.toml) |
+| `TC_E_117_CSMS` (2.1 only) | Set Charging Profile - Resuming transaction after interruption - TxResumptionTimeout not expired - TxAllowEnergyTransferResumption is true | E17.FR.15 | [2.1](../conformance/csms/v21/manual/TC_E_117_CSMS.toml) |
 
 ## F Remote control
 
@@ -206,7 +208,7 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
 | `TC_H_01_CSMS` | Reserve a specific EVSE - Accepted - Valid idToken | use case H01, H03 | [2.0.1](../conformance/csms/v201/manual/TC_H_01_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_H_01_CSMS.toml) |
-| `TC_H_07_CSMS` | Reserve a specific EVSE - Reservation Ended / not used | use case H01, H04 | Not checked yet |
+| `TC_H_07_CSMS` | Reserve a specific EVSE - Reservation Ended / not used | use case H01, H04 | [2.0.1](../conformance/csms/v201/manual/TC_H_07_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_H_07_CSMS.toml) |
 | `TC_H_08_CSMS` | Reserve an unspecified EVSE - Accepted | use case H01, H03 | [2.0.1](../conformance/csms/v201/manual/TC_H_08_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_H_08_CSMS.toml) |
 | `TC_H_14_CSMS` | Reserve an unspecified EVSE - Amount of EVSEs available equals the amount of reservations | use case H01 | [2.0.1](../conformance/csms/v201/manual/TC_H_14_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_H_14_CSMS.toml) |
 | `TC_H_15_CSMS` | Reserve a connector with a specific type - Success | use case H01, H03 | [2.0.1](../conformance/csms/v201/manual/TC_H_15_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_H_15_CSMS.toml) |
@@ -219,13 +221,13 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
-| `TC_I_01_CSMS` | Show EV Driver running total cost during charging - costUpdatedRequest | I02.FR.01 | Not checked yet |
-| `TC_I_02_CSMS` | Show EV Driver Final Total Cost After Charging | I03.FR.02 | Not checked yet |
+| `TC_I_01_CSMS` | Show EV Driver running total cost during charging - costUpdatedRequest | I02.FR.01 | [2.0.1](../conformance/csms/v201/TC_I_01_CSMS.toml), [2.1](../conformance/csms/v21/TC_I_01_CSMS.toml) |
+| `TC_I_02_CSMS` | Show EV Driver Final Total Cost After Charging | I03.FR.02 | [2.0.1](../conformance/csms/v201/TC_I_02_CSMS.toml), [2.1](../conformance/csms/v21/TC_I_02_CSMS.toml) |
 | `TC_I_101_CSMS` (2.1 only) | Set Default Tariff - startTimeOfDay, endTimeOfDay | use case I07, I12 | [2.1](../conformance/csms/v21/manual/TC_I_101_CSMS.toml) |
 | `TC_I_102_CSMS` (2.1 only) | Set Default Tariff - TariffMaxElements | use case I07, I11 | [2.1](../conformance/csms/v21/manual/TC_I_102_CSMS.toml) |
 | `TC_I_105_CSMS` (2.1 only) | Set Default Tariff - TariffConditionsSupported is false | use case I07 | [2.1](../conformance/csms/v21/manual/TC_I_105_CSMS.toml) |
 | `TC_I_106_CSMS` (2.1 only) | Set Default Tariff - validations | use case I07, I09 | [2.1](../conformance/csms/v21/manual/TC_I_106_CSMS.toml) |
-| `TC_I_109_CSMS` (2.1 only) | Receive Driver Tariff - Goodflow | I08.FR.01 | Not checked yet |
+| `TC_I_109_CSMS` (2.1 only) | Receive Driver Tariff - Goodflow | I08.FR.01 | [2.1](../conformance/csms/v21/TC_I_109_CSMS.toml) |
 | `TC_I_110_CSMS` (2.1 only) | Clear Tariffs - DefaultTariff | use case I10 | [2.1](../conformance/csms/v21/manual/TC_I_110_CSMS.toml) |
 | `TC_I_113_CSMS` (2.1 only) | Local Cost Calculation - Change transaction tariff - TariffMaxElements | use case I11 | Not checked yet |
 | `TC_I_114_CSMS` (2.1 only) | Local Cost Calculation - Change transaction tariff - TariffConditionsSupported is false | use case I11 | Not checked yet |
@@ -339,27 +341,27 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_M_19_CSMS` | Retrieve certificates from Charging Station - No matching certificate found | M03.FR.01, M03.FR.02 | [2.0.1](../conformance/csms/v201/manual/TC_M_19_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_M_19_CSMS.toml) |
 | `TC_M_20_CSMS` | Delete a certificate from a Charging Station - Success | M04.FR.01, M04.FR.07 | [2.0.1](../conformance/csms/v201/manual/TC_M_20_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_M_20_CSMS.toml) |
 | `TC_M_21_CSMS` | Delete a certificate from a Charging Station - Failed | M04.FR.01, M04.FR.07 | [2.0.1](../conformance/csms/v201/manual/TC_M_21_CSMS.toml), [2.1](../conformance/csms/v21/manual/TC_M_21_CSMS.toml) |
-| `TC_M_24_CSMS` | Get Charging Station Certificate status - Success | M06.FR.01, M06.FR.02, M06.FR.03, M06.FR.08, M06.FR.09 | Not checked yet |
-| `TC_M_26_CSMS` | Certificate Installation EV - Success | M01.FR.01 | Not checked yet |
-| `TC_M_28_CSMS` | Certificate Update EV - Success | M02.FR.01 | Not checked yet |
-| `TC_M_100_CSMS` (2.1 only) | Certificate Installation EV - ISO 15118-20 - Success | M01.FR.02, M01.FR.05 | Not checked yet |
+| `TC_M_24_CSMS` | Get Charging Station Certificate status - Success | M06.FR.01, M06.FR.02, M06.FR.03, M06.FR.08, M06.FR.09 | Not checked: The check needs an OCSP response for the test certificate and verification of that response. |
+| `TC_M_26_CSMS` | Certificate Installation EV - Success | M01.FR.01 | Not checked: The check needs an ISO 15118 EV that can encode and validate the EXI certificate exchange. |
+| `TC_M_28_CSMS` | Certificate Update EV - Success | M02.FR.01 | Not checked: The check needs an ISO 15118 EV that can encode and validate the EXI certificate exchange. |
+| `TC_M_100_CSMS` (2.1 only) | Certificate Installation EV - ISO 15118-20 - Success | M01.FR.02, M01.FR.05 | Not checked: The check needs an ISO 15118 EV that can encode and validate the EXI certificate exchange. |
 | `TC_M_101_CSMS` (2.1 only) | Install CA certificate - OEMRootCertificate | M05.FR.01 | [2.1](../conformance/csms/v21/manual/TC_M_101_CSMS.toml) |
 
 ## N Diagnostics
 
 | Test case | Title | Requirements | Check |
 | --- | --- | --- | --- |
-| `TC_N_01_CSMS` | Get Monitoring Report - with monitoringCriteria | N02.FR.05, N02.FR.10 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring) or NotifyEvent. |
-| `TC_N_02_CSMS` | Get Monitoring Report - with component/variable | N02.FR.05, N02.FR.10 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring) or NotifyEvent. |
-| `TC_N_03_CSMS` | Get Monitoring Report - with component criteria and component/variable | N02.FR.05, N02.FR.10 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring) or NotifyEvent. |
-| `TC_N_05_CSMS` | Set Monitoring Base - success | N03.FR.03, N03.FR.04, N03.FR.05 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring) or NotifyEvent. |
-| `TC_N_08_CSMS` | Set Variable Monitoring - One SetMonitoringData element | N04.FR.01, N04.FR.02, N04.FR.17 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring) or NotifyEvent. |
-| `TC_N_09_CSMS` | Set Variable Monitoring - Multiple elements on different component and variable | N04.FR.01, N04.FR.02, N04.FR.17 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring) or NotifyEvent. |
-| `TC_N_16_CSMS` | Set Monitoring Level - Success | N05.FR.01 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring) or NotifyEvent. |
-| `TC_N_17_CSMS` | Set Monitoring Level - Out of range | N05.FR.02 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring) or NotifyEvent. |
-| `TC_N_18_CSMS` | Clear Monitoring - Too many elements | N06.FR.04 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring) or NotifyEvent. |
-| `TC_N_21_CSMS` | Alert Event - HardWiredMonitor | N07.FR.03 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring) or NotifyEvent. |
-| `TC_N_24_CSMS` | Set Variable Monitoring - Periodic event | N08.FR.02 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring) or NotifyEvent. |
+| `TC_N_01_CSMS` | Get Monitoring Report - with monitoringCriteria | N02.FR.05, N02.FR.10 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring). |
+| `TC_N_02_CSMS` | Get Monitoring Report - with component/variable | N02.FR.05, N02.FR.10 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring). |
+| `TC_N_03_CSMS` | Get Monitoring Report - with component criteria and component/variable | N02.FR.05, N02.FR.10 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring). |
+| `TC_N_05_CSMS` | Set Monitoring Base - success | N03.FR.03, N03.FR.04, N03.FR.05 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring). |
+| `TC_N_08_CSMS` | Set Variable Monitoring - One SetMonitoringData element | N04.FR.01, N04.FR.02, N04.FR.17 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring). |
+| `TC_N_09_CSMS` | Set Variable Monitoring - Multiple elements on different component and variable | N04.FR.01, N04.FR.02, N04.FR.17 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring). |
+| `TC_N_16_CSMS` | Set Monitoring Level - Success | N05.FR.01 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring). |
+| `TC_N_17_CSMS` | Set Monitoring Level - Out of range | N05.FR.02 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring). |
+| `TC_N_18_CSMS` | Clear Monitoring - Too many elements | N06.FR.04 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring). |
+| `TC_N_21_CSMS` | Alert Event - HardWiredMonitor | N07.FR.03 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring). |
+| `TC_N_24_CSMS` | Set Variable Monitoring - Periodic event | N08.FR.02 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring). |
 | `TC_N_25_CSMS` | Retrieve Log Information - Diagnostics Log - Success | use case N01 | Not checked: The station does not implement GetLog. |
 | `TC_N_27_CSMS` | Get Customer Information - Accepted + data | N09.FR.01, N09.FR.04 | Not checked: The station does not implement CustomerInformation. |
 | `TC_N_28_CSMS` | Get Customer Information - Accepted + no data | N09.FR.01, N09.FR.04 | Not checked: The station does not implement CustomerInformation. |
@@ -370,21 +372,21 @@ This page is generated from [`conformance/csms/test-cases.toml`](../conformance/
 | `TC_N_34_CSMS` | Retrieve Log Information - Rejected | use case N01 | Not checked: The station does not implement GetLog. |
 | `TC_N_35_CSMS` | Retrieve Log Information - Security Log - Success | use case N01 | Not checked: The station does not implement GetLog. |
 | `TC_N_36_CSMS` | Retrieve Log Information - Second Request | use case N01 | Not checked: The station does not implement GetLog. |
-| `TC_N_44_CSMS` | Clear Monitoring - Rejected | use case N06 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring) or NotifyEvent. |
+| `TC_N_44_CSMS` | Clear Monitoring - Rejected | use case N06 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring). |
 | `TC_N_46_CSMS` | Clear Customer Information - Update Local Authorization List | N10.FR.02, N10.FR.08, D01.FR.01, D01.FR.06, D01.FR.18 | Not checked: The station does not implement CustomerInformation. |
-| `TC_N_47_CSMS` | Get Monitoring report - Report all | use case N02 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring) or NotifyEvent. |
-| `TC_N_48_CSMS` | Alert Event - Variable monitoring on write only | use case N07 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring) or NotifyEvent. |
-| `TC_N_49_CSMS` | Alert Event - LowerThreshold/UpperThreshold cleared after reboot | use case N07 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring) or NotifyEvent. |
-| `TC_N_50_CSMS` | Alert Event - Periodic Triggered | use case N07 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring) or NotifyEvent. |
-| `TC_N_60_CSMS` | Get Monitoring Report - with component criteria and list of components/variables | N02.FR.05, N02.FR.10 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring) or NotifyEvent. |
+| `TC_N_47_CSMS` | Get Monitoring report - Report all | use case N02 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring). |
+| `TC_N_48_CSMS` | Alert Event - Variable monitoring on write only | use case N07 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring). |
+| `TC_N_49_CSMS` | Alert Event - LowerThreshold/UpperThreshold cleared after reboot | use case N07 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring). |
+| `TC_N_50_CSMS` | Alert Event - Periodic Triggered | use case N07 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring). |
+| `TC_N_60_CSMS` | Get Monitoring Report - with component criteria and list of components/variables | N02.FR.05, N02.FR.10 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring). |
 | `TC_N_62_CSMS` | Clear Customer Information - Clear and report - customerIdentifier | N10.FR.08 | Not checked: The station does not implement CustomerInformation. |
 | `TC_N_63_CSMS` | Clear Customer Information - Clear and report - customerCertificate | N10.FR.08 | Not checked: The station does not implement CustomerInformation. |
 | `TC_N_100_CSMS` (2.1 only) | Retrieve Log Information - DataCollectorLog - Success | use case N01 | Not checked: The station does not implement GetLog. |
 | `TC_N_102_CSMS` (2.1 only) | Retrieve Log Information - Authentication - HTTP | N01.FR.26, N01.FR.27, N01.FR.28 | Not checked: The station does not implement GetLog. |
 | `TC_N_103_CSMS` (2.1 only) | Retrieve Log Information - Authentication - HTTPS | N01.FR.26, N01.FR.27, N01.FR.28 | Not checked: The station does not implement GetLog. |
-| `TC_N_104_CSMS` (2.1 only) | Get Monitoring report - TargetDeltaMonitoring | use case N02 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring) or NotifyEvent. |
-| `TC_N_105_CSMS` (2.1 only) | Set Variable Monitoring - Set Frequent Periodic Variable Monitoring - Periodic | N11.FR.06, N11.FR.08, N14.FR.01, N15.FR.02 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring) or NotifyEvent. |
-| `TC_N_107_CSMS` (2.1 only) | Set Variable Monitoring - Get Periodic Event Streams - Goodflow | N12.FR.01 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring) or NotifyEvent. |
+| `TC_N_104_CSMS` (2.1 only) | Get Monitoring report - TargetDeltaMonitoring | use case N02 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring). |
+| `TC_N_105_CSMS` (2.1 only) | Set Variable Monitoring - Set Frequent Periodic Variable Monitoring - Periodic | N11.FR.06, N11.FR.08, N14.FR.01, N15.FR.02 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring). |
+| `TC_N_107_CSMS` (2.1 only) | Set Variable Monitoring - Get Periodic Event Streams - Goodflow | N12.FR.01 | Not checked: The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring). |
 
 ## O Display message
 

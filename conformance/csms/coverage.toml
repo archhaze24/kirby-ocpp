@@ -3,20 +3,24 @@
 # both files and the checks; a test keeps them in step.
 
 [[not_checked]]
-reason = "A scenario cannot offer several WebSocket subprotocols; `kirby-ocpp check --protocol ocpp2.0.1 --ws-subprotocol ocpp0.1` covers the refused offer"
-cases = ["TC_B_58_CSMS"]
+reason = "The CSMS must refuse the initial connection, before a scenario can start"
+cases = ["TC_A_02_CSMS", "TC_A_03_CSMS", "TC_A_06_CSMS", "TC_A_08_CSMS"]
 
 [[not_checked]]
-reason = "The station holds `DeviceDataCtrlr.ItemsPerMessage` read-only at 100, so the limit the case needs cannot be set"
-cases = ["TC_B_08_CSMS"]
+reason = "A successful TLS connection does not verify every required cipher suite. The station cannot offer all of them individually"
+cases = ["TC_A_04_CSMS", "TC_A_07_CSMS"]
 
 [[not_checked]]
-reason = "The station has no user interface to choose the transactions a master pass ends; `TC_C_49_CSMS` checks the same answers"
-cases = ["TC_C_47_CSMS", "TC_C_48_CSMS"]
-
-[[not_checked]]
-reason = "The station cannot change its security profile (A05)"
+reason = "After a successful upgrade the station drops the old profile. The scenario cannot check whether the CSMS still accepts that profile"
 cases = ["TC_A_19_CSMS"]
+
+[[not_checked]]
+reason = "The emulator reports ApnEnabled and VpnEnabled as read-only and cannot apply APN settings"
+cases = ["TC_B_105_CSMS"]
+
+[[not_checked]]
+reason = "The emulator cannot perform ISO 15118 contract certificate authorization"
+cases = ["TC_C_50_CSMS", "TC_C_51_CSMS", "TC_C_52_CSMS"]
 
 [[not_checked]]
 reason = "The station does not implement firmware management (UpdateFirmware, PublishFirmware, UnpublishFirmware)"
@@ -28,13 +32,21 @@ cases = [
 ]
 
 [[not_checked]]
-reason = "The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring) or NotifyEvent"
+reason = "The station does not implement monitoring (SetVariableMonitoring, GetMonitoringReport, SetMonitoringBase, SetMonitoringLevel, ClearVariableMonitoring)"
 cases = [
     "TC_N_01_CSMS", "TC_N_02_CSMS", "TC_N_03_CSMS", "TC_N_05_CSMS", "TC_N_08_CSMS", "TC_N_09_CSMS",
     "TC_N_16_CSMS", "TC_N_17_CSMS", "TC_N_18_CSMS", "TC_N_21_CSMS", "TC_N_24_CSMS", "TC_N_44_CSMS",
     "TC_N_47_CSMS", "TC_N_48_CSMS", "TC_N_49_CSMS", "TC_N_50_CSMS", "TC_N_60_CSMS", "TC_N_104_CSMS",
     "TC_N_105_CSMS", "TC_N_107_CSMS",
 ]
+
+[[not_checked]]
+reason = "The check needs an OCSP response for the test certificate and verification of that response"
+cases = ["TC_M_24_CSMS"]
+
+[[not_checked]]
+reason = "The check needs an ISO 15118 EV that can encode and validate the EXI certificate exchange"
+cases = ["TC_M_26_CSMS", "TC_M_28_CSMS", "TC_M_100_CSMS"]
 
 [[not_checked]]
 reason = "The station does not implement GetLog"

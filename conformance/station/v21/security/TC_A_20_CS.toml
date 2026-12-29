@@ -1,0 +1,75 @@
+name = "TC_A_20_CS"
+ocpp_version = "2.1"
+description = "Upgrade Charging Station Security Profile - No valid CSMSRootCertificate installed"
+tags = ["station-check", "ocpp2.1", "security", "basic-auth", "network-profile", "simulator"]
+check_schemas = true
+
+# Use a disposable simulator on profile 1 with only primary_slot in the priority
+# list. This check overwrites a spare slot. Give secondary_url the address of a
+# separate TLS listener in your test setup. Start without a CSMS root or custom CA.
+[vars]
+station = "CP-1"
+primary_slot = "0"
+spare_slot = 1
+secondary_url = "wss://127.0.0.1:9001/ocpp"
+ocpp_interface = "Wired0"
+message_timeout = 30
+
+[[steps]]
+name = "station authenticated and booted on this connection"
+action = "wait_station"
+station = "${station}"
+booted = true
+authentication = "basic"
+
+[[steps]]
+name = "profile 1 and the original priority are active"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [
+  { component = { name = "SecurityCtrlr" }, variable = { name = "SecurityProfile" } },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" } },
+] }
+expect_payload = { getVariableResult = { "$contains" = [
+  { variable = { name = "SecurityProfile" }, attributeStatus = "Accepted", attributeValue = "1" },
+  { variable = { name = "NetworkConfigurationPriority" }, attributeStatus = "Accepted", attributeValue = "${primary_slot}" },
+] } }
+
+[[steps]]
+name = "station has no CSMS root"
+action = "call"
+station = "${station}"
+call = "GetInstalledCertificateIds"
+payload = { certificateType = ["CSMSRootCertificate"] }
+expect_payload = { status = "NotFound" }
+
+[[steps]]
+name = "configure the spare slot for profile 2"
+action = "call"
+station = "${station}"
+call = "SetNetworkProfile"
+payload = { configurationSlot = "${spare_slot}", connectionData = { messageTimeout = "${message_timeout}", ocppCsmsUrl = "${secondary_url}", ocppInterface = "${ocpp_interface}", ocppVersion = "OCPP20", ocppTransport = "JSON", securityProfile = 2 } }
+expect_payload = { status = { "$in" = ["Accepted", "Rejected"] } }
+
+[[steps]]
+name = "station refuses to activate the profile without a CSMS root"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" }, attributeValue = "${spare_slot},${primary_slot}" }] }
+expect_payload = { setVariableResult = [{ variable = { name = "NetworkConfigurationPriority" }, attributeStatus = "Rejected" }] }
+
+[[steps]]
+name = "profile 1 and the original priority remain active"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [
+  { component = { name = "SecurityCtrlr" }, variable = { name = "SecurityProfile" } },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" } },
+] }
+expect_payload = { getVariableResult = { "$contains" = [
+  { variable = { name = "SecurityProfile" }, attributeStatus = "Accepted", attributeValue = "1" },
+  { variable = { name = "NetworkConfigurationPriority" }, attributeStatus = "Accepted", attributeValue = "${primary_slot}" },
+] } }

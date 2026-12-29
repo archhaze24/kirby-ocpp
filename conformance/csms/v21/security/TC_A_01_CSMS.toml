@@ -1,0 +1,25 @@
+name = "TC_A_01_CSMS"
+ocpp_version = "2.1"
+description = "Basic Authentication - Valid username/password combination"
+tags = ["csms-check", "ocpp2.1", "security"]
+
+# Start one EVSE with one connector. Configure the CSMS to require Basic authentication.
+# A successful run shows that this connection worked with the supplied credentials.
+
+[[steps]]
+name = "the current connection sent Basic authentication for this station"
+action = "wait_for"
+condition = { kind = "basic_auth", current_boot = true }
+timeout_ms = 1000
+
+[[steps]]
+name = "the CSMS accepts the boot"
+action = "expect_reply"
+call = "BootNotification"
+match = { status = "Accepted", interval = { "$type" = "integer", "$gte" = 0 }, currentTime = { "$datetime" = true } }
+
+[[steps]]
+name = "the CSMS acknowledges the connector status"
+action = "expect_reply"
+call = "StatusNotification"
+request = { evseId = 1, connectorId = 1 }

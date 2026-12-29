@@ -1,0 +1,43 @@
+name = "station-security-log-upload"
+ocpp_version = "1.6"
+description = "The simulated security log upload reports its filename and status"
+tags = ["station-check", "ocpp1.6", "security", "simulator"]
+check_schemas = true
+
+# N01.FR.01 and N01.FR.07 to N01.FR.09. Use only an idle simulator that never uploads files.
+[vars]
+station = "CP-1"
+request_id = 160107
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "request a simulated security log upload"
+action = "call"
+station = "${station}"
+call = "GetLog"
+payload = { requestId = "${request_id}", logType = "SecurityLog", log = { remoteLocation = "https://logs.invalid/security/" } }
+expect_status = "Accepted"
+expect_payload = { filename = { "$type" = "string", "$ne" = "" } }
+
+[[steps]]
+name = "upload started"
+action = "wait_call"
+station = "${station}"
+call = "LogStatusNotification"
+after = "request a simulated security log upload"
+payload_contains = { status = "Uploading", requestId = "${request_id}" }
+timeout_ms = 15000
+
+[[steps]]
+name = "upload completed"
+action = "wait_call"
+station = "${station}"
+call = "LogStatusNotification"
+after = "upload started"
+payload_contains = { status = "Uploaded", requestId = "${request_id}" }
+timeout_ms = 15000

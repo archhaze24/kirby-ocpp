@@ -1,0 +1,131 @@
+name = "TC_K_124_CS"
+ocpp_version = "2.1"
+description = "Dynamic charging profiles by external system - No Dynamic charging profile configured"
+tags = ["station-check", "ocpp2.1", "manual", "ems"]
+check_schemas = true
+
+# Use an idle station with no profiles and a clock synchronized with the CSMS.
+# Set limit_6 and limit_7 in rate_unit. Send each limit as a single value.
+# A Dynamic profile keeps its ID. An Absolute profile gets a new ID.
+# Cleanup releases all EMS limits on the selected EVSE.
+[vars]
+station = "CP-1"
+evse_id = 1
+rate_unit = "A"
+limit_6 = 6.0
+limit_7 = 7.0
+initial_request_id = 12400
+request_id = 12401
+request_id2 = 12402
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "station has no charging profiles"
+action = "call"
+station = "${station}"
+call = "GetChargingProfiles"
+payload = { requestId = "${initial_request_id}", chargingProfile = {} }
+expect_payload = { status = "NoProfiles" }
+
+[[steps]]
+name = "earliest time for the first limit recorded"
+action = "set_time"
+var = "first_from"
+offset_s = -1
+
+[[steps]]
+name = "first external limit applied"
+action = "manual_action"
+station = "${station}"
+text = "Use the EMS to limit EVSE ${evse_id} to ${limit_6} ${rate_unit}. Press Enter when the limit takes effect."
+confirm = true
+example = { action = "update_external_limit", evse = "${evse_id}", unit = "${rate_unit}", limit = "${limit_6}" }
+
+[[steps]]
+name = "latest time for the first limit recorded"
+action = "set_time"
+var = "first_to"
+offset_s = 1
+
+[[steps]]
+name = "first external profile requested"
+action = "call"
+station = "${station}"
+call = "GetChargingProfiles"
+payload = { requestId = "${request_id}", evseId = "${evse_id}", chargingProfile = { chargingProfilePurpose = "ChargingStationExternalConstraints" } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "station reports the first limit and profile ID"
+action = "wait_call"
+station = "${station}"
+call = "ReportChargingProfiles"
+after = "first external profile requested"
+payload_contains = { requestId = "${request_id}", evseId = "${evse_id}", tbc = { "$or" = [false, { "$exists" = false }] }, chargingProfile = [{ "$or" = [
+  { chargingProfilePurpose = "ChargingStationExternalConstraints", chargingProfileKind = "Dynamic", dynUpdateTime = { "$gte" = "${first_from}", "$lte" = "${first_to}" }, chargingSchedule = [{ chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = { "$gte" = "${limit_6}", "$lte" = "${limit_6}" } }] }] },
+  { chargingProfilePurpose = "ChargingStationExternalConstraints", chargingProfileKind = "Absolute", chargingSchedule = [{ chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = { "$gte" = "${limit_6}", "$lte" = "${limit_6}" } }] }] },
+] }] }
+capture = { first_id = "/chargingProfile/0/id" }
+timeout_ms = 30000
+
+# Keep the two update windows separate even with a second of clock skew.
+[[steps]]
+name = "station waits for the EMS without polling the CSMS"
+action = "expect_no_call"
+station = "${station}"
+call = "PullDynamicScheduleUpdate"
+payload_contains = { chargingProfileId = "${first_id}" }
+within_ms = 2100
+
+[[steps]]
+name = "earliest time for the second limit recorded"
+action = "set_time"
+var = "second_from"
+offset_s = -1
+
+[[steps]]
+name = "second external limit applied"
+action = "manual_action"
+station = "${station}"
+text = "Use the same EMS to change the limit on EVSE ${evse_id} to ${limit_7} ${rate_unit}. Press Enter when the new limit takes effect."
+confirm = true
+example = { action = "update_external_limit", evse = "${evse_id}", unit = "${rate_unit}", limit = "${limit_7}" }
+
+[[steps]]
+name = "latest time for the second limit recorded"
+action = "set_time"
+var = "second_to"
+offset_s = 1
+
+[[steps]]
+name = "second external profile requested"
+action = "call"
+station = "${station}"
+call = "GetChargingProfiles"
+payload = { requestId = "${request_id2}", evseId = "${evse_id}", chargingProfile = { chargingProfilePurpose = "ChargingStationExternalConstraints" } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "station updates the dynamic profile or replaces the absolute profile"
+action = "wait_call"
+station = "${station}"
+call = "ReportChargingProfiles"
+after = "second external profile requested"
+payload_contains = { requestId = "${request_id2}", evseId = "${evse_id}", tbc = { "$or" = [false, { "$exists" = false }] }, chargingProfile = [{ "$or" = [
+  { id = "${first_id}", chargingProfilePurpose = "ChargingStationExternalConstraints", chargingProfileKind = "Dynamic", dynUpdateTime = { "$gte" = "${second_from}", "$lte" = "${second_to}" }, chargingSchedule = [{ chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = { "$gte" = "${limit_7}", "$lte" = "${limit_7}" } }] }] },
+  { id = { "$ne" = "${first_id}" }, chargingProfilePurpose = "ChargingStationExternalConstraints", chargingProfileKind = "Absolute", chargingSchedule = [{ chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = { "$gte" = "${limit_7}", "$lte" = "${limit_7}" } }] }] },
+] }] }
+timeout_ms = 30000
+
+[[cleanup]]
+name = "external limit released"
+action = "manual_action"
+station = "${station}"
+text = "Remove the EMS limit applied to EVSE ${evse_id} since ${first_from}. Press Enter when the limit is gone."
+confirm = true
+example = { action = "clear_external_limit", evse = "${evse_id}" }

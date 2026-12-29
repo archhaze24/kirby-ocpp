@@ -1,0 +1,41 @@
+name = "TC_I_109_CSMS"
+ocpp_version = "2.1"
+description = "Receive Driver Tariff - Goodflow"
+tags = ["csms-check", "ocpp2.1", "configured", "pricing"]
+
+# Assign valid_token a tariff with one price and one VAT rate for each component below.
+# Prices exclude VAT. The tariff ID and currency can vary.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+[[steps]]
+name = "enable driver tariffs"
+action = "set_variable"
+component = "TariffCostCtrlr"
+variable = { name = "Enabled", instance = "Tariff" }
+value = "true"
+
+[[steps]]
+name = "driver tariff"
+action = "send_raw"
+call = "Authorize"
+payload = { idToken = { idToken = "${valid_token}", type = "ISO14443" } }
+
+[steps.expect.payload]
+idTokenInfo = { status = "Accepted" }
+
+[steps.expect.payload.tariff]
+tariffId = { "$type" = "string", "$ne" = "" }
+currency = { "$type" = "string", "$ne" = "" }
+
+[steps.expect.payload.tariff.energy]
+prices = [{ priceKwh = 0.25 }]
+taxRates = [{ type = "VAT", tax = { "$gte" = 20, "$lte" = 20 } }]
+
+[steps.expect.payload.tariff.idleTime]
+prices = [{ priceMinute = 0.10 }]
+taxRates = [{ type = "VAT", tax = { "$gte" = 20, "$lte" = 20 } }]
+
+[steps.expect.payload.tariff.fixedFee]
+prices = [{ priceFixed = 0.50 }]
+taxRates = [{ type = "VAT", tax = { "$gte" = 20, "$lte" = 20 } }]

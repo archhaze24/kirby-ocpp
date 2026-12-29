@@ -1,0 +1,84 @@
+name = "TC_B_108_CS"
+ocpp_version = "2.1"
+description = "Set new NetworkConnectionProfile - Prevent overwriting configured Network Profile slot"
+tags = ["station-check", "ocpp2.1", "security", "mutual-tls", "network-profile", "simulator"]
+check_schemas = true
+
+# Use an idle, disposable simulator with writable NetworkConfiguration
+# variables. Configure slots 0 and 1 for mutual TLS and set priority to 0,1.
+# Both timeouts must differ from 123 seconds. A failed check can change them.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station booted over mutual TLS"
+action = "wait_station"
+station = "${station}"
+booted = true
+authentication = "mutual_tls"
+
+[[steps]]
+name = "slot 0 is active and slot 1 is the only fallback"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" } },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "ActiveNetworkProfile" } },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "SecurityProfile" } },
+] }
+expect_payload = { getVariableResult = { "$contains" = [
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" }, attributeStatus = "Accepted", attributeValue = "0,1" },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "ActiveNetworkProfile" }, attributeStatus = "Accepted", attributeValue = "0" },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "SecurityProfile" }, attributeStatus = "Accepted", attributeValue = "3" },
+] } }
+
+[[steps]]
+name = "read the active timeout"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "NetworkConfiguration", instance = "0" }, variable = { name = "MessageTimeout" } }] }
+expect_payload = { getVariableResult = [{ component = { name = "NetworkConfiguration", instance = "0" }, variable = { name = "MessageTimeout" }, attributeStatus = "Accepted", attributeValue = { "$ne" = "123" } }] }
+capture = { active_timeout = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "read the fallback timeout"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "MessageTimeout" } }] }
+expect_payload = { getVariableResult = [{ component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "MessageTimeout" }, attributeStatus = "Accepted", attributeValue = { "$ne" = "123" } }] }
+capture = { fallback_timeout = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "station protects the active slot"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "NetworkConfiguration", instance = "0" }, variable = { name = "MessageTimeout" }, attributeValue = "123" }] }
+expect_payload = { setVariableResult = [{ component = { name = "NetworkConfiguration", instance = "0" }, variable = { name = "MessageTimeout" }, attributeStatus = "Rejected", attributeStatusInfo = { reasonCode = "PriorityNetworkConf" } }] }
+
+[[steps]]
+name = "station protects the fallback slot"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "MessageTimeout" }, attributeValue = "123" }] }
+expect_payload = { setVariableResult = [{ component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "MessageTimeout" }, attributeStatus = "Rejected", attributeStatusInfo = { reasonCode = "PriorityNetworkConf" } }] }
+
+[[steps]]
+name = "both timeouts and the priority list remain unchanged"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [
+  { component = { name = "NetworkConfiguration", instance = "0" }, variable = { name = "MessageTimeout" } },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "MessageTimeout" } },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" } },
+] }
+expect_payload = { getVariableResult = { "$contains" = [
+  { component = { name = "NetworkConfiguration", instance = "0" }, variable = { name = "MessageTimeout" }, attributeStatus = "Accepted", attributeValue = "${active_timeout}" },
+  { component = { name = "NetworkConfiguration", instance = "1" }, variable = { name = "MessageTimeout" }, attributeStatus = "Accepted", attributeValue = "${fallback_timeout}" },
+  { component = { name = "OCPPCommCtrlr" }, variable = { name = "NetworkConfigurationPriority" }, attributeStatus = "Accepted", attributeValue = "0,1" },
+] } }

@@ -1,0 +1,227 @@
+name = "TC_E_117_CSMS"
+ocpp_version = "2.1"
+description = "Set Charging Profile - Resuming transaction after interruption - TxResumptionTimeout not expired - TxAllowEnergyTransferResumption is true"
+tags = ["csms-check", "ocpp2.1", "manual", "configured", "power-loss"]
+
+# Use a fresh station with one connector. Leave the EV connected for the
+# one second outage. This station reports connector state by StatusNotification.
+# ChargingProfilePersistence for TxProfile is false under E17.FR.15. Use
+# a constant relative profile so the original schedule remains in effect.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+token_type = "ISO14443"
+
+[[steps]]
+name = "start the transaction when energy flows"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStartPoint"
+value = "EnergyTransfer"
+
+[[steps]]
+name = "allow one minute to resume the transaction"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxResumptionTimeout"
+value = "60"
+
+[[steps]]
+name = "allow energy transfer to resume"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxAllowEnergyTransferResumption"
+value = "true"
+
+[[steps]]
+name = "connect the EV"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "start charging with the token"
+action = "start_tx"
+evse = 1
+id_token = "${valid_token}"
+type = "${token_type}"
+
+[[steps]]
+name = "the CSMS accepts the token"
+action = "expect_reply"
+call = "Authorize"
+request = { idToken = { idToken = "${valid_token}", type = "${token_type}" } }
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "charging starts on EVSE 1"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Started", evse = { id = 1, connectorId = 1 }, transactionInfo = { chargingState = "Charging" }, idToken = { idToken = "${valid_token}", type = "${token_type}" } }
+capture = { transaction_id = "/transactionInfo/transactionId", charging_seq = "/seqNo" }
+
+[[steps]]
+name = "the CSMS accepts the charging transaction"
+action = "expect_reply"
+call = "TransactionEvent"
+for_last_call = true
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "the CSMS sets a TxProfile on the charging transaction"
+action = "manual_action"
+text = "At the CSMS, set a relative TxProfile for transaction ${transaction_id} on EVSE 1 of station ${station_id}. Use a single 10 A period with no end time. Let the CSMS restore the profile automatically when charging resumes."
+call = "SetChargingProfile"
+capture = { profile = "/chargingProfile" }
+
+[steps.match]
+evseId = 1
+chargingProfile.chargingProfilePurpose = "TxProfile"
+chargingProfile.chargingProfileKind = "Relative"
+chargingProfile.transactionId = "${transaction_id}"
+chargingProfile.validTo = { "$exists" = false }
+chargingProfile.chargingSchedule = [{ duration = { "$exists" = false }, chargingRateUnit = "A", chargingSchedulePeriod = [{ startPeriod = 0, limit = { "$in" = [10, 10.0] } }] }]
+
+[steps.example]
+evseId = 1
+chargingProfile = { id = 117, stackLevel = 0, chargingProfilePurpose = "TxProfile", chargingProfileKind = "Relative", transactionId = "${transaction_id}", chargingSchedule = [{ id = 1, chargingRateUnit = "A", chargingSchedulePeriod = [{ startPeriod = 0, limit = 10.0 }] }] }
+
+[[steps]]
+name = "the station accepts the initial profile"
+action = "expect_reply"
+call = "SetChargingProfile"
+for_last_call = true
+match = { status = "Accepted" }
+
+[[steps]]
+name = "the CSMS has answered all transaction events before the outage"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }
+
+[[steps]]
+name = "interrupt station power"
+action = "power_off"
+
+[[steps]]
+name = "keep power off for one second"
+action = "sleep"
+ms = 1000
+
+[[steps]]
+name = "restore station power"
+action = "power_on"
+
+[[steps]]
+name = "the station boots after the interruption"
+action = "expect_call"
+call = "BootNotification"
+direction = "out"
+match = { reason = "PowerUp" }
+
+[[steps]]
+name = "the CSMS accepts the new boot"
+action = "expect_reply"
+call = "BootNotification"
+for_last_call = true
+match = { status = "Accepted" }
+
+[[steps]]
+name = "the connector is still occupied"
+action = "expect_call"
+call = "StatusNotification"
+direction = "out"
+match = { evseId = 1, connectorId = 1, connectorStatus = "Occupied" }
+
+[[steps]]
+name = "the CSMS acknowledges the connector status after boot"
+action = "expect_reply"
+call = "StatusNotification"
+for_last_call = true
+
+[[steps]]
+name = "the station reports its restart"
+action = "expect_call"
+call = "SecurityEventNotification"
+direction = "out"
+match = { type = { "$in" = ["StartupOfTheDevice", "ResetOrReboot"] } }
+
+[[steps]]
+name = "the CSMS acknowledges the restart"
+action = "expect_reply"
+call = "SecurityEventNotification"
+for_last_call = true
+
+[[steps]]
+name = "the station reports loss of power during the transaction"
+action = "expect_call"
+call = "NotifyEvent"
+direction = "out"
+match = { eventData = [{ trigger = "Delta", eventNotificationType = "HardWiredNotification", severity = 3, component = { name = "ElectricalFeed" }, variable = { name = "Problem" }, transactionId = "${transaction_id}", actualValue = "true" }] }
+
+[[steps]]
+name = "the CSMS acknowledges the loss of power"
+action = "expect_reply"
+call = "NotifyEvent"
+for_last_call = true
+
+[[steps]]
+name = "the station reports that power has returned"
+action = "expect_call"
+call = "NotifyEvent"
+direction = "out"
+match = { eventData = [{ trigger = "Delta", eventNotificationType = "HardWiredNotification", severity = 3, component = { name = "ElectricalFeed" }, variable = { name = "Problem" }, transactionId = "${transaction_id}", actualValue = "false" }] }
+
+[[steps]]
+name = "the CSMS acknowledges the return of power"
+action = "expect_reply"
+call = "NotifyEvent"
+for_last_call = true
+
+[[steps]]
+name = "charging resumes in the original transaction"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Updated", triggerReason = "TxResumed", seqNo = { "$gt" = "${charging_seq}" }, transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging" } }
+
+[[steps]]
+name = "the CSMS acknowledges TxResumed"
+action = "expect_reply"
+call = "TransactionEvent"
+for_last_call = true
+
+# A single value in $in compares the whole profile, including optional fields.
+[[steps]]
+name = "the CSMS restores the original TxProfile after TxResumed"
+action = "expect_call"
+call = "SetChargingProfile"
+direction = "in"
+match = { evseId = 1, chargingProfile = { "$in" = ["${profile}"] } }
+timeout_ms = 15000
+
+[[steps]]
+name = "the station accepts the restored profile"
+action = "expect_reply"
+call = "SetChargingProfile"
+for_last_call = true
+match = { status = "Accepted" }
+
+[[steps]]
+name = "disconnect the EV"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "the CSMS acknowledges the end of the resumed transaction"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Ended", transactionInfo = { transactionId = "${transaction_id}" } }
+
+[[steps]]
+name = "the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "no messages remain pending"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

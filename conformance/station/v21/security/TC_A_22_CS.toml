@@ -1,0 +1,38 @@
+name = "TC_A_22_CS"
+ocpp_version = "2.1"
+description = "Upgrade Charging Station Security Profile - Downgrade security profile - Rejected"
+tags = ["station-check", "ocpp2.1", "security", "mutual-tls", "simulator"]
+check_schemas = true
+
+# Use a spare, valid slot on a disposable simulator only. A station that
+# accepts the downgrade will overwrite that slot. Keep it out of the priority
+# list. Start a second local listener at secondary_url without credentials.
+[vars]
+station = "CP-1"
+slot = 1
+secondary_url = "ws://127.0.0.1:9001/ocpp"
+ocpp_interface = "Wired0"
+message_timeout = 30
+
+[[steps]]
+name = "station booted over mutual TLS"
+action = "wait_station"
+station = "${station}"
+booted = true
+authentication = "mutual_tls"
+
+[[steps]]
+name = "station rejects profile 1 in the spare slot"
+action = "call"
+station = "${station}"
+call = "SetNetworkProfile"
+payload = { configurationSlot = "${slot}", connectionData = { messageTimeout = "${message_timeout}", ocppCsmsUrl = "${secondary_url}", ocppInterface = "${ocpp_interface}", ocppVersion = "OCPP20", ocppTransport = "JSON", securityProfile = 1 } }
+expect_payload = { status = "Rejected" }
+
+[[steps]]
+name = "station still reports security profile 3"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "SecurityCtrlr" }, variable = { name = "SecurityProfile" } }] }
+expect_payload = { getVariableResult = [{ component = { name = "SecurityCtrlr" }, variable = { name = "SecurityProfile" }, attributeStatus = "Accepted", attributeValue = "3" }] }

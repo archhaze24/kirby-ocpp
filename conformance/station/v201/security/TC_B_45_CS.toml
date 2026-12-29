@@ -1,0 +1,25 @@
+name = "TC_B_45_CS"
+ocpp_version = "2.0.1"
+description = "Migrate to new ConnectionProfile - Success - Same CSMS Root"
+tags = ["station-check", "ocpp2.0.1", "security", "basic-auth", "network-profile", "simulator"]
+check_schemas = true
+
+# Start a fresh simulator for each check with --no-persist and --bootstrap-basic-auth.
+# Use one idle EVSE and profile 2 on loopback at /ocpp. Both paths use the same TLS root.
+# This check overwrites slot 1 and leaves the new priority in place.
+# The listener accepts the first connection to the alternate path.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station booted with Basic authentication"
+action = "wait_station"
+station = "${station}"
+booted = true
+authentication = "basic"
+
+[[steps]]
+name = "boot on slot 1 after the reset"
+action = "check_profile_switch"
+station = "${station}"
+mode = "migrate"

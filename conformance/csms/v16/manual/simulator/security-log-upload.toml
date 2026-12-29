@@ -1,0 +1,51 @@
+name = "csms-security-log-upload"
+ocpp_version = "1.6"
+description = "The central system acknowledges both simulated log upload statuses"
+tags = ["csms-check", "ocpp1.6", "security", "manual", "simulator"]
+
+# N01.FR.07 to N01.FR.09 and section 5.14. Use an idle simulator that never uploads files.
+[vars]
+request_id = 160108
+
+[[steps]]
+name = "request a simulated security log"
+action = "manual_action"
+text = "At the test central system, request a SecurityLog from simulator ${station_id} with requestId ${request_id} and location https://logs.invalid/security/."
+call = "GetLog"
+match = { logType = "SecurityLog", requestId = "${request_id}", log = { remoteLocation = "https://logs.invalid/security/" } }
+example = { logType = "SecurityLog", requestId = "${request_id}", log = { remoteLocation = "https://logs.invalid/security/" } }
+
+[[steps]]
+name = "the station accepts the security log request"
+action = "expect_reply"
+call = "GetLog"
+for_last_call = true
+match = { status = "Accepted" }
+
+[[steps]]
+name = "the station reports the start of this upload"
+action = "expect_call"
+call = "LogStatusNotification"
+direction = "out"
+match = { status = "Uploading", requestId = "${request_id}" }
+
+[[steps]]
+name = "upload start acknowledged"
+action = "expect_reply"
+call = "LogStatusNotification"
+for_last_call = true
+request = { status = "Uploading", requestId = "${request_id}" }
+
+[[steps]]
+name = "the station reports the end of this upload"
+action = "expect_call"
+call = "LogStatusNotification"
+direction = "out"
+match = { status = "Uploaded", requestId = "${request_id}" }
+
+[[steps]]
+name = "upload completion acknowledged"
+action = "expect_reply"
+call = "LogStatusNotification"
+for_last_call = true
+request = { status = "Uploaded", requestId = "${request_id}" }
