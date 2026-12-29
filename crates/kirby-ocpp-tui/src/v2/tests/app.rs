@@ -38,6 +38,7 @@ fn connector(id: u32) -> ConnectorSnapshot2 {
         id,
         status: kirby_ocpp_core::ocpp::v2::messages::ConnectorStatus::Available,
         ev_connected: false,
+        socket_cable: None,
         fault: false,
     }
 }
@@ -54,6 +55,7 @@ fn evse(id: u32) -> EvseSnapshot {
         offered_w: None,
         external_limit: false,
         bay_occupied: false,
+        ev_ready: true,
         transaction_limit: None,
         limit_reached: None,
         total_cost: None,
@@ -393,6 +395,69 @@ fn outbound_security_event_calls_are_counted() {
 }
 
 // ---- EVSE tab -----------------------------------------------------------------------
+
+#[test]
+fn ev_readiness_follows_the_selected_evse_even_before_plugging_in() {
+    for mut app in [app(), app21()] {
+        press(&mut app, "2]");
+        assert_eq!(
+            press(&mut app, "v"),
+            vec![send(
+                "Refuse power",
+                vec![Command2::SetEvReady {
+                    evse: 2,
+                    ready: false
+                }],
+                false
+            )]
+        );
+        app.snapshot.evses[1].ev_ready = false;
+        plugged(&mut app, 2);
+        assert_eq!(
+            press(&mut app, "v"),
+            vec![send(
+                "Accept power",
+                vec![Command2::SetEvReady {
+                    evse: 2,
+                    ready: true
+                }],
+                false
+            )]
+        );
+    }
+
+    let mut swap = app21();
+    swap.snapshot.battery_swap.enabled = true;
+    assert!(press(&mut swap, "2v").is_empty());
+    assert!(notice(&swap).0.contains("slots take batteries"));
+}
+
+#[test]
+fn socket_actions_follow_the_lock() {
+    use kirby_ocpp_core::station2::SocketCable;
+    let mut app = app();
+    press(&mut app, "2");
+    app.snapshot.evses[0].connectors[0].socket_cable = Some(SocketCable::Empty);
+    assert_eq!(
+        press(&mut app, "g"),
+        vec![send(
+            "plug loose",
+            vec![Command2::PlugLoose { evse: 1 }],
+            false
+        )]
+    );
+    app.snapshot.evses[0].connectors[0].socket_cable = Some(SocketCable::Locked);
+    assert!(press(&mut app, "r").is_empty());
+    app.snapshot.evses[0].connectors[0].socket_cable = Some(SocketCable::Unlocked);
+    assert_eq!(
+        press(&mut app, "r"),
+        vec![send(
+            "unplug station",
+            vec![Command2::UnplugStation { evse: 1 }],
+            false
+        )]
+    );
+}
 
 #[test]
 fn evse_tab_keys_send_their_commands() {
@@ -1245,6 +1310,7 @@ fn a_station_without_evses_disables_the_evse_actions() {
     assert_eq!(app.evse, 0);
     for id in [
         ActionId2::PlugToggle,
+        ActionId2::EvReadyToggle,
         ActionId2::FaultToggle,
         ActionId2::Meter120,
         ActionId2::MeterCustom,

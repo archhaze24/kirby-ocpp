@@ -30,8 +30,8 @@
 //! `TxEndedMeasurands`), one per `AlignedDataCtrlr.TxEndedInterval` clock boundary (context
 //! `Sample.Clock`, `AlignedDataCtrlr.TxEndedMeasurands`) and the `Transaction.End` sample. An
 //! interval of 0 takes no intermediate samples; empty `TxEndedMeasurands` put no sampled
-//! values into the event (J02, E06.FR.11). The samples are kept in memory only: a transaction
-//! restored after a restart ends with the end sample alone.
+//! values into the event (J02, E06.FR.11). A resumed transaction keeps the samples saved in
+//! the state file.
 //!
 //! Each kind keeps at most [`MAX_ENDED_SAMPLES`] intermediate samples. When the list is full,
 //! every second sample is dropped (the 2nd, 4th, 6th, ...; E06.FR.13) and from then on only
@@ -92,6 +92,11 @@ const STOPPED_HISTORY: usize = 64;
 /// Most intermediate `Ended` samples kept per kind (sampled and clock-aligned) and
 /// transaction.
 const MAX_ENDED_SAMPLES: usize = 120;
+
+/// A signed reading carries the encoded data, signature and public key. Reserve six
+/// ordinary readings for it so two streams of nine measurands fit the default 1 MiB
+/// frame limit along with the begin and end samples.
+const ENDED_READING_BUDGET: usize = MAX_ENDED_SAMPLES * 9;
 
 /// Most clock-aligned `MeterValues` requests that may await an answer at the same time.
 const MAX_ALIGNED_IN_FLIGHT: usize = 16;
@@ -183,6 +188,15 @@ pub struct ActiveTx {
     pub battery: Option<crate::config::EvConfig>,
 }
 
+impl ActiveTx {
+    fn take_runtime(&mut self) -> TxRuntime {
+        let mut runtime = std::mem::take(&mut self.ended_samples);
+        runtime.ended.bound_restored();
+        runtime.ended_aligned.bound_restored();
+        runtime
+    }
+}
+
 /// What `GetTransactionStatus` needs to know about a transaction id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TxLookup {
@@ -245,18 +259,52 @@ impl IntervalSamples {
         if !tick.is_multiple_of(self.stride.max(1)) {
             return;
         }
-        if self.values.len() >= MAX_ENDED_SAMPLES {
-            let mut index = 0_usize;
-            self.values.retain(|_| {
-                index += 1;
-                index % 2 == 1
-            });
-            self.stride = self.stride.max(1).saturating_mul(2);
+        let weight = Self::weight(&value);
+        while self.values.len() >= MAX_ENDED_SAMPLES || !self.fits(weight) {
+            if self.values.len() < 2 {
+                return;
+            }
+            self.thin();
             if !tick.is_multiple_of(self.stride) {
                 return;
             }
         }
         self.values.push(value);
+    }
+
+    fn weight(value: &MeterValue) -> usize {
+        value
+            .sampled_value
+            .iter()
+            .map(|sample| {
+                if sample.signed_meter_value.is_some() {
+                    6
+                } else {
+                    1
+                }
+            })
+            .sum()
+    }
+
+    fn fits(&self, extra: usize) -> bool {
+        self.values.iter().map(Self::weight).sum::<usize>() + extra <= ENDED_READING_BUDGET
+    }
+
+    fn thin(&mut self) {
+        let mut keep = false;
+        self.values.retain(|_| {
+            keep = !keep;
+            keep
+        });
+        self.stride = self.stride.max(1).saturating_mul(2);
+    }
+
+    fn bound_restored(&mut self) {
+        self.values
+            .retain(|v| Self::weight(v) <= ENDED_READING_BUDGET);
+        while self.values.len() > MAX_ENDED_SAMPLES || !self.fits(0) {
+            self.thin();
+        }
     }
 }
 
@@ -312,6 +360,7 @@ struct MeterIntervals {
     ended: u32,
     /// `AlignedDataCtrlr.TxEndedInterval`.
     ended_aligned: u32,
+    measurands_revision: u64,
 }
 
 /// Which start point was reached.
@@ -322,6 +371,20 @@ enum Reached {
     Authorized,
     PowerPath,
     Energy,
+    Signed,
+}
+
+impl Reached {
+    fn event(self, trigger: TriggerReason) -> (TriggerReason, Option<ChargingState>) {
+        match self {
+            Self::Signed => (TriggerReason::SignedDataReceived, None),
+            Self::Energy => (
+                TriggerReason::ChargingStateChanged,
+                Some(ChargingState::Charging),
+            ),
+            _ => (trigger, None),
+        }
+    }
 }
 
 /// What a start point can depend on.
@@ -331,6 +394,8 @@ enum Reached {
     reason = "independent conditions of the start points"
 )]
 struct StartState {
+    signing: bool,
+    ev_ready: bool,
     parked: bool,
     connected: bool,
     authorized: bool,
@@ -345,7 +410,10 @@ fn start_reached(points: &[StartStopPoint], state: StartState) -> Option<Reached
         StartStopPoint::EvConnected if state.connected => Some(Reached::Connected),
         StartStopPoint::Authorized if state.authorized => Some(Reached::Authorized),
         StartStopPoint::PowerPathClosed if state.can_charge => Some(Reached::PowerPath),
-        StartStopPoint::EnergyTransfer if state.can_charge => Some(Reached::Energy),
+        StartStopPoint::EnergyTransfer if state.can_charge && state.ev_ready => {
+            Some(Reached::Energy)
+        }
+        StartStopPoint::DataSigned if state.can_charge && state.signing => Some(Reached::Signed),
         _ => None,
     })
 }
@@ -359,7 +427,9 @@ fn authorization_stops(points: &[StartStopPoint], state: ChargingState) -> bool 
             state,
             ChargingState::Charging | ChargingState::SuspendedEv | ChargingState::SuspendedEvse
         ),
-        StartStopPoint::EvConnected | StartStopPoint::ParkingBayOccupancy => false,
+        StartStopPoint::EvConnected
+        | StartStopPoint::ParkingBayOccupancy
+        | StartStopPoint::DataSigned => false,
     })
 }
 
@@ -370,7 +440,9 @@ fn disconnect_stops(points: &[StartStopPoint], stop_on_ev_side: bool, charging: 
         || points.iter().any(|point| match point {
             StartStopPoint::EvConnected | StartStopPoint::PowerPathClosed => true,
             StartStopPoint::EnergyTransfer => charging,
-            StartStopPoint::Authorized | StartStopPoint::ParkingBayOccupancy => false,
+            StartStopPoint::Authorized
+            | StartStopPoint::ParkingBayOccupancy
+            | StartStopPoint::DataSigned => false,
         })
 }
 
@@ -417,10 +489,13 @@ fn decimal(value: f64) -> Option<Number> {
 }
 
 impl Station2Actor {
-    fn drop_pending_authorization(&mut self, evse: u32) -> bool {
+    pub(super) fn drop_pending_authorization(&mut self, evse: u32) -> bool {
         let Some(pending) = self.tx.pending.remove(&evse) else {
             return false;
         };
+        if self.active_tx(evse).is_none() {
+            self.unlock_cable(evse);
+        }
         if let Some(id) = pending.remote_start_id {
             self.sc_forget_pending(evse, id);
         }
@@ -546,7 +621,9 @@ impl Station2Actor {
 
     /// The connector is occupied, operative and not faulted.
     fn connector_ready(&self, evse: u32) -> bool {
-        self.connector_status(evse, 1) == Some(ConnectorStatus::Occupied)
+        self.evse_connected(evse)
+            && self.connector_status(evse, 1) == Some(ConnectorStatus::Occupied)
+            && self.cable_secured(evse)
     }
 
     // ----- meters ----------------------------------------------------------------------
@@ -689,6 +766,7 @@ impl Station2Actor {
         measurands: &[Measurand],
         context: ReadingContext,
         at: DateTime<Utc>,
+        sign: bool,
     ) -> Option<MeterValue> {
         let model = PowerModel::from_config(&self.config);
         // evseId 0 is the main meter: the sum of the EVSEs, without the per-EVSE measurands.
@@ -742,11 +820,16 @@ impl Station2Actor {
                 })
             })
             .collect();
-        (!sampled.is_empty()).then_some(MeterValue {
+        let mut value = (!sampled.is_empty()).then_some(MeterValue {
             sampled_value: sampled,
             timestamp: at,
             custom_data: None,
-        })
+        })?;
+        if sign && let Err(error) = self.meter_signers.sign(evse, &mut value) {
+            self.log(LogLevel::Warn, format!("EVSE {evse}: {error}"));
+            return None;
+        }
+        Some(value)
     }
 
     /// Arms the periodic timer of `evse` for the configured `TxUpdatedInterval`.
@@ -768,6 +851,7 @@ impl Station2Actor {
             aligned: self.aligned_interval(),
             ended: self.tx_ended_interval(),
             ended_aligned: self.aligned_tx_ended_interval(),
+            measurands_revision: self.dm.ended_measurands_revision,
         }
     }
 
@@ -824,6 +908,7 @@ impl Station2Actor {
             &measurands,
             ReadingContext::SamplePeriodic,
             self.clock.now_utc(),
+            self.sign_updated_readings(false),
         );
         self.tx_event(
             evse,
@@ -853,9 +938,13 @@ impl Station2Actor {
         self.send_aligned_meter_values(&measurands, now);
         let ids: Vec<u32> = self.tx.active.keys().copied().collect();
         for id in ids {
-            if let Some(sample) =
-                self.sample_value(id, &measurands, ReadingContext::SampleClock, now)
-            {
+            if let Some(sample) = self.sample_value(
+                id,
+                &measurands,
+                ReadingContext::SampleClock,
+                now,
+                self.sign_updated_readings(true),
+            ) {
                 self.tx_event(
                     id,
                     TransactionEventKind::Updated,
@@ -898,8 +987,13 @@ impl Station2Actor {
                 }
                 return;
             }
-            let Some(sample) = self.sample_value(id, measurands, ReadingContext::SampleClock, at)
-            else {
+            let Some(sample) = self.sample_value(
+                id,
+                measurands,
+                ReadingContext::SampleClock,
+                at,
+                self.sign_readings(true),
+            ) else {
                 continue;
             };
             let request = MeterValuesRequest {
@@ -977,9 +1071,11 @@ impl Station2Actor {
             &self.tx_measurands_at(evse, TxSampling::Ended),
             ReadingContext::SamplePeriodic,
             self.clock.now_utc(),
+            self.sign_readings(false),
         );
         if let (Some(sample), Some(runtime)) = (sample, self.tx.runtime.get_mut(&evse)) {
             runtime.ended.push(sample);
+            self.mark_dirty();
         }
         self.arm_tx_ended_sample(evse, false);
     }
@@ -997,9 +1093,11 @@ impl Station2Actor {
             &self.aligned_tx_ended_measurands(),
             ReadingContext::SampleClock,
             at,
+            self.sign_readings(true),
         );
         if let (Some(sample), Some(runtime)) = (sample, self.tx.runtime.get_mut(&evse)) {
             runtime.ended_aligned.push(sample);
+            self.mark_dirty();
         }
         self.arm_tx_ended_aligned(evse, false);
     }
@@ -1028,7 +1126,9 @@ impl Station2Actor {
         };
         let now = self.clock.now_utc();
         for id in ids {
-            let Some(sample) = self.sample_value(id, &measurands, context, now) else {
+            let Some(sample) =
+                self.sample_value(id, &measurands, context, now, self.sign_readings(false))
+            else {
                 continue;
             };
             let request = MeterValuesRequest {
@@ -1071,6 +1171,7 @@ impl Station2Actor {
                 &self.tx_measurands_at(evse, TxSampling::Updated),
                 ReadingContext::Trigger,
                 now,
+                self.sign_updated_readings(false),
             ));
         }
         // H01.FR.15: the event after a reservation was used names it.
@@ -1299,6 +1400,27 @@ impl Station2Actor {
         self.settle_tx_meters();
         let now = self.clock.now_utc();
         let connected = self.evse_connected(evse);
+        // E01.FR.04: obtain the signed reading before allocating a transaction or
+        // consuming the authorization. A signing failure cannot open the power path.
+        let signed_start = if spec.trigger == TriggerReason::SignedDataReceived {
+            let reading = self.sample_value(
+                evse,
+                &[Measurand::EnergyActiveImportRegister],
+                ReadingContext::TransactionBegin,
+                now,
+                true,
+            );
+            if reading.is_none() {
+                self.unlock_cable(evse);
+                return Err(StationError::InvalidState {
+                    connector: None,
+                    reason: format!("EVSE {evse}: no signed start reading"),
+                });
+            }
+            reading
+        } else {
+            None
+        };
         let id = TxId2(Uuid::new_v4().hyphenated().to_string());
         let register = self.tx.meters.entry(evse).or_default().register_wh;
         let state = initial.unwrap_or(if connected {
@@ -1346,12 +1468,13 @@ impl Station2Actor {
             self.associate_tariff(evse, offered_tariff);
         }
         self.drop_pending_authorization(evse);
-        let begin = self.sample_value(
-            evse,
-            &self.tx_measurands_at(evse, TxSampling::Started),
-            ReadingContext::TransactionBegin,
-            now,
-        );
+        let started = self.tx_measurands_at(evse, TxSampling::Started);
+        let sign = self.sign_started_readings();
+        let begin = signed_start
+            .filter(|_| sign && started == [Measurand::EnergyActiveImportRegister])
+            .or_else(|| {
+                self.sample_value(evse, &started, ReadingContext::TransactionBegin, now, sign)
+            });
         if let Some(tx) = self.tx.active.get_mut(&evse) {
             tx.begin_sample = begin;
         }
@@ -1360,6 +1483,7 @@ impl Station2Actor {
             &self.tx_measurands_at(evse, TxSampling::Ended),
             ReadingContext::TransactionBegin,
             now,
+            self.sign_readings(false),
         );
         self.tx.runtime.insert(
             evse,
@@ -1383,7 +1507,11 @@ impl Station2Actor {
         self.tx_event(
             evse,
             TransactionEventKind::Started,
-            spec.trigger,
+            if spec.trigger == TriggerReason::SignedDataReceived && spec.remote_start_id.is_some() {
+                TriggerReason::RemoteStart
+            } else {
+                spec.trigger
+            },
             EventExtra {
                 charging_state: Some(state),
                 ..EventExtra::default()
@@ -1393,18 +1521,48 @@ impl Station2Actor {
         Ok(id)
     }
 
-    /// Starts the energy offer when the transaction is authorized, connected and nothing
-    /// holds it back: the state moves from `EVConnected` to `Charging`.
+    /// An EV may signal that it is not ready before the connector is inserted (E03).
+    /// It can resume its own suspension, but cannot lift a suspension imposed by the EVSE.
+    pub(super) fn set_ev_ready(&mut self, evse: u32, ready: bool) -> Result<(), StationError> {
+        let Some(unit) = self.evse_mut(evse) else {
+            return Err(StationError::InvalidArgument(format!(
+                "EVSE {evse} does not exist"
+            )));
+        };
+        unit.ev_ready = ready;
+        self.sync_evse_snapshot();
+        if !self.connector_ready(evse) {
+            return Ok(());
+        }
+        match self.active_tx(evse).map(|tx| tx.charging_state) {
+            None if ready && self.tx.pending.contains_key(&evse) => self.on_ev_connected(evse),
+            Some(ChargingState::Charging) if !ready => self.set_charging_state_internal(
+                evse,
+                ChargingState::SuspendedEv,
+                TriggerReason::ChargingStateChanged,
+            ),
+            Some(ChargingState::SuspendedEv) if ready => self.set_charging_state_internal(
+                evse,
+                ChargingState::Charging,
+                TriggerReason::ChargingStateChanged,
+            ),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The first energy offer moves the state to `Charging` or `SuspendedEV`.
     fn maybe_start_energy(&mut self, evse: u32) {
         let ready = self.tx.active.get(&evse).is_some_and(|tx| {
             tx.charging_state == ChargingState::EvConnected && tx.authorized && tx.ev_connected
         }) && self.connector_ready(evse);
         if ready {
-            self.set_charging_state_internal(
-                evse,
-                ChargingState::Charging,
-                TriggerReason::ChargingStateChanged,
-            );
+            let state = if self.evse(evse).is_some_and(|e| e.ev_ready) {
+                ChargingState::Charging
+            } else {
+                ChargingState::SuspendedEv
+            };
+            self.set_charging_state_internal(evse, state, TriggerReason::ChargingStateChanged);
         }
     }
 
@@ -1431,6 +1589,17 @@ impl Station2Actor {
         }
         if !self.tx.active.contains_key(&evse) && self.queue_full() {
             return Err(queue_full_error());
+        }
+        if self.retained_cable(evse).is_some() && self.authorized_token(evse).is_none() {
+            return Err(StationError::InvalidState {
+                connector: None,
+                reason: format!("EVSE {evse}: present the original token to unlock the cable"),
+            });
+        }
+        if self.evse_connected(evse) && !self.lock_cable(evse) {
+            self.reservation_release_claim(evse);
+            self.forget_driver_tariff(&token);
+            return Ok(());
         }
         self.settle_tx_meters();
         if let Some(tx) = self.tx.active.get_mut(&evse) {
@@ -1478,14 +1647,7 @@ impl Station2Actor {
             None
         };
         if let Some(reached) = reached {
-            let (trigger, initial) = if reached == Reached::Energy {
-                (
-                    TriggerReason::ChargingStateChanged,
-                    Some(ChargingState::Charging),
-                )
-            } else {
-                (trigger, None)
-            };
+            let (trigger, initial) = reached.event(trigger);
             self.begin_inner(
                 evse,
                 StartSpec {
@@ -1498,25 +1660,7 @@ impl Station2Actor {
                 offered_tariff,
             )?;
         } else {
-            let previous = self.tx.pending.insert(
-                evse,
-                PendingAuth {
-                    token: token.clone(),
-                    remote_start_id,
-                    offered_tariff,
-                    group: None,
-                },
-            );
-            if let Some(previous) = previous {
-                if previous.token != token {
-                    self.forget_driver_tariff(&previous.token);
-                }
-                if let Some(id) = previous.remote_start_id
-                    && Some(id) != remote_start_id
-                {
-                    self.sc_forget_pending(evse, id);
-                }
-            }
+            self.remember_pending_authorization(evse, &token, remote_start_id, offered_tariff);
             if !connected {
                 self.timers.set(
                     TimerKey2::EvConnectTimeout(evse),
@@ -1525,6 +1669,31 @@ impl Station2Actor {
             }
         }
         Ok(())
+    }
+
+    fn remember_pending_authorization(
+        &mut self,
+        evse: u32,
+        token: &IdTokenRef,
+        remote_start_id: Option<i32>,
+        offered_tariff: AuthorizationTariff,
+    ) {
+        let pending = PendingAuth {
+            token: token.clone(),
+            remote_start_id,
+            offered_tariff,
+            group: None,
+        };
+        if let Some(previous) = self.tx.pending.insert(evse, pending) {
+            if &previous.token != token {
+                self.forget_driver_tariff(&previous.token);
+            }
+            if let Some(id) = previous.remote_start_id
+                && Some(id) != remote_start_id
+            {
+                self.sc_forget_pending(evse, id);
+            }
+        }
     }
 
     #[cfg(test)]
@@ -1551,6 +1720,12 @@ impl Station2Actor {
     /// running transaction gets an `Updated` event with `CablePluggedIn` and the `evse` field.
     pub(super) fn on_ev_connected(&mut self, evse: u32) {
         self.settle_tx_meters();
+        if self.authorized_token(evse).is_some()
+            && !self.lock_cable(evse)
+            && self.drop_pending_authorization(evse)
+        {
+            self.reservation_release_claim(evse);
+        }
         if let Some(tx) = self.tx.active.get_mut(&evse) {
             self.timers.cancel(&TimerKey2::EvConnectTimeout(evse));
             tx.ev_connected = true;
@@ -1590,21 +1765,14 @@ impl Station2Actor {
             None
         };
         let Some(reached) = reached else {
-            // A waiting authorization keeps its timer: it still has to expire.
-            if !authorized {
+            // A connected EV can wait for energy transfer past EVConnectionTimeOut.
+            if !authorized || self.evse_connected(evse) {
                 self.timers.cancel(&TimerKey2::EvConnectTimeout(evse));
             }
             return;
         };
         self.timers.cancel(&TimerKey2::EvConnectTimeout(evse));
-        let (trigger, initial) = if reached == Reached::Energy {
-            (
-                TriggerReason::ChargingStateChanged,
-                Some(ChargingState::Charging),
-            )
-        } else {
-            (TriggerReason::CablePluggedIn, None)
-        };
+        let (trigger, initial) = reached.event(TriggerReason::CablePluggedIn);
         let (token, remote_start_id, group, offered_tariff) = match pending {
             Some(pending) => (
                 Some(pending.token),
@@ -1615,7 +1783,7 @@ impl Station2Actor {
             None => (None, None, None, AuthorizationTariff::Default),
         };
         // F02.FR.21: the first event after a RequestStartTransaction says RemoteStart.
-        let trigger = if remote_start_id.is_some() {
+        let trigger = if remote_start_id.is_some() && reached != Reached::Signed {
             TriggerReason::RemoteStart
         } else {
             trigger
@@ -1651,6 +1819,8 @@ impl Station2Actor {
         can_charge: bool,
     ) -> StartState {
         StartState {
+            signing: self.sign_readings(false),
+            ev_ready: self.evse(evse).is_some_and(|evse| evse.ev_ready),
             parked: self.bay_occupied(evse),
             connected,
             authorized,
@@ -1721,7 +1891,16 @@ impl Station2Actor {
     /// plugged in again (E10).
     pub(super) fn on_ev_disconnected(&mut self, evse: u32) {
         self.settle_tx_meters();
+        if self.stop_tx_on_ev_side_disconnect() && self.unlock_on_ev_side_disconnect() {
+            self.unlock_cable(evse);
+        } else {
+            self.retain_cable(evse);
+        }
         let Some(tx) = self.tx.active.get_mut(&evse) else {
+            if self.drop_pending_authorization(evse) {
+                self.timers.cancel(&TimerKey2::EvConnectTimeout(evse));
+                self.reservation_release_claim(evse);
+            }
             return;
         };
         tx.ev_connected = false;
@@ -1745,9 +1924,10 @@ impl Station2Actor {
                 TriggerReason::EvCommunicationLost,
                 false,
             );
-            // E10.FR.02: the cable is attached to the station (`cType2`), so a cable that is
-            // not plugged back in within `EVConnectionTimeOut` deauthorizes the transaction.
-            if self.tx.active.get(&evse).is_some_and(|tx| tx.authorized) {
+            // E10.FR.02 applies only to permanently attached cables.
+            if !self.config.hardware.detachable_cable
+                && self.tx.active.get(&evse).is_some_and(|tx| tx.authorized)
+            {
                 self.timers.set(
                     TimerKey2::EvConnectTimeout(evse),
                     self.ev_connection_timeout(),
@@ -1765,6 +1945,9 @@ impl Station2Actor {
         let tx = self.tx.active.get(&evse);
         // `evse` goes out as soon as an EV connects, so it marks an EV that was there.
         if tx.is_some_and(|tx| !tx.ev_connected && tx.evse_sent) {
+            if self.config.hardware.detachable_cable {
+                return;
+            }
             self.deauthorize(
                 evse,
                 TriggerReason::EvConnectTimeout,
@@ -1827,6 +2010,13 @@ impl Station2Actor {
     ) {
         // C15.FR.07: energy left after an invalid token lets the EV charge without authorization.
         let energy_left = self.tx.invalid_energy_caps.contains_key(&evse);
+        if state == ChargingState::Charging
+            && (!self.evse_connected(evse)
+                || !self.cable_secured(evse)
+                || self.evse(evse).is_some_and(|e| !e.ev_ready))
+        {
+            return;
+        }
         let Some(tx) = self.tx.active.get_mut(&evse) else {
             return;
         };
@@ -2001,6 +2191,7 @@ impl Station2Actor {
     /// Ends the authorization of a transaction that keeps running: energy stops and the state
     /// returns to `EVConnected` (or `Idle` without an EV), reported in one event.
     fn stop_energy(&mut self, evse: u32, trigger: TriggerReason, token: Option<IdTokenRef>) {
+        self.unlock_cable(evse);
         let Some(tx) = self.tx.active.get_mut(&evse) else {
             return;
         };
@@ -2130,6 +2321,9 @@ impl Station2Actor {
         if !self.tx.active.contains_key(&evse) {
             return Err(no_transaction(evse));
         }
+        if trigger != TriggerReason::EvCommunicationLost || self.retained_cable(evse).is_none() {
+            self.unlock_cable(evse);
+        }
         let now = self.clock.now_utc();
         let mut meter = self.ended_samples(evse);
         meter.extend(self.sample_value(
@@ -2137,6 +2331,7 @@ impl Station2Actor {
             &self.tx_measurands_at(evse, TxSampling::Ended),
             ReadingContext::TransactionEnd,
             now,
+            self.sign_readings(false),
         ));
         let state = match self.tx.active.get_mut(&evse) {
             Some(tx) => {
@@ -2399,8 +2594,8 @@ impl Station2Actor {
                 continue;
             }
             active.ev_connected = false;
+            self.tx.runtime.insert(evse, active.take_runtime());
             self.tx.active.insert(evse, active);
-            self.tx.runtime.insert(evse, TxRuntime::default());
             if let Err(error) = self.end_core(
                 evse,
                 StopReason::PowerLoss,
@@ -2425,6 +2620,9 @@ impl Station2Actor {
 
     fn restore_running_tx(&mut self, mut tx: ActiveTx, reset_resume: bool) {
         let evse = tx.evse;
+        if self.config.hardware.basic_profile {
+            tx.priority_charging = false;
+        }
         if let Some(iso) = tx.iso15118.as_mut() {
             iso.resume_unanswered();
         }
@@ -2432,11 +2630,23 @@ impl Station2Actor {
             if let Some(evse) = self.evse_mut(evse) {
                 for connector in &mut evse.connectors {
                     connector.ev_connected = true;
+                    if let Some(cable) = &mut connector.socket_cable {
+                        *cable = if tx.authorized {
+                            super::SocketCable::Locked
+                        } else {
+                            super::SocketCable::Unlocked
+                        };
+                    }
                 }
             }
         } else {
             tx.charging_state = ChargingState::Idle;
-            if tx.authorized {
+            if tx.authorized && tx.evse_sent && self.config.hardware.detachable_cable {
+                if let Some(c) = self.evse_mut(evse).and_then(|e| e.connectors.first_mut()) {
+                    c.socket_cable = Some(super::SocketCable::Locked);
+                    c.retained_by.clone_from(&tx.token);
+                }
+            } else if tx.authorized {
                 self.timers.set(
                     TimerKey2::EvConnectTimeout(evse),
                     self.ev_connection_timeout(),
@@ -2449,10 +2659,7 @@ impl Station2Actor {
         }
         tx.charging_state = ev_charging_state(&self.config, &tx, tx.charging_state);
         let charging_state = Some(tx.charging_state);
-        let mut runtime = std::mem::take(&mut tx.ended_samples);
-        runtime.ended.values.truncate(MAX_ENDED_SAMPLES);
-        runtime.ended_aligned.values.truncate(MAX_ENDED_SAMPLES);
-        self.tx.runtime.insert(evse, runtime);
+        self.tx.runtime.insert(evse, tx.take_runtime());
         self.tx.active.insert(evse, tx);
         self.arm_running_cost(evse);
         if reset_resume {
@@ -2480,20 +2687,22 @@ impl Station2Actor {
         tx: &ActiveTx,
         previous: ChargingState,
     ) -> ChargingState {
-        if ev_charge(&self.config, tx).is_some_and(EvCharge::target_reached) {
+        if !tx.ev_connected {
+            ChargingState::Idle
+        } else if ev_charge(&self.config, tx).is_some_and(EvCharge::target_reached) {
             full_state(tx, TriggerReason::ChargingStateChanged).0
         } else if !tx.authorized && previous == ChargingState::Charging {
-            if tx.ev_connected {
-                ChargingState::EvConnected
-            } else {
-                ChargingState::Idle
-            }
+            ChargingState::EvConnected
         } else if tx.limit_reached.is_some()
             || tx.time_limit_reached(self.clock.now_utc())
             || (previous == ChargingState::Charging
                 && (!self.tx_allow_energy_transfer_resumption() || !self.connector_ready(tx.evse)))
         {
             ChargingState::SuspendedEvse
+        } else if previous == ChargingState::Charging
+            && self.evse(tx.evse).is_some_and(|evse| !evse.ev_ready)
+        {
+            ChargingState::SuspendedEv
         } else {
             previous
         }
@@ -2591,9 +2800,14 @@ mod tests {
 
     /// A station without a connection and without persistence: every event is queued offline.
     fn actor() -> Station2Actor {
+        station(false)
+    }
+
+    fn station(detachable_cable: bool) -> Station2Actor {
         let mut config = StationConfig::new("ws://127.0.0.1:1")
             .with_connectors(2)
             .without_persistence();
+        config.hardware.detachable_cable = detachable_cable;
         config.protocol = Protocol::V201;
         let (_commands, receiver) = mpsc::channel(4);
         let (events, _) = broadcast::channel(64);
@@ -2642,6 +2856,380 @@ mod tests {
     fn park(actor: &mut Station2Actor, evse: u32, occupied: bool) {
         let (reply, _answer) = oneshot::channel();
         actor.cmd_park(evse, occupied, reply);
+    }
+
+    #[tokio::test]
+    async fn socket_stays_occupied_until_the_station_end_is_removed() {
+        let mut a = station(true);
+        set_var(&mut a, "OCPPCommCtrlr", "UnlockOnEVSideDisconnect", "true");
+        plug(&mut a, 1);
+        a.on_authorized(1, token("TAG"), None, TriggerReason::Authorized)
+            .unwrap();
+        unplug(&mut a, 1);
+        assert!(a.active_tx(1).is_none());
+        assert_eq!(a.connector_status_text(1, 1), Some("Occupied"));
+        assert_eq!(a.connector_status_text(2, 1), Some("Available"));
+        let event = payloads(&a).pop().unwrap();
+        assert_eq!(event["triggerReason"], "EVCommunicationLost");
+        assert_eq!(event["transactionInfo"]["chargingState"], "Idle");
+        a.unplug_station(1).unwrap();
+        assert_eq!(a.connector_status_text(1, 1), Some("Available"));
+        assert!(a.unplug_station(1).is_err());
+    }
+
+    #[tokio::test]
+    async fn socket_retains_the_cable_for_the_original_driver() {
+        let mut a = station(true);
+        set_var(&mut a, "OCPPCommCtrlr", "UnlockOnEVSideDisconnect", "false");
+        plug(&mut a, 1);
+        a.on_authorized(1, token("TAG"), None, TriggerReason::Authorized)
+            .unwrap();
+        assert!(a.unplug_station(1).is_err());
+        unplug(&mut a, 1);
+        assert!(a.active_tx(1).is_none());
+        assert!(a.unplug_station(1).is_err());
+        plug(&mut a, 1);
+        unplug(&mut a, 1);
+        assert_eq!(a.retained_cable(1), Some(&token("TAG")));
+        assert!(!a.present_unlock_token(None, &token("OTHER")));
+        assert!(!a.present_unlock_token(Some(2), &token("TAG")));
+        assert!(a.unplug_station(1).is_err());
+        let (reply, mut answer) = oneshot::channel();
+        a.cmd_present_token(None, "TAG".into(), IdTokenType::Local, reply);
+        assert!(answer.try_recv().unwrap().is_ok());
+        assert!(a.authorized_token(1).is_none());
+        a.unplug_station(1).unwrap();
+    }
+
+    #[tokio::test]
+    async fn socket_keeps_the_authorization_and_lock_until_the_driver_stops() {
+        let mut a = station(true);
+        set_var(&mut a, "TxCtrlr", "StopTxOnEVSideDisconnect", "false");
+        set_var(&mut a, "TxCtrlr", "TxStopPoint", "Authorized");
+        plug(&mut a, 1);
+        a.on_authorized(1, token("TAG"), None, TriggerReason::Authorized)
+            .unwrap();
+        unplug(&mut a, 1);
+        a.on_ev_connect_timeout(1);
+        assert!(a.active_tx(1).unwrap().authorized);
+        assert!(a.unplug_station(1).is_err());
+        plug(&mut a, 1);
+        assert_eq!(
+            a.active_tx(1).unwrap().charging_state,
+            ChargingState::Charging
+        );
+        a.on_stopped_by_token(1, token("TAG"));
+        a.unplug_station(1).unwrap();
+        assert_eq!(a.connector_status_text(1, 1), Some("Available"));
+    }
+
+    #[tokio::test]
+    async fn socket_restore_keeps_the_station_end_locked_while_the_ev_is_away() {
+        let mut a = station(true);
+        set_var(&mut a, "TxCtrlr", "StopTxOnEVSideDisconnect", "false");
+        set_var(&mut a, "TxCtrlr", "TxStopPoint", "Authorized");
+        plug(&mut a, 1);
+        a.on_authorized(1, token("TAG"), None, TriggerReason::Authorized)
+            .unwrap();
+        unplug(&mut a, 1);
+        let mut b = station(true);
+        b.restore_running_tx(a.tx_persist().active.pop().unwrap(), false);
+        assert_eq!(b.connector_status_text(1, 1), Some("Occupied"));
+        assert!(!b.timers.is_armed(&TimerKey2::EvConnectTimeout(1)));
+        assert_eq!(b.retained_cable(1), Some(&token("TAG")));
+        assert!(b.unplug_station(1).is_err());
+        b.on_stopped_by_token(1, token("TAG"));
+        b.unplug_station(1).unwrap();
+    }
+
+    #[tokio::test]
+    async fn unready_connected_ev_does_not_time_out_or_resume_at_a_higher_limit() {
+        let mut a = station(true);
+        a.config.protocol = Protocol::V21;
+        set_var(&mut a, "TxCtrlr", "TxStartPoint", "EnergyTransfer");
+        a.set_ev_ready(1, false).unwrap();
+        a.on_authorized(1, token("TAG"), None, TriggerReason::Authorized)
+            .unwrap();
+        plug(&mut a, 1);
+        assert!(!a.timers.is_armed(&TimerKey2::EvConnectTimeout(1)));
+        a.set_ev_ready(1, true).unwrap();
+        assert_eq!(
+            a.active_tx(1).unwrap().charging_state,
+            ChargingState::Charging
+        );
+        a.tx_limit_set(
+            1,
+            TransactionLimit2 {
+                max_energy_wh: Some(0.0),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            a.active_tx(1).unwrap().charging_state,
+            ChargingState::SuspendedEvse
+        );
+        a.set_ev_ready(1, false).unwrap();
+        a.tx_limit_set(
+            1,
+            TransactionLimit2 {
+                max_energy_wh: Some(200.0),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            a.active_tx(1).unwrap().charging_state,
+            ChargingState::SuspendedEv
+        );
+        a.set_ev_ready(1, true).unwrap();
+        assert_eq!(
+            a.active_tx(1).unwrap().charging_state,
+            ChargingState::Charging
+        );
+    }
+
+    #[tokio::test]
+    async fn ended_sample_timers_follow_the_measurands_at_a_constant_interval() {
+        let mut a = actor();
+        for component in ["SampledDataCtrlr", "AlignedDataCtrlr"] {
+            set_var(&mut a, component, "TxEndedMeasurands", "");
+            set_var(&mut a, component, "TxEndedInterval", "5");
+        }
+        plug(&mut a, 1);
+        a.on_authorized(1, token("TAG"), None, TriggerReason::Authorized)
+            .unwrap();
+        a.settle_tx_meters();
+        for (component, key) in [
+            ("SampledDataCtrlr", TimerKey2::TxEndedSample(1)),
+            ("AlignedDataCtrlr", TimerKey2::TxEndedAligned(1)),
+        ] {
+            assert!(!a.timers.is_armed(&key));
+            set_var(
+                &mut a,
+                component,
+                "TxEndedMeasurands",
+                "Energy.Active.Import.Register",
+            );
+            a.settle_tx_meters();
+            assert!(a.timers.is_armed(&key));
+            set_var(&mut a, component, "TxEndedMeasurands", "");
+            a.settle_tx_meters();
+            assert!(!a.timers.is_armed(&key));
+        }
+    }
+
+    #[tokio::test]
+    async fn socket_unlock_stops_the_remaining_energy_after_a_token_rejection() {
+        let mut a = station(true);
+        plug(&mut a, 1);
+        a.on_authorized(1, token("TAG"), None, TriggerReason::Authorized)
+            .unwrap();
+        a.active_tx_mut(1).unwrap().authorized = false;
+        a.tx.invalid_energy_caps.insert(1, 100.0);
+        a.remote_unlock_cable(1);
+        assert_eq!(
+            a.active_tx(1).unwrap().charging_state,
+            ChargingState::SuspendedEvse
+        );
+        a.set_charging_state_internal(
+            1,
+            ChargingState::Charging,
+            TriggerReason::ChargingStateChanged,
+        );
+        assert_eq!(
+            a.active_tx(1).unwrap().charging_state,
+            ChargingState::SuspendedEvse
+        );
+        a.unplug_station(1).unwrap();
+    }
+
+    #[tokio::test]
+    async fn socket_must_be_empty_before_changing_to_battery_swap() {
+        let mut a = station(true);
+        a.config.protocol = Protocol::V21;
+        let component = Component {
+            name: "BatterySwapCtrlr".to_owned(),
+            evse: None,
+            instance: None,
+            custom_data: None,
+        };
+        let variable = Variable {
+            name: "Enabled".to_owned(),
+            instance: None,
+            custom_data: None,
+        };
+        plug(&mut a, 1);
+        unplug(&mut a, 1);
+        assert!(
+            a.swap_enable_refusal(&component, &variable, "true")
+                .is_some()
+        );
+        a.unplug_station(1).unwrap();
+        assert_eq!(a.swap_enable_refusal(&component, &variable, "true"), None);
+    }
+
+    #[tokio::test]
+    async fn socket_lock_failure_blocks_energy_in_either_order() {
+        for token_first in [true, false] {
+            let mut a = station(true);
+            if !token_first {
+                a.plug_loose(1).unwrap();
+            }
+            a.on_authorized(1, token("TAG"), None, TriggerReason::Authorized)
+                .unwrap();
+            if token_first {
+                a.plug_loose(1).unwrap();
+            }
+            assert!(a.lock_problem(1));
+            assert!(a.active_tx(1).is_none());
+            assert!(a.authorized_token(1).is_none());
+            assert_eq!(a.problems.len(), 1);
+            assert_eq!(a.problems[0].event_data[0].actual_value, "true");
+            a.unplug_station(1).unwrap();
+            assert!(!a.lock_problem(1));
+            assert_eq!(a.problems[1].event_data[0].actual_value, "false");
+            plug(&mut a, 1);
+            assert!(a.active_tx(1).is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn fixed_cable_has_no_remote_unlock_setting() {
+        let mut a = actor();
+        assert!(a.unplug_station(1).is_err());
+        assert!(a.plug_loose(1).is_err());
+        assert_eq!(
+            a.dm.station_text("OCPPCommCtrlr", "UnlockOnEVSideDisconnect", None),
+            "false"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn data_signed_starts_only_after_a_signed_reading() {
+        for sign in [false, true] {
+            for token_first in [true, false] {
+                let mut a = actor();
+                set_var(&mut a, "TxCtrlr", "TxStartPoint", "DataSigned");
+                set_var(
+                    &mut a,
+                    "SampledDataCtrlr",
+                    "SignReadings",
+                    &sign.to_string(),
+                );
+                if !token_first {
+                    plug(&mut a, 1);
+                }
+                assert!(
+                    summary(&a).is_empty(),
+                    "unexpected events: {:?}",
+                    summary(&a)
+                );
+                a.on_authorized(1, token("TAG"), None, TriggerReason::Authorized)
+                    .unwrap();
+                if token_first {
+                    assert!(
+                        summary(&a).is_empty(),
+                        "unexpected events: {:?}",
+                        summary(&a)
+                    );
+                    plug(&mut a, 1);
+                }
+                let events = payloads(&a);
+                if !sign {
+                    assert_eq!(events, Vec::<serde_json::Value>::new());
+                    continue;
+                }
+                assert_eq!(events[0]["triggerReason"], "SignedDataReceived");
+                assert_eq!(events[0]["eventType"], "Started");
+                let sample = &events[0]["meterValue"][0]["sampledValue"][0];
+                assert_eq!(sample["context"], "Transaction.Begin");
+                assert!(sample["signedMeterValue"]["signedMeterData"].is_string());
+                assert_eq!(events[1]["transactionInfo"]["chargingState"], "Charging");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn unplugging_an_unready_ev_releases_its_pending_authorization() {
+        for socket in [false, true] {
+            let mut a = station(socket);
+            set_var(&mut a, "TxCtrlr", "TxStartPoint", "EnergyTransfer");
+            a.set_ev_ready(1, false).unwrap();
+            plug(&mut a, 1);
+            a.on_authorized(1, token("TAG"), None, TriggerReason::Authorized)
+                .unwrap();
+            assert!(a.active_tx(1).is_none());
+            assert_eq!(a.authorized_token(1), Some(&token("TAG")));
+            unplug(&mut a, 1);
+            assert!(a.authorized_token(1).is_none());
+            if socket {
+                a.unplug_station(1).unwrap();
+            }
+            plug(&mut a, 1);
+            assert!(a.active_tx(1).is_none());
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn a_power_loss_preserves_signed_begin_and_intermediate_samples() {
+        let mut a = actor();
+        set_var(&mut a, "SampledDataCtrlr", "SignReadings", "true");
+        set_var(&mut a, "SampledDataCtrlr", "TxEndedInterval", "5");
+        plug(&mut a, 1);
+        a.on_authorized(1, token("TAG"), None, TriggerReason::Authorized)
+            .unwrap();
+        a.on_tx_ended_sample(1);
+        let mut b = actor();
+        set_var(&mut b, "SampledDataCtrlr", "SignReadings", "true");
+        b.tx_restore(a.tx_persist(), None);
+        let event = payloads(&b).pop().unwrap();
+        let meter = event["meterValue"].as_array().unwrap();
+        assert_eq!(meter.len(), 3);
+        assert_eq!(meter[0]["sampledValue"][0]["context"], "Transaction.Begin");
+        assert_eq!(meter[1]["sampledValue"][0]["context"], "Sample.Periodic");
+        assert_eq!(meter[2]["sampledValue"][0]["context"], "Transaction.End");
+        for sample in meter {
+            assert!(sample["sampledValue"][0]["signedMeterValue"]["signedMeterData"].is_string());
+        }
+    }
+
+    #[tokio::test]
+    async fn an_ev_can_be_unready_before_plugging_in() {
+        for point in ["Authorized", "PowerPathClosed", "EnergyTransfer"] {
+            let mut a = actor();
+            set_var(&mut a, "TxCtrlr", "TxStartPoint", point);
+            a.on_authorized(1, token("TAG"), None, TriggerReason::Authorized)
+                .unwrap();
+            a.set_ev_ready(1, false).unwrap();
+            assert!(!a.state.evses[0].ev_ready);
+            plug(&mut a, 1);
+            if point == "EnergyTransfer" {
+                assert!(a.active_tx(1).is_none());
+            } else {
+                let events = payloads(&a);
+                let last = events.last().unwrap();
+                assert_eq!(last["triggerReason"], "ChargingStateChanged");
+                assert_eq!(last["transactionInfo"]["chargingState"], "SuspendedEV");
+                assert!(
+                    !events
+                        .iter()
+                        .any(|e| e["transactionInfo"]["chargingState"] == "Charging")
+                );
+            }
+            a.set_ev_ready(1, true).unwrap();
+            assert_eq!(
+                a.active_tx(1).unwrap().charging_state,
+                ChargingState::Charging
+            );
+            a.set_ev_ready(1, false).unwrap();
+            assert_eq!(
+                a.active_tx(1).unwrap().charging_state,
+                ChargingState::SuspendedEv
+            );
+            unplug(&mut a, 1);
+            assert!(a.state.evses[0].ev_ready);
+        }
     }
 
     #[tokio::test]
@@ -2737,6 +3325,8 @@ mod tests {
             Authorized, EnergyTransfer, EvConnected, ParkingBayOccupancy, PowerPathClosed,
         };
         let state = |connected, authorized, can_charge| StartState {
+            signing: false,
+            ev_ready: true,
             parked: false,
             connected,
             authorized,
@@ -3440,6 +4030,69 @@ mod tests {
             timestamp: DateTime::<Utc>::UNIX_EPOCH + chrono::Duration::seconds(second),
             custom_data: None,
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn signed_intervals_fit_one_ended_event_even_after_restore() {
+        let mut a = actor();
+        let reading = a
+            .sample_value(
+                1,
+                &[Measurand::EnergyActiveImportRegister; 9],
+                ReadingContext::SamplePeriodic,
+                a.clock.now_utc(),
+                true,
+            )
+            .expect("signed energy");
+        let mut tx = restored(3);
+        tx.priority_charging = true;
+        tx.ended_samples.ended_begin = Some(reading.clone());
+        tx.ended_samples.ended.values = vec![reading.clone(); MAX_ENDED_SAMPLES];
+        for _ in 0..250 {
+            tx.ended_samples.ended_aligned.push(reading.clone());
+        }
+        let signature = reading.sampled_value[0].signed_meter_value.clone();
+        let json = serde_json::to_vec(&tx).unwrap();
+        a.config.hardware.basic_profile = true;
+        a.restore_running_tx(serde_json::from_slice(&json).unwrap(), true);
+        assert!(!a.tx.active[&1].priority_charging);
+        let mut all = a.ended_samples(1);
+        assert!(all.len() >= 3);
+        assert_eq!(all[0].sampled_value[0].signed_meter_value, signature);
+        all.push(reading);
+        assert!(serde_json::to_vec(&all).unwrap().len() < 1_000_000);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn signed_readings_follow_the_event_and_meter_settings() {
+        let mut a = actor();
+        set_var(&mut a, "SampledDataCtrlr", "SignReadings", "true");
+        set_var(&mut a, "SampledDataCtrlr", "SignStartedReadings", "false");
+        set_var(&mut a, "SampledDataCtrlr", "SignUpdatedReadings", "false");
+        assert!(!a.sign_updated_readings(true));
+        plug(&mut a, 1);
+        a.on_authorized(1, token("TAG"), None, TriggerReason::Authorized)
+            .unwrap();
+        a.on_meter_periodic(1);
+        let signed = |event: &Value| {
+            let sample = &event["meterValue"][0]["sampledValue"][0];
+            assert!(sample["value"].is_number(), "{event}");
+            sample["signedMeterValue"]["signedMeterData"].is_string()
+        };
+        let events = payloads(&a);
+        assert!(!signed(&events[0]));
+        assert!(!signed(events.last().unwrap()));
+        set_var(&mut a, "SampledDataCtrlr", "SignUpdatedReadings", "true");
+        a.on_meter_periodic(1);
+        assert!(signed(payloads(&a).last().unwrap()));
+        unplug(&mut a, 1);
+        assert!(signed(payloads(&a).last().unwrap()));
+        set_var(&mut a, "SampledDataCtrlr", "SignReadings", "false");
+        set_var(&mut a, "AlignedDataCtrlr", "SignReadings", "true");
+        assert!(a.sign_updated_readings(true));
+        assert!(!a.sign_updated_readings(false));
     }
 
     #[test]

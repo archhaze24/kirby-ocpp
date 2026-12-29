@@ -225,7 +225,7 @@ pub(crate) struct PaymentState {
     last_receipt_url: Option<String>,
 }
 
-fn is_direct_payment(token: &IdTokenRef) -> bool {
+pub(super) fn is_direct_payment(token: &IdTokenRef) -> bool {
     token.kind.as_str() == DIRECT_PAYMENT
 }
 

@@ -304,12 +304,6 @@ async fn refusals_carry_the_reason_code() {
         json!([{"startPeriod": 0, "limit": 6}, {"startPeriod": 60, "limit": 8}]);
     let reply = set_profile(&rig, 1, long).await;
     assert_eq!(reason_of(&reply), ("Rejected", "TooManyElements"));
-    // A rate unit the station does not offer (K01.FR.26).
-    rig.set_variable("SmartChargingCtrlr", "RateUnit", "A")
-        .await;
-    let watts = profile(now, 7, 0, "TxDefaultProfile", "W", 6000.0);
-    let reply = set_profile(&rig, 1, watts).await;
-    assert_eq!(reason_of(&reply), ("Rejected", "UnsupportedRateUnit"));
     // A phase to use, and more phases than the station has.
     let mut phase = default(8, 0);
     phase["chargingSchedule"][0]["chargingSchedulePeriod"][0]["phaseToUse"] = json!(1);
@@ -704,16 +698,44 @@ async fn a_composite_schedule_that_cannot_be_made_is_rejected() {
         .call("GetCompositeSchedule", json!({"duration": 0, "evseId": 1}))
         .await;
     assert_eq!(reply["status"], "Rejected");
-    rig.set_variable("SmartChargingCtrlr", "RateUnit", "A")
-        .await;
-    let reply = rig
-        .call(
-            "GetCompositeSchedule",
-            json!({"duration": 60, "evseId": 1, "chargingRateUnit": "W"}),
-        )
-        .await;
-    assert_eq!(reason_of(&reply), ("Rejected", "UnsupportedRateUnit"));
     rig.stop().await;
+}
+
+#[tokio::test]
+async fn basic_profile_accepts_only_amperes_and_standard_purposes() {
+    for protocol in [Protocol::V201, Protocol::V21] {
+        let rig = Rig::basic(protocol).await;
+        assert_eq!(variable(&rig, "RateUnit", None).await, "A");
+        let now = rig.now();
+        let watts = profile(now, 1, 0, "TxDefaultProfile", "W", 6000.0);
+        let reply = set_profile(&rig, 1, watts).await;
+        assert_eq!(reason_of(&reply), ("Rejected", "UnsupportedRateUnit"));
+        let reply = rig
+            .call(
+                "GetCompositeSchedule",
+                json!({"duration": 60, "evseId": 1, "chargingRateUnit": "W"}),
+            )
+            .await;
+        assert_eq!(reason_of(&reply), ("Rejected", "UnsupportedRateUnit"));
+        assert!(reply.get("schedule").is_none());
+        let reply = rig
+            .call("GetCompositeSchedule", json!({"duration": 60, "evseId": 1}))
+            .await;
+        assert_eq!(reply["schedule"]["chargingRateUnit"], "A");
+        if protocol == Protocol::V21 {
+            for purpose in ["PriorityCharging", "LocalGeneration"] {
+                let raw = profile(now, 2, 0, purpose, "A", 6.0);
+                let reply = set_profile(&rig, 0, raw).await;
+                assert_eq!(reason_of(&reply), ("Rejected", "UnsupportedPurpose"));
+            }
+        }
+        assert_eq!(
+            variable(&rig, "Entries", Some("ChargingProfiles")).await,
+            "0"
+        );
+        set_accepted(&rig, 1, profile(now, 3, 0, "TxDefaultProfile", "A", 6.0)).await;
+        rig.stop().await;
+    }
 }
 
 // ---- K10: ClearChargingProfile ---------------------------------------------------------------

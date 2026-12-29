@@ -25,6 +25,7 @@
 mod actor;
 mod authorization;
 mod battery_swap;
+mod cable;
 mod calls;
 mod certificates;
 mod command;
@@ -42,11 +43,13 @@ mod local_list;
 mod network;
 mod payment;
 mod persistence;
+mod problems;
 mod remote;
 mod reservation;
 mod reset;
 mod scripted;
 mod security_events;
+mod signed_meter;
 mod smart_charging;
 mod snapshot;
 mod status;
@@ -85,8 +88,8 @@ pub use self::reservation::{Reservation, ReservationPersist};
 pub use self::security_events::PendingSecurityEvent as PendingSecurityEvent2;
 pub use self::smart_charging::{SmartChargingPersist, StoredProfile2};
 pub use self::snapshot::{
-    ConnectorSnapshot2, EvseSnapshot, ReservationView2, Snapshot2, TransactionSnapshot,
-    VariableView,
+    ConnectorSnapshot2, EvseSnapshot, ReservationView2, Snapshot2, SocketCable,
+    TransactionSnapshot, VariableView,
 };
 pub use self::snapshot::{DerAlarmView, DerControlView, EventStreamView};
 pub use self::transactions::{

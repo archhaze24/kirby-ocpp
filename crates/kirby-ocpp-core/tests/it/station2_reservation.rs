@@ -151,6 +151,33 @@ async fn the_variables_describe_the_reservation_support() {
 // ---- H01: ReserveNow ---------------------------------------------------------------------
 
 #[tokio::test]
+async fn basic_profile_requires_an_evse_even_after_a_restart() {
+    let dir = tempfile::tempdir().expect("state directory");
+    let path = dir.path();
+    let start = |basic| {
+        Rig::start("Accepted", move |config| {
+            config.persist = true;
+            config.state_dir = Some(path.to_owned());
+            config.hardware.basic_profile = basic;
+        })
+    };
+    let rig = start(false).await;
+    assert_eq!(rig.reserve(1, None, "A").await, "Accepted");
+    assert_eq!(rig.reserve(2, Some(2), "B").await, "Accepted");
+    rig.stop().await;
+
+    let rig = start(true).await;
+    let enabled =
+        super::station2_local_list::variable_of(&rig.csms, "ReservationCtrlr", "NonEvseSpecific");
+    assert_eq!(enabled.await, "false");
+    assert_eq!(rig.cancel(1).await, "Rejected");
+    assert_eq!(rig.cancel(2).await, "Accepted");
+    assert_eq!(rig.reserve(3, None, "C").await, "Rejected");
+    assert_eq!(rig.reserve(3, Some(1), "C").await, "Accepted");
+    rig.stop().await;
+}
+
+#[tokio::test]
 async fn a_reserved_evse_reports_reserved_and_the_other_stays_available() {
     let rig = Rig::new().await;
     assert_eq!(rig.reserve(1, Some(1), "A").await, "Accepted");

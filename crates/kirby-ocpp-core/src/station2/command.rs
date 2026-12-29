@@ -42,6 +42,12 @@ pub enum Command2 {
     PlugIn { evse: u32 },
     /// Simulate the EV being unplugged.
     Unplug { evse: u32 },
+    /// Set whether the EV will accept energy. Can be set before connecting the EV.
+    SetEvReady { evse: u32, ready: bool },
+    /// Connect the EV with a plug that the socket cannot lock.
+    PlugLoose { evse: u32 },
+    /// Remove an unlocked cable from the station socket.
+    UnplugStation { evse: u32 },
     /// Simulate an EV driving into the parking bay of the EVSE (its detector sees it).
     Park { evse: u32 },
     /// Simulate the EV leaving the parking bay of the EVSE.
@@ -303,6 +309,9 @@ impl Command2 {
             Self::CancelCall { .. } => "cancel_call",
             Self::PlugIn { .. } => "plug_in",
             Self::Unplug { .. } => "unplug",
+            Self::SetEvReady { .. } => "set_ev_ready",
+            Self::PlugLoose { .. } => "plug_loose",
+            Self::UnplugStation { .. } => "unplug_station",
             Self::Park { .. } => "park",
             Self::Unpark { .. } => "unpark",
             Self::PresentToken { .. } => "present_token",
@@ -374,6 +383,9 @@ impl Command2 {
             | Self::CancelCall { .. }
             | Self::PlugIn { .. }
             | Self::Unplug { .. }
+            | Self::SetEvReady { .. }
+            | Self::PlugLoose { .. }
+            | Self::UnplugStation { .. }
             | Self::Park { .. }
             | Self::Unpark { .. }
             | Self::StopTransaction { .. }

@@ -9,7 +9,8 @@
 //!   the state of the targeted EVSEs: `Faulted`, `Unavailable` or `Occupied` (an EVSE that is
 //!   reserved, in use, or needed for another reservation; H01.FR.11/12/14), and `Rejected` for
 //!   a disabled `ReservationCtrlr`, an unknown EVSE, an unknown connector type or an expiry in
-//!   the past. All connectors of the station are `cType2`.
+//!   the past. A station with `NonEvseSpecific` false also rejects a missing EVSE id
+//!   (H01.FR.19). Each station has one connector type, `cType2` or `sType2`.
 //! * While a reservation holds an EVSE, its connectors report `Reserved` (H01.FR.20/23). An
 //!   EV that is plugged in makes the connector `Occupied` again. Reservations without an EVSE
 //!   report nothing until as many reservations as free EVSEs exist; then every free EVSE is
@@ -54,9 +55,6 @@ use crate::station::LogLevel;
 
 /// `ReservationCtrlr` as named in the device model.
 pub(super) const COMPONENT: &str = "ReservationCtrlr";
-
-/// The type of every connector of the station (`Connector.ConnectorType`).
-const CONNECTOR_TYPE: &str = "cType2";
 
 /// Limits reports queued while the link is down or registration is pending.
 const MAX_PENDING_NO_TRANSACTION: usize = 128;
@@ -189,7 +187,7 @@ impl Station2Actor {
             EvseState::Faulted
         } else if !operative || evse.connectors.iter().any(|c| !c.operative) {
             EvseState::Unavailable
-        } else if evse.connectors.iter().any(|c| c.ev_connected)
+        } else if evse.connectors.iter().any(super::evse::Connector::occupied)
             || self.active_tx(evse.id).is_some()
             || self.authorized_token(evse.id).is_some()
         {
@@ -549,6 +547,7 @@ impl Station2Actor {
     /// without an EVSE as the station has EVSEs.
     pub(super) fn reservations_restore(&mut self, persisted: ReservationPersist) {
         let evse_count = self.evses.len();
+        let any_evse = self.accepts_unspecified_reservations();
         let mut held = BTreeSet::new();
         let mut ids = BTreeSet::new();
         let mut unspecified = 0;
@@ -561,7 +560,7 @@ impl Station2Actor {
                 if self.evse(evse).is_none() || !held.insert(evse) {
                     continue;
                 }
-            } else if unspecified >= evse_count {
+            } else if !any_evse || unspecified >= evse_count {
                 continue;
             } else {
                 unspecified += 1;
@@ -582,13 +581,16 @@ impl Station2Actor {
         if !self.reservations_enabled() {
             return (ReserveNowStatus::Rejected, "ReservationDisabled");
         }
+        if request.evse_id.is_none() && !self.accepts_unspecified_reservations() {
+            return (ReserveNowStatus::Rejected, "MissingParam");
+        }
         if request.expiry_date_time <= self.clock.now_utc() {
             return (ReserveNowStatus::Rejected, "AlreadyExpired");
         }
         if request
             .connector_type
             .as_deref()
-            .is_some_and(|kind| kind != CONNECTOR_TYPE)
+            .is_some_and(|kind| kind != self.config.hardware.connector_type())
         {
             return (ReserveNowStatus::Rejected, "NoSuchConnectorType");
         }

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use clap::builder::BoolishValueParser;
 use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
 use kirby_ocpp_core::config::{
-    EvConfig, EvControlMode, EvIso15118, ReconnectConfig, TlsConfig, defaults,
+    EvConfig, EvControlMode, EvIso15118, ReconnectConfig, StationHardware, TlsConfig, defaults,
 };
 use kirby_ocpp_core::fleet::{FleetSpec, MAX_COUNT};
 use kirby_ocpp_core::ids::ConnectorId;
@@ -114,6 +114,29 @@ pub struct Cli {
         value_parser = clap::value_parser!(u32).range(1..)
     )]
     pub connectors: u32,
+
+    /// Allow the CSMS to reset one EVSE at a time (OCPP 2.x)
+    #[arg(help_heading = "Station", global = true,
+        long, env = "OCPP_EVSE_RESET", action = ArgAction::SetTrue,
+        value_parser = BoolishValueParser::new()
+    )]
+    pub evse_reset: bool,
+
+    /// Fit each EVSE with a Type 2 socket and a removable cable (OCPP 2.x)
+    #[arg(help_heading = "Station", global = true,
+        long, env = "OCPP_DETACHABLE_CABLE", action = ArgAction::SetTrue,
+        value_parser = BoolishValueParser::new()
+    )]
+    pub detachable_cable: bool,
+
+    /// Select the optional OCPP 2.x capabilities to advertise and support
+    ///
+    /// The basic profile accepts limits in amperes only and requires an EVSE for
+    /// reservations. See docs/configuration.md for the full list of restrictions.
+    #[arg(help_heading = "Station", global = true, long, env = "OCPP_STATION_PROFILE",
+        value_name = "PROFILE", default_value = "full", value_parser = ["full", "basic"]
+    )]
+    pub station_profile: String,
 
     /// Fallback heartbeat interval; the interval of the BootNotification answer wins
     #[arg(help_heading = "Station", global = true,
@@ -1383,6 +1406,11 @@ impl Cli {
         values.push(("nominal_power_w", int(u64::from(self.nominal_power_w))));
         values.push(("voltage_v", int(u64::from(self.voltage_v))));
         values.push(("phases", int(u64::from(self.phases))));
+        if protocol != Protocol::V16 {
+            values.push(("station_profile", text(&self.station_profile)));
+            values.push(("evse_reset", Value::Bool(self.evse_reset)));
+            values.push(("detachable_cable", Value::Bool(self.detachable_cable)));
+        }
         if let Some(battery_wh) = self.ev_battery_wh {
             values.push(("ev_battery_wh", int(u64::from(battery_wh))));
         }
@@ -1614,6 +1642,11 @@ impl Cli {
             ev,
             voltage_v: self.voltage_v,
             phases: self.phases,
+            hardware: StationHardware {
+                basic_profile: self.station_profile == "basic",
+                evse_reset: self.evse_reset,
+                detachable_cable: self.detachable_cable,
+            },
             response_rules: self.rule,
             show_secrets: self.show_secrets,
             additional_root_certificate_check: self.additional_root_certificate_check,

@@ -13,6 +13,7 @@ use crate::ocpp::v2::types::{ChargingState, StopReason};
 use crate::station::LogLevel;
 use crate::station2::actor::{Station2Actor, TimerKey2};
 use crate::station2::command::Outcome2;
+use crate::station2::payment::is_direct_payment;
 use crate::station2::types::StartStopPoint;
 use crate::store::ResetResumeIntent;
 
@@ -169,6 +170,9 @@ impl Station2Actor {
         {
             return reject("transaction limits must be finite");
         }
+        if self.queue_full() {
+            return reject("transaction event queue full");
+        }
         if limit.exceeds(tx.csms_limit) {
             return reject("the limit exceeds the limit set by the CSMS");
         }
@@ -200,6 +204,12 @@ impl Station2Actor {
             .unwrap_or_default();
         let limit = tx.limit.with(incoming);
         let csms_limit = tx.csms_limit.with(incoming);
+        // C25.FR.24/25: confirm the first CSMS limit once, even when it matches
+        // the limit the driver entered for the QR code.
+        let confirm_payment_limit = tx.csms_limit.is_empty()
+            && !incoming.is_empty()
+            && tx.remote_start_id.is_some()
+            && tx.token.as_ref().is_some_and(is_direct_payment);
         let changed = tx.limit != limit;
         let dirty = cost.is_some() || tx.csms_limit != csms_limit;
         tx.csms_limit = csms_limit;
@@ -209,7 +219,7 @@ impl Station2Actor {
                 "TransactionEventResponse cost ignored during local cost calculation".to_owned(),
             );
         }
-        if changed {
+        if changed || confirm_payment_limit {
             self.tx_limit_set(evse, incoming);
         } else {
             if dirty {
@@ -244,6 +254,7 @@ impl Station2Actor {
     pub(in crate::station2) fn tx_limit_set(&mut self, evse: u32, fields: TransactionLimit2) {
         self.settle_tx_meters();
         let ready = self.connector_ready(evse);
+        let ev_ready = self.evse(evse).is_some_and(|evse| evse.ev_ready);
         let now = self.clock.now_utc();
         let Some(tx) = self.tx.active.get_mut(&evse) else {
             return;
@@ -262,7 +273,11 @@ impl Station2Actor {
                 .as_mut()
                 .filter(|plan| plan.resumes_transaction(evse, &tx.id, self.auth.reset_prepared));
             let resumed = if tx.authorized && tx.ev_connected && (reset.is_some() || ready) {
-                ChargingState::Charging
+                if ev_ready {
+                    ChargingState::Charging
+                } else {
+                    ChargingState::SuspendedEv
+                }
             } else if tx.ev_connected {
                 ChargingState::EvConnected
             } else {

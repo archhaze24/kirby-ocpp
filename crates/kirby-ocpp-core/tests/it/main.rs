@@ -23,6 +23,7 @@ mod station2_der;
 mod station2_device_model;
 mod station2_dynamic;
 mod station2_event_streams;
+mod station2_evse_reset;
 mod station2_external21;
 mod station2_get_report;
 mod station2_iso15118;

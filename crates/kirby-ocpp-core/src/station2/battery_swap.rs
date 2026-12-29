@@ -42,7 +42,7 @@ use super::authorization::AuthDecision;
 use super::command::{Command2, Outcome2};
 use super::device_model::{BATTERY_SWAP, DeviceModel, Dflt, SetFailure, VarSpec};
 use super::link::sanitize;
-use super::tariff::NEXT_EVENT_ID;
+use super::problems::NEXT_EVENT_ID;
 use super::types::{IdTokenRef, Origin2, Reply2};
 use crate::config::EvConfig;
 use crate::error::{CallError, StationError};
@@ -347,11 +347,10 @@ impl Station2Actor {
             self.active_tx(evse).is_some()
                 || self
                     .evse(evse)
-                    .is_some_and(|e| e.connectors.iter().any(|c| c.ev_connected))
+                    .is_some_and(|e| e.connectors.iter().any(super::evse::Connector::occupied))
         })?;
         Some(format!(
-            "EVSE {busy} has a cable EV or a transaction: unplug the EV and let the transaction \
-             end first"
+            "Remove the cable from EVSE {busy} and end any transaction before enabling battery swap"
         ))
     }
 

@@ -600,6 +600,10 @@ impl Station2Actor {
         reply: Reply2,
     ) {
         let token = IdTokenRef::new(id_token, token_type);
+        if self.present_unlock_token(evse, &token) {
+            let _ = reply.send(Ok(Outcome2::Done));
+            return;
+        }
         if self.master_pass_group_id().is_some() {
             self.present_with_master_pass(evse, token, reply);
             return;
@@ -729,6 +733,7 @@ impl Station2Actor {
         let find_free = |defer| {
             let free = |id: &u32| {
                 self.authorized_token(*id).is_none()
+                    && self.retained_cable(*id).is_none()
                     && self.active_tx(*id).is_none()
                     // C25.FR.22: an EVSE held for a web payment is not free.
                     && self.web_payment_hold(*id).is_ok()

@@ -105,13 +105,26 @@ impl Station2Actor {
                 let result = self.cancel_call(&action).map(|()| Outcome2::Done);
                 let _ = reply.send(result);
             }
-            Command2::PlugIn { .. } | Command2::Unplug { .. }
+            Command2::PlugIn { .. }
+            | Command2::Unplug { .. }
+            | Command2::PlugLoose { .. }
+            | Command2::UnplugStation { .. }
+            | Command2::SetEvReady { .. }
                 if self.swap_refuses_cable().is_err() =>
             {
                 let _ = reply.send(self.swap_refuses_cable().map(|()| Outcome2::Done));
             }
             Command2::PlugIn { evse } => self.cmd_plug_in(evse, reply),
             Command2::Unplug { evse } => self.cmd_unplug(evse, reply),
+            Command2::SetEvReady { evse, ready } => {
+                let _ = reply.send(self.set_ev_ready(evse, ready).map(|()| Outcome2::Done));
+            }
+            Command2::PlugLoose { evse } => {
+                let _ = reply.send(self.plug_loose(evse).map(|()| Outcome2::Done));
+            }
+            Command2::UnplugStation { evse } => {
+                let _ = reply.send(self.unplug_station(evse).map(|()| Outcome2::Done));
+            }
             Command2::Park { evse } => self.cmd_park(evse, true, reply),
             Command2::Unpark { evse } => self.cmd_park(evse, false, reply),
             Command2::PresentToken {

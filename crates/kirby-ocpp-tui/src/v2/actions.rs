@@ -76,6 +76,9 @@ pub enum ActionId2 {
     FleetLoad,
     // EVSE
     PlugToggle,
+    EvReadyToggle,
+    RemoveCable,
+    PlugLoose,
     /// An EV drives into or out of the parking bay.
     ParkToggle,
     FaultToggle,
@@ -259,6 +262,27 @@ pub fn catalog2(scenarios: &[Scenario]) -> Vec<ActionDef2> {
             'p',
             "Plug / unplug",
             "Simulate the EV being plugged in or unplugged at the selected EVSE.",
+        ),
+        def(
+            A::EvReadyToggle,
+            T::Evse,
+            'v',
+            "Toggle EV readiness",
+            "Make the EV accept or refuse power now or when plugged in. Unplugging resets it.",
+        ),
+        def(
+            A::RemoveCable,
+            T::Evse,
+            'r',
+            "Remove cable",
+            "Pull the unlocked plug out of the station socket.",
+        ),
+        def(
+            A::PlugLoose,
+            T::Evse,
+            'g',
+            "Insert loose plug",
+            "Connect the EV with a plug that cannot lock. Present a token to test the lock failure.",
         ),
         def(
             A::ParkToggle,
@@ -672,7 +696,7 @@ fn palette_group2(id: ActionId2) -> u8 {
     use ActionId2 as A;
     match id {
         A::Connect | A::Disconnect | A::Reconnect => 0,
-        A::PlugToggle | A::ParkToggle => 1,
+        A::PlugToggle | A::EvReadyToggle | A::RemoveCable | A::PlugLoose | A::ParkToggle => 1,
         A::Authorize
         | A::PresentToken
         | A::StopTransaction
@@ -733,8 +757,27 @@ pub(super) fn disabled_reason2(id: ActionId2, cx: &Context2<'_>) -> Option<Strin
         A::Disconnect => (snap.connection == ConnectionState::Disconnected)
             .then(|| "already disconnected".to_owned()),
         // A battery swap station refuses cables: its slots take batteries.
-        A::PlugToggle => {
+        A::PlugToggle | A::EvReadyToggle => {
             need_evse().or_else(|| snap.battery_swap.enabled.then(|| SWAP_ON.to_owned()))
+        }
+        A::RemoveCable | A::PlugLoose => {
+            use kirby_ocpp_core::station2::SocketCable;
+            let cable = evse
+                .and_then(|e| e.connectors.first())
+                .and_then(|c| c.socket_cable);
+            match (id, cable) {
+                _ if snap.battery_swap.enabled => Some(SWAP_ON.to_owned()),
+                (_, None) => Some("requires --detachable-cable".to_owned()),
+                (A::RemoveCable, Some(SocketCable::Locked)) => {
+                    Some("the cable is locked".to_owned())
+                }
+                (A::RemoveCable, Some(SocketCable::Empty)) => {
+                    Some("the socket is empty".to_owned())
+                }
+                (A::PlugLoose, Some(SocketCable::Empty)) => None,
+                (A::PlugLoose, _) => Some("remove the cable first".to_owned()),
+                _ => None,
+            }
         }
         // A token may come before the cable: `TxStartPoint` decides what it starts (E01, E02).
         A::FaultToggle

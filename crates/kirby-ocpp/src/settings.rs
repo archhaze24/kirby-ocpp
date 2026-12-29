@@ -47,6 +47,9 @@ pub const SCHEMA: Schema = Schema {
             keys: &[
                 KeySpec::new("connector", Kind::Integer),
                 KeySpec::new("connectors", Kind::Integer),
+                KeySpec::new("station_profile", Kind::Text),
+                KeySpec::new("evse_reset", Kind::Switch),
+                KeySpec::new("detachable_cable", Kind::Switch),
                 KeySpec::new("heartbeat", Kind::Integer),
                 KeySpec::new("nominal_power_w", Kind::Integer),
                 KeySpec::new("voltage_v", Kind::Integer),

@@ -206,6 +206,39 @@ async fn wait_log(events: &mut broadcast::Receiver<Event>, needle: &str) {
 }
 
 #[tokio::test]
+async fn basic_profile_reports_only_supported_criteria_and_bases() {
+    for protocol in VERSIONS {
+        let rig = super::station2_remote::Rig::basic(protocol).await;
+        rig.csms
+            .respond("NotifyReport", |_| Reply::Result(json!({})));
+        let summary = json!({"requestId": 1, "reportBase": "SummaryInventory"});
+        assert_eq!(
+            rig.status_of("GetBaseReport", summary).await,
+            "NotSupported"
+        );
+        for criteria in [json!(["Problem"]), json!(["Available", "Problem"])] {
+            let request = json!({"requestId": 2, "componentCriteria": criteria});
+            assert_eq!(rig.status_of("GetReport", request).await, "NotSupported");
+        }
+        let (status, items) = report(
+            &rig.csms,
+            json!({"requestId": 3, "componentCriteria": ["Available"],
+                "componentVariable": [{"component": {"name": "SmartChargingCtrlr"},
+                    "variable": {"name": "RateUnit"}}]}),
+        )
+        .await;
+        assert_eq!(status, "Accepted");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["variableAttribute"][0]["value"], "A");
+        assert_eq!(items[0]["variableAttribute"][0]["mutability"], "ReadOnly");
+        let reports = rig.calls("NotifyReport");
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0]["requestId"], 3);
+        rig.stop().await;
+    }
+}
+
+#[tokio::test]
 async fn a_component_without_a_variable_reports_all_its_variables() {
     for protocol in VERSIONS {
         let csms = csms_for(protocol).await;

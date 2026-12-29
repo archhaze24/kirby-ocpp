@@ -463,7 +463,7 @@ impl Station2Actor {
         });
         self.send_all_statuses(since);
         self.flush_queue();
-        self.flush_tariff_events();
+        self.flush_problems();
         self.flush_priority_notifications();
         self.flush_settlements();
         self.arm_dynamic_profiles();
@@ -714,7 +714,7 @@ impl Station2Actor {
         self.send_all_statuses(None);
         self.finish_reset_resume();
         self.flush_queue();
-        self.flush_tariff_events();
+        self.flush_problems();
         self.flush_priority_notifications();
         self.flush_settlements();
         self.arm_dynamic_profiles();

@@ -9,6 +9,7 @@
 //! Nothing in the loop blocks on the network or the disk: connecting runs as a spawned task,
 //! CALL futures only poll reply channels, and the only awaited work is the graceful shutdown.
 
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -161,6 +162,8 @@ pub(crate) struct Station2Actor {
     /// The reservations.
     pub(super) reservations: super::reservation::ReservationState,
     pub(super) tariffs: super::tariff::TariffState,
+    pub(super) problems: VecDeque<crate::ocpp::v2::messages::NotifyEventRequest>,
+    pub(super) meter_signers: super::signed_meter::MeterSigners,
     /// The charging profiles.
     pub(super) charging: super::smart_charging::SmartCharging,
     /// Installed certificates, keys and the certificate requests in progress (blocks A, M).
@@ -178,6 +181,7 @@ pub(crate) struct Station2Actor {
     /// OCPP 2.1 battery swap: the batteries in the slots and the swap in progress.
     pub(super) swap: super::battery_swap::SwapState,
     pub(super) reset: Option<ResetPlan>,
+    pub(super) evse_resets: BTreeMap<u32, crate::ocpp::v2::messages::ResetKind>,
     pub(super) persistence: Persistence2,
     /// Answers armed by scenario `reply` steps (runtime only, see `scripted`).
     pub(super) scripted_replies: ReplyList,
@@ -211,6 +215,8 @@ impl Station2Actor {
         let mut actor = Self {
             load,
             dm: DeviceModel::new(&config),
+            problems: VecDeque::new(),
+            meter_signers: super::signed_meter::MeterSigners::new(wire_protocol(&config)),
             config,
             clock,
             commands,
@@ -239,6 +245,7 @@ impl Station2Actor {
             iso: super::iso15118::IsoState::default(),
             swap: super::battery_swap::SwapState::default(),
             reset: None,
+            evse_resets: BTreeMap::new(),
             persistence,
             scripted_replies: ReplyList::default(),
             recording: recording.map(|sink| (sink, 0)),

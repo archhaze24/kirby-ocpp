@@ -235,6 +235,46 @@ fn the_file_accepts_the_protocol_tokens_and_nothing_else() {
 }
 
 #[test]
+fn station_hardware_options_are_scoped_to_2_x_and_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    for protocol in ["ocpp2.0.1", "ocpp2.1"] {
+        let args = [
+            "--url",
+            URL,
+            "--protocol",
+            protocol,
+            "--station-profile",
+            "basic",
+            "--detachable-cable",
+            "--print-config=toml",
+        ];
+        let output = run(&args, &[("OCPP_EVSE_RESET", "true")]);
+        assert!(output.status.success(), "{}", stderr(&output));
+        let file = write(dir.path(), "station.toml", &stdout(&output));
+        let settings = config(&["--config", &file], &[]);
+        assert_eq!(settings["hardware"]["detachable_cable"], true);
+        assert_eq!(settings["hardware"]["evse_reset"], true);
+        assert_eq!(settings["hardware"]["basic_profile"], true);
+        let full = config(&["--config", &file], &[("OCPP_STATION_PROFILE", "full")]);
+        assert_eq!(full["hardware"]["basic_profile"], false);
+        let overridden = config(&["--config", &file], &[("OCPP_DETACHABLE_CABLE", "false")]);
+        assert_eq!(overridden["hardware"]["detachable_cable"], false);
+    }
+    let error = rejected(
+        &["--url", URL, "--print-config", "--station-profile", "basic"],
+        &[],
+    );
+    assert!(
+        error.contains("--station-profile") && error.contains("2.0.1"),
+        "{error}"
+    );
+    for flag in ["--evse-reset", "--detachable-cable"] {
+        let error = rejected(&["--url", URL, "--print-config", flag], &[]);
+        assert!(error.contains(flag) && error.contains("2.0.1"), "{error}");
+    }
+}
+
+#[test]
 fn print_config_toml_names_the_protocol_and_round_trips() {
     let output = run(
         &[

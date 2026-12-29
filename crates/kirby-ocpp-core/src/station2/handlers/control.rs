@@ -36,14 +36,16 @@ pub(in crate::station2) fn reset(
     responder: Responder<Reset>,
     request: ResetRequest,
 ) {
-    // Any `evseId` (even an invalid one) asks for an EVSE reset, which is not supported.
+    // Keep an invalid EVSE id distinct from a request to reset the entire station.
     let evse = request.evse_id.map(|id| u32::try_from(id).unwrap_or(0));
     let status = actor.start_reset(request.kind, evse);
     actor.log(
         LogLevel::Info,
         format!("Reset {:?} -> {status:?}", request.kind),
     );
-    let unsupported = evse.is_some() || request.kind == ResetKind::ImmediateAndResume;
+    let unsupported = evse
+        .is_some_and(|id| !actor.config.hardware.evse_reset || actor.evse(id).is_none())
+        || (request.kind == ResetKind::ImmediateAndResume && actor.tx_resumption_timeout() == 0);
     let status_info =
         (unsupported && status == ResetStatus::Rejected).then(|| status_info("UnsupportedParam"));
     actor.respond(
@@ -144,11 +146,12 @@ impl Station2Actor {
                 Ok(Trigger::Sign(CertificateRequestKind::V2g))
             }
             MessageTrigger::SignV2gCertificate => Err(rejected),
-            MessageTrigger::SignCombinedCertificate => {
+            MessageTrigger::SignCombinedCertificate if !self.config.hardware.basic_profile => {
                 Ok(Trigger::Sign(CertificateRequestKind::Combined))
             }
             // F06.FR.08
-            MessageTrigger::PublishFirmwareStatusNotification
+            MessageTrigger::SignCombinedCertificate
+            | MessageTrigger::PublishFirmwareStatusNotification
             // OCPP 2.1 additions the station has no message for.
             | MessageTrigger::SignV2g20Certificate
             | MessageTrigger::CustomTrigger => {
@@ -240,7 +243,11 @@ pub(in crate::station2) fn unlock_connector(
         Some(e) if actor.active_tx(e).is_some_and(|tx| tx.authorized) => {
             UnlockStatus::OngoingAuthorizedTransaction
         }
-        _ => UnlockStatus::Unlocked,
+        Some(e) => {
+            actor.remote_unlock_cable(e);
+            UnlockStatus::Unlocked
+        }
+        None => UnlockStatus::UnknownConnector,
     };
     actor.respond(
         responder,

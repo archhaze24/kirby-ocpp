@@ -72,6 +72,7 @@ fn evse(id: u32, status_name: &str, plugged: bool, tx: Option<&str>) -> EvseSnap
             id: 1,
             status: status(status_name),
             ev_connected: plugged,
+            socket_cable: None,
             fault: status_name == "Faulted",
         }],
         transaction: tx.map(|id_token| TransactionSnapshot {
@@ -92,6 +93,7 @@ fn evse(id: u32, status_name: &str, plugged: bool, tx: Option<&str>) -> EvseSnap
         offered_w: None,
         external_limit: false,
         bay_occupied: false,
+        ev_ready: true,
         transaction_limit: None,
         limit_reached: None,
         total_cost: None,
@@ -291,6 +293,25 @@ fn details_show_the_full_transaction_id_and_wire_values() {
     assert!(text.contains("energy"), "{text}");
     assert!(text.contains("240 Wh"), "{text}");
     assert!(text.contains("next seqNo"), "{text}");
+}
+
+#[test]
+fn ev_readiness_is_visible_before_and_after_plugging_in() {
+    let mut a = app();
+    a.set_tab(Tab2::Evse);
+    a.evse = 2;
+    let text = render(&a, 80, 24);
+    assert!(text.contains("ready for power"), "{text}");
+    a.snapshot.evses[1].ev_ready = false;
+    let text = render(&a, 80, 24);
+    assert!(text.contains("EV unplugged"), "{text}");
+    assert!(text.contains("will refuse power"), "{text}");
+    a.snapshot.evses[1].connectors[0].ev_connected = true;
+    let text = render(&a, 80, 24);
+    assert!(text.contains("EV plugged in"), "{text}");
+    assert!(text.contains("refuses power"), "{text}");
+    a.snapshot.battery_swap.enabled = true;
+    assert!(!render(&a, 80, 24).contains("refuses power"));
 }
 
 #[test]
@@ -1096,13 +1117,8 @@ fn the_palette_and_the_device_model_say_that_more_rows_follow() {
     ));
     let text = render(&a, 80, 24);
     assert!(text.contains("▼") && text.contains("more"), "{text}");
-    // At the end of the list the marker points up.
-    for _ in 0..200 {
-        crate::v2::update2(
-            &mut a,
-            crate::v2::Msg2::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
-        );
-    }
+    // Up on the first row wraps to the last row, regardless of the catalog size.
+    crate::v2::update2(&mut a, crate::v2::Msg2::Key(press(KeyCode::Up)));
     let text = render(&a, 80, 24);
     assert!(text.contains("▲") && text.contains("more"), "{text}");
 

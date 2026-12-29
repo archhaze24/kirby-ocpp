@@ -49,6 +49,18 @@ impl Rig {
         Self::start("Accepted", |_| {}).await
     }
 
+    pub async fn basic(protocol: Protocol) -> Self {
+        let csms = if protocol == Protocol::V21 {
+            super::station21::v21_csms().await
+        } else {
+            v201_csms().await
+        };
+        Self::start_with_mock(csms, protocol, "Accepted", |config| {
+            config.hardware.basic_profile = true;
+        })
+        .await
+    }
+
     /// A station whose boot is answered with `status`; waits for the boot to be answered.
     pub async fn start(status: &str, tweak: impl FnOnce(&mut StationConfig)) -> Self {
         Self::start_with_mock(v201_csms().await, Protocol::V201, status, tweak).await
@@ -597,6 +609,23 @@ async fn trigger_values_the_station_does_not_send_are_not_implemented() {
         );
     }
     rig.stop().await;
+}
+
+#[tokio::test]
+async fn basic_profile_omits_the_combined_certificate_trigger() {
+    for protocol in [Protocol::V201, Protocol::V21] {
+        let rig = Rig::basic(protocol).await;
+        let trigger =
+            |message: &str| rig.status_of("TriggerMessage", json!({"requestedMessage": message}));
+        assert_eq!(trigger("SignCombinedCertificate").await, "NotImplemented");
+        assert_eq!(trigger("Heartbeat").await, "Accepted");
+        rig.wait_calls("Heartbeat", 1).await;
+        assert_eq!(
+            rig.calls("SignCertificate"),
+            Vec::<serde_json::Value>::new()
+        );
+        rig.stop().await;
+    }
 }
 
 #[tokio::test]

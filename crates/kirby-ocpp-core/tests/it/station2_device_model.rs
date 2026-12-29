@@ -164,6 +164,8 @@ async fn set_variables_changes_the_value_and_the_snapshot() {
              "variable": {"name": "ResetRetries"}},
             {"attributeValue": "DataSigned", "component": {"name": "TxCtrlr"},
              "variable": {"name": "TxStartPoint"}},
+            {"attributeValue": "DataSigned", "component": {"name": "TxCtrlr"},
+             "variable": {"name": "TxStopPoint"}},
             {"attributeValue": "1", "component": {"name": "ClockCtrlr"},
              "variable": {"name": "Nope"}},
         ]}),
@@ -181,6 +183,7 @@ async fn set_variables_changes_the_value_and_the_snapshot() {
             "Accepted",
             "Accepted",
             "Rejected",
+            "Accepted",
             "Rejected",
             "UnknownVariable"
         ]

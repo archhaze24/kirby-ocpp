@@ -21,12 +21,12 @@ use super::smart_charging::MAX_PROFILES;
 use super::snapshot::VariableView;
 use super::snapshot::wire_protocol;
 use super::types::{ItemsPer, LiveVar, Reply2, StartStopPoint};
-use crate::config::StationConfig;
+use crate::config::{StationConfig, StationHardware};
 use crate::error::StationError;
 use crate::ocpp::Protocol;
 use crate::ocpp::v2::messages::{
-    ComponentCriterion, ComponentVariable, DataType, Mutability, NotifyReportRequest, ReportBase,
-    ReportData, VariableAttribute, VariableCharacteristics,
+    ChargingRateUnit, ComponentCriterion, ComponentVariable, DataType, Mutability,
+    NotifyReportRequest, ReportBase, ReportData, VariableAttribute, VariableCharacteristics,
 };
 use crate::ocpp::v2::types::{
     AttributeType, Component, Evse as EvseRef, Measurand, Variable, WireEnum,
@@ -48,9 +48,18 @@ const MAX_PASSWORD_CHARS: usize = 64;
 const RECOMMENDED_PASSWORD_CHARS: usize = 16;
 /// Bound of `Snapshot2::variables`.
 const MAX_VIEWS: usize = 256;
+pub(super) const PLUG_LOCK: &str = "ConnectorPlugRetentionLock";
+const FIXED_UNLOCK: VarSpec = flag(OCPP, "UnlockOnEVSideDisconnect", "false");
+const BASIC_RATE_UNIT: VarSpec = members(SMART, "RateUnit", "A", "A,W");
+const BASIC_RESERVATIONS: VarSpec = flag(RESERVATION, "NonEvseSpecific", "false");
 
 const AVAILABILITY: &str = "Available,Occupied,Reserved,Unavailable,Faulted";
 const POINTS: &str = "Authorized,EVConnected,PowerPathClosed,EnergyTransfer,ParkingBayOccupancy";
+#[cfg(not(target_arch = "wasm32"))]
+const START_POINTS: &str =
+    "Authorized,EVConnected,PowerPathClosed,EnergyTransfer,ParkingBayOccupancy,DataSigned";
+#[cfg(target_arch = "wasm32")]
+const START_POINTS: &str = POINTS;
 const MEASURANDS: &str = "Energy.Active.Import.Register,Power.Active.Import,Current.Import,Voltage";
 const EV_MEASURANDS: &str =
     "Energy.Active.Import.Register,Power.Active.Import,Current.Import,Voltage,Power.Offered,SoC";
@@ -77,6 +86,8 @@ pub(crate) enum Dflt {
     Phases,
     /// `--additional-root-certificate-check`.
     AdditionalRootCheck,
+    EvseReset,
+    ConnectorType,
 }
 use Dflt::{AdditionalRootCheck, CallTimeout, Fixed, Heartbeat, Phases, WsPing};
 
@@ -343,7 +354,7 @@ pub(crate) static TABLE: &[VarSpec] = &[
         Scope::Evse,
         "AllowReset",
         DataType::Boolean,
-        Fixed("false"),
+        Dflt::EvseReset,
     ),
     // Connector
     row(
@@ -356,6 +367,14 @@ pub(crate) static TABLE: &[VarSpec] = &[
     .opts(AVAILABILITY)
     .live(LiveVar::ConnectorAvailability(0, 0)),
     row(
+        PLUG_LOCK,
+        Scope::Connector,
+        "Problem",
+        DataType::Boolean,
+        Fixed("false"),
+    )
+    .live(LiveVar::LockProblem(0)),
+    row(
         "Connector",
         Scope::Connector,
         "Available",
@@ -367,7 +386,7 @@ pub(crate) static TABLE: &[VarSpec] = &[
         Scope::Connector,
         "ConnectorType",
         DataType::String,
-        Fixed("cType2"),
+        Dflt::ConnectorType,
     ),
     row(
         "Connector",
@@ -479,7 +498,7 @@ pub(crate) static TABLE: &[VarSpec] = &[
     .hi(100),
     int(SMART, "PeriodsPerSchedule", Fixed("24")).rw().lo(1),
     int(SMART, "ProfileStackLevel", Fixed("10")).rw(),
-    members(SMART, "RateUnit", "A,W", "A,W").rw(),
+    members(SMART, "RateUnit", "A,W", "A,W"),
     flag(SMART, "ExternalControlSignalsEnabled", "true").rw(),
     flag(SMART, "NotifyChargingLimitWithSchedules", "true").rw(),
     flag(SMART, "ACPhaseSwitchingSupported", "false"),
@@ -521,7 +540,7 @@ pub(crate) static TABLE: &[VarSpec] = &[
     int(CACHE, "Storage", Fixed("0")).hi(1_000),
     flag(CACHE, "DisablePostAuthorize", "false").rw(),
     // TxCtrlr
-    members(TX, "TxStartPoint", "PowerPathClosed", POINTS).rw(),
+    members(TX, "TxStartPoint", "PowerPathClosed", START_POINTS).rw(),
     members(TX, "TxStopPoint", "EVConnected,Authorized", POINTS).rw(),
     members(
         TX,
@@ -594,6 +613,12 @@ pub(crate) static TABLE: &[VarSpec] = &[
         .v21_only(),
     // SampledDataCtrlr
     flag(SAMPLED, "Enabled", "true").rw(),
+    #[cfg(not(target_arch = "wasm32"))]
+    flag(SAMPLED, "SignReadings", "false").rw(),
+    #[cfg(not(target_arch = "wasm32"))]
+    flag(SAMPLED, "SignStartedReadings", "true").rw(),
+    #[cfg(not(target_arch = "wasm32"))]
+    flag(SAMPLED, "SignUpdatedReadings", "true").rw(),
     members(
         SAMPLED,
         "TxStartedMeasurands",
@@ -635,6 +660,10 @@ pub(crate) static TABLE: &[VarSpec] = &[
         .empty(),
     int(ALIGNED, "TxEndedInterval", Fixed("0")).rw().u("s"),
     flag(ALIGNED, "SendDuringIdle", "false").rw(),
+    #[cfg(not(target_arch = "wasm32"))]
+    flag(ALIGNED, "SignReadings", "false").rw(),
+    #[cfg(not(target_arch = "wasm32"))]
+    flag(ALIGNED, "SignUpdatedReadings", "true").rw(),
     // DeviceDataCtrlr
     int(DEVICE, "ItemsPerMessage", Fixed("100"))
         .at("GetReport")
@@ -1118,7 +1147,10 @@ pub(crate) type LiveFn<'a> = &'a dyn Fn(LiveVar) -> String;
 /// The values of the variables and the state of the report in progress.
 pub(crate) struct DeviceModel {
     protocol: Protocol,
+    hardware: StationHardware,
     ev_model: bool,
+    /// A changed list can start or stop sampling without changing the interval.
+    pub(super) ended_measurands_revision: u64,
     /// Values that differ from the default, by [`VarSpec::key`].
     values: BTreeMap<String, String>,
     password: Option<String>,
@@ -1186,7 +1218,9 @@ impl DeviceModel {
     pub(crate) fn new(config: &StationConfig) -> Self {
         Self {
             protocol: wire_protocol(config),
+            hardware: config.hardware,
             ev_model: config.ev.is_some(),
+            ended_measurands_revision: 0,
             values: BTreeMap::new(),
             password: None,
             web_secret: None,
@@ -1203,7 +1237,25 @@ impl DeviceModel {
 
     fn specs(&self) -> impl Iterator<Item = &'static VarSpec> + use<> {
         let v21 = self.protocol == Protocol::V21;
-        TABLE.iter().filter(move |spec| v21 || !spec.v21_only)
+        let socket = self.hardware.detachable_cable;
+        let basic = self.hardware.basic_profile;
+        TABLE.iter().filter_map(move |spec| {
+            if !v21 && spec.v21_only || !socket && spec.component == PLUG_LOCK {
+                None
+            } else if !socket && spec.variable == FIXED_UNLOCK.variable {
+                Some(&FIXED_UNLOCK)
+            } else if basic {
+                match (spec.component, spec.variable, spec.instance) {
+                    (RESERVATION, "NonEvseSpecific", _) => Some(&BASIC_RESERVATIONS),
+                    (SMART, "RateUnit", _) => Some(&BASIC_RATE_UNIT),
+                    (SMART, "SupportedAdditionalPurposes", _)
+                    | (SMART, "ChargingProfilePersistence", Some("LocalGeneration")) => None,
+                    _ => Some(spec),
+                }
+            } else {
+                Some(spec)
+            }
+        })
     }
 
     fn effective_spec(&self, spec: &VarSpec) -> VarSpec {
@@ -1229,6 +1281,8 @@ impl DeviceModel {
             WsPing => self.ws_ping.to_string(),
             Phases => self.phases.to_string(),
             AdditionalRootCheck => self.additional_root_check.to_string(),
+            Dflt::EvseReset => self.hardware.evse_reset.to_string(),
+            Dflt::ConnectorType => self.hardware.connector_type().to_owned(),
         }
     }
 
@@ -1357,6 +1411,7 @@ impl DeviceModel {
                 LiveVar::ConnectorAvailability(evse, target.connector.unwrap_or(0))
             }
             LiveVar::EvsePower(_) => LiveVar::EvsePower(evse),
+            LiveVar::LockProblem(_) => LiveVar::LockProblem(evse),
             LiveVar::ConnectedEv(_, var) => LiveVar::ConnectedEv(evse, var),
             LiveVar::BatteryCartridge(kind, _) => LiveVar::BatteryCartridge(kind, evse),
             other => other,
@@ -1430,6 +1485,9 @@ impl DeviceModel {
 
     /// Keeps `value` of `evse` (see [`Self::slot`]) only when it differs from the default.
     fn store_at(&mut self, spec: &VarSpec, evse: Option<u32>, value: String) {
+        if spec.variable == "TxEndedMeasurands" {
+            self.ended_measurands_revision = self.ended_measurands_revision.wrapping_add(1);
+        }
         let key = Self::slot(spec, evse);
         if value == self.default_value(spec) {
             self.values.remove(&key);
@@ -1544,6 +1602,7 @@ impl DeviceModel {
                 "PowerPathClosed" => Some(StartStopPoint::PowerPathClosed),
                 "EnergyTransfer" => Some(StartStopPoint::EnergyTransfer),
                 "ParkingBayOccupancy" => Some(StartStopPoint::ParkingBayOccupancy),
+                "DataSigned" => Some(StartStopPoint::DataSigned),
                 _ => None,
             })
             .collect()
@@ -1777,6 +1836,7 @@ impl Station2Actor {
                 .now_utc()
                 .to_rfc3339_opts(SecondsFormat::Millis, true),
             LiveVar::EvsePower(evse) => format!("{:.1}", self.evse_power_w(evse)),
+            LiveVar::LockProblem(evse) => self.lock_problem(evse).to_string(),
             LiveVar::CertificateEntries => self.certs.store.roots.count().to_string(),
             LiveVar::LocalListEntries => self.local_list_len().to_string(),
             LiveVar::SmartChargingEntries => self.charging_profile_count().to_string(),
@@ -1981,6 +2041,23 @@ impl Station2Actor {
         )))
     }
 
+    pub(super) fn sign_readings(&self, aligned: bool) -> bool {
+        self.dm
+            .flag(if aligned { ALIGNED } else { SAMPLED }, "SignReadings")
+    }
+
+    pub(super) fn sign_started_readings(&self) -> bool {
+        self.sign_readings(false) && self.dm.flag(SAMPLED, "SignStartedReadings")
+    }
+
+    pub(super) fn sign_updated_readings(&self, aligned: bool) -> bool {
+        self.sign_readings(aligned)
+            && self.dm.flag(
+                if aligned { ALIGNED } else { SAMPLED },
+                "SignUpdatedReadings",
+            )
+    }
+
     /// `SampledDataCtrlr.TxUpdatedInterval`, seconds.
     pub(super) fn tx_updated_interval(&self) -> u32 {
         self.dm.uint(SAMPLED, "TxUpdatedInterval", None)
@@ -2088,6 +2165,10 @@ impl Station2Actor {
         self.dm.flag(TX, "StopTxOnEVSideDisconnect")
     }
 
+    pub(super) fn unlock_on_ev_side_disconnect(&self) -> bool {
+        self.dm.flag(OCPP, "UnlockOnEVSideDisconnect")
+    }
+
     /// `TxCtrlr.StopTxOnInvalidId`.
     pub(super) fn stop_tx_on_invalid_id(&self) -> bool {
         self.dm.flag(TX, "StopTxOnInvalidId")
@@ -2115,6 +2196,11 @@ impl Station2Actor {
             .max(1)
     }
 
+    /// `ReservationCtrlr.NonEvseSpecific`.
+    pub(super) fn accepts_unspecified_reservations(&self) -> bool {
+        self.dm.flag(RESERVATION, "NonEvseSpecific")
+    }
+
     /// `SmartChargingCtrlr.Enabled`.
     pub(super) fn smart_charging_enabled(&self) -> bool {
         self.dm.flag(SMART, "Enabled")
@@ -2131,8 +2217,17 @@ impl Station2Actor {
     }
 
     /// `SmartChargingCtrlr.RateUnit`: the rate units a schedule may use (`A`, `W`).
-    pub(super) fn smart_rate_units(&self) -> Vec<String> {
-        self.dm.list(SMART, "RateUnit")
+    pub(super) fn smart_rate_units(&self) -> Vec<ChargingRateUnit> {
+        self.dm
+            .station_text(SMART, "RateUnit", None)
+            .split(',')
+            .filter_map(|unit| {
+                ChargingRateUnit::ALL
+                    .iter()
+                    .copied()
+                    .find(|u| u.as_str() == unit)
+            })
+            .collect()
     }
 
     /// `SmartChargingCtrlr.NotifyChargingLimitWithSchedules`.
@@ -2290,6 +2385,7 @@ mod tests {
             LiveVar::EvseAvailability(id) => format!("evse{id}"),
             LiveVar::ConnectorAvailability(e, c) => format!("conn{e}.{c}"),
             LiveVar::EvsePower(id) => format!("power{id}"),
+            LiveVar::LockProblem(_) => "false".to_owned(),
             other => format!("{other:?}"),
         }
     }
@@ -2414,15 +2510,16 @@ mod tests {
         for spec in TABLE.iter().filter(|s| s.values_list.is_some()) {
             assert!(spec.is_list() || spec.data_type == DataType::OptionList);
         }
-        let dm = model();
+        let mut dm = model();
         for name in ["TxStartPoint", "TxStopPoint"] {
             let allowed = TABLE
                 .iter()
                 .find(|s| s.variable == name)
                 .unwrap()
                 .values_list;
-            assert_eq!(allowed.unwrap().split(',').count(), 5);
-            assert_ne!(dm.points(name).len(), 0);
+            let members = allowed.unwrap();
+            set_ok(&mut dm, "TxCtrlr", name, members);
+            assert_eq!(dm.points(name).len(), members.split(',').count());
         }
         for member in MEASURANDS.split(',') {
             assert!(
@@ -2673,7 +2770,8 @@ mod tests {
             ("OCPPCommCtrlr", "ResetRetries", "1001"),
             ("AuthCtrlr", "LocalPreAuthorize", "yes"),
             ("AuthCtrlr", "LocalPreAuthorize", "TRUE"),
-            ("TxCtrlr", "TxStartPoint", "DataSigned,Authorized"),
+            ("TxCtrlr", "TxStopPoint", "DataSigned,Authorized"),
+            ("OCPPCommCtrlr", "UnlockOnEVSideDisconnect", "true"),
             ("TxCtrlr", "TxStartPoint", ""),
             ("TxCtrlr", "TxStopPoint", "Authorized,Authorized"),
             ("SampledDataCtrlr", "TxUpdatedMeasurands", "Nonsense"),
@@ -2806,6 +2904,7 @@ mod tests {
             ("ClockCtrlr.DateTime", "2020-01-01T00:00:00Z"),
             ("SecurityCtrlr.BasicAuthPassword", SECRET),
             ("EVSE.AllowReset", "true"),
+            ("SmartChargingCtrlr.RateUnit", "A"),
         ] {
             persisted.values.insert(key.to_owned(), value.to_owned());
         }
@@ -2982,6 +3081,52 @@ mod tests {
     }
 
     #[test]
+    fn basic_profile_capabilities_are_read_only_in_values_and_reports() {
+        for basic in [true, false] {
+            let mut config = config(1);
+            config.protocol = Protocol::V21;
+            config.hardware.basic_profile = basic;
+            let mut dm = DeviceModel::new(&config);
+            let full = report_text(&dm, ReportBase::FullInventory);
+            let writable = report_text(&dm, ReportBase::ConfigurationInventory);
+            for (component, variable, expected, other) in [
+                (SMART, "RateUnit", if basic { "A" } else { "A,W" }, "W"),
+                (
+                    RESERVATION,
+                    "NonEvseSpecific",
+                    if basic { "false" } else { "true" },
+                    "true",
+                ),
+            ] {
+                let result = set(&mut dm, comp(component), var(variable, None), other, None);
+                assert_eq!(result.attribute_status, SetVariableStatus::Rejected);
+                assert_eq!(dm.station_text(component, variable, None), expected);
+                let row = full
+                    .iter()
+                    .find(|row| row.variable.name == variable)
+                    .unwrap();
+                assert_eq!(
+                    row.variable_attribute[0].mutability,
+                    Some(Mutability::ReadOnly)
+                );
+                assert_eq!(row.variable_attribute[0].value.as_deref(), Some(expected));
+                assert!(!writable.iter().any(|row| row.variable.name == variable));
+            }
+            assert_eq!(
+                full.iter()
+                    .any(|row| row.variable.name == "SupportedAdditionalPurposes"),
+                !basic
+            );
+            assert_eq!(
+                full.iter()
+                    .any(|row| row.variable.name == "ChargingProfilePersistence"
+                        && row.variable.instance.as_deref() == Some("LocalGeneration")),
+                !basic
+            );
+        }
+    }
+
+    #[test]
     fn configuration_report_lists_the_settable_variables_with_characteristics() {
         let dm = model();
         let items = report_text(&dm, ReportBase::ConfigurationInventory);
@@ -3007,10 +3152,7 @@ mod tests {
             .iter()
             .filter(|s| s.scope == Scope::Evse && !s.v21_only)
             .count();
-        let connector = TABLE
-            .iter()
-            .filter(|s| s.scope == Scope::Connector && !s.v21_only)
-            .count();
+        let connector = dm.specs().filter(|s| s.scope == Scope::Connector).count();
         assert_eq!(items.len(), station + 2 * (evse + connector));
         for item in &items {
             assert_eq!(item.variable_attribute.len(), 1);
@@ -3030,7 +3172,7 @@ mod tests {
             .find(|i| i.variable.name == "TxStartPoint")
             .and_then(|i| i.variable_characteristics.as_ref())
             .unwrap();
-        assert_eq!(points.values_list.as_deref(), Some(POINTS));
+        assert_eq!(points.values_list.as_deref(), Some(START_POINTS));
         let connector = items
             .iter()
             .find(|i| {

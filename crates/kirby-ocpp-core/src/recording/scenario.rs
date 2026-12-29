@@ -455,13 +455,12 @@ impl<'a> Converter<'a> {
                 return self.command(command, scope, at);
             }
             "plug_in" => ("plug", &["evse"]),
-            "unplug" => ("unplug", &["evse"]),
-            "park" => ("park", &["evse"]),
-            "unpark" => ("unpark", &["evse"]),
+            "unplug" | "plug_loose" | "unplug_station" | "park" | "unpark" => (tag, &["evse"]),
             "present_token" => (tag, &["evse", "id_token", "token_type"]),
             "authorize" => (tag, &["id_token", "token_type"]),
             "stop_transaction" => ("stop_session", &["evse", "reason"]),
             "advance_meter" => ("meter", &["evse", "wh_delta"]),
+            "set_ev_ready" => ("ev_ready", &["evse", "ready"]),
             "set_charging_state" => ("charging_state", &["evse", "state"]),
             "fault" | "clear_fault" | "status_notification" => (tag, &["evse", "connector"]),
             "send_security_event" => ("security_event", &["event_type", "tech_info"]),

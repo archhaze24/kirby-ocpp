@@ -354,14 +354,32 @@ fn evse_lines(app: &App2, transaction_first: bool) -> Vec<Line<'static>> {
     let mut base = vec![kv("operative", operative_text(evse.operative))];
     for c in &evse.connectors {
         base.push(kv(&format!("connector {}", c.id), c.status.as_str()));
-        base.push(kv(
-            "  EV",
-            if c.ev_connected {
-                "plugged in"
+        if !app.snapshot.battery_swap.enabled {
+            let connection = if c.ev_connected {
+                "  EV plugged in"
             } else {
-                "not plugged in"
-            },
-        ));
+                "  EV unplugged"
+            };
+            let readiness = match (evse.ev_ready, c.ev_connected) {
+                (true, _) => "ready for power",
+                (false, true) => "refuses power",
+                (false, false) => "will refuse power",
+            };
+            base.push(kv(connection, readiness));
+        }
+        if let Some(cable) = c.socket_cable {
+            use kirby_ocpp_core::station2::SocketCable;
+            base.push(kv(
+                "  socket",
+                match cable {
+                    SocketCable::Empty => "empty",
+                    SocketCable::Unlocked => "unlocked (r to remove)",
+                    SocketCable::Locked => "locked",
+                    SocketCable::Loose => "loose plug",
+                    SocketCable::LockFailed => "lock failed (r to remove)",
+                },
+            ));
+        }
         base.push(kv("  fault", if c.fault { "yes" } else { "no" }));
     }
     if evse.bay_occupied {

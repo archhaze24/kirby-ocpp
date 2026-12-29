@@ -395,11 +395,11 @@ pub fn help_sections2(app: &App2) -> Vec<HelpSection> {
         )),
         Tab2::Evse if app.snapshot.battery_swap.enabled => lines.push(row(
             "",
-            "Battery swap is on: each EVSE is a battery slot, so p does not apply. i puts a battery into a slot, o takes it out, s runs a driver's swap.",
+            "Battery swap is on. Each EVSE is a battery slot, so cable and EV readiness controls are disabled. i inserts a battery, o removes it, s runs a swap.",
         )),
         Tab2::Evse => lines.push(row(
             "",
-            "Plug and faults of the selected EVSE ([ ] picks another). The connector status follows the EVSE state and cannot be set by hand.",
+            "Use [ ] to select an EVSE. Press v before or after plugging in to make the EV accept or refuse power. The connector status follows the EVSE state.",
         )),
         Tab2::Transaction => lines.push(row(
             "Flow",

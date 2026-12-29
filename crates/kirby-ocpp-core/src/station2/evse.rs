@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use super::actor::Station2Actor;
 use super::command::Outcome2;
-use super::snapshot::{ConnectorSnapshot2, EvseSnapshot};
+use super::snapshot::{ConnectorSnapshot2, EvseSnapshot, SocketCable};
 use super::status::derive_status;
-use super::types::Reply2;
+use super::types::{IdTokenRef, Reply2};
 use crate::error::StationError;
 use crate::ocpp::v2::messages::{ChangeAvailabilityStatus, ConnectorStatus};
 use crate::ocpp::v2::types::WireEnum;
@@ -48,6 +48,8 @@ pub(crate) struct Connector {
     pub(super) id: u32,
     pub(super) operative: bool,
     pub(super) ev_connected: bool,
+    pub(super) socket_cable: Option<SocketCable>,
+    pub(super) retained_by: Option<IdTokenRef>,
     pub(super) fault: bool,
     /// An `Inoperative` request waits for the transaction on the EVSE to end.
     pub(super) pending_inoperative: bool,
@@ -81,6 +83,8 @@ pub(crate) struct Evse {
     pub(super) station_hold: bool,
     /// The parking bay detector of the EVSE sees an EV.
     pub(super) bay_occupied: bool,
+    /// A simulated EV may be connected before it is ready to charge.
+    pub(super) ev_ready: bool,
 }
 
 impl Evse {
@@ -94,6 +98,8 @@ impl Evse {
                     id,
                     operative: true,
                     ev_connected: false,
+                    socket_cable: None,
+                    retained_by: None,
                     fault: false,
                     pending_inoperative: false,
                     reserved: false,
@@ -105,6 +111,7 @@ impl Evse {
             pending_station_inoperative: false,
             station_hold: false,
             bay_occupied: false,
+            ev_ready: true,
         }
     }
 
@@ -266,7 +273,15 @@ impl Station2Actor {
     pub(super) fn init_evses(&mut self) {
         let now = self.clock.now_utc();
         self.evses = (1..=self.config.connector_count)
-            .map(|id| Evse::new(id, 1, now))
+            .map(|id| {
+                let mut evse = Evse::new(id, 1, now);
+                if self.config.hardware.detachable_cable {
+                    for c in &mut evse.connectors {
+                        c.socket_cable = Some(SocketCable::Empty);
+                    }
+                }
+                evse
+            })
             .collect();
         self.account_all_statuses();
         self.sync_evse_snapshot();
@@ -382,6 +397,7 @@ impl Station2Actor {
                     id: c.id,
                     status: derive_status(station, evse.gate(), c),
                     ev_connected: c.ev_connected,
+                    socket_cable: c.socket_cable,
                     fault: c.fault,
                 })
                 .collect();
@@ -389,6 +405,7 @@ impl Station2Actor {
                 entry.operative = evse.gate();
                 entry.connectors = connectors;
                 entry.bay_occupied = evse.bay_occupied;
+                entry.ev_ready = evse.ev_ready;
             } else {
                 self.state.evses.push(EvseSnapshot {
                     id: evse.id,
@@ -401,6 +418,7 @@ impl Station2Actor {
                     offered_w: None,
                     external_limit: false,
                     bay_occupied: evse.bay_occupied,
+                    ev_ready: evse.ev_ready,
                     transaction_limit: None,
                     limit_reached: None,
                     total_cost: None,
@@ -521,7 +539,15 @@ impl Station2Actor {
                 },
             });
         }
-        self.edit_connectors(evse, &ids, |c| c.ev_connected = connected);
+        if !connected && let Some(e) = self.evse_mut(evse) {
+            e.ev_ready = true;
+        }
+        self.edit_connectors(evse, &ids, |c| {
+            c.ev_connected = connected;
+            if connected && c.socket_cable == Some(SocketCable::Empty) {
+                c.socket_cable = Some(SocketCable::Unlocked);
+            }
+        });
         if connected {
             self.after_model_change();
         }

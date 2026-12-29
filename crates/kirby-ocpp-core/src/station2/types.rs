@@ -84,6 +84,8 @@ pub enum StartStopPoint {
     EnergyTransfer,
     /// The parking bay detector sees an EV (E01.FR.01, E06.FR.01).
     ParkingBayOccupancy,
+    /// The meter returned a signed reading (E01.FR.04). Start only.
+    DataSigned,
 }
 
 /// Why a message is being sent; decides whether the registration gate lets it through.
@@ -117,6 +119,7 @@ pub enum LiveVar {
     StationAvailability,
     EvseAvailability(u32),
     ConnectorAvailability(u32, u32),
+    LockProblem(u32),
     DateTime,
     EvsePower(u32),
     CertificateEntries,

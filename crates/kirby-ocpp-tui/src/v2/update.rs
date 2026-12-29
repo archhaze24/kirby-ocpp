@@ -322,6 +322,21 @@ impl App2 {
                     },
                 );
             }
+            ActionId2::EvReadyToggle => {
+                let ready = self.selected_evse().is_some_and(|e| !e.ev_ready);
+                send(
+                    fx,
+                    if ready {
+                        "Accept power"
+                    } else {
+                        "Refuse power"
+                    },
+                    Command2::SetEvReady { evse, ready },
+                    false,
+                );
+            }
+            ActionId2::RemoveCable => plain(fx, Command2::UnplugStation { evse }),
+            ActionId2::PlugLoose => plain(fx, Command2::PlugLoose { evse }),
             ActionId2::ParkToggle => {
                 let parked = self.selected_evse().is_some_and(|e| e.bay_occupied);
                 plain(

@@ -1,7 +1,6 @@
 //! Installed tariffs, driver authorization, and tariff assignments.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -9,8 +8,7 @@ use serde_json::{Value, json};
 
 use super::actor::{Station2Actor, TimerKey2};
 use super::device_model::TARIFF;
-use super::types::{IdTokenRef, Origin2};
-use crate::error::CallError;
+use super::types::IdTokenRef;
 use crate::ocpp::Protocol;
 use crate::ocpp::action::Action;
 use crate::ocpp::frame::ErrorCode;
@@ -18,13 +16,12 @@ use crate::ocpp::responder::Responder;
 use crate::ocpp::schema::SchemaRegistry;
 use crate::ocpp::v2::messages::{
     ChangeTransactionTariff, ChangeTransactionTariffRequest, ChangeTransactionTariffResponse,
-    ClearTariffs, ClearTariffsRequest, ClearTariffsResponse, ClearTariffsResult, EventData,
-    EventNotificationKind, EventTrigger, GetTariffs, GetTariffsRequest, GetTariffsResponse,
-    NotifyEvent, NotifyEventRequest, SetDefaultTariff, SetDefaultTariffRequest,
+    ClearTariffs, ClearTariffsRequest, ClearTariffsResponse, ClearTariffsResult, EventTrigger,
+    GetTariffs, GetTariffsRequest, GetTariffsResponse, SetDefaultTariff, SetDefaultTariffRequest,
     SetDefaultTariffResponse, TariffAssignment, TariffChangeStatus, TariffClearStatus,
     TariffGetStatus, TariffKind, TariffSetStatus,
 };
-use crate::ocpp::v2::types::{Component, StatusInfo, Variable};
+use crate::ocpp::v2::types::StatusInfo;
 use crate::station::LogLevel;
 
 /// Bounds the memory used by stored tariffs.
@@ -32,8 +29,6 @@ const MAX_TARIFF_BYTES: usize = 16 * 1024;
 const FUTURE_LIMIT: usize = 4;
 const DRIVER_LIMIT: usize = 32;
 const CENTRAL_COST_LIMIT: usize = 1024;
-const PROBLEM_OUTBOX_LIMIT: usize = 32;
-pub(super) static NEXT_EVENT_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(super) const PRICE_FIELDS: [(&str, &str, &str); 6] = [
     ("energy", "priceKwh", "energy"),
@@ -212,7 +207,6 @@ pub(super) struct TariffState {
     unplaced_driver: Option<(IdTokenRef, Tariff)>,
     central_cost: VecDeque<IdTokenRef>,
     pub problem: bool,
-    problem_outbox: VecDeque<NotifyEventRequest>,
 }
 
 fn effective(entries: &[Tariff], now: DateTime<Utc>) -> Option<&Tariff> {
@@ -554,73 +548,7 @@ impl Station2Actor {
             return;
         }
         self.tariffs.problem = problem;
-        let event_id = NEXT_EVENT_ID.fetch_add(1, Ordering::Relaxed);
-        let now = self.clock.now_utc();
-        let request = NotifyEventRequest {
-            generated_at: now,
-            seq_no: 0,
-            tbc: None,
-            event_data: vec![EventData {
-                event_id,
-                timestamp: now,
-                trigger: EventTrigger::Alerting,
-                actual_value: problem.to_string(),
-                event_notification_type: EventNotificationKind::HardWiredNotification,
-                component: Component {
-                    name: TARIFF.to_owned(),
-                    evse: None,
-                    instance: None,
-                    custom_data: None,
-                },
-                variable: Variable {
-                    name: "Problem".to_owned(),
-                    instance: None,
-                    custom_data: None,
-                },
-                cause: None,
-                tech_code: reason.map(str::to_owned),
-                tech_info: None,
-                cleared: None,
-                transaction_id: None,
-                variable_monitoring_id: None,
-                severity: None,
-                custom_data: None,
-            }],
-            custom_data: None,
-        };
-        self.enqueue_tariff_event(request);
-        self.flush_tariff_events();
-    }
-
-    fn enqueue_tariff_event(&mut self, request: NotifyEventRequest) {
-        let outbox = &mut self.tariffs.problem_outbox;
-        if outbox.len() >= PROBLEM_OUTBOX_LIMIT {
-            outbox.pop_front();
-        }
-        outbox.push_back(request);
-    }
-
-    pub(super) fn flush_tariff_events(&mut self) {
-        if self.link.conn.is_none() || self.may_send(NotifyEvent::NAME, Origin2::Station).is_err() {
-            return;
-        }
-        let mut outbox = std::mem::take(&mut self.tariffs.problem_outbox);
-        outbox
-            .make_contiguous()
-            .sort_by_key(|request| request.event_data.first().map(|event| event.event_id));
-        for request in outbox {
-            let retry = request.clone();
-            self.call::<NotifyEvent>(Origin2::Station, &request, move |actor, result| {
-                if matches!(
-                    result,
-                    Err(CallError::Closed { .. }
-                        | CallError::NotConnected
-                        | CallError::NotRegistered { .. })
-                ) {
-                    actor.enqueue_tariff_event(retry);
-                }
-            });
-        }
+        self.notify_problem(TARIFF, None, EventTrigger::Alerting, problem, reason);
     }
 }
 

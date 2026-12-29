@@ -715,6 +715,10 @@
     line-height: 1.45;
   }
 
+  .ev-body .button {
+    flex: 1 1 108px;
+  }
+
   .cable-body .button,
   .token-body .button {
     flex: 1 1 100%;

@@ -1,7 +1,8 @@
-//! `Reset`: the simulated reboot and its plan.
+//! `Reset` of the station or one EVSE.
 //!
-//! A plan moves through [`ResetPhase`]s, all driven by the `ResetDelay` timer so that the
-//! `ResetResponse` is always queued before any work starts:
+//! The `ResetDelay` timer runs after the `ResetResponse` is queued. Each EVSE can have
+//! its own pending reset. Resetting one EVSE keeps the station online and leaves the other
+//! EVSEs running. A station reset moves through these [`ResetPhase`]s:
 //!
 //! 1. `Immediate` ends every transaction with trigger `ResetCommand` and reason
 //!    `ImmediateReset` (B12.FR.04). `OnIdle` waits for the last transaction to end
@@ -68,14 +69,13 @@ impl Station2Actor {
     /// Starts a reset and returns the status for the `ResetResponse`. Only registers the plan
     /// and arms the timer; the work happens when the timer fires, after the response.
     pub(super) fn start_reset(&mut self, kind: ResetKind, evse: Option<u32>) -> ResetStatus {
-        // B11.FR.09: resetting a single EVSE is not supported (`EVSE.AllowReset` is false).
-        if evse.is_some() {
-            return ResetStatus::Rejected;
-        }
         if kind == ResetKind::ImmediateAndResume
             && (self.protocol() != Protocol::V21 || self.tx_resumption_timeout() == 0)
         {
             return ResetStatus::Rejected;
+        }
+        if let Some(id) = evse {
+            return self.start_evse_reset(id, kind);
         }
         if let Some(plan) = &self.reset {
             let mid_reboot = plan.phase == ResetPhase::Rebooting
@@ -123,8 +123,69 @@ impl Station2Actor {
         }
     }
 
+    /// B11.FR.08 to FR.10, B12.FR.07 to FR.09. An immediate reset can supersede an
+    /// `OnIdle` request for the same EVSE. A station reboot already underway takes priority.
+    fn start_evse_reset(&mut self, evse: u32, kind: ResetKind) -> ResetStatus {
+        if !self.config.hardware.evse_reset
+            || self.evse(evse).is_none()
+            || self
+                .reset
+                .as_ref()
+                .is_some_and(|plan| plan.phase != ResetPhase::WaitingForIdle)
+        {
+            return ResetStatus::Rejected;
+        }
+        if self
+            .evse_resets
+            .get(&evse)
+            .is_some_and(|pending| *pending != ResetKind::OnIdle && *pending != kind)
+        {
+            return ResetStatus::Rejected;
+        }
+        let busy = self.active_tx(evse).is_some();
+        // The queue must keep both ResetCommand and TxResumed, even on repeated requests.
+        if kind == ResetKind::ImmediateAndResume && busy && self.queue_full() {
+            return ResetStatus::Rejected;
+        }
+        self.evse_resets.insert(evse, kind);
+        if kind == ResetKind::OnIdle && busy {
+            return ResetStatus::Scheduled;
+        }
+        self.timers.set(TimerKey2::ResetDelay, Duration::ZERO);
+        ResetStatus::Accepted
+    }
+
+    /// The simulated EVSE restart takes one actor turn. Keep the physical connection,
+    /// reservations and availability flags. A token waiting for an EV expires on reset.
+    fn reset_ready_evses(&mut self) {
+        for (evse, kind) in std::mem::take(&mut self.evse_resets) {
+            if self.active_tx(evse).is_some() {
+                match kind {
+                    ResetKind::OnIdle => {
+                        self.evse_resets.insert(evse, kind);
+                        continue;
+                    }
+                    ResetKind::Immediate => self.end_for_reset(evse),
+                    // B13.FR.10 to FR.14. Persist both events with the resumed state.
+                    ResetKind::ImmediateAndResume => self.checkpoint_reset(|actor| {
+                        if let Some(intent) = actor.suspend_for_reset(evse) {
+                            actor.resume_after_reset(evse, intent);
+                        }
+                    }),
+                }
+            }
+            self.cancel_remote_authorization(evse);
+            if self.drop_pending_authorization(evse) {
+                self.timers.cancel(&TimerKey2::EvConnectTimeout(evse));
+                self.reservation_release_claim(evse);
+            }
+            self.log(LogLevel::Info, format!("EVSE {evse} reset finished"));
+        }
+    }
+
     /// The reset delay elapsed.
     pub(super) fn on_reset_timer(&mut self) {
+        self.reset_ready_evses();
         let Some(plan) = &self.reset else {
             return;
         };
@@ -143,7 +204,7 @@ impl Station2Actor {
                         self.end_all_transactions();
                     }
                     ResetKind::ImmediateAndResume if !self.auth.reset_prepared => {
-                        self.checkpoint_reset(Self::suspend_for_reset);
+                        self.checkpoint_reset(Self::suspend_all_transactions);
                     }
                     ResetKind::OnIdle if self.any_active_tx() => {
                         // A transaction started after the plan became ready: wait for it too.
@@ -163,12 +224,12 @@ impl Station2Actor {
 
     /// A transaction ended on `evse`; an `OnIdle` reset may proceed now. Never reboots
     /// itself: the transaction engine calls this while it is still ending transactions.
-    pub(super) fn reset_on_transaction_ended(&mut self, _evse: u32) {
+    pub(super) fn reset_on_transaction_ended(&mut self, evse: u32) {
         let waiting = self
             .reset
             .as_ref()
             .is_some_and(|plan| plan.phase == ResetPhase::WaitingForIdle);
-        if waiting && !self.any_active_tx() {
+        if self.evse_resets.contains_key(&evse) || (waiting && !self.any_active_tx()) {
             self.timers.set(TimerKey2::ResetDelay, Duration::ZERO);
         }
     }
@@ -186,55 +247,80 @@ impl Station2Actor {
     /// Ends every running transaction for an `Immediate` reset (B12.FR.04).
     fn end_all_transactions(&mut self) {
         self.auth.reset_prepared = true;
-        let ids: Vec<u32> = self
-            .evses
-            .iter()
-            .map(|e| e.id)
-            .filter(|id| self.active_tx(*id).is_some())
-            .collect();
-        for id in ids {
-            if let Err(error) =
-                self.end_transaction(id, StopReason::ImmediateReset, TriggerReason::ResetCommand)
-            {
-                self.log(
-                    LogLevel::Warn,
-                    format!("reset: the transaction on EVSE {id} could not be ended: {error}"),
-                );
-            }
+        for evse in self.active_tx_evses() {
+            self.end_for_reset(evse);
+        }
+    }
+
+    fn end_for_reset(&mut self, evse: u32) {
+        if let Err(error) = self.end_transaction(
+            evse,
+            StopReason::ImmediateReset,
+            TriggerReason::ResetCommand,
+        ) {
+            self.log(
+                LogLevel::Warn,
+                format!("reset: the transaction on EVSE {evse} could not be ended: {error}"),
+            );
         }
     }
 
     /// B13: suspends energy and reports the reset without ending the transactions.
-    fn suspend_for_reset(&mut self) {
+    fn suspend_all_transactions(&mut self) {
         self.auth.reset_prepared = true;
         let mut previous = BTreeMap::new();
         for evse in self.active_tx_evses() {
-            let Some(tx) = self.active_tx(evse) else {
-                continue;
-            };
-            let state = tx.charging_state;
-            let resume = self
+            if let Some(intent) = self.suspend_for_reset(evse) {
+                // B13.FR.20: only a station reboot releases detachable cables.
+                self.unlock_cable(evse);
+                previous.insert(evse, intent);
+            }
+        }
+        if let Some(plan) = &mut self.reset {
+            plan.charging_before_reset = previous;
+        }
+    }
+
+    fn suspend_for_reset(&mut self, evse: u32) -> Option<ResetResumeIntent> {
+        let tx = self.active_tx(evse)?;
+        let state = tx.charging_state;
+        let intent = ResetResumeIntent {
+            transaction_id: tx.id.clone(),
+            charging_state_before_reset: self
                 .reset
                 .as_ref()
                 .and_then(|plan| plan.charging_before_reset.get(&evse))
                 .filter(|intent| intent.transaction_id == tx.id)
-                .map_or(state, |intent| intent.charging_state_before_reset);
-            previous.insert(
-                evse,
-                ResetResumeIntent {
-                    transaction_id: tx.id.clone(),
-                    charging_state_before_reset: resume,
-                },
-            );
-            let suspended = if state == ChargingState::Charging {
-                ChargingState::SuspendedEvse
-            } else {
-                state
-            };
-            self.tx_reset_update(evse, suspended, TriggerReason::ResetCommand);
+                .map_or(state, |intent| intent.charging_state_before_reset),
+        };
+        let suspended = if state == ChargingState::Charging {
+            ChargingState::SuspendedEvse
+        } else {
+            state
+        };
+        self.tx_reset_update(evse, suspended, TriggerReason::ResetCommand);
+        Some(intent)
+    }
+
+    fn resume_after_reset(&mut self, evse: u32, intent: ResetResumeIntent) {
+        let id = intent.transaction_id;
+        if self
+            .active_tx(evse)
+            .is_some_and(|tx| tx.id == id && tx.time_limit_reached(self.clock.now_utc()))
+        {
+            self.check_tx_limits(evse);
         }
-        if let Some(plan) = &mut self.reset {
-            plan.charging_before_reset = previous;
+        // B13.FR.22: secure the socket before evaluating the power path. The
+        // driver may have ended the authorization during the reboot.
+        if self
+            .active_tx(evse)
+            .is_some_and(|tx| tx.id == id && tx.authorized)
+        {
+            self.lock_cable(evse);
+        }
+        if let Some(tx) = self.active_tx(evse).filter(|tx| tx.id == id) {
+            let state = self.resumed_charging_state(tx, intent.charging_state_before_reset);
+            self.tx_reset_update(evse, state, TriggerReason::TxResumed);
         }
     }
 
@@ -250,18 +336,7 @@ impl Station2Actor {
         };
         self.checkpoint_reset(|actor| {
             for (evse, intent) in plan.charging_before_reset {
-                let id = intent.transaction_id;
-                if actor
-                    .active_tx(evse)
-                    .is_some_and(|tx| tx.id == id && tx.time_limit_reached(actor.clock.now_utc()))
-                {
-                    actor.check_tx_limits(evse);
-                }
-                if let Some(tx) = actor.active_tx(evse).filter(|tx| tx.id == id) {
-                    let state =
-                        actor.resumed_charging_state(tx, intent.charging_state_before_reset);
-                    actor.tx_reset_update(evse, state, TriggerReason::TxResumed);
-                }
+                actor.resume_after_reset(evse, intent);
             }
         });
         // Sent by the boot sequence after the queued transaction events.
@@ -298,6 +373,8 @@ impl Station2Actor {
 
     /// The simulated reboot: persisted state stays, the link and everything volatile restarts.
     fn reboot(&mut self) {
+        // A station reboot resets every EVSE, including those waiting for idle.
+        self.evse_resets.clear();
         self.set_reset_phase(ResetPhase::Rebooting);
         self.auth.reset_deadline = None;
         self.auth.reset_prepared = false;
@@ -327,13 +404,15 @@ mod tests {
     use crate::config::StationConfig;
     use crate::ocpp::Protocol;
     use crate::ocpp::v2::types::IdTokenType;
+    use crate::station2::snapshot::SocketCable;
     use crate::station2::types::IdTokenRef;
 
-    fn actor() -> Station2Actor {
+    fn actor(protocol: Protocol, detachable_cable: bool) -> Station2Actor {
         let mut config = StationConfig::new("ws://127.0.0.1:1")
             .with_connectors(2)
             .without_persistence();
-        config.protocol = Protocol::V201;
+        config.protocol = protocol;
+        config.hardware.detachable_cable = detachable_cable;
         let (_commands, receiver) = mpsc::channel(4);
         let (events, _) = broadcast::channel(64);
         Station2Actor::new(
@@ -346,18 +425,26 @@ mod tests {
         .0
     }
 
-    #[tokio::test]
-    async fn an_on_idle_plan_that_falls_back_forgets_the_delivery_deadline() {
-        let mut a = actor();
+    fn charge(a: &mut Station2Actor, evse: u32) {
         let (reply, _answer) = oneshot::channel();
-        a.cmd_plug_in(1, reply);
+        a.cmd_plug_in(evse, reply);
         a.on_authorized(
-            1,
-            IdTokenRef::new("TAG", IdTokenType::Local),
+            evse,
+            IdTokenRef::new(format!("TAG-{evse}"), IdTokenType::Local),
             None,
             TriggerReason::Authorized,
         )
         .expect("authorized");
+        assert_eq!(
+            a.active_tx(evse).unwrap().charging_state,
+            ChargingState::Charging
+        );
+    }
+
+    #[tokio::test]
+    async fn an_on_idle_plan_that_falls_back_forgets_the_delivery_deadline() {
+        let mut a = actor(Protocol::V201, false);
+        charge(&mut a, 1);
         a.reset = Some(ResetPlan {
             kind: ResetKind::OnIdle,
             phase: ResetPhase::PreparingTransactions,
@@ -372,5 +459,84 @@ mod tests {
             Some(ResetPhase::WaitingForIdle)
         );
         assert!(a.auth.reset_deadline.is_none(), "a stale deadline is kept");
+    }
+
+    #[tokio::test]
+    async fn repeated_evse_resets_cannot_overfill_the_transaction_queue() {
+        let mut a = actor(Protocol::V21, false);
+        a.config.hardware.evse_reset = true;
+        a.set_queue_cap(3);
+        charge(&mut a, 1);
+        for _ in 0..10 {
+            if a.start_evse_reset(1, ResetKind::ImmediateAndResume) == ResetStatus::Accepted {
+                a.on_reset_timer();
+            }
+        }
+        assert!(a.queue_full());
+        assert!(a.queued_events().len() <= 6);
+        assert_eq!(
+            a.start_evse_reset(1, ResetKind::ImmediateAndResume),
+            ResetStatus::Rejected
+        );
+    }
+
+    #[tokio::test]
+    async fn station_reset_checks_ev_readiness_again_before_resuming() {
+        let mut a = actor(Protocol::V21, false);
+        charge(&mut a, 1);
+        let intent = a.suspend_for_reset(1).unwrap();
+        a.set_ev_ready(1, false).unwrap();
+        a.resume_after_reset(1, intent);
+        assert_eq!(
+            a.active_tx(1).unwrap().charging_state,
+            ChargingState::SuspendedEv
+        );
+        a.set_ev_ready(1, true).unwrap();
+        assert_eq!(
+            a.active_tx(1).unwrap().charging_state,
+            ChargingState::Charging
+        );
+    }
+
+    #[tokio::test]
+    async fn station_reset_unlocks_the_cables_and_resumes_energy_only_after_relocking() {
+        let mut a = actor(Protocol::V21, true);
+        for evse in [1, 2] {
+            charge(&mut a, evse);
+            assert_eq!(
+                a.evse(evse).unwrap().connectors[0].socket_cable,
+                Some(SocketCable::Locked)
+            );
+        }
+        a.reset = Some(ResetPlan {
+            kind: ResetKind::ImmediateAndResume,
+            phase: ResetPhase::PreparingTransactions,
+            reason: BootReason::RemoteReset,
+            charging_before_reset: BTreeMap::new(),
+        });
+        a.suspend_all_transactions();
+        for evse in [1, 2] {
+            assert_eq!(
+                a.evse(evse).unwrap().connectors[0].socket_cable,
+                Some(SocketCable::Unlocked)
+            );
+        }
+        // The second plug moved while the station was rebooting.
+        a.evse_mut(2).unwrap().connectors[0].socket_cable = Some(SocketCable::Loose);
+        a.set_reset_phase(ResetPhase::Rebooting);
+        a.finish_reset_resume();
+        assert_eq!(
+            a.evse(1).unwrap().connectors[0].socket_cable,
+            Some(SocketCable::Locked)
+        );
+        assert_eq!(
+            a.active_tx(1).unwrap().charging_state,
+            ChargingState::Charging
+        );
+        assert!(a.lock_problem(2));
+        assert_eq!(
+            a.active_tx(2).unwrap().charging_state,
+            ChargingState::SuspendedEvse
+        );
     }
 }

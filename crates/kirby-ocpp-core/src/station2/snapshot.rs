@@ -143,6 +143,10 @@ pub struct EventStreamView {
     pub buffered: usize,
 }
 
+fn ev_ready_by_default() -> bool {
+    true
+}
+
 /// State of one EVSE.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[allow(
@@ -170,6 +174,9 @@ pub struct EvseSnapshot {
     /// whole station.
     #[serde(default)]
     pub external_limit: bool,
+    /// Whether the EV will accept energy when offered.
+    #[serde(default = "ev_ready_by_default")]
+    pub ev_ready: bool,
     /// The parking bay detector of the EVSE sees an EV.
     #[serde(default)]
     pub bay_occupied: bool,
@@ -216,12 +223,26 @@ pub struct ReservationView2 {
     pub expires_at: DateTime<Utc>,
 }
 
+/// The station end of a removable cable. The EV end is independent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SocketCable {
+    Empty,
+    Unlocked,
+    Locked,
+    Loose,
+    LockFailed,
+}
+
 /// State of one connector of an EVSE.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConnectorSnapshot2 {
     pub id: u32,
     pub status: ConnectorStatus,
     pub ev_connected: bool,
+    /// `None` for a permanently attached cable.
+    #[serde(default)]
+    pub socket_cable: Option<SocketCable>,
     pub fault: bool,
 }
 

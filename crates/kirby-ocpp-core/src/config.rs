@@ -309,6 +309,28 @@ impl EvConfig {
     }
 }
 
+/// Physical capabilities shared by the EVSEs of an OCPP 2.x station.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StationHardware {
+    /// Each EVSE can reset without restarting the station.
+    pub evse_reset: bool,
+    /// Each connector is a Type 2 socket with a cable retention lock.
+    pub detachable_cable: bool,
+    /// Restrict optional reports, triggers, reservations and charging profiles.
+    pub basic_profile: bool,
+}
+
+impl StationHardware {
+    pub(crate) fn connector_type(self) -> &'static str {
+        if self.detachable_cable {
+            "sType2"
+        } else {
+            "cType2"
+        }
+    }
+}
+
 /// Everything needed to run one emulated charge point.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -331,6 +353,7 @@ pub struct StationConfig {
     pub initial_connector: ConnectorId,
     /// TS: `connectorCount`. Raised to at least `initial_connector` by [`StationConfig::normalize`].
     pub connector_count: u32,
+    pub hardware: StationHardware,
     /// TS: `heartbeatIntervalSeconds`. Fallback until `BootNotification.conf` provides one.
     pub heartbeat_interval_secs: u32,
     /// TS: `webSocketSubprotocol`.
@@ -384,6 +407,7 @@ impl Default for StationConfig {
             firmware_version: None,
             initial_connector: ConnectorId::new(1),
             connector_count: 1,
+            hardware: StationHardware::default(),
             heartbeat_interval_secs: defaults::HEARTBEAT_INTERVAL_SECS,
             ws_subprotocol: defaults::WS_SUBPROTOCOL.to_owned(),
             ws_ping_interval_secs: defaults::WS_PING_INTERVAL_SECS,
@@ -433,6 +457,8 @@ pub enum ConfigError {
     },
     #[error("--connectors must be at most {max} for {protocol}")]
     TooManyEvses { max: u32, protocol: &'static str },
+    #[error("{0} requires OCPP 2.0.1 or 2.1")]
+    HardwareNeedsV2(&'static str),
     #[error("--id `{0}` contains control or invisible characters")]
     UnsafeChargePointId(String),
     #[error("{flag} {}: {reason}", path.display())]
@@ -620,7 +646,17 @@ impl StationConfig {
                 });
             }
         }
-        if self.protocol != Protocol::V16 && self.connector_count > MAX_EVSES_V201 {
+        if self.protocol == Protocol::V16 {
+            if self.hardware.basic_profile {
+                return Err(ConfigError::HardwareNeedsV2("--station-profile"));
+            }
+            if self.hardware.evse_reset {
+                return Err(ConfigError::HardwareNeedsV2("--evse-reset"));
+            }
+            if self.hardware.detachable_cable {
+                return Err(ConfigError::HardwareNeedsV2("--detachable-cable"));
+            }
+        } else if self.connector_count > MAX_EVSES_V201 {
             return Err(ConfigError::TooManyEvses {
                 max: MAX_EVSES_V201,
                 protocol: self.protocol.token(),

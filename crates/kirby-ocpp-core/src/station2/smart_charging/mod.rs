@@ -97,7 +97,7 @@ use crate::ocpp::v2::messages::{
     UpdateDynamicScheduleResponse, UsePriorityCharging, UsePriorityChargingRequest,
     UsePriorityChargingResponse,
 };
-use crate::ocpp::v2::types::{ChargingState, StatusInfo, WireEnum};
+use crate::ocpp::v2::types::{ChargingState, StatusInfo};
 use crate::platform::time::Instant;
 use crate::station::LogLevel;
 use crate::station::charging_profiles::StoredProfile as LegacyStored;
@@ -601,9 +601,8 @@ impl Station2Actor {
         }
     }
 
-    /// Takes back the persisted profiles at start: the ones that parse, for an EVSE the
-    /// station has, with ids that are unique, up to the limit. A `TxProfile` is dropped: its
-    /// transaction ended with the restart.
+    /// Restore unexpired profiles for known EVSEs with unique ids, supported purposes and
+    /// supported rate units. A `TxProfile` ends with its transaction.
     pub(super) fn sc_restore(&mut self, persisted: SmartChargingPersist) {
         let protocol = self.protocol().token();
         if let Some(stored) = persisted
@@ -620,23 +619,28 @@ impl Station2Actor {
             );
             return;
         }
-        let evse_count = u32::try_from(self.evses.len()).unwrap_or(u32::MAX);
-        let max = usize::try_from(MAX_PROFILES).unwrap_or(usize::MAX);
+        let limits = self.sc_limits();
         let now = self.clock.now_utc();
         let mut entries: Vec<Entry> = Vec::new();
         for stored in persisted.profiles {
             // Only the object form is ever written; anything else is a damaged file.
-            if stored.evse > evse_count || entries.len() >= max || !stored.profile.is_object() {
+            if stored.evse > limits.evse_count
+                || entries.len() >= limits.max_entries
+                || !stored.profile.is_object()
+            {
                 continue;
             }
             let Ok(entry) = Entry::new(stored) else {
                 continue;
             };
             if entry.purpose() == ChargingProfilePurpose::TxProfile
-                || (self.protocol() != Protocol::V21
-                    && (entry.dynamic.is_some()
-                        || entry.is_local_generation()
-                        || entry.purpose() == ChargingProfilePurpose::PriorityCharging))
+                || (self.protocol() != Protocol::V21 && entry.dynamic.is_some())
+                || !limits.supports_purpose(entry.purpose())
+                || entry
+                    .typed
+                    .charging_schedule
+                    .iter()
+                    .any(|schedule| !limits.units.contains(&schedule.charging_rate_unit))
                 || entry.expired(now)
                 || entries.iter().any(|known| known.id() == entry.id())
             {
@@ -1018,7 +1022,7 @@ pub(super) fn get_charging_profiles(
 pub(super) fn get_composite_schedule(
     actor: &mut Station2Actor,
     responder: Responder<GetCompositeSchedule>,
-    request: GetCompositeScheduleRequest,
+    mut request: GetCompositeScheduleRequest,
 ) {
     let Some(responder) = refuse_when_disabled(actor, responder) else {
         return;
@@ -1061,12 +1065,11 @@ pub(super) fn get_composite_schedule(
         );
         return;
     }
-    if request.charging_rate_unit.is_some_and(|unit| {
-        !actor
-            .smart_rate_units()
-            .iter()
-            .any(|allowed| allowed == unit.as_str())
-    }) {
+    let units = actor.smart_rate_units();
+    if request
+        .charging_rate_unit
+        .is_some_and(|unit| !units.contains(&unit))
+    {
         reject_with(
             actor,
             responder,
@@ -1074,6 +1077,10 @@ pub(super) fn get_composite_schedule(
             "the rate unit is not supported",
         );
         return;
+    }
+    // With only one supported unit, use it even without an installed profile.
+    if let [unit] = units.as_slice() {
+        request.charging_rate_unit = Some(*unit);
     }
     // OCPP 2.1 V2X: a window with V2X profiles carries their fields (K08.FR.04, K08.FR.08).
     if let Some(response) = actor.sc_v2x_composite_answer(evse, &request) {
@@ -1128,7 +1135,7 @@ mod tests {
     use crate::ocpp::Protocol;
     use crate::ocpp::types::ChargingRateUnitType;
     use crate::ocpp::v2::messages::{
-        ChargingProfileCriterion, PullDynamicScheduleUpdate, TriggerReason,
+        ChargingProfileCriterion, ChargingRateUnit, PullDynamicScheduleUpdate, TriggerReason,
     };
     use crate::ocpp::v2::types::{Component, Variable};
     use crate::station::smart_charging::CompositeError;
@@ -1151,7 +1158,7 @@ mod tests {
             max_stack: 10,
             max_periods: 24,
             max_entries: usize::try_from(MAX_PROFILES).expect("positive"),
-            units: vec!["A".to_owned(), "W".to_owned()],
+            units: vec![ChargingRateUnit::A, ChargingRateUnit::W],
             purposes: vec!["PriorityCharging".to_owned(), "LocalGeneration".to_owned()],
             tx_schedules: 1,
             bidirectional: false,
@@ -2168,7 +2175,7 @@ mod tests {
         let strict = Limits {
             max_stack: 2,
             max_periods: 2,
-            units: vec!["A".to_owned()],
+            units: vec![ChargingRateUnit::A],
             ..limits()
         };
         let try_put = |entries: &mut Vec<Entry>, raw: &Value| {
@@ -2736,10 +2743,15 @@ mod tests {
     // ---- the actor ---------------------------------------------------------------------
 
     fn actor() -> Station2Actor {
+        actor_with_profile(Protocol::V201, false)
+    }
+
+    fn actor_with_profile(protocol: Protocol, basic: bool) -> Station2Actor {
         let mut config = StationConfig::new("ws://127.0.0.1:1")
             .with_connectors(2)
             .without_persistence();
-        config.protocol = Protocol::V201;
+        config.protocol = protocol;
+        config.hardware.basic_profile = basic;
         let (_commands, receiver) = mpsc::channel(4);
         let (events, _) = broadcast::channel(64);
         Station2Actor::new(
@@ -2790,6 +2802,25 @@ mod tests {
             trigger: TriggerReason::RemoteStart,
             authorized: true,
         }
+    }
+
+    #[tokio::test]
+    async fn basic_profile_restores_only_supported_schedules() {
+        let mut full = actor_with_profile(Protocol::V21, false);
+        for (id, purpose, unit) in [
+            (1, "TxDefaultProfile", "A"),
+            (2, "ChargingStationMaxProfile", "W"),
+            (3, "LocalGeneration", "A"),
+            (4, "PriorityCharging", "A"),
+        ] {
+            install_in(&mut full, 0, &profile(id, 0, purpose, unit, &[(0, 6.0)]));
+        }
+        let stored = full.sc_persist();
+        assert_eq!(stored.profiles.len(), 4);
+        let mut basic = actor_with_profile(Protocol::V21, true);
+        basic.sc_restore(stored);
+        let ids: Vec<_> = basic.charging.entries.iter().map(Entry::id).collect();
+        assert_eq!(ids, [1]);
     }
 
     #[tokio::test]

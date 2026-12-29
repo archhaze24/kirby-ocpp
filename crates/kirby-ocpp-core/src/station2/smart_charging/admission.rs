@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 
 use super::{Entry, MAX_PROFILE_BYTES, StoredProfile2};
 use crate::ocpp::v2::messages::{
-    ChargingProfile, ChargingProfileKind, ChargingProfilePurpose, ChargingSchedule,
+    ChargingProfile, ChargingProfileKind, ChargingProfilePurpose, ChargingRateUnit,
+    ChargingSchedule,
 };
 use crate::ocpp::v2::types::{StatusInfo, WireEnum};
 use crate::station::smart_charging::shape_error;
@@ -56,7 +57,7 @@ pub(super) struct Limits {
     pub max_periods: usize,
     pub max_entries: usize,
     /// `SmartChargingCtrlr.RateUnit`.
-    pub units: Vec<String>,
+    pub units: Vec<ChargingRateUnit>,
     /// `SmartChargingCtrlr.SupportedAdditionalPurposes` (empty on 2.0.1).
     pub purposes: Vec<String>,
     /// Most charging schedules of a `TxProfile`: 3 for an ISO 15118 transaction (K15.FR.07,
@@ -65,6 +66,18 @@ pub(super) struct Limits {
     /// OCPP 2.1 V2X: the transaction on the EVSE negotiated bidirectional power transfer, or,
     /// without one, `V2XChargingCtrlr.Enabled` (K01.FR.116).
     pub bidirectional: bool,
+}
+
+impl Limits {
+    /// Check the additional purposes in K01.FR.120 on admission and after a restart.
+    pub(super) fn supports_purpose(&self, purpose: ChargingProfilePurpose) -> bool {
+        match purpose {
+            ChargingProfilePurpose::LocalGeneration | ChargingProfilePurpose::PriorityCharging => {
+                self.purposes.iter().any(|item| item == purpose.as_str())
+            }
+            _ => true,
+        }
+    }
 }
 
 /// What the admission of one profile depends on.
@@ -163,11 +176,7 @@ fn check_placement(
     limits: &Limits,
 ) -> Result<(), Rejection> {
     // K01.FR.120: the purposes new in OCPP 2.1 need `SupportedAdditionalPurposes`.
-    if matches!(
-        purpose,
-        ChargingProfilePurpose::LocalGeneration | ChargingProfilePurpose::PriorityCharging
-    ) && !limits.purposes.iter().any(|item| item == purpose.as_str())
-    {
+    if !limits.supports_purpose(purpose) {
         return Err(reject(
             "UnsupportedPurpose",
             format!("{} is not supported", purpose.as_str()),
@@ -270,11 +279,7 @@ fn check_schedule(
             "a Recurring profile needs recurrencyKind",
         ));
     }
-    if !limits
-        .units
-        .iter()
-        .any(|unit| unit == schedule.charging_rate_unit.as_str())
-    {
+    if !limits.units.contains(&schedule.charging_rate_unit) {
         return Err(reject(
             "UnsupportedRateUnit",
             format!("{} is not supported", schedule.charging_rate_unit.as_str()),

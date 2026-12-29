@@ -259,6 +259,9 @@ fn v201_commands(action: &Action2) -> Result<Vec<Command2>, String> {
     Ok(match action.clone() {
         Action2::Plug { evse } => vec![Command2::PlugIn { evse }],
         Action2::Unplug { evse } => vec![Command2::Unplug { evse }],
+        Action2::EvReady { evse, ready } => vec![Command2::SetEvReady { evse, ready }],
+        Action2::PlugLoose { evse } => vec![Command2::PlugLoose { evse }],
+        Action2::UnplugStation { evse } => vec![Command2::UnplugStation { evse }],
         Action2::Park { evse } => vec![Command2::Park { evse }],
         Action2::Unpark { evse } => vec![Command2::Unpark { evse }],
         Action2::Authorize {

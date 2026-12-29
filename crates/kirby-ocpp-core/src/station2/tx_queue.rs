@@ -13,16 +13,16 @@
 //! * A closed link is not a failed attempt. The queue closes and the entries stay; every
 //!   undelivered entry is flagged `offline` (E11.FR.07). Delivery starts again when the boot
 //!   or the reconnect has been accepted ([`Station2Actor::flush_queue`]).
-//! * The queue holds [`QUEUE_CAP`] entries. When it is full, every second `Updated` event is
-//!   dropped (E12.FR.04/05); `Started` and `Ended` are never dropped. An `Updated` event that
-//!   carries a once-only field (`evse`, `idToken`, `transactionInfo.remoteStartId`, the
-//!   `Transaction.Begin` meter value) is kept too, since no later event repeats the field.
-//!   Limit changes, reached limits and reset/resume events are also kept.
-//! * Close to twice [`QUEUE_CAP`] entries the queue is full for good: no new transaction
-//!   starts (`RequestStartTransaction` is rejected, a local start fails) until the CSMS takes
-//!   events again. Events of the transactions that run keep being queued.
+//! * At [`QUEUE_CAP`] entries the queue drops every second ordinary `Updated` event
+//!   (E12.FR.04/05). It keeps identifiers, the `Transaction.Begin` sample, limit changes,
+//!   reached limits and reset or resume events.
+//! * Close to twice [`QUEUE_CAP`] entries the station refuses new transactions until the
+//!   CSMS takes events again. Above that threshold the queue discards ordinary updates
+//!   before repeated fields and finally repeated limit or reset triggers. It always keeps
+//!   the head, `Started`, `Ended`, the pending reset checkpoint and the first occurrence
+//!   of each protected field or trigger per transaction.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -99,30 +99,44 @@ fn event_token(payload: &Value) -> Option<IdTokenRef> {
     )))
 }
 
-/// Whether the payload carries a field that is sent only once per transaction: `evse`,
-/// `idToken`, `transactionInfo.remoteStartId` or the `Transaction.Begin` meter value. Later
-/// events do not repeat them, so the CSMS would lose them with this event.
-fn carries_once_only_field(payload: &Value) -> bool {
-    payload.get("evse").is_some()
-        || payload.get("idToken").is_some()
-        || payload.pointer("/transactionInfo/remoteStartId").is_some()
-        || payload.pointer("/transactionInfo/tariffId").is_some()
-        || payload
-            .get("meterValue")
-            .and_then(Value::as_array)
-            .is_some_and(|meter_values| {
-                meter_values.iter().any(|meter_value| {
-                    meter_value
-                        .get("sampledValue")
-                        .and_then(Value::as_array)
-                        .is_some_and(|samples| {
-                            samples.iter().any(|sample| {
-                                sample.get("context").and_then(Value::as_str)
-                                    == Some("Transaction.Begin")
-                            })
+/// One flag per field and trigger, independent of how many distinct values the CSMS sends.
+type Priorities = ([bool; 5], [bool; 7]);
+
+fn priorities(payload: &Value) -> Priorities {
+    let reason = payload.get("triggerReason").and_then(Value::as_str);
+    let begin = payload
+        .get("meterValue")
+        .and_then(Value::as_array)
+        .is_some_and(|values| {
+            values.iter().any(|value| {
+                value
+                    .get("sampledValue")
+                    .and_then(Value::as_array)
+                    .is_some_and(|samples| {
+                        samples.iter().any(|sample| {
+                            sample.get("context").and_then(Value::as_str)
+                                == Some("Transaction.Begin")
                         })
-                })
+                    })
             })
+        });
+    let fields = [
+        payload.get("evse").is_some(),
+        payload.get("idToken").is_some(),
+        payload.pointer("/transactionInfo/remoteStartId").is_some(),
+        payload.pointer("/transactionInfo/tariffId").is_some(),
+        begin,
+    ];
+    let triggers = [
+        reason == Some("LimitSet"),
+        reason == Some("EnergyLimitReached"),
+        reason == Some("TimeLimitReached"),
+        reason == Some("CostLimitReached"),
+        reason == Some("SoCLimitReached"),
+        reason == Some("TxResumed"),
+        reason == Some("ResetCommand"),
+    ];
+    (fields, triggers)
 }
 
 /// Drops every second `Updated` event after the first one, never the head (it may be in
@@ -134,18 +148,7 @@ fn thin_updated(events: &mut VecDeque<QueuedEvent>) -> usize {
         .skip(1)
         .filter(|(_, event)| {
             event.kind == TransactionEventKind::Updated
-                && !carries_once_only_field(&event.payload)
-                && !matches!(
-                    event.payload.get("triggerReason").and_then(Value::as_str),
-                    Some(
-                        "LimitSet"
-                            | "EnergyLimitReached"
-                            | "TimeLimitReached"
-                            | "CostLimitReached"
-                            | "TxResumed"
-                            | "ResetCommand"
-                    )
-                )
+                && priorities(&event.payload) == Priorities::default()
         })
         .map(|(index, _)| index)
         .collect();
@@ -172,9 +175,7 @@ impl Station2Actor {
         }
     }
 
-    /// The queue is at its hard bound, twice the cap, less the two events (`Started` and
-    /// `Ended`) a new transaction adds at least: nothing can be thinned any more and a new
-    /// transaction would only add undroppable events.
+    /// Leave room for the two events (`Started` and `Ended`) a new transaction adds at least.
     pub(super) fn queue_full(&self) -> bool {
         self.queue.events.len().saturating_add(2) > self.queue.cap.saturating_mul(2)
     }
@@ -191,10 +192,74 @@ impl Station2Actor {
         self.queue.cap = cap;
     }
 
+    /// A trigger can repeat an identifier, and a running transaction can change limits
+    /// indefinitely. Keep the first occurrence of each kind per transaction, even if it
+    /// comes after the threshold. Only discard repeats when ordinary updates run out.
+    fn trim_excess(&mut self) -> usize {
+        let events = &mut self.queue.events;
+        let excess = events
+            .len()
+            .saturating_sub(self.queue.cap.saturating_mul(2));
+        if excess == 0 {
+            return 0;
+        }
+        let mut seen = BTreeMap::<&str, Priorities>::new();
+        let mut ordinary = Vec::new();
+        let mut repeated_fields = Vec::new();
+        let mut repeated_triggers = Vec::new();
+        for (index, event) in events.iter().enumerate() {
+            let (fields, triggers) = priorities(&event.payload);
+            let (seen_fields, seen_triggers) = seen.entry(&event.transaction_id).or_default();
+            let previous = seen_fields.iter_mut().chain(seen_triggers);
+            let mut first = false;
+            for (known, present) in previous.zip(fields.into_iter().chain(triggers)) {
+                first |= present && !*known;
+                *known |= present;
+            }
+            if index == 0
+                || event.kind != TransactionEventKind::Updated
+                || first
+                || self.persistence.reset_checkpoint_blocks(event)
+            {
+                continue;
+            }
+            if triggers.contains(&true) {
+                repeated_triggers.push(index);
+            } else if fields.contains(&true) {
+                repeated_fields.push(index);
+            } else {
+                ordinary.push(index);
+            }
+        }
+        let mut candidates: Vec<_> = ordinary
+            .into_iter()
+            .chain(repeated_fields)
+            .chain(repeated_triggers)
+            .take(excess)
+            .collect();
+        candidates.sort_unstable();
+        let dropped = candidates.len();
+        let mut remove = candidates.into_iter().peekable();
+        let mut index = 0;
+        events.retain(|_| {
+            let keep = remove.next_if_eq(&index).is_none();
+            index += 1;
+            keep
+        });
+        dropped
+    }
+
     /// Adds an event at the end without writing the state file or sending anything.
     pub(super) fn queue_enqueue(&mut self, event: QueuedEvent) {
-        if self.queue.events.len() >= self.queue.cap {
-            let dropped = thin_updated(&mut self.queue.events);
+        let full = self.queue.events.len() >= self.queue.cap;
+        let mut dropped = if full {
+            thin_updated(&mut self.queue.events)
+        } else {
+            0
+        };
+        self.queue.events.push_back(event);
+        if full {
+            dropped += self.trim_excess();
             if dropped > 0 {
                 self.log(
                     LogLevel::Warn,
@@ -208,7 +273,6 @@ impl Station2Actor {
                 );
             }
         }
-        self.queue.events.push_back(event);
         self.sync_queue_count();
     }
 
@@ -387,6 +451,14 @@ impl Station2Actor {
             }
             self.queue.events.push_front(event);
         }
+        let dropped = self.trim_excess();
+        if dropped > 0 {
+            self.queue.events.shrink_to_fit();
+            self.log(
+                LogLevel::Warn,
+                format!("dropped {dropped} Updated event(s) while restoring the queue"),
+            );
+        }
         self.sync_queue_count();
     }
 }
@@ -524,9 +596,11 @@ mod tests {
     fn thinning_keeps_limit_and_resume_events() {
         let reasons = [
             "LimitSet",
+            "LimitSet",
             "EnergyLimitReached",
             "TimeLimitReached",
             "CostLimitReached",
+            "SoCLimitReached",
             "TxResumed",
             "ResetCommand",
         ];
@@ -537,8 +611,90 @@ mod tests {
             events.push_back(event(TransactionEventKind::Updated, seq * 2 - 1));
             events.push_back(protected);
         }
-        assert_eq!(thin_updated(&mut events), 3);
-        assert_eq!(seqs(&events), [0, 1, 2, 4, 5, 6, 8, 9, 10, 12]);
+        assert_eq!(thin_updated(&mut events), 4);
+        assert_eq!(seqs(&events), [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 16]);
+    }
+
+    #[test]
+    fn repeated_priority_updates_cannot_grow_one_transaction_without_bound() {
+        let mut payloads = vec![
+            json!({"triggerReason":"CablePluggedIn","evse":{"id":1}}),
+            json!({"triggerReason":"Trigger","evse":{"id":1}}),
+            json!({"idToken":{"idToken":"T","type":"Local"}}),
+            json!({"transactionInfo":{"remoteStartId":7}}),
+            json!({"transactionInfo":{"tariffId":"A"}}),
+            json!({"meterValue":[{"sampledValue":[{"context":"Transaction.Begin"}]}]}),
+        ];
+        for reason in [
+            "LimitSet",
+            "EnergyLimitReached",
+            "TimeLimitReached",
+            "CostLimitReached",
+            "SoCLimitReached",
+            "TxResumed",
+            "ResetCommand",
+        ] {
+            payloads.push(json!({"triggerReason": reason}));
+        }
+        for payload in payloads {
+            let mut actor = actor();
+            actor.set_queue_cap(2);
+            actor.queue_enqueue(event(TransactionEventKind::Started, 0));
+            for seq in 1..=64 {
+                let mut update = event(TransactionEventKind::Updated, seq);
+                update.payload = payload.clone();
+                if payload["triggerReason"] == "LimitSet" {
+                    update.payload["transactionInfo"] = json!({"transactionLimit":{"maxCost":seq}});
+                }
+                actor.queue_enqueue(update);
+                assert!(actor.state.queued_events <= 4, "{payload}: {seq}");
+            }
+            actor.queue_enqueue(event(TransactionEventKind::Ended, 65));
+            let kept = seqs(&actor.queue.events);
+            assert!(kept.len() <= 4, "{payload}: {kept:?}");
+            assert!(kept.starts_with(&[0, 1]), "{payload}: {kept:?}");
+            assert!(kept.ends_with(&[64, 65]), "{payload}: {kept:?}");
+        }
+    }
+
+    #[test]
+    fn the_first_essential_fields_are_kept_for_each_transaction() {
+        let mut actor = actor();
+        actor.set_queue_cap(3);
+        for seq in 0..64 {
+            let mut update = event(TransactionEventKind::Updated, seq);
+            update.transaction_id = format!("tx-{}", seq % 2);
+            update.payload["evse"] = json!({"id":seq % 2 + 1});
+            if seq >= 2 {
+                update.payload["idToken"] = json!({"idToken":"T","type":"Local"});
+            }
+            actor.queue_enqueue(update);
+        }
+        let kept = seqs(&actor.queue.events);
+        assert!(kept.len() <= 6, "{kept:?}");
+        assert!(kept.starts_with(&[0, 1, 2, 3]), "{kept:?}");
+        assert!(kept.windows(2).all(|pair| pair[0] < pair[1]), "{kept:?}");
+    }
+
+    #[test]
+    fn restoring_an_oversized_queue_drops_repeats_before_limits() {
+        let mut actor = actor();
+        actor.set_queue_cap(3);
+        let mut events = vec![event(TransactionEventKind::Started, 0)];
+        for seq in 1..=6 {
+            let mut update = event(TransactionEventKind::Updated, seq);
+            if seq <= 2 {
+                update.payload["triggerReason"] = json!("LimitSet");
+            } else if seq != 5 {
+                update.payload["evse"] = json!({"id":1});
+            }
+            events.push(update);
+        }
+        events.push(event(TransactionEventKind::Ended, 7));
+        actor.queue_restore(QueuePersist { events });
+        assert_eq!(seqs(&actor.queue.events), [0, 1, 2, 3, 6, 7]);
+        assert_eq!(actor.state.queued_events, 6);
+        assert!(actor.queue.events.iter().all(|e| e.offline));
     }
 
     #[test]

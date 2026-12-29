@@ -158,6 +158,8 @@ fn UnitCard(number: u32, unit: Memo<Unit>, proto: Memo<Proto>) -> impl IntoView 
     let tone = move || status_tone(&unit.with(|u| u.status.clone()));
     let gates = Memo::new(move |_| quick::gates(proto.get(), &unit.get()));
     let cable = Memo::new(move |_| unit.with(quick::cable));
+    let readiness = Memo::new(move |_| unit.with(quick::readiness));
+    let socket = Memo::new(move |_| unit.with(quick::socket));
     let is_v2 = move || proto.get().is_v2();
     let token_input_id = unique_id("token");
 
@@ -403,19 +405,50 @@ fn UnitCard(number: u32, unit: Memo<Unit>, proto: Memo<Proto>) -> impl IntoView 
             <div class="unit-controls">
                 <div class="ctl">
                     <span class="ctl-label">"Cable"</span>
-                    <div class="ctl-body cable-body">
+                    <div class="ctl-body ev-body">
                         <Action
                             label=Signal::derive(move || cable.get().1.to_owned())
                             title=Signal::derive(move || cable.get().2.to_owned())
-                            reason=Signal::derive(|| None)
+                            reason=Signal::derive(move || gates.get().cable)
                             class="cable-toggle"
                             on_press=Callback::new(move |()| {
                                 let (action, label, _) = cable.get_untracked();
                                 run_one(label, quick::plug(proto.get_untracked(), action, number));
                             })
                         />
+                        {move || readiness.get().map(|ev| view! {
+                            <Action
+                                label=ev.label.to_owned()
+                                title="Change whether the EV accepts power now or when plugged in. Unplugging resets this setting.".to_owned()
+                                reason=Signal::derive(move || gates.get().cable)
+                                on_press=Callback::new(move |()| run_one(ev.label, ev.step(number)))
+                            />
+                            <Show when=move || gates.get().cable.is_none()>
+                                <span class="unit-cable">{ev.state}</span>
+                            </Show>
+                        })}
                     </div>
                 </div>
+                {move || socket.get().map(|plug| view! {
+                    <div class="ctl">
+                        <span class="ctl-label">"Socket"</span>
+                        <div class="ctl-body cable-body">
+                            <span>{plug.state}</span>
+                            <Action
+                                label=plug.label.to_owned()
+                                title=if plug.action == "plug_loose" {
+                                    "Connect the EV with a plug that cannot lock".to_owned()
+                                } else {
+                                    "Remove the plug from the station socket".to_owned()
+                                }
+                                reason=Signal::derive(move || gates.get().cable.or(plug.reason))
+                                on_press=Callback::new(move |()| {
+                                    run_one(plug.label, quick::plug(proto.get_untracked(), plug.action, number));
+                                })
+                            />
+                        </div>
+                    </div>
+                })}
                 <div class="ctl">
                     <label class="ctl-label" for=token_input_id.clone()>
                         {move || if is_v2() { "Token" } else { "Token (idTag)" }}

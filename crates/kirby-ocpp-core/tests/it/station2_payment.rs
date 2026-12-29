@@ -21,7 +21,7 @@ use tokio::time::timeout;
 
 use super::station2_persistence::{config as persistent_config, store};
 use super::station2_support::{STEP, calls_of, v201_csms, wait_booted, wait_snapshot};
-use super::station2_transactions::{call, set_variables, stop};
+use super::station2_transactions::{call, set_variables, stop, wait_queue_empty};
 use super::station21::v21_csms;
 
 const PAYMENT: &str = "PaymentCtrlr";
@@ -656,6 +656,74 @@ async fn the_qr_code_url_and_its_limits_reach_a_direct_payment_remote_start() {
         s.payment.web_payments.is_empty()
     })
     .await;
+    session.stop().await;
+}
+
+#[tokio::test]
+async fn a_web_payment_confirms_a_matching_csms_limit_once() {
+    let session = Session::start().await;
+    set_variables(
+        &session.csms,
+        &[
+            (WEB, "Enabled", None, "true"),
+            (WEB, "URLTemplate", None, TEMPLATE),
+        ],
+    )
+    .await;
+    session
+        .send(Command2::WebPaymentUrl {
+            evse: 1,
+            max_energy_wh: None,
+            max_time_s: Some(300),
+            max_cost: Some(50.0),
+        })
+        .await;
+    // C25.FR.24/25: the CSMS sets the same cost limit as the driver. Repeat it
+    // on the charging update to check that the station confirms it only once.
+    session.csms.respond("TransactionEvent", |event| {
+        Reply::Result(if event["eventType"] == "Started" {
+            json!({"idTokenInfo": {"status": "Accepted"}, "transactionLimit": {"maxCost": 50}})
+        } else if event["triggerReason"] == "ChargingStateChanged" {
+            json!({"transactionLimit": {"maxCost": 50}})
+        } else {
+            json!({})
+        })
+    });
+    session.plug(1).await;
+    let answer = call(
+        &session.csms,
+        "RequestStartTransaction",
+        json!({"evseId": 1, "remoteStartId": 8, "idToken": {
+            "idToken": "PSP-WEB", "type": "DirectPayment"
+        }}),
+    )
+    .await;
+    assert_eq!(answer["status"], "Accepted", "{answer}");
+    let started = session.event(0, |p| p["eventType"] == "Started").await;
+    assert_eq!(
+        started["transactionInfo"]["transactionLimit"],
+        json!({"maxTime": 300, "maxCost": 50.0})
+    );
+    session
+        .event(0, |p| p["triggerReason"] == "ChargingStateChanged")
+        .await;
+    wait_queue_empty(&session.station).await;
+    let events = calls_of(&session.csms, "TransactionEvent");
+    let confirmations: Vec<_> = events
+        .iter()
+        .filter(|p| p["triggerReason"] == "LimitSet")
+        .collect();
+    assert_eq!(confirmations.len(), 1, "{events:?}");
+    let confirmed = confirmations[0];
+    assert_eq!(confirmed["eventType"], "Updated");
+    assert_eq!(
+        confirmed["transactionInfo"]["transactionId"],
+        started["transactionInfo"]["transactionId"]
+    );
+    assert_eq!(
+        confirmed["transactionInfo"]["transactionLimit"],
+        json!({"maxCost": 50.0})
+    );
     session.stop().await;
 }
 

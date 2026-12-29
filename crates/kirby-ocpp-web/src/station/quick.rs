@@ -12,7 +12,7 @@ pub fn plain(action: &str) -> Value {
     json!({ "action": action })
 }
 
-/// The EV plugs in (`plug`) or out (`unplug`) at unit `n`.
+/// One cable action at unit `n`.
 pub fn plug(proto: Proto, action: &str, n: u32) -> Value {
     json!({ "action": action, proto.unit_key(): n })
 }
@@ -73,10 +73,10 @@ pub fn clear_fault(proto: Proto, n: u32) -> Value {
 pub type Reason = Option<&'static str>;
 
 /// The state of the buttons of one card: for each, what stops it. The rules follow the
-/// snapshot: no stop without a transaction, no second fault. Plug in and Unplug are one button
-/// that follows the cable, so it never waits for anything.
+/// snapshot: no stop without a transaction, no second fault, no cables in battery slots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Gates {
+    pub cable: Reason,
     pub token: Reason,
     pub stop: Reason,
     pub meter: Reason,
@@ -93,6 +93,66 @@ pub fn cable(unit: &Unit) -> (&'static str, &'static str, &'static str) {
     }
 }
 
+/// The readiness shown on the card and the next setting for this EV.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Readiness {
+    pub state: &'static str,
+    pub label: &'static str,
+    ready: bool,
+}
+
+impl Readiness {
+    pub fn step(self, evse: u32) -> Value {
+        json!({ "action": "ev_ready", "evse": evse, "ready": !self.ready })
+    }
+}
+
+pub fn readiness(unit: &Unit) -> Option<Readiness> {
+    let ready = unit.ev_ready?;
+    Some(Readiness {
+        state: if ready { "EV ready" } else { "EV not ready" },
+        label: if ready {
+            "Refuse power"
+        } else {
+            "Accept power"
+        },
+        ready,
+    })
+}
+
+/// What the station socket holds and the optional action for its current state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Socket {
+    pub state: &'static str,
+    pub action: &'static str,
+    pub label: &'static str,
+    pub reason: Reason,
+}
+
+pub fn socket(unit: &Unit) -> Option<Socket> {
+    let state = match unit.socket_cable.as_deref()? {
+        "empty" => {
+            return Some(Socket {
+                state: "Empty",
+                action: "plug_loose",
+                label: "Insert loose plug",
+                reason: None,
+            });
+        }
+        "locked" => "Locked",
+        "unlocked" => "Unlocked",
+        "loose" => "Loose plug",
+        "lock_failed" => "Lock failed",
+        _ => return None,
+    };
+    Some(Socket {
+        state,
+        action: "unplug_station",
+        label: "Remove cable",
+        reason: (state == "Locked").then_some("Unlock the cable before removing it."),
+    })
+}
+
 /// Which buttons of a card work, for the station in its state.
 pub fn gates(proto: Proto, unit: &Unit) -> Gates {
     let has_tx = unit.tx.is_some();
@@ -101,6 +161,9 @@ pub fn gates(proto: Proto, unit: &Unit) -> Gates {
     let no_tx = "No transaction is running.";
     let ending = "The transaction is stopping.";
     Gates {
+        cable: unit
+            .swap_slot
+            .then_some("Battery swap is on. Slots take batteries."),
         // 1.6 starts a transaction with the token; 2.x also stops one with it.
         token: (!proto.is_v2() && has_tx).then_some("A transaction is already running."),
         stop: if !has_tx {
@@ -160,6 +223,62 @@ mod tests {
             }),
             ..Unit::default()
         }
+    }
+
+    #[test]
+    fn ev_readiness_toggles_the_card_evse_and_respects_battery_swap() {
+        use crate::station::model::read;
+
+        let state = json!({"evses": [
+            {"id": 3, "ev_ready": true},
+            {"id": 4, "ev_ready": false},
+            {"id": 5}
+        ]});
+        for proto in [Proto::V201, Proto::V21] {
+            let view = read(&state, proto);
+            let [ready, waiting, unknown] = &view.units[..] else {
+                panic!("three EVSEs")
+            };
+            let refuse = readiness(ready).unwrap();
+            assert_eq!(refuse.label, "Refuse power");
+            assert_eq!(refuse.state, "EV ready");
+            assert_eq!(
+                refuse.step(ready.number),
+                json!({"action": "ev_ready", "evse": 3, "ready": false})
+            );
+            let accept = readiness(waiting).unwrap();
+            assert_eq!(accept.label, "Accept power");
+            assert_eq!(accept.state, "EV not ready");
+            assert_eq!(
+                accept.step(waiting.number),
+                json!({"action": "ev_ready", "evse": 4, "ready": true})
+            );
+            assert!(readiness(unknown).is_none());
+            assert!(gates(proto, waiting).cable.is_none());
+        }
+        let swap = read(
+            &json!({"evses": [{"id": 1, "ev_ready": true}], "battery_swap": {"enabled": true}}),
+            Proto::V21,
+        );
+        assert!(gates(Proto::V21, &swap.units[0]).cable.is_some());
+        let legacy = read(&json!({"connectors": [{"id": 1}]}), Proto::V16);
+        assert!(readiness(&legacy.units[0]).is_none());
+    }
+
+    #[test]
+    fn socket_controls_keep_the_ev_and_station_ends_separate() {
+        let mut u = unit(false, false, false);
+        assert!(socket(&u).is_none());
+        u.socket_cable = Some("locked".into());
+        assert!(socket(&u).unwrap().reason.is_some());
+        assert_eq!(cable(&u).0, "plug");
+        for state in ["lock_failed", "unlocked", "loose"] {
+            u.socket_cable = Some(state.into());
+            assert_eq!(socket(&u).unwrap().action, "unplug_station");
+            assert!(socket(&u).unwrap().reason.is_none());
+        }
+        u.socket_cable = Some("empty".into());
+        assert_eq!(socket(&u).unwrap().action, "plug_loose");
     }
 
     #[test]

@@ -58,6 +58,12 @@ pub struct Unit {
     pub number: u32,
     pub status: String,
     pub ev_connected: bool,
+    /// Whether the EV accepts power, even before plugging in (2.x).
+    pub ev_ready: Option<bool>,
+    /// Battery swap slots refuse cables even when the slot is empty.
+    pub swap_slot: bool,
+    /// State of a removable cable at the station end. Fixed cables have no socket.
+    pub socket_cable: Option<String>,
     pub faulted: bool,
     pub error_code: Option<String>,
     pub tx: Option<Tx>,
@@ -205,6 +211,7 @@ fn unit_2_x(evse: &Value) -> Unit {
     let ev_connected = list
         .iter()
         .any(|c| c["ev_connected"].as_bool().unwrap_or(false));
+    let socket_cable = list.first().and_then(|c| text(&c["socket_cable"]));
     let status = if evse["operative"].as_bool() == Some(false) {
         "Unavailable".to_owned()
     } else if faulted {
@@ -229,6 +236,8 @@ fn unit_2_x(evse: &Value) -> Unit {
         number: u32::try_from(evse["id"].as_u64().unwrap_or(0)).unwrap_or(0),
         status,
         ev_connected,
+        ev_ready: evse["ev_ready"].as_bool(),
+        socket_cable,
         faulted,
         error_code: None,
         tx,
@@ -261,6 +270,7 @@ fn for_evse(list: &Value, number: u32) -> Option<&Value> {
 /// Adds what the station keeps per EVSE outside the EVSE object: the card and web payments
 /// and the battery of a swap slot.
 fn attach_2_x(unit: &mut Unit, state: &Value) {
+    unit.swap_slot = state["battery_swap"]["enabled"].as_bool() == Some(true);
     unit.card = for_evse(&state["payment"]["sessions"], unit.number).map(|s| CardPayment {
         psp_ref: text(&s["psp_ref"]).unwrap_or_default(),
         amount: s["authorized_amount"].as_f64().unwrap_or(0.0),
@@ -434,6 +444,12 @@ pub fn idle_hint(unit: &Unit) -> &'static str {
         "Faulted. Clear the fault to use it again."
     } else if unit.status == "Unavailable" {
         "Unavailable. It starts no transaction until it is available again."
+    } else if unit.swap_slot {
+        "Battery swap is on. This slot takes a battery."
+    } else if unit.ev_ready == Some(false) && !unit.ev_connected {
+        "The EV will refuse power when plugged in. Select Accept power to change it."
+    } else if unit.ev_ready == Some(false) {
+        "The EV refuses power. Select Accept power to change it."
     } else if unit.reservation.is_some() {
         "Reserved. Present the reserved token to start a transaction."
     } else if unit.ev_connected {
@@ -587,7 +603,7 @@ mod tests {
             "queued_events": 1,
             "evses": [{
                 "id": 1, "operative": true,
-                "connectors": [{"id": 1, "status": "Occupied", "ev_connected": true, "fault": false}],
+                "connectors": [{"id": 1, "status": "Occupied", "ev_connected": true, "socket_cable": "locked", "fault": false}],
                 "transaction": {"transaction_id": "abc", "charging_state": "Charging",
                                 "id_token": "TAG1", "energy_wh": 120, "started_at": "2026-11-29T10:00:00Z"},
                 "meter_wh": 5000, "offered_w": 7400.0
@@ -607,6 +623,8 @@ mod tests {
             panic!("three EVSEs");
         };
         assert_eq!(one.status, "Occupied");
+        assert_eq!(one.socket_cable.as_deref(), Some("locked"));
+        assert!(two.socket_cable.is_none());
         assert!(one.ev_connected);
         assert_eq!(one.offered_w, Some(7400.0));
         let tx = one.tx.as_ref().unwrap();
@@ -904,6 +922,23 @@ mod tests {
     fn present_token_leads_only_without_a_transaction() {
         assert!(present_leads(&Unit::default()));
         assert!(!present_leads(&charging_unit("Charging", "Occupied", None)));
+    }
+
+    #[test]
+    fn ev_readiness_explains_why_power_will_be_refused_before_plugging_in() {
+        let state = json!({"evses": [
+            {"id": 2, "ev_ready": false, "connectors": [
+                {"id": 1, "status": "Available", "ev_connected": false}
+            ]},
+            {"id": 3, "ev_ready": false, "connectors": [
+                {"id": 1, "status": "Occupied", "ev_connected": true}
+            ]}
+        ]});
+        for proto in [Proto::V201, Proto::V21] {
+            let view = read(&state, proto);
+            assert!(idle_hint(&view.units[0]).contains("will refuse power"));
+            assert!(idle_hint(&view.units[1]).contains("refuses power"));
+        }
     }
 
     #[test]

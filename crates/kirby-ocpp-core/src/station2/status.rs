@@ -17,7 +17,7 @@ use crate::station::LogLevel;
 use crate::ws::ConnectionState;
 
 /// The status of a connector: `Faulted` if a fault is set, `Unavailable` if the station, the
-/// EVSE or the connector is inoperative, `Occupied` with an EV connected, `Reserved` while a
+/// EVSE or the connector is inoperative, `Occupied` with an EV or cable connected, `Reserved` while a
 /// reservation holds the EVSE, else `Available`.
 pub(super) fn derive_status(
     station_operative: bool,
@@ -28,7 +28,7 @@ pub(super) fn derive_status(
         ConnectorStatus::Faulted
     } else if !(station_operative && evse_operative && connector.operative) {
         ConnectorStatus::Unavailable
-    } else if connector.ev_connected {
+    } else if connector.occupied() {
         ConnectorStatus::Occupied
     } else if connector.reserved {
         ConnectorStatus::Reserved

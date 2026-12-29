@@ -7,10 +7,11 @@ use crate::ocpp::Protocol;
 use crate::ocpp::frame::ErrorCode;
 use crate::ocpp::responder::Responder;
 use crate::ocpp::v2::messages::{
-    GenericDeviceModelStatus, GetBaseReport, GetBaseReportRequest, GetBaseReportResponse,
-    GetReport, GetReportRequest, GetReportResponse, GetVariableData, GetVariableResult,
-    GetVariableStatus, GetVariables, GetVariablesRequest, GetVariablesResponse, SetVariableData,
-    SetVariableResult, SetVariableStatus, SetVariables, SetVariablesRequest, SetVariablesResponse,
+    ComponentCriterion, GenericDeviceModelStatus, GetBaseReport, GetBaseReportRequest,
+    GetBaseReportResponse, GetReport, GetReportRequest, GetReportResponse, GetVariableData,
+    GetVariableResult, GetVariableStatus, GetVariables, GetVariablesRequest, GetVariablesResponse,
+    ReportBase, SetVariableData, SetVariableResult, SetVariableStatus, SetVariables,
+    SetVariablesRequest, SetVariablesResponse,
 };
 use crate::ocpp::v2::types::{AttributeType, StatusInfo};
 use crate::station2::actor::{Station2Actor, TimerKey2};
@@ -212,6 +213,14 @@ pub(in crate::station2) fn get_base_report(
         status_info: info,
         custom_data: None,
     };
+    if actor.config.hardware.basic_profile && request.report_base == ReportBase::SummaryInventory {
+        let info = status_info("UnsupportedParam", "SummaryInventory is not supported");
+        actor.respond(
+            responder,
+            reply(GenericDeviceModelStatus::NotSupported, Some(info)),
+        );
+        return;
+    }
     if actor.dm.report.is_some() {
         let info = status_info("Unspecified", "an earlier report is still being sent");
         actor.respond(
@@ -258,6 +267,7 @@ pub(in crate::station2) fn get_report(
         custom_data: None,
     };
     let selectors = request.component_variable.unwrap_or_default();
+    let criteria = request.component_criteria.unwrap_or_default();
     let limit = actor.items_per_message(ItemsPer::GetReport);
     if selectors.len() > limit {
         // B08.FR.06: the CSMS stays within `ItemsPerMessage`.
@@ -265,6 +275,15 @@ pub(in crate::station2) fn get_report(
             responder,
             ErrorCode::occurrence_constraint_violation(Protocol::V201),
             format!("more than {limit} component variables in one request"),
+        );
+        return;
+    }
+    // B08.FR.02 applies to the whole request even when another criterion is supported.
+    if actor.config.hardware.basic_profile && criteria.contains(&ComponentCriterion::Problem) {
+        let info = status_info("UnsupportedParam", "the Problem criterion is not supported");
+        actor.respond(
+            responder,
+            reply(GenericDeviceModelStatus::NotSupported, Some(info)),
         );
         return;
     }
@@ -277,7 +296,6 @@ pub(in crate::station2) fn get_report(
         return;
     }
     actor.dm.security_profile = actor.state.security_profile;
-    let criteria = request.component_criteria.unwrap_or_default();
     let items = {
         let live = |live| actor.live_value(live);
         let mut items = actor.dm.report_items_for(&criteria, &selectors, &live);

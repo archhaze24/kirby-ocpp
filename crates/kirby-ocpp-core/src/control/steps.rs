@@ -623,6 +623,17 @@ const V16_STEPS: [StepSpec; 23] = [
 // ---- OCPP 2.x ---------------------------------------------------------------------------------
 
 const V2_EVSE: [StepField; 1] = [EVSE];
+const V2_EV_READY: [StepField; 2] = [
+    EVSE,
+    StepField {
+        name: "ready",
+        label: "Ready to charge",
+        kind: FieldType::Boolean,
+        required: true,
+        default: "false",
+        hint: "Unplugging the EV clears this setting",
+    },
+];
 const V2_AUTHORIZE: [StepField; 2] = [ID_TOKEN, TOKEN_TYPE];
 const V2_START: [StepField; 3] = [EVSE, ID_TOKEN, TOKEN_TYPE];
 const V2_PRESENT: [StepField; 3] = [
@@ -820,7 +831,7 @@ const V21_ONLY_STEPS: [StepSpec; 1] = [step(
 const fn v2_steps(
     stop_fields: &'static [StepField],
     external_limit_fields: &'static [StepField],
-) -> [StepSpec; 31] {
+) -> [StepSpec; 34] {
     [
         SHARED_HEAD[0],
         SHARED_HEAD[1],
@@ -839,9 +850,33 @@ const fn v2_steps(
             "unplug",
             "Unplug",
             UNITS,
-            "The EV plugs out",
+            "Disconnect the EV end of the cable",
             &V2_EVSE,
             r#"{"action":"unplug","evse":1}"#,
+        ),
+        step(
+            "unplug_station",
+            "Remove cable",
+            UNITS,
+            "Remove the unlocked cable from the station socket (--detachable-cable)",
+            &V2_EVSE,
+            r#"{"action":"unplug_station","evse":1}"#,
+        ),
+        step(
+            "ev_ready",
+            "EV readiness",
+            UNITS,
+            "Set whether the EV accepts energy now or when plugged in",
+            &V2_EV_READY,
+            r#"{"action":"ev_ready","evse":1,"ready":false}"#,
+        ),
+        step(
+            "plug_loose",
+            "Insert loose plug",
+            UNITS,
+            "Connect the EV with a plug that cannot lock (--detachable-cable)",
+            &V2_EVSE,
+            r#"{"action":"plug_loose","evse":1}"#,
         ),
         step(
             "park",
@@ -1330,13 +1365,13 @@ const V2_TAIL: usize = 3;
 
 /// The 2.x steps with the OCPP 2.1 steps (external limit update, payment, DER alarms, event
 /// streams, battery swap) before the waiting and scripted ones.
-const fn v21_steps() -> [StepSpec; 41] {
+const fn v21_steps() -> [StepSpec; 44] {
     let base = v2_steps(&V21_STOP, &V21_EXTERNAL_LIMIT);
     let streams: [StepSpec; 6] = joined(V21_DER_STREAM_STEPS, V21_BATTERY_STEPS);
     let rest: [StepSpec; 9] = joined(V21_PAYMENT_STEPS, streams);
     let extras: [StepSpec; 10] = joined(V21_ONLY_STEPS, rest);
     let head = base.len() - V2_TAIL;
-    let mut out = [base[0]; 41];
+    let mut out = [base[0]; 44];
     let mut index = 0;
     while index < head {
         out[index] = base[index];
@@ -1354,8 +1389,8 @@ const fn v21_steps() -> [StepSpec; 41] {
     out
 }
 
-const V201_STEPS: [StepSpec; 31] = v2_steps(&V201_STOP, &V201_EXTERNAL_LIMIT);
-const V21_STEPS: [StepSpec; 41] = v21_steps();
+const V201_STEPS: [StepSpec; 34] = v2_steps(&V201_STOP, &V201_EXTERNAL_LIMIT);
+const V21_STEPS: [StepSpec; 44] = v21_steps();
 
 /// The steps of a protocol, in menu order.
 #[must_use]

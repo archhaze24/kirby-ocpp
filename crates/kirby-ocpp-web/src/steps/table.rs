@@ -598,6 +598,17 @@ const V16_STEPS: [Step; 23] = [
 // ---- OCPP 2.x ---------------------------------------------------------------------------------
 
 const V2_EVSE: [Field; 1] = [EVSE];
+const V2_EV_READY: [Field; 2] = [
+    EVSE,
+    Field {
+        name: "ready",
+        label: "Ready to charge",
+        kind: Kind::Bool,
+        required: true,
+        default: "false",
+        hint: "Unplugging the EV clears this setting",
+    },
+];
 /// The fields of the token steps (`authorize`, `start_tx`, `present_token`) of one version.
 struct TokenFields {
     authorize: [Field; 2],
@@ -808,7 +819,7 @@ const fn v2_steps(
     tokens: &'static TokenFields,
     stop_fields: &'static [Field],
     external_limit_fields: &'static [Field],
-) -> [Step; 31] {
+) -> [Step; 34] {
     [
         SHARED_HEAD[0],
         SHARED_HEAD[1],
@@ -816,7 +827,34 @@ const fn v2_steps(
         SHARED_HEAD[3],
         SHARED_HEAD[4],
         step("plug", "Plug in", UNITS, "The EV plugs in", &V2_EVSE),
-        step("unplug", "Unplug", UNITS, "The EV plugs out", &V2_EVSE),
+        step(
+            "unplug",
+            "Unplug",
+            UNITS,
+            "Disconnect the EV end of the cable",
+            &V2_EVSE,
+        ),
+        step(
+            "unplug_station",
+            "Remove cable",
+            UNITS,
+            "Remove the unlocked cable from the station socket (--detachable-cable)",
+            &V2_EVSE,
+        ),
+        step(
+            "ev_ready",
+            "EV readiness",
+            UNITS,
+            "Set whether the EV accepts energy now or when plugged in",
+            &V2_EV_READY,
+        ),
+        step(
+            "plug_loose",
+            "Insert loose plug",
+            UNITS,
+            "Connect the EV with a plug that cannot lock (--detachable-cable)",
+            &V2_EVSE,
+        ),
         step(
             "park",
             "Park",
@@ -1319,13 +1357,13 @@ const V2_TAIL: usize = 3;
 
 /// The 2.x steps with the OCPP 2.1 steps (external limit update, payment, DER alarms, event
 /// streams, battery swap) before the waiting and scripted ones.
-const fn v21_steps() -> [Step; 41] {
+const fn v21_steps() -> [Step; 44] {
     let base = v2_steps(&V21_TOKENS, &V21_STOP, &V21_EXTERNAL_LIMIT);
     let streams: [Step; 6] = joined(V21_DER_STREAM_STEPS, V21_BATTERY_STEPS);
     let rest: [Step; 9] = joined(V21_PAYMENT_STEPS, streams);
     let extras: [Step; 10] = joined(V21_ONLY_STEPS, rest);
     let head = base.len() - V2_TAIL;
-    let mut out = [base[0]; 41];
+    let mut out = [base[0]; 44];
     let mut index = 0;
     while index < head {
         out[index] = base[index];
@@ -1343,8 +1381,8 @@ const fn v21_steps() -> [Step; 41] {
     out
 }
 
-const V201_STEPS: [Step; 31] = v2_steps(&V201_TOKENS, &V201_STOP, &V201_EXTERNAL_LIMIT);
-const V21_STEPS: [Step; 41] = v21_steps();
+const V201_STEPS: [Step; 34] = v2_steps(&V201_TOKENS, &V201_STOP, &V201_EXTERNAL_LIMIT);
+const V21_STEPS: [Step; 44] = v21_steps();
 
 /// The steps of a protocol, in the order the picker shows them.
 pub fn table(proto: Proto) -> &'static [Step] {
