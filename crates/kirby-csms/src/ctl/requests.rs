@@ -39,11 +39,11 @@ pub struct HistoryFilter {
     /// Only frames after this cursor (`next_cursor` of an earlier answer)
     #[arg(long, value_name = "CURSOR", value_parser = parse_cursor)]
     pub since: Option<String>,
-    /// Only frames of CALLs of this action and the replies to them
+    /// Only CALLs and SENDs of this action and replies to those CALLs
     #[arg(long, value_name = "ACTION", value_parser = non_empty)]
     pub action: Option<String>,
     /// Only frames of this kind
-    #[arg(long, value_name = "KIND", value_parser = ["call", "result", "error"])]
+    #[arg(long, value_name = "KIND", value_parser = ["call", "result", "error", "send", "result_error"])]
     pub kind: Option<String>,
     /// Only frames in this direction: in from the station, out to it
     #[arg(long, value_name = "DIRECTION", value_parser = ["in", "out"])]
@@ -366,6 +366,21 @@ mod tests {
             station: extra.then_some("CP-1"),
             protocol: extra.then_some("ocpp1.6"),
         })
+    }
+
+    #[test]
+    fn history_documents_every_frame_kind_supported_by_the_api() {
+        let api = document();
+        let kind = api["paths"]["/v1/stations/{id}/history"]["get"]["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|field| field["name"] == "kind")
+            .unwrap();
+        assert_eq!(
+            kind["schema"]["enum"],
+            json!(["call", "result", "error", "send", "result_error"])
+        );
     }
 
     #[test]

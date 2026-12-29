@@ -111,6 +111,33 @@ struct Pick {
     gap: bool,
 }
 
+/// Each sender chooses its own IDs. Remember a CALL only until its first
+/// answer or the next use of its ID. A SEND never expects an answer.
+fn history_action<'a>(
+    row: &'a Value,
+    calls: &mut HashMap<(&'a str, bool), &'a str>,
+) -> Option<&'a str> {
+    let incoming = match row.get("direction")?.as_str()? {
+        "in" => true,
+        "out" => false,
+        _ => return None,
+    };
+    let id = row.get("id")?.as_str()?;
+    match row.get("kind")?.as_str()? {
+        "call" => {
+            let action = row.get("action")?.as_str()?;
+            calls.insert((id, incoming), action);
+            Some(action)
+        }
+        "send" => {
+            calls.remove(&(id, incoming));
+            row.get("action")?.as_str()
+        }
+        "result" | "error" => calls.remove(&(id, !incoming)),
+        _ => None,
+    }
+}
+
 /// Picks the frames of `held` (frame objects with their sequence numbers, oldest first) that
 /// `query` asks for. `dropped_through` is the newest sequence of this station that left the
 /// history.
@@ -120,54 +147,29 @@ struct Pick {
 /// else the newest frame held (every frame up to it was looked at, returned or not), else
 /// `since`; `None` when there is nothing to point at.
 fn pick(held: &[(u64, Value)], dropped_through: u64, query: &HistoryQuery) -> Pick {
-    let text = |row: &Value, key: &str| row.get(key).and_then(Value::as_str).map(str::to_owned);
-    // A reply names no action: it takes the one of the CALL it answers, which went the other
-    // way.
-    let mut calls: HashMap<(String, &str), String> = HashMap::new();
-    if query.action.is_some() {
-        for (_, row) in held {
-            if row.get("kind").and_then(Value::as_str) == Some("call")
-                && let (Some(id), Some(direction), Some(action)) = (
-                    text(row, "id"),
-                    row.get("direction").and_then(Value::as_str),
-                    text(row, "action"),
-                )
-            {
-                calls.insert((id, if direction == "in" { "in" } else { "out" }), action);
-            }
-        }
-    }
-    let wanted = |row: &Value| {
-        if query.kind.is_some() && query.kind != text(row, "kind") {
-            return false;
-        }
-        if query.direction.is_some() && query.direction != text(row, "direction") {
-            return false;
-        }
-        if let Some(action) = &query.action {
-            let found = if matches!(
-                row.get("kind").and_then(Value::as_str),
-                Some("call" | "send")
-            ) {
-                text(row, "action")
-            } else {
-                let opposite = if row.get("direction").and_then(Value::as_str) == Some("in") {
-                    "out"
-                } else {
-                    "in"
-                };
-                text(row, "id").and_then(|id| calls.get(&(id, opposite)).cloned())
-            };
-            return found.as_deref() == Some(action.as_str());
-        }
-        true
-    };
     let after = query.since.unwrap_or(0);
     let limit = query.limit.unwrap_or(usize::MAX);
+    let mut calls = HashMap::new();
     let matching: Vec<usize> = held
         .iter()
         .enumerate()
-        .filter(|(_, (sequence, row))| *sequence > after && wanted(row))
+        .filter(|(_, (sequence, row))| {
+            // Pair before applying the cursor and filters. The CALL can be
+            // on a previous page or hidden by the direction or kind filter.
+            query
+                .action
+                .as_deref()
+                .is_none_or(|action| history_action(row, &mut calls) == Some(action))
+                && *sequence > after
+                && query
+                    .kind
+                    .as_deref()
+                    .is_none_or(|kind| row.get("kind").and_then(Value::as_str) == Some(kind))
+                && query
+                    .direction
+                    .as_deref()
+                    .is_none_or(|dir| row.get("direction").and_then(Value::as_str) == Some(dir))
+        })
         .map(|(position, _)| position)
         .collect();
     let newest_held = held
@@ -590,6 +592,51 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(cursors(&select(&held(), 0, &both)), ["c15"]);
+    }
+
+    #[test]
+    fn replies_match_only_one_earlier_call_even_on_a_filtered_page() {
+        let frames = [
+            (10, row("result", "out", "7", None)),
+            (11, row("call", "in", "7", Some("Heartbeat"))),
+            (12, row("call", "out", "7", Some("Reset"))),
+            (13, row("result", "out", "7", None)),
+            (14, row("result_error", "in", "7", None)),
+            (15, row("error", "in", "7", None)),
+            (16, row("error", "in", "7", None)),
+            (17, row("call", "in", "7", Some("Authorize"))),
+            (18, row("result", "out", "7", None)),
+            (19, row("call", "in", "8", Some("Heartbeat"))),
+            (
+                20,
+                row("send", "in", "8", Some("NotifyPeriodicEventStream")),
+            ),
+            (21, row("result", "out", "8", None)),
+        ];
+        let by = |action: &str| HistoryQuery {
+            action: Some(action.to_owned()),
+            ..Default::default()
+        };
+        let page = HistoryQuery {
+            since: Some(12),
+            kind: Some("result".into()),
+            direction: Some("out".into()),
+            ..by("Heartbeat")
+        };
+        assert_eq!(cursors(&select(&frames, 0, &page)), ["c13"]);
+        assert_eq!(cursors(&select(&frames, 0, &by("Reset"))), ["c12", "c15"]);
+        assert_eq!(
+            cursors(&select(&frames, 0, &by("Authorize"))),
+            ["c17", "c18"]
+        );
+        assert_eq!(
+            cursors(&select(&frames, 0, &by("NotifyPeriodicEventStream"))),
+            ["c20"]
+        );
+        assert_eq!(
+            cursors(&select(&frames, 0, &by("Heartbeat"))),
+            ["c11", "c13", "c19"]
+        );
     }
 
     #[test]

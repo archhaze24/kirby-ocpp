@@ -2046,7 +2046,8 @@ async fn golden_key_sets_of_the_shapes() {
             assert_eq!(
                 keys(field),
                 [
-                    "choices", "default", "hint", "label", "name", "required", "type", "when"
+                    "choices", "default", "hint", "label", "min", "name", "required", "type",
+                    "when"
                 ],
                 "{field}"
             );
@@ -2785,6 +2786,48 @@ async fn history_filters_select_frames_and_replies_follow_their_call() {
     assert_eq!(page["gap"], false);
     let (status, _) = csms.get("/v1/stations/GHOST/history?since=c1").await;
     assert_eq!(status, 404);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn history_keeps_a_reply_with_its_call_when_a_station_reuses_an_id_after_reconnect() {
+    let csms = Csms::start(&[]);
+    tokio::time::timeout(WAIT, async {
+        let mut first = silent_station(&csms.station_addr, "CP-1").await;
+        write_text_frame(&mut first, r#"[2,"1","Heartbeat",{}]"#).await;
+        let heartbeat: Value = serde_json::from_str(&read_text_frame(&mut first).await).unwrap();
+        assert_eq!(heartbeat[0], 3);
+        drop(first);
+        while csms.get("/v1/stations/CP-1").await.1["connected"] != false {
+            tokio::task::yield_now().await;
+        }
+
+        let mut second = silent_station(&csms.station_addr, "CP-1").await;
+        write_text_frame(
+            &mut second,
+            r#"[2,"1","BootNotification",{"chargePointVendor":"V","chargePointModel":"M"}]"#,
+        )
+        .await;
+        let boot: Value = serde_json::from_str(&read_text_frame(&mut second).await).unwrap();
+        assert_eq!(boot[0], 3);
+
+        let path = "/v1/stations/CP-1/history?action=Heartbeat";
+        let (status, page) = csms.get(path).await;
+        assert_eq!(status, 200);
+        let cursor = page["frames"][0]["cursor"].as_str().unwrap();
+        let (_, reply) = csms
+            .get(&format!("{path}&kind=result&since={cursor}"))
+            .await;
+        let frames = reply["frames"].as_array().unwrap();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0]["payload"], heartbeat[2]);
+        let (_, page) = csms
+            .get("/v1/stations/CP-1/history?action=BootNotification")
+            .await;
+        assert_eq!(page["frames"].as_array().unwrap().len(), 2);
+        assert_eq!(page["frames"][1]["payload"], boot[2]);
+    })
+    .await
+    .expect("history after reconnect");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -3812,6 +3855,31 @@ async fn actions_list_each_protocol_in_registry_order() {
         assert_eq!(names, table, "{protocol}");
     }
     let (_, reset) = csms.get("/v1/actions?protocol=ocpp2.1").await;
+    let signal = reset["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["name"] == "AFRRSignal")
+        .unwrap()["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == "signal")
+        .unwrap();
+    assert_eq!(signal["min"], i32::MIN);
+    let document: Value =
+        serde_json::from_str(include_str!("../../../docs/kirby-csms-openapi.json")).unwrap();
+    let schema = &document["components"]["schemas"]["ActionField"];
+    let mut required: Vec<_> = schema["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|name| name.as_str().unwrap())
+        .collect();
+    required.sort_unstable();
+    assert_eq!(required, keys(signal));
+    assert_eq!(keys(&schema["properties"]), keys(signal));
+    validate_openapi("ActionList", &reset);
     let reset = reset["actions"]
         .as_array()
         .unwrap()
@@ -3832,6 +3900,7 @@ async fn actions_list_each_protocol_in_registry_order() {
             "required": true,
             "hint": "",
             "when": null,
+            "min": null,
         })
     );
 }

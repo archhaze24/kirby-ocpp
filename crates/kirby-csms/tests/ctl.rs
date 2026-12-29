@@ -245,6 +245,15 @@ async fn reads_cover_stations_history_transactions_and_metrics() {
     let frames = history["frames"].as_array().unwrap();
     assert_ne!(frames.len(), 0);
     assert!(frames.iter().all(|frame| frame["kind"] == "call"));
+    // A 1.6 station has no 2.1 frames. Filtering for one must still reach the API.
+    for kind in ["send", "result_error"] {
+        let page = csms.ctl(&["history", "CP+я", "--kind", kind]).ok().json();
+        assert_eq!(page["frames"], serde_json::json!([]));
+        let rows = csms
+            .ctl(&["export", "history", "CP+я", "--kind", kind])
+            .ok();
+        assert_eq!(rows.stdout.trim(), "");
+    }
     let limited = csms.ctl(&["history", "CP+я", "--limit", "1"]).ok().json();
     assert_eq!(limited["frames"].as_array().unwrap().len(), 1);
     // The cursor of one answer continues the next.

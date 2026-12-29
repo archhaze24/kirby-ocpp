@@ -64,6 +64,7 @@ fn field_json(field: &FieldSpec) -> Value {
     json!({
         "name": field.name,
         "label": field.label,
+        "min": field.min,
         "type": field_type(field),
         "choices": field.choices,
         "default": field.default_value(),
@@ -148,6 +149,7 @@ mod tests {
                 "name": "type",
                 "label": "type",
                 "type": "choice",
+                "min": null,
                 "choices": ["Hard", "Soft"],
                 "default": "Soft",
                 "required": true,
