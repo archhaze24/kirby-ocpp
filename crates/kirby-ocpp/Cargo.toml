@@ -17,6 +17,7 @@ include = [
     "build.rs",
     "web/.gitignore",
     "web/dist/**",
+    "!web/dist/.trunk-lock",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
 ]

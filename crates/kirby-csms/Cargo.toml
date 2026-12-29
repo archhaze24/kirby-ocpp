@@ -17,6 +17,7 @@ include = [
     "build.rs",
     "web/.gitignore",
     "web/dist/**",
+    "!web/dist/.trunk-lock",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
 ]
@@ -41,6 +42,7 @@ toml.workspace = true
 tokio = { workspace = true, features = ["io-util", "rt-multi-thread", "signal", "net", "process"] }
 tokio-rustls.workspace = true
 url.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 clap_mangen.workspace = true
