@@ -131,6 +131,43 @@ async fn get_variables_answers_in_request_order() {
 }
 
 #[tokio::test]
+async fn basic_profile_reports_and_enforces_a_four_item_get_variables_limit() {
+    let csms = v201_csms().await;
+    let mut config = StationConfig::new(csms.url()).without_persistence();
+    config.protocol = Protocol::V201;
+    config.hardware.basic_profile = true;
+    Protocol::V201
+        .token()
+        .clone_into(&mut config.ws_subprotocol);
+    let (station, task) = Station2::spawn(config, Arc::new(ManualClock::new(Utc::now())));
+    station.connect().await.unwrap();
+    wait_booted(&station).await;
+    let data = ["GetVariables", "SetVariables", "GetReport"].map(|instance| {
+        json!({
+            "component":{"name":"DeviceDataCtrlr"},
+            "variable":{"name":"ItemsPerMessage", "instance":instance}
+        })
+    });
+    let mut request = data.to_vec();
+    request.push(item("AuthCtrlr", "AuthorizeRemoteStart"));
+    let result = call(&csms, "GetVariables", json!({"getVariableData":request})).await;
+    let rows = result["getVariableResult"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0]["attributeValue"], "4");
+    assert_eq!(rows[1]["attributeValue"], "100");
+    assert_eq!(rows[2]["attributeValue"], "100");
+    request.push(item("OCPPCommCtrlr", "HeartbeatInterval"));
+    let frame = csms
+        .send_call("GetVariables", json!({"getVariableData":request}))
+        .await
+        .unwrap();
+    assert!(
+        matches!(frame, Frame::CallError { code, .. } if code.as_str() == "OccurrenceConstraintViolation")
+    );
+    stop(&station, task).await;
+}
+
+#[tokio::test]
 async fn get_variables_over_the_item_limit_is_a_call_error() {
     let csms = v201_csms().await;
     let (station, task) = booted_station(&csms).await;

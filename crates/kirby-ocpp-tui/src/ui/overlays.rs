@@ -423,7 +423,7 @@ pub(crate) fn choice(f: &mut Frame<'_>, c: &Choice, area: Rect) {
         .unwrap_or(u16::MAX)
         .min(area.height.saturating_sub(2))
         .max(3);
-    let rect = centered(area, 44.min(area.width.saturating_sub(2)), h);
+    let rect = centered(area, popup_width(area.width, 44), h);
     let title = if c.target_label.is_empty() {
         c.title.clone()
     } else {
@@ -621,15 +621,22 @@ fn wrap_detail(lines: &[String], w: usize) -> Vec<String> {
 
 /// A yes/no question; `quit` shows the keys of the quit question (`y`/`q` quit, `n`/Esc stay).
 pub(crate) fn confirm(f: &mut Frame<'_>, message: &str, quit: bool, area: Rect) {
-    let w = u16::try_from(width(message) + 28)
-        .unwrap_or(u16::MAX)
-        .max(24);
-    let rect = centered(area, w, 3);
-    let inner = popup(f, rect, "Confirm");
     let keys = if quit {
         "[y/q quit, n/Esc stay]"
     } else {
         "[y/N]"
     };
-    f.render_widget(Paragraph::new(format!("{message}  {keys}")), inner);
+    let prompt = format!("{message}  {keys}");
+    let w = u16::try_from(width(&prompt) + 2)
+        .unwrap_or(u16::MAX)
+        .max(24)
+        .min(area.width);
+    let lines = wrap_text(
+        &prompt,
+        usize::from(w.saturating_sub(2)),
+        usize::from(area.height.saturating_sub(2)),
+    );
+    let h = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX);
+    let inner = popup(f, centered(area, w, h), "Confirm");
+    f.render_widget(Paragraph::new(lines.join("\n")), inner);
 }

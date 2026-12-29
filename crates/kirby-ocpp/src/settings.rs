@@ -27,6 +27,7 @@ pub const SCHEMA: Schema = Schema {
             path: &["connection"],
             keys: &[
                 KeySpec::checked("url", reject_url_password),
+                KeySpec::new("bootstrap_basic_auth", Kind::Switch),
                 KeySpec::new("ws_subprotocol", Kind::Text),
                 KeySpec::new("ws_ping", Kind::Integer),
                 KeySpec::new("call_timeout_ms", Kind::Integer),

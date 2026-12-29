@@ -9,14 +9,17 @@ use chrono::{Duration, Utc};
 use kirby_ocpp_core::ocpp::Protocol;
 use kirby_ocpp_core::ocpp::v2::messages::RegistrationStatus;
 use kirby_ocpp_core::ocpp::v2::types::{ChargingState, IdTokenType};
-use kirby_ocpp_core::station2::TransactionLimit2;
-use kirby_ocpp_core::{Clock, Command2, ManualClock, Station2, Station2Handle};
-use kirby_ocpp_testkit::{MockCsms, Reply};
+use kirby_ocpp_core::station2::{SettlementOutcome, SocketCable, TransactionLimit2};
+use kirby_ocpp_core::{
+    Clock, Command2, CommandTicket, ManualClock, Outcome2, Station2, Station2Handle, StationError,
+};
+use kirby_ocpp_testkit::{Fault, MockCsms, Reply};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use crate::station2_persistence::{config, loaded2, store};
+use crate::station2_remote::Rig;
 use crate::station2_support::{STEP, v201_csms, wait_booted, wait_snapshot};
 use crate::station2_transactions::{call, set_variables, stop};
 use crate::station21::v21_csms;
@@ -103,6 +106,445 @@ async fn assert_energy(csms: &MockCsms, station: &Station2Handle, mark: usize, b
             .is_some_and(|evse| evse.meter_wh > baseline)
     })
     .await;
+}
+
+fn assert_power_events(csms: &MockCsms, mark: usize, id: &Value, restored: chrono::DateTime<Utc>) {
+    let calls = csms.calls_since(mark);
+    let events: Vec<_> = calls
+        .iter()
+        .filter(|call| {
+            matches!(
+                call.action.as_str(),
+                "SecurityEventNotification" | "NotifyEvent"
+            ) || (call.action == "TransactionEvent" && call.payload["triggerReason"] == "TxResumed")
+        })
+        .collect();
+    assert_eq!(
+        events
+            .iter()
+            .take(4)
+            .map(|call| call.action.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "SecurityEventNotification",
+            "NotifyEvent",
+            "NotifyEvent",
+            "TransactionEvent"
+        ]
+    );
+    assert_eq!(events[0].payload["type"], "StartupOfTheDevice");
+    assert_eq!(events[3].payload["triggerReason"], "TxResumed");
+    for (call, value, timestamp) in [
+        (events[1], "true", restored - Duration::seconds(60)),
+        (events[2], "false", restored),
+    ] {
+        let data = &call.payload["eventData"][0];
+        assert_eq!(data["timestamp"], json!(timestamp));
+        assert_eq!(data["component"]["name"], "ElectricalFeed");
+        assert_eq!(data["variable"]["name"], "Problem");
+        assert_eq!(data["eventNotificationType"], "HardWiredNotification");
+        assert_eq!(data["trigger"], "Delta");
+        assert_eq!(data["severity"], 3);
+        assert_eq!(data["actualValue"], value);
+        assert_eq!(data["transactionId"], *id);
+    }
+    assert_ne!(
+        events[1].payload["eventData"][0]["eventId"],
+        events[2].payload["eventData"][0]["eventId"]
+    );
+}
+
+#[tokio::test]
+async fn power_cycle_restores_without_files_and_keeps_the_cable_after_expiry() {
+    let csms = v21_csms().await;
+    let dir = tempfile::tempdir().expect("state directory");
+    let clock = ManualClock::new(Utc::now());
+    let mut config = config(&csms, dir.path()).with_heartbeat_interval_secs(3600);
+    config.protocol = Protocol::V21;
+    config
+        .protocol
+        .token()
+        .clone_into(&mut config.ws_subprotocol);
+    config.persist = false;
+    let (station, task) = Station2::spawn(config, Arc::new(clock.clone()));
+    station.connect().await.unwrap();
+    wait_booted(&station).await;
+    settings(&csms, true, true).await;
+    start_tx(&csms, &station, true).await;
+    let charging = tx_event(&csms, 0, "ChargingStateChanged").await;
+    let mut seq = charging["seqNo"].as_i64().unwrap();
+    for (outage, trigger) in [(60, "TxResumed"), (61, "AbnormalCondition")] {
+        timeout(STEP, station.send(Command2::PowerOff))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(station.snapshot().powered_off);
+        assert!(!station.snapshot().booted());
+        let mark = csms.mark();
+        assert!(station.connect().await.is_err());
+        clock.advance(Duration::seconds(outage));
+        timeout(STEP, station.send(Command2::PowerOn))
+            .await
+            .unwrap()
+            .unwrap();
+        let event = tx_event(&csms, mark, trigger).await;
+        assert!(!station.snapshot().powered_off);
+        assert_eq!(
+            event["transactionInfo"]["transactionId"],
+            charging["transactionInfo"]["transactionId"]
+        );
+        assert!(event["seqNo"].as_i64().unwrap() > seq);
+        seq = event["seqNo"].as_i64().unwrap();
+        if trigger == "TxResumed" {
+            assert_updated(&event, "Charging");
+        } else {
+            assert_eq!(event["eventType"], "Ended");
+            assert_eq!(event["transactionInfo"]["stoppedReason"], "PowerLoss");
+        }
+        let calls = csms.calls_since(mark);
+        assert_eq!(calls[0].action, "BootNotification");
+        assert_eq!(calls[0].payload["reason"], "PowerUp");
+        if trigger == "TxResumed" {
+            assert_power_events(
+                &csms,
+                mark,
+                &charging["transactionInfo"]["transactionId"],
+                clock.now_utc(),
+            );
+        } else {
+            assert!(calls.iter().all(|c| c.action != "NotifyEvent"));
+        }
+        csms.wait_for_call_after(
+            mark,
+            "StatusNotification",
+            |p| p["evseId"] == 1 && p["connectorStatus"] == "Occupied",
+            STEP,
+        )
+        .await
+        .expect("cable remains connected");
+        csms.wait_for_call_after(
+            mark,
+            "SecurityEventNotification",
+            |p| p["type"] == "StartupOfTheDevice",
+            STEP,
+        )
+        .await
+        .expect("new startup event");
+    }
+    let load = station.load_stats();
+    assert_eq!((load.disconnects, load.reconnects), (2, 2));
+    station.send(Command2::PowerOff).await.unwrap();
+    stop(&station, task).await;
+    assert!(!store(dir.path()).path().exists());
+}
+
+#[tokio::test]
+async fn power_event_retry_precedes_the_resumed_transaction_on_reconnect() {
+    for lost in ["SecurityEventNotification", "NotifyEvent"] {
+        let csms = v21_csms().await;
+        let dir = tempfile::tempdir().unwrap();
+        let clock = ManualClock::new(Utc::now());
+        let (station, task) = boot(&csms, Protocol::V21, dir.path(), &clock).await;
+        settings(&csms, true, true).await;
+        start_tx(&csms, &station, true).await;
+        wait_snapshot(&station, "all events delivered before power off", |s| {
+            s.queued_events == 0
+        })
+        .await;
+        timeout(STEP, station.send(Command2::PowerOff))
+            .await
+            .unwrap()
+            .unwrap();
+        let mark = csms.mark();
+        csms.inject(Fault::close(lost));
+        clock.advance(Duration::seconds(1));
+        timeout(STEP, station.send(Command2::PowerOn))
+            .await
+            .unwrap()
+            .unwrap();
+        tx_event(&csms, mark, "TxResumed").await;
+        let calls = csms.calls_since(mark);
+        let last = calls
+            .iter()
+            .find(|call| {
+                call.action == "TransactionEvent" && call.payload["triggerReason"] == "TxResumed"
+            })
+            .unwrap();
+        assert!(
+            calls
+                .iter()
+                .any(|call| call.action == lost && call.connection != last.connection)
+        );
+        let before: Vec<_> = calls
+            .iter()
+            .take_while(|call| call.payload["triggerReason"] != "TxResumed")
+            .filter(|call| call.connection == last.connection && call.action == "NotifyEvent")
+            .map(|call| {
+                call.payload["eventData"][0]["actualValue"]
+                    .as_str()
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(before, ["true", "false"], "connection closed on {lost}");
+        stop(&station, task).await;
+    }
+}
+
+#[tokio::test]
+async fn power_cycle_releases_a_cable_held_by_a_pending_authorization() {
+    timeout(STEP * 3, async {
+        let rig = Rig::start_with_mock(v21_csms().await, Protocol::V21, "Accepted", |config| {
+            config.hardware.detachable_cable = true;
+        })
+        .await;
+        rig.set_variable("TxCtrlr", "TxStartPoint", "ParkingBayOccupancy")
+            .await;
+        rig.send(Command2::PlugIn { evse: 1 }).await;
+        rig.send(Command2::PresentToken {
+            evse: Some(1),
+            id_token: "PENDING".to_owned(),
+            token_type: IdTokenType::Central,
+        })
+        .await;
+        wait_snapshot(&rig.station, "cable held for a pending token", |s| {
+            let evse = &s.evses[0];
+            evse.pending_authorization.is_some()
+                && evse.connectors[0].socket_cable == Some(SocketCable::Locked)
+        })
+        .await;
+        rig.send(Command2::PowerOff).await;
+        rig.send(Command2::PowerOn).await;
+        wait_booted(&rig.station).await;
+        let snapshot = rig.station.snapshot();
+        let evse = &snapshot.evses[0];
+        assert!(evse.pending_authorization.is_none());
+        assert!(evse.transaction.is_none());
+        assert!(evse.connectors[0].ev_connected);
+        assert_eq!(evse.connectors[0].socket_cable, Some(SocketCable::Unlocked));
+        rig.send(Command2::UnplugStation { evse: 1 }).await;
+        rig.stop().await;
+    })
+    .await
+    .expect("power cycle completes");
+}
+
+#[tokio::test]
+async fn power_cycle_keeps_the_interruption_time_when_shut_down_while_off() {
+    let csms = v21_csms().await;
+    let dir = tempfile::tempdir().expect("state directory");
+    let clock = ManualClock::new(Utc::now());
+    let (station, task) = boot(&csms, Protocol::V21, dir.path(), &clock).await;
+    settings(&csms, true, false).await;
+    start_tx(&csms, &station, true).await;
+    station.send(Command2::PowerOff).await.unwrap();
+    clock.advance(Duration::seconds(30));
+    let mark = csms.mark();
+    station.send(Command2::PowerOn).await.unwrap();
+    assert_updated(&tx_event(&csms, mark, "TxResumed").await, "SuspendedEVSE");
+
+    let interrupted = clock.now_utc();
+    station.send(Command2::PowerOff).await.unwrap();
+    clock.advance(Duration::seconds(61));
+    stop(&station, task).await;
+    let saved = loaded2(store(dir.path()).load2().expect("load checkpoint"));
+    assert_eq!(saved.saved_at, Some(interrupted));
+    let mark = csms.mark();
+    let (station, task) = boot(&csms, Protocol::V21, dir.path(), &clock).await;
+    let ended = tx_event(&csms, mark, "AbnormalCondition").await;
+    assert_eq!(ended["transactionInfo"]["stoppedReason"], "PowerLoss");
+    stop(&station, task).await;
+}
+
+async fn interrupt_authorization(
+    csms: &MockCsms,
+    station: &Station2Handle,
+    command: Command2,
+    interruption: Command2,
+) -> Result<Outcome2, StationError> {
+    let mark = csms.mark();
+    csms.respond("Authorize", |_| Reply::Silence);
+    let sender = station.clone();
+    let pending = tokio::spawn(async move { sender.send(command).await });
+    csms.wait_for_call_after(mark, "Authorize", |_| true, STEP)
+        .await
+        .expect("authorization in flight");
+    timeout(STEP, station.send(interruption))
+        .await
+        .unwrap()
+        .unwrap();
+    timeout(STEP, pending).await.unwrap().unwrap()
+}
+
+#[tokio::test]
+async fn station_reset_does_not_authorize_an_unanswered_token_offline() {
+    timeout(STEP * 3, async {
+        let rig = Rig::new().await;
+        rig.set_variable("AuthCtrlr", "OfflineTxForUnknownIdEnabled", "true")
+            .await;
+        rig.send(Command2::PlugIn { evse: 1 }).await;
+        rig.csms.respond("Authorize", |_| Reply::Silence);
+        let present = rig.send_result(Command2::PresentToken {
+            evse: Some(1),
+            id_token: "NEW".to_owned(),
+            token_type: IdTokenType::Local,
+        });
+        let reset = async {
+            rig.wait_calls("Authorize", 1).await;
+            assert_eq!(
+                rig.status_of("Reset", json!({"type": "Immediate"})).await,
+                "Accepted"
+            );
+            rig.wait_calls("BootNotification", 2).await;
+            wait_booted(&rig.station).await;
+        };
+        let (result, ()) = tokio::join!(present, reset);
+        assert!(
+            matches!(result, Err(StationError::NotConnected)),
+            "{result:?}"
+        );
+        let snapshot = rig.station.snapshot();
+        assert!(snapshot.evses[0].transaction.is_none());
+        assert!(snapshot.evses[0].pending_authorization.is_none());
+        assert_eq!(rig.events_of("Started"), Vec::<Value>::new());
+        rig.stop().await;
+    })
+    .await
+    .expect("reset cancels the pending Authorize");
+}
+
+#[tokio::test]
+async fn power_loss_discards_pending_authorization_but_disconnect_decides_offline() {
+    let csms = v21_csms().await;
+    let dir = tempfile::tempdir().expect("state directory");
+    let clock = ManualClock::new(Utc::now());
+    let (station, task) = boot(&csms, Protocol::V21, dir.path(), &clock).await;
+    settings(&csms, true, true).await;
+    set_variables(
+        &csms,
+        &[
+            ("AuthCtrlr", "OfflineTxForUnknownIdEnabled", None, "true"),
+            ("PaymentCtrlr", "Enabled", None, "true"),
+            ("PaymentCtrlr", "AuthorizeDirectPayment", None, "true"),
+        ],
+    )
+    .await;
+    timeout(STEP, station.send(Command2::PlugIn { evse: 1 }))
+        .await
+        .unwrap()
+        .unwrap();
+    let token = Command2::PresentToken {
+        evse: Some(1),
+        id_token: "NEW".to_owned(),
+        token_type: IdTokenType::Local,
+    };
+    let card = Command2::PayByCard {
+        evse: Some(1),
+        psp_ref: Some("TEST".to_owned()),
+        details: std::collections::BTreeMap::new(),
+        settlement: SettlementOutcome::Settled,
+    };
+    for command in [card, token.clone()] {
+        let mark = csms.mark();
+        let result = interrupt_authorization(&csms, &station, command, Command2::PowerOff).await;
+        assert!(
+            matches!(result, Err(StationError::NotConnected)),
+            "authorization survived power loss: {result:?}"
+        );
+        assert_eq!(station.snapshot().queued_events, 0);
+        assert!(station.snapshot().evse(1).unwrap().transaction.is_none());
+        timeout(STEP, station.send(Command2::PowerOn))
+            .await
+            .unwrap()
+            .unwrap();
+        wait_booted(&station).await;
+        assert!(station.snapshot().evse(1).unwrap().transaction.is_none());
+        assert_eq!(station.snapshot().queued_events, 0);
+        assert!(
+            !csms
+                .calls_since(mark)
+                .iter()
+                .any(|call| call.action == "TransactionEvent")
+        );
+    }
+    interrupt_authorization(&csms, &station, token, Command2::Disconnect)
+        .await
+        .expect("disconnect allows offline authorization");
+    wait_snapshot(&station, "offline transaction", |s| {
+        s.evse(1).is_some_and(|evse| evse.transaction.is_some())
+    })
+    .await;
+    stop(&station, task).await;
+}
+
+#[tokio::test]
+async fn power_loss_discards_a_pending_master_pass_stop() {
+    let csms = v21_csms().await;
+    let dir = tempfile::tempdir().expect("state directory");
+    let clock = ManualClock::new(Utc::now());
+    let (station, task) = boot(&csms, Protocol::V21, dir.path(), &clock).await;
+    settings(&csms, true, true).await;
+    csms.respond("Authorize", |_| {
+        Reply::Result(json!({"idTokenInfo": {
+            "status": "Accepted",
+            "groupIdToken": {"idToken": "GROUP", "type": "Central"}
+        }}))
+    });
+    start_tx(&csms, &station, true).await;
+    // The starting token now needs a master pass decision before it can stop the transaction.
+    set_variables(&csms, &[("AuthCtrlr", "MasterPassGroupId", None, "GROUP")]).await;
+    let token = Command2::PresentToken {
+        evse: Some(1),
+        id_token: "TAG-1".to_owned(),
+        token_type: IdTokenType::Local,
+    };
+    let result = interrupt_authorization(&csms, &station, token, Command2::PowerOff).await;
+    assert!(
+        matches!(result, Err(StationError::NotConnected)),
+        "{result:?}"
+    );
+    let mark = csms.mark();
+    timeout(STEP, station.send(Command2::PowerOn))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_updated(&tx_event(&csms, mark, "TxResumed").await, "Charging");
+    assert_no_ended(&csms);
+    stop(&station, task).await;
+}
+
+#[tokio::test]
+async fn power_cycle_honors_withdrawal_and_closes_pending_calls() {
+    let csms = v21_csms().await;
+    let dir = tempfile::tempdir().expect("state directory");
+    let clock = ManualClock::new(Utc::now());
+    let (station, task) = boot(&csms, Protocol::V21, dir.path(), &clock).await;
+    assert!(station.send(Command2::PowerOn).await.is_err());
+    let ticket = CommandTicket::default();
+    ticket.withdraw();
+    assert!(
+        station
+            .send_ticketed(Command2::PowerOff, &ticket)
+            .await
+            .is_err()
+    );
+    assert!(station.snapshot().booted());
+    csms.respond("Heartbeat", |_| Reply::Silence);
+    let sender = station.clone();
+    let heartbeat = tokio::spawn(async move { sender.send(Command2::Heartbeat).await });
+    csms.wait_for_call("Heartbeat", STEP).await.unwrap();
+    station.send(Command2::PowerOff).await.unwrap();
+    assert!(timeout(STEP, heartbeat).await.unwrap().unwrap().is_err());
+    assert!(station.send(Command2::PowerOff).await.is_err());
+    assert!(
+        station
+            .send_ticketed(Command2::PowerOn, &ticket)
+            .await
+            .is_err()
+    );
+    assert!(station.snapshot().powered_off);
+    station.send(Command2::PowerOn).await.unwrap();
+    wait_booted(&station).await;
+    stop(&station, task).await;
 }
 
 #[tokio::test]
@@ -572,6 +1014,67 @@ async fn reset(csms: &MockCsms) {
         call(csms, "Reset", json!({"type": "ImmediateAndResume"})).await["status"],
         "Accepted"
     );
+}
+
+#[tokio::test]
+async fn station_reset_drops_the_volatile_tx_profile_and_keeps_the_default() {
+    let csms = v21_csms().await;
+    let dir = tempfile::tempdir().expect("state directory");
+    let clock = ManualClock::new(Utc::now());
+    let (station, task) = boot(&csms, Protocol::V21, dir.path(), &clock).await;
+    settings(&csms, true, true).await;
+    start_tx(&csms, &station, true).await;
+    let charging = tx_event(&csms, 0, "ChargingStateChanged").await;
+    let id = &charging["transactionInfo"]["transactionId"];
+    let mut profile = json!({
+        "id": 41, "stackLevel": 0, "chargingProfileKind": "Relative",
+        "chargingProfilePurpose": "TxDefaultProfile",
+        "chargingSchedule": [{
+            "id": 7, "chargingRateUnit": "A",
+            "chargingSchedulePeriod": [{"startPeriod": 0, "limit": 16.0}]
+        }]
+    });
+    let set = |p: &Value| json!({"evseId": 1, "chargingProfile": p});
+    assert_eq!(
+        call(&csms, "SetChargingProfile", set(&profile)).await["status"],
+        "Accepted"
+    );
+    profile["id"] = json!(42);
+    profile["chargingProfilePurpose"] = json!("TxProfile");
+    profile["transactionId"] = id.clone();
+    profile["chargingSchedule"][0]["chargingSchedulePeriod"][0]["limit"] = json!(8.0);
+    assert_eq!(
+        call(&csms, "SetChargingProfile", set(&profile)).await["status"],
+        "Accepted"
+    );
+    wait_snapshot(&station, "both profiles", |s| s.charging_profiles == 2).await;
+
+    let mark = csms.mark();
+    reset(&csms).await;
+    let resumed = tx_event(&csms, mark, "TxResumed").await;
+    assert_eq!(resumed["transactionInfo"]["transactionId"], *id);
+    let query = |purpose: &str| {
+        json!({
+            "requestId": 1, "evseId": 1, "chargingProfile": {"chargingProfilePurpose": purpose}
+        })
+    };
+    assert_eq!(
+        call(&csms, "GetChargingProfiles", query("TxProfile")).await["status"],
+        "NoProfiles"
+    );
+    assert_eq!(
+        call(&csms, "GetChargingProfiles", query("TxDefaultProfile")).await["status"],
+        "Accepted"
+    );
+    assert_eq!(
+        call(&csms, "SetChargingProfile", set(&profile)).await["status"],
+        "Accepted"
+    );
+    wait_snapshot(&station, "the restored TxProfile", |s| {
+        s.charging_profiles == 2
+    })
+    .await;
+    stop(&station, task).await;
 }
 
 fn hold_reset_boot(csms: &MockCsms, clock: &ManualClock) -> Arc<AtomicBool> {

@@ -386,6 +386,21 @@ impl Station2Actor {
         self.sync_evse_snapshot();
     }
 
+    /// The simulated EVs and cables stay in place through a power interruption.
+    /// Restore the sensors before resuming transactions or releasing their locks.
+    pub(super) fn restore_sensors(&mut self, previous: &[Evse]) {
+        for (evse, old) in self.evses.iter_mut().zip(previous) {
+            evse.bay_occupied = old.bay_occupied;
+            evse.ev_ready = old.ev_ready;
+            for (connector, prior) in evse.connectors.iter_mut().zip(&old.connectors) {
+                connector.ev_connected = prior.ev_connected;
+                connector.socket_cable = prior.socket_cable;
+                connector.retained_by.clone_from(&prior.retained_by);
+                connector.fault = prior.fault;
+            }
+        }
+    }
+
     /// Mirrors the model into `state.evses`, keeping what other modules own there.
     pub(super) fn sync_evse_snapshot(&mut self) {
         let station = self.state.availability_operative;
@@ -412,6 +427,8 @@ impl Station2Actor {
                     operative: evse.gate(),
                     connectors,
                     transaction: None,
+                    last_transaction: None,
+                    pending_authorization: None,
                     meter_wh: 0,
                     ev_soc: None,
                     reservation: None,

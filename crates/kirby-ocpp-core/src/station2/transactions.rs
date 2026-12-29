@@ -63,7 +63,7 @@ use uuid::Uuid;
 use super::actor::{Station2Actor, TimerKey2};
 use super::command::Outcome2;
 use super::smart_charging::Flow;
-use super::snapshot::TransactionSnapshot;
+use super::snapshot::{PendingAuthorization, TransactionSnapshot};
 use super::tariff::AuthorizationTariff;
 use super::tx_queue::QueuedEvent;
 use super::types::{IdTokenRef, Origin2, Reply2, StartStopPoint, TxId2};
@@ -221,6 +221,7 @@ pub struct TxPersist {
 #[derive(Debug, Clone)]
 struct PendingAuth {
     token: IdTokenRef,
+    connect_by: Option<DateTime<Utc>>,
     remote_start_id: Option<i32>,
     offered_tariff: AuthorizationTariff,
     /// The `groupIdToken` the CSMS named for the token.
@@ -507,6 +508,20 @@ impl Station2Actor {
 
     // ----- queries ---------------------------------------------------------------------
 
+    pub(super) fn pending_authorization(&self, evse: u32) -> Option<PendingAuthorization> {
+        if self.state.powered_off {
+            return None;
+        }
+        let auth = self.tx.pending.get(&evse)?;
+        Some(PendingAuthorization {
+            id_token: auth.token.id_token.clone(),
+            remote_start_id: auth.remote_start_id,
+            expires_at: auth
+                .connect_by
+                .filter(|_| self.timers.is_armed(&TimerKey2::EvConnectTimeout(evse))),
+        })
+    }
+
     /// The transaction in progress on `evse`.
     pub(super) fn active_tx(&self, evse: u32) -> Option<&ActiveTx> {
         self.tx.active.get(&evse)
@@ -750,6 +765,9 @@ impl Station2Actor {
                 energy_wh: whole_wh(tx.energy_wh),
                 remote_start_id: tx.remote_start_id,
             });
+            if entry.transaction.is_some() {
+                entry.last_transaction = None;
+            }
             entry.meter_wh = self
                 .tx
                 .meters
@@ -1678,8 +1696,12 @@ impl Station2Actor {
         remote_start_id: Option<i32>,
         offered_tariff: AuthorizationTariff,
     ) {
+        let connect_by = chrono::Duration::from_std(self.ev_connection_timeout())
+            .ok()
+            .and_then(|delay| self.clock.now_utc().checked_add_signed(delay));
         let pending = PendingAuth {
             token: token.clone(),
+            connect_by,
             remote_start_id,
             offered_tariff,
             group: None,
@@ -2364,6 +2386,7 @@ impl Station2Actor {
         // The transaction is gone before the queue is written, so a saved state never holds
         // both the transaction and its `Ended` event.
         if let Some(tx) = self.tx.active.remove(&evse) {
+            self.record_ended_cost(evse, &tx, event.as_ref());
             if let Some(token) = tx
                 .tariff
                 .as_ref()
@@ -3469,6 +3492,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pending_authorization_shows_the_actual_evse_and_connection_deadline() {
+        let mut a = actor();
+        set_var(&mut a, "TxCtrlr", "EVConnectionTimeOut", "31");
+        set_var(&mut a, "TxCtrlr", "TxStartPoint", "EnergyTransfer");
+        a.set_ev_ready(2, false).unwrap();
+        a.on_authorized(2, token("REMOTE"), Some(17), TriggerReason::RemoteStart)
+            .unwrap();
+        a.on_authorized(1, token("LOCAL"), None, TriggerReason::Authorized)
+            .unwrap();
+        a.publish();
+        let view = &a.state.evses[1].pending_authorization;
+        let expected = PendingAuthorization {
+            id_token: "REMOTE".to_owned(),
+            remote_start_id: Some(17),
+            expires_at: Some(a.clock.now_utc() + chrono::Duration::seconds(31)),
+        };
+        assert_eq!(view.as_ref(), Some(&expected));
+        let local = a.state.evses[0].pending_authorization.as_ref().unwrap();
+        assert_eq!(local.id_token, "LOCAL");
+        assert_eq!(local.remote_start_id, None);
+        a.on_ev_connect_timeout(1);
+        plug(&mut a, 2);
+        a.publish();
+        assert!(a.state.evses[0].pending_authorization.is_none());
+        assert_eq!(
+            a.state.evses[1].pending_authorization,
+            Some(PendingAuthorization {
+                expires_at: None,
+                ..expected
+            })
+        );
+        a.set_ev_ready(2, true).unwrap();
+        a.publish();
+        assert!(a.state.evses[1].pending_authorization.is_none());
+        assert!(a.state.evses[1].transaction.is_some());
+    }
+
+    #[tokio::test]
     async fn connect_timeout_drops_a_waiting_authorization() {
         let mut a = actor();
         a.on_authorized(1, token("TAG"), None, TriggerReason::Authorized)
@@ -3791,6 +3852,42 @@ mod tests {
         let other = a.begin_transaction(2, spec).expect("started");
         assert_ne!(first, other, "ids are unique");
         assert_eq!(first.0.len(), 36);
+    }
+
+    #[tokio::test]
+    async fn late_cost_cannot_replace_the_total_of_a_newer_transaction() {
+        let mut a = actor();
+        let spec = StartSpec {
+            token: None,
+            remote_start_id: None,
+            trigger: TriggerReason::CablePluggedIn,
+            authorized: false,
+        };
+        let mut finish = || {
+            let tx = a.begin_transaction(1, spec.clone()).unwrap();
+            a.end_transaction(1, StopReason::Local, TriggerReason::StopAuthorized)
+                .unwrap();
+            tx.0
+        };
+        let old = finish();
+        let new = finish();
+        a.on_ended_cost(1, &old, 99.0);
+        a.on_ended_cost(2, &new, 98.0);
+        let last = a.state.evse(1).unwrap().last_transaction.as_ref().unwrap();
+        assert_eq!(last.transaction_id, new);
+        assert_eq!(last.total_cost, None);
+        a.on_ended_cost(1, &new, 0.0);
+        a.on_ended_cost(1, &old, 101.0);
+        assert_eq!(
+            a.state
+                .evse(1)
+                .unwrap()
+                .last_transaction
+                .as_ref()
+                .unwrap()
+                .total_cost,
+            Some(0.0)
+        );
     }
 
     #[tokio::test]

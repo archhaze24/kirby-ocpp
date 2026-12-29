@@ -632,6 +632,9 @@ async fn tariff_running_and_ended_cost_details() {
     near(&total["energy"]["inclTax"], excl * 1.10, 0.0001);
     assert_eq!(total["currency"], "USD");
     assert_eq!(total["typeOfCost"], "NormalCost");
+    let last = json!(station.snapshot().evse(1).unwrap())["last_transaction"].clone();
+    assert_eq!(last["cost_currency"], "USD");
+    assert_eq!(last["total_cost"], total["total"]["inclTax"]);
     let events = csms.calls_since(mark);
     assert_eq!(
         events

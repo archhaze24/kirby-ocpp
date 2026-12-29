@@ -1130,6 +1130,8 @@ mod tests {
             connection: super::super::Connection {
                 open,
                 commands,
+                basic_auth_profile: None,
+                client_certificate: None,
                 default_timeout: options.call_timeout,
                 schemas: options.schemas,
                 enqueued: Arc::default(),

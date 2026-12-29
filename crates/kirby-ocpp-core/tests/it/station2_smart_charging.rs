@@ -168,6 +168,157 @@ fn profile_ids(report: &Value) -> Vec<i64> {
 
 // ---- SmartChargingCtrlr ------------------------------------------------------------------
 
+const MAX_EXTERNAL_ID: &str = "MaxExternalConstraintsId";
+
+async fn external_id_rig() -> Rig {
+    let csms = super::station21::v21_csms().await;
+    Rig::start_with_mock(csms, Protocol::V21, "Accepted", |_| {}).await
+}
+
+async fn set_external_id_limit(rig: &Rig, value: &str, status: &str) {
+    let reply = rig
+        .call(
+            "SetVariables",
+            json!({"setVariableData": [{
+                "attributeValue": value,
+                "component": {"name": "SmartChargingCtrlr"},
+                "variable": {"name": MAX_EXTERNAL_ID},
+            }]}),
+        )
+        .await;
+    assert_eq!(
+        reply["setVariableResult"][0]["attributeStatus"], status,
+        "{reply}"
+    );
+}
+
+#[tokio::test]
+async fn external_id_limit_reserves_the_boundary_for_the_station_only_on_21() {
+    let old = Rig::new().await;
+    set_external_id_limit(&old, "99", "UnknownVariable").await;
+    old.stop().await;
+
+    let rig = external_id_rig().await;
+    assert_eq!(variable(&rig, MAX_EXTERNAL_ID, None).await, "");
+    for bad in ["not an integer", "2147483648", "-2147483649"] {
+        set_external_id_limit(&rig, bad, "Rejected").await;
+    }
+    set_external_id_limit(&rig, "99", "Accepted").await;
+    let default = |id| profile(rig.now(), id, 0, "TxDefaultProfile", "A", 6.0);
+    for id in [99, 50, -1] {
+        let reply = set_profile(&rig, 1, default(id)).await;
+        assert_eq!(reason_of(&reply), ("Rejected", "InvalidProfileId"));
+    }
+    set_accepted(&rig, 1, default(100)).await;
+    set_external_id_limit(&rig, "100", "Rejected").await;
+    assert_eq!(variable(&rig, MAX_EXTERNAL_ID, None).await, "99");
+    let (_, reports) = get_profiles(&rig, json!({}), Some(1), 1).await;
+    assert_eq!(profile_ids(&reports[0]), [100]);
+    set_external_id_limit(&rig, "", "Accepted").await;
+    assert_eq!(variable(&rig, MAX_EXTERNAL_ID, None).await, "");
+    set_accepted(&rig, 1, default(-1)).await;
+    rig.stop().await;
+}
+
+#[tokio::test]
+async fn external_id_limit_applies_to_generated_and_explicit_constraints() {
+    let rig = external_id_rig().await;
+    rig.set_variable("SmartChargingCtrlr", MAX_EXTERNAL_ID, "-10")
+        .await;
+    rig.station
+        .set_external_limit(1, external_schedule("W", 500.0))
+        .await
+        .expect("generated absolute profile");
+    rig.station
+        .update_external_limit(2, None, Some(600.0))
+        .await
+        .expect("generated dynamic profile");
+    let explicit = profile(
+        rig.now(),
+        -9,
+        0,
+        "ChargingStationExternalConstraints",
+        "W",
+        800.0,
+    );
+    let result = rig.station.set_external_limit(1, explicit).await;
+    assert!(
+        matches!(result, Err(StationError::InvalidArgument(_))),
+        "{result:?}"
+    );
+    set_external_id_limit(&rig, "-12", "Rejected").await;
+    let local = rig
+        .send_result(Command2::SetVariable {
+            component: serde_json::from_value(json!({"name": "SmartChargingCtrlr"})).unwrap(),
+            variable: serde_json::from_value(json!({"name": MAX_EXTERNAL_ID})).unwrap(),
+            value: "-12".to_owned(),
+        })
+        .await;
+    assert!(
+        matches!(local, Err(StationError::InvalidState { .. })),
+        "{local:?}"
+    );
+    assert_eq!(variable(&rig, MAX_EXTERNAL_ID, None).await, "-10");
+    let (_, reports) = get_profiles(&rig, json!({}), None, 2).await;
+    assert_eq!(profile_ids(&reports[0]), [-10]);
+    assert_eq!(profile_ids(&reports[1]), [-11]);
+    assert_eq!(
+        reports[0]["chargingProfile"][0]["chargingProfileKind"],
+        "Absolute"
+    );
+    assert_eq!(
+        reports[1]["chargingProfile"][0]["chargingProfileKind"],
+        "Dynamic"
+    );
+    for evse in [1, 2] {
+        rig.station
+            .clear_external_limit(evse)
+            .await
+            .expect("cleared");
+    }
+    set_external_id_limit(&rig, "-2147483648", "Accepted").await;
+    rig.station
+        .set_external_limit(1, external_schedule("W", 500.0))
+        .await
+        .expect("the last available id");
+    let result = rig
+        .station
+        .set_external_limit(2, external_schedule("W", 600.0))
+        .await;
+    assert!(
+        matches!(result, Err(StationError::InvalidArgument(_))),
+        "{result:?}"
+    );
+    let (_, reports) = get_profiles(&rig, json!({}), None, 1).await;
+    assert_eq!(profile_ids(&reports[0]), [i64::from(i32::MIN)]);
+    rig.stop().await;
+}
+
+#[tokio::test]
+async fn external_id_limit_protects_a_pending_remote_start() {
+    let rig = external_id_rig().await;
+    rig.set_variable("TxCtrlr", "TxStartPoint", "PowerPathClosed")
+        .await;
+    set_external_id_limit(&rig, "41", "Accepted").await;
+    let reserved = profile(rig.now(), 41, 0, "TxProfile", "A", 6.0);
+    let reply = rig
+        .call("RequestStartTransaction", start_body(1, Some(reserved)))
+        .await;
+    assert_eq!(reason_of(&reply), ("Rejected", "InvalidProfileId"));
+    let pending = profile(rig.now(), 42, 0, "TxProfile", "A", 6.0);
+    let reply = rig
+        .call("RequestStartTransaction", start_body(1, Some(pending)))
+        .await;
+    assert_eq!(reply["status"], "Accepted", "{reply}");
+    set_external_id_limit(&rig, "42", "Rejected").await;
+    assert_eq!(variable(&rig, MAX_EXTERNAL_ID, None).await, "41");
+    rig.send(Command2::PlugIn { evse: 1 }).await;
+    rig.wait_event("Started").await;
+    let (_, reports) = get_profiles(&rig, json!({}), Some(1), 1).await;
+    assert_eq!(profile_ids(&reports[0]), [42]);
+    rig.stop().await;
+}
+
 #[tokio::test]
 async fn the_variables_describe_smart_charging() {
     let rig = Rig::new().await;

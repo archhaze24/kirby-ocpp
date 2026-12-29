@@ -13,8 +13,9 @@ use super::app::{App2, Confirm2, ConfirmAction2, Effect2, Mode2, Msg2};
 use super::browser::DeviceBrowser;
 use super::forms::{
     authorize_form, charging_state_choice, clear_external_limit_form, data_transfer_form,
-    external_limit_form, meter_custom_form, present_token_form, raw_call_form, security_event_form,
-    stop_reason_choice, transaction_limit_form,
+    external_limit_form, is_master_choice, master_pass_choice, master_pass_form, meter_custom_form,
+    present_token_form, raw_call_form, security_event_form, stop_reason_choice,
+    transaction_limit_form,
 };
 use super::{ev_wait, keys};
 use crate::app::{Detail, Notice, NoticeLevel, PendingCall, ScenarioView, StepState, event_line};
@@ -51,7 +52,7 @@ pub fn update2(app: &mut App2, msg: Msg2) -> Vec<Effect2> {
                 .iter()
                 .any(|w| ev_wait::seconds_left(w, now) != ev_wait::seconds_left(w, app.now));
             app.now = now;
-            if changed | ev_wait::prune(app) {
+            if changed {
                 app.dirty = true;
             }
             let expired = app.notice.as_mut().is_some_and(Notice::tick);
@@ -68,19 +69,24 @@ pub fn update2(app: &mut App2, msg: Msg2) -> Vec<Effect2> {
             {
                 app.pending.clear();
             }
+            if s.master_pass_evses != app.snapshot.master_pass_evses
+                && (matches!(&app.mode, Mode2::Choice(c) if is_master_choice(c))
+                    || (matches!(app.mode, Mode2::Normal) && !app.scenario.running))
+            {
+                app.mode = if s.master_pass_evses.is_empty() {
+                    Mode2::Normal
+                } else {
+                    Mode2::Choice(master_pass_choice(&s.master_pass_evses))
+                };
+            }
             app.snapshot = *s;
             if app.snapshot.evse(app.evse).is_none() {
                 app.evse = app.snapshot.evses.first().map_or(0, |e| e.id);
             }
-            ev_wait::prune(app);
+            ev_wait::refresh(app);
         }
         Msg2::Event(ev) => {
             count_security_event(app, &ev);
-            match &ev {
-                Event::Frame(frame) => ev_wait::observe_frame(app, frame),
-                Event::Log(record) => ev_wait::observe_log(app, record),
-                Event::StateChanged => {}
-            }
             if !crate::logview::is_acceptance_line(&ev) {
                 app.log.push(ev);
             }
@@ -120,9 +126,9 @@ pub fn update2(app: &mut App2, msg: Msg2) -> Vec<Effect2> {
                 action: commands.iter().find_map(|command| match command {
                     Command2::Boot => Some("BootNotification".to_owned()),
                     Command2::Heartbeat => Some("Heartbeat".to_owned()),
-                    Command2::Authorize { .. } | Command2::PresentToken { .. } => {
-                        Some("Authorize".to_owned())
-                    }
+                    Command2::Authorize { .. }
+                    | Command2::PresentToken { .. }
+                    | Command2::PresentMasterPass { .. } => Some("Authorize".to_owned()),
                     Command2::StatusNotification { .. } => Some("StatusNotification".to_owned()),
                     Command2::SendSecurityEvent { .. } => {
                         Some("SecurityEventNotification".to_owned())
@@ -233,14 +239,11 @@ fn command_done(
             } else {
                 NoticeLevel::Error
             };
-            // An accepted token that did not start a transaction was answered with
-            // `Authorized`; `TransactionStarted` is the outcome of one that did.
-            let text = if accepted && label == "present token" {
-                format!("{label}: {status}; the transaction starts when the EV is plugged in")
-            } else {
-                format!("{label}: {}", status_in_words(&status, None))
-            };
-            app.notify(level, text);
+            // Only the EVSE snapshot says whether an accepted token is waiting for a cable.
+            app.notify(
+                level,
+                format!("{label}: {}", status_in_words(&status, None)),
+            );
         }
         Ok(Outcome2::Rejected { reason }) => {
             app.notify(NoticeLevel::Error, format!("{label}: refused: {reason}"));
@@ -305,6 +308,14 @@ impl App2 {
             ActionId2::Reconnect => plain(fx, Command2::Reconnect),
             ActionId2::Disconnect => plain(fx, Command2::Disconnect),
             ActionId2::Connect => plain(fx, Command2::Connect),
+            ActionId2::Power if self.snapshot.powered_off => plain(fx, Command2::PowerOn),
+            ActionId2::Power => {
+                self.mode = Mode2::Confirm(Confirm2 {
+                    message: "Cut power to the station? Charging stops. Press 1 then P to restart."
+                        .to_owned(),
+                    action: ConfirmAction2::PowerOff,
+                });
+            }
             ActionId2::DeviceModel => self.mode = Mode2::DeviceModel(DeviceBrowser::new()),
             ActionId2::SecurityEvent => self.mode = Mode2::Form(security_event_form()),
             ActionId2::PendingCalls => self.mode = Mode2::Pending(0),
@@ -392,6 +403,13 @@ impl App2 {
             }
             ActionId2::PresentToken => {
                 self.mode = Mode2::Form(present_token_form(evse, self.protocol, &self.last_token));
+            }
+            ActionId2::MasterPass => {
+                self.mode = if self.snapshot.master_pass_evses.is_empty() {
+                    Mode2::Form(master_pass_form(self.protocol))
+                } else {
+                    Mode2::Choice(master_pass_choice(&self.snapshot.master_pass_evses))
+                };
             }
             ActionId2::StopTransaction => {
                 self.mode = Mode2::Choice(stop_reason_choice(evse, self.protocol));

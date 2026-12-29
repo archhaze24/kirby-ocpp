@@ -2,6 +2,8 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use chrono::{DateTime, Utc};
+
 use super::actor::Station2Actor;
 use super::types::Origin2;
 use crate::error::CallError;
@@ -28,9 +30,22 @@ impl Station2Actor {
         problem: bool,
         reason: Option<&str>,
     ) {
+        let request = self.problem_request(component, evse, trigger, problem, reason);
+        self.enqueue_problem(request);
+        self.flush_problems();
+    }
+
+    fn problem_request(
+        &self,
+        component: &str,
+        evse: Option<Evse>,
+        trigger: EventTrigger,
+        problem: bool,
+        reason: Option<&str>,
+    ) -> NotifyEventRequest {
         let event_id = NEXT_EVENT_ID.fetch_add(1, Ordering::Relaxed);
         let now = self.clock.now_utc();
-        let request = NotifyEventRequest {
+        NotifyEventRequest {
             generated_at: now,
             seq_no: 0,
             tbc: None,
@@ -61,13 +76,51 @@ impl Station2Actor {
                 custom_data: None,
             }],
             custom_data: None,
-        };
-        self.enqueue_problem(request);
-        self.flush_problems();
+        }
+    }
+
+    /// Only a simulated power interruption gives both timestamps. A process restart
+    /// or a remote reset does not imply a fault in the electrical supply.
+    pub(super) fn queue_power_interruption(&mut self, interrupted: DateTime<Utc>) {
+        let restored = self.clock.now_utc();
+        for evse in self.active_tx_evses() {
+            let Some(tx) = self.active_tx(evse) else {
+                continue;
+            };
+            if self
+                .reset
+                .as_ref()
+                .is_some_and(|plan| plan.resumes_transaction(evse, &tx.id, true))
+            {
+                continue;
+            }
+            let id = tx.id.0.clone();
+            for (problem, timestamp) in [(true, interrupted), (false, restored)] {
+                let mut request = self.problem_request(
+                    "ElectricalFeed",
+                    None,
+                    EventTrigger::Delta,
+                    problem,
+                    None,
+                );
+                let data = &mut request.event_data[0];
+                data.timestamp = timestamp;
+                data.transaction_id = Some(id.clone());
+                data.severity = Some(3);
+                self.enqueue_problem(request);
+            }
+        }
+    }
+
+    pub(super) fn power_events_pending(&self) -> bool {
+        self.problems
+            .iter()
+            .any(|request| event(request).transaction_id.is_some())
     }
 
     fn enqueue_problem(&mut self, request: NotifyEventRequest) {
-        // Allow one lock per EVSE and the station's tariff controller.
+        // One lock per EVSE and the station's tariff controller. Reserve two
+        // extra entries per resumed transaction until both events have gone out.
         let limit = MIN_PROBLEM_OUTBOX_LIMIT.max(self.evses.len() + 1);
         let outbox = &mut self.problems;
         // A failed call can return after a newer change. Restore its original
@@ -75,11 +128,18 @@ impl Station2Actor {
         let id = event(&request).event_id;
         let at = outbox.partition_point(|queued| event(queued).event_id < id);
         outbox.insert(at, request);
-        if outbox.len() > limit {
+        if outbox.len() > limit
+            && outbox
+                .iter()
+                .filter(|r| event(r).transaction_id.is_none())
+                .count()
+                > limit
+        {
             let oldest_superseded = outbox.iter().enumerate().position(|(i, queued)| {
-                outbox
-                    .range(i + 1..)
-                    .any(|later| event(later).component == event(queued).component)
+                event(queued).transaction_id.is_none()
+                    && outbox
+                        .range(i + 1..)
+                        .any(|later| event(later).component == event(queued).component)
             });
             outbox.remove(oldest_superseded.unwrap_or(0));
         }
@@ -139,6 +199,54 @@ mod tests {
     fn fail_lock(station: &mut Station2Actor, evse: u32) {
         station.plug_loose(evse).unwrap();
         assert!(!station.lock_cable(evse));
+    }
+
+    #[tokio::test]
+    async fn resumed_transactions_keep_both_power_events_when_lock_events_overflow() {
+        let mut station = offline(MAX_EVSES_V201);
+        for id in 1..=MAX_EVSES_V201 {
+            for problem in [true, false] {
+                let mut request = station.problem_request(
+                    "ElectricalFeed",
+                    None,
+                    EventTrigger::Delta,
+                    problem,
+                    None,
+                );
+                request.event_data[0].transaction_id = Some(id.to_string());
+                station.enqueue_problem(request);
+            }
+        }
+        let retry = station.problems.pop_front().unwrap();
+        for id in 1..=MAX_EVSES_V201 {
+            fail_lock(&mut station, id);
+            station.unplug_station(id).unwrap();
+        }
+        station.set_tariff_problem(Some("MissingTariff"));
+        station.enqueue_problem(retry);
+        assert!(station.power_events_pending());
+        assert_eq!(station.problems.len(), 3 * station.evses.len() + 1);
+        let mut events = station.problems.iter().map(event);
+        for id in 1..=MAX_EVSES_V201 {
+            for value in ["true", "false"] {
+                let data = events.next().unwrap();
+                assert_eq!(
+                    data.transaction_id.as_deref(),
+                    Some(id.to_string().as_str())
+                );
+                assert_eq!(data.actual_value, value);
+            }
+        }
+        for id in 1..=MAX_EVSES_V201 {
+            let data = events.next().unwrap();
+            assert_eq!(
+                data.component.evse.as_ref().unwrap().id,
+                i32::try_from(id).unwrap()
+            );
+            assert_eq!(data.actual_value, "false");
+        }
+        assert_eq!(events.next().unwrap().component.name, TARIFF);
+        assert!(events.next().is_none());
     }
 
     #[tokio::test]

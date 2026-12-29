@@ -527,6 +527,8 @@ where
     let connection = Connection {
         commands,
         open,
+        basic_auth_profile: None,
+        client_certificate: None,
         default_timeout: o.call_timeout,
         schemas: options.schemas.clone(),
         enqueued: std::sync::Arc::default(),

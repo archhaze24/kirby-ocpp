@@ -3,7 +3,14 @@
 
 use kirby_ocpp_core::ocpp::Protocol;
 use kirby_ocpp_core::ocpp::v2::types::{IdTokenType, StopReason};
-use kirby_ocpp_core::scenario::{Action, Action2, Scenario};
+use kirby_ocpp_core::scenario::{Action, Action2, CancelToken, Scenario, StepStatus, run_scenario};
+use kirby_ocpp_testkit::Reply;
+use serde_json::json;
+use tokio::time::timeout;
+
+use super::station2_remote::Rig;
+use super::station2_support::STEP;
+use super::station21::v21_csms;
 
 fn parse(version: &str, body: &str) -> Result<Scenario, String> {
     Scenario::from_toml(&format!(
@@ -134,4 +141,92 @@ fn a_reply_step_checks_the_catalog_of_the_file_version() {
 fn a_2_1_file_declares_nothing_but_the_known_versions() {
     let error = parse("2.2", "[[steps]]\naction = \"heartbeat\"\n").expect_err("unknown version");
     assert!(error.contains("OCPP 1.6, 2.0.1 and 2.1 only"), "{error}");
+}
+
+#[test]
+fn driver_limits_require_2_1_an_evse_and_a_finite_limit() {
+    let step = |fields: &str| format!("[[steps]]\naction = \"set_transaction_limit\"\n{fields}\n");
+    let valid = step("evse = 1\nmax_energy_wh = 125.5\nmax_time_s = 0\nmax_cost = 4.25");
+    let mut scenario = parse("2.1", &valid).unwrap();
+    scenario.retarget_v201(Some(2), None);
+    assert!(matches!(
+        step_of(&scenario),
+        Action2::SetTransactionLimit { evse: 2, .. }
+    ));
+    assert!(parse("2.0.1", &valid).unwrap_err().contains("2.0.1"));
+    for (fields, key) in [
+        ("evse = 0\nmax_cost = 1", "evse"),
+        ("evse = 1", "at least one"),
+        ("evse = 1\nmax_cost = nan", "max_cost"),
+        ("evse = 1\nmax_energy_wh = inf", "max_energy_wh"),
+        ("evse = 1\nmax_time_s = 1.5", "expected i64"),
+        ("evse = 1\nmax_soc = 80", "max_soc"),
+    ] {
+        let error = parse("2.1", &step(fields)).unwrap_err();
+        assert!(error.contains(key), "{fields}: {error}");
+    }
+}
+
+#[tokio::test]
+async fn driver_limits_report_changes_and_fail_on_unexpected_rejection() {
+    let csms = v21_csms().await;
+    csms.respond("TransactionEvent", |event| {
+        Reply::Result(if event["eventType"] == "Started" {
+            json!({"transactionLimit": {"maxEnergy": 20000}})
+        } else {
+            json!({})
+        })
+    });
+    let rig = Rig::start_with_mock(csms, Protocol::V21, "Accepted", |_| {}).await;
+    let scenario = parse(
+        "2.1",
+        r#"
+[[steps]]
+action = "plug"
+evse = 1
+[[steps]]
+action = "start_tx"
+evse = 1
+id_token = "A1B2C3D4"
+[[steps]]
+action = "expect_reply"
+call = "TransactionEvent"
+request = { triggerReason = "LimitSet", transactionInfo = { transactionLimit = { maxEnergy = 20000.0 } } }
+[[steps]]
+action = "set_transaction_limit"
+evse = 1
+max_energy_wh = 10000.5
+max_time_s = 3600
+max_cost = 9.25
+[[steps]]
+action = "expect_reply"
+call = "TransactionEvent"
+request = { triggerReason = "LimitSet", transactionInfo = { transactionLimit = { maxEnergy = 10000.5, maxTime = 3600, maxCost = 9.25 } } }
+[[steps]]
+action = "set_transaction_limit"
+evse = 1
+max_energy_wh = 40000
+expect = { status = "Rejected" }
+[[steps]]
+action = "set_transaction_limit"
+evse = 1
+max_energy_wh = 40000
+"#,
+    )
+    .unwrap();
+    let report = timeout(
+        STEP,
+        run_scenario(&rig.station, &scenario, &CancelToken::new(), None),
+    )
+    .await
+    .unwrap();
+    rig.stop().await;
+    let (last, earlier) = report.steps.split_last().unwrap();
+    assert!(
+        earlier.iter().all(|s| s.status == StepStatus::Passed),
+        "{report:#?}"
+    );
+    assert!(matches!(&last.status, StepStatus::Failed(reason) if reason.contains("CSMS")));
+    assert_eq!(last.detail.expected, Some(json!("Accepted")));
+    assert_eq!(last.detail.actual.as_deref(), Some("Rejected"));
 }

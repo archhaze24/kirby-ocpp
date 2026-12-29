@@ -94,7 +94,7 @@ fn main() -> ExitCode {
 }
 
 async fn async_main() -> ExitCode {
-    let code = real_main().await;
+    let code = Box::pin(real_main()).await;
     // Queued stdout lines (events, the report) are written by a helper thread.
     headless::flush_stdout();
     code
@@ -108,6 +108,9 @@ async fn real_main() -> ExitCode {
         return ctl::run().await;
     }
     let mut cli = Cli::parse_args();
+    if let Err(error) = cli.validate_bootstrap_command() {
+        return usage_error(error);
+    }
     if cli.licenses {
         print_lossy(LICENSES);
         return ExitCode::SUCCESS;
@@ -261,8 +264,8 @@ async fn real_main() -> ExitCode {
         }
         config.persist = false;
     }
-    // A replay is ephemeral too: it must not depend on, or change, a state file.
-    if matches!(command, Some(Cmd::Replay(_))) {
+    // Replays and suites never read or write station state.
+    if matches!(command, Some(Cmd::Replay(_) | Cmd::Suite(_))) {
         config.persist = false;
     }
     config.normalize();
@@ -1410,11 +1413,17 @@ pub(crate) fn print_report(report: &ScenarioReport, json: bool, station: Option<
         }
         return;
     }
-    say(format!("scenario {}", report.scenario));
+    say(format!(
+        "scenario {}",
+        report
+            .test_case
+            .as_ref()
+            .map_or_else(|| report.scenario.clone(), ToString::to_string)
+    ));
     for step in &report.steps {
         let (mark, detail) = match &step.status {
             StepStatus::Passed => ("PASS", String::new()),
-            StepStatus::Failed(reason) => ("FAIL", format!(": {reason}")),
+            StepStatus::Failed(reason) => ("FAIL", format!(": {reason}{}", step.comparison())),
             StepStatus::Skipped => ("SKIP", String::new()),
         };
         say(format!(

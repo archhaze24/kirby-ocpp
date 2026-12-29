@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use kirby_ocpp_core::scenario::{
     Action, CancelToken, RunStatus, Scenario, ScenarioProgress, StepStatus, Vars, WaitBoot,
-    run_scenario_with_vars,
+    run_scenario_with_events, run_scenario_with_vars,
 };
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -131,6 +131,191 @@ fn manual_action_bad_shapes_are_load_errors() {
             .unwrap_err()
             .contains("unknown OCPP 2.0.1 action `SetDefaultTariff`")
     );
+}
+
+#[test]
+fn manual_batch_checks_the_field_sizes_match_and_unsplit_example() {
+    let batch = r#"batch = { field = "key", sizes = [4, 1] }"#;
+    let pattern = r#"match = { key = { "$type" = "array" } }"#;
+    let parse = |fields: &str| step("1.6", &format!("call = 'GetConfiguration'\n{fields}"));
+    for (fields, message) in [
+        (batch.to_owned(), "`match`"),
+        (format!("{batch}\nmatch = {{ other = [] }}"), "`match`"),
+        (
+            format!("{batch}\nmatch = {{ key = [], other = [] }}"),
+            "`match`",
+        ),
+        (
+            format!("{batch}\n{pattern}\nexample = {{ key = ['A'] }}"),
+            "`example`",
+        ),
+        (format!("{batch}\n{pattern}\nexample = {{}}"), "`example`"),
+        (
+            format!("{batch}\n{pattern}\nexample = {{ key = ['${{key}}'] }}"),
+            "`example`",
+        ),
+    ] {
+        let error = parse(&fields).unwrap_err();
+        assert!(error.contains(message), "{fields}: {error}");
+    }
+    for invalid in [
+        "field = '', sizes = [4, 1]",
+        "field = 'key${n}', sizes = [4, 1]",
+        "field = 'key', sizes = [1]",
+        "field = 'key', sizes = [0, 1]",
+        "field = 'key', sizes = [1024, 1]",
+        "field = 'key', sizes = [9223372036854775807, 9223372036854775807, 4]",
+        "field = 'key', sizes = [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]",
+        "field = 'key', sizes = [4, 1], order = true",
+    ] {
+        let fields = format!("{pattern}\nbatch = {{ {invalid} }}");
+        assert!(parse(&fields).is_err(), "{fields}");
+    }
+    parse(&format!(
+        "{pattern}\nbatch = {{ field = 'key', sizes = [512, 512] }}"
+    ))
+    .unwrap();
+    assert!(
+        load(
+            "1.6",
+            &format!(
+                "[[steps]]\naction = 'expect_call'\ncall = 'GetConfiguration'\n{batch}\n{pattern}"
+            )
+        )
+        .is_err()
+    );
+    for version in ["2.0.1", "2.1"] {
+        step(
+            version,
+            r#"
+call = "GetVariables"
+batch = { field = "getVariableData", sizes = [1, 1] }
+match = { getVariableData = { "$contains" = [{ variable = { name = "A" } }, { variable = { name = "B" } }] } }
+example = { getVariableData = [
+    { component = { name = "X" }, variable = { name = "A" } },
+    { component = { name = "X" }, variable = { name = "B" } },
+] }
+"#,
+        )
+        .unwrap();
+    }
+}
+
+const BATCH: &str = r#"
+call = "GetConfiguration"
+batch = { field = "key", sizes = [4, 1] }
+match = { key = { "$contains" = ["A", "B", "C", "D", "E"] } }
+example = { key = ["A", "B", "C", "D", "E"] }
+timeout_ms = 2000
+"#;
+
+#[tokio::test]
+async fn manual_batch_prompts_once_captures_in_order_and_selects_the_last_reply() {
+    for (first, last) in [
+        (json!(["E"]), json!(["B", "A", "D", "C"])),
+        (json!(["E", "B", "A", "D"]), json!(["C"])),
+    ] {
+        let mut rig = Rig::start().await;
+        rig.connect_booted().await;
+        let scenario = step(
+            "1.6",
+            &format!(
+                r#"{BATCH}
+capture = {{ keys = "/key" }}
+
+[[steps]]
+action = "expect_reply"
+call = "GetConfiguration"
+for_last_call = true
+request = {{ key = {last} }}
+match = {{ unknownKey = {last} }}
+
+[[steps]]
+action = "expect_call"
+call = "GetConfiguration"
+match = {{ key = "${{keys}}" }}
+"#
+            ),
+        )
+        .unwrap();
+        let events = rig.station.subscribe();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        for keys in [first, last, json!(["E", "B", "A", "D", "C"])] {
+            rig.csms
+                .send_call("GetConfiguration", json!({"key": keys}))
+                .await
+                .unwrap();
+        }
+        let report = timeout(
+            LIMIT,
+            run_scenario_with_events(
+                &rig.station,
+                &scenario,
+                &CancelToken::new(),
+                Some(&tx),
+                events,
+            ),
+        )
+        .await
+        .unwrap();
+        assert!(report.passed, "{report:#?}");
+        let mut prompts = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            if let ScenarioProgress::ManualAction { example, .. } = event {
+                prompts.push(example.unwrap());
+            }
+        }
+        assert_eq!(prompts, [json!({"key": ["A", "B", "C", "D", "E"]})]);
+        rig.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn manual_batch_rejects_bad_splits_and_duplicate_items_without_skipping_calls() {
+    let scenario = step("1.6", BATCH).unwrap();
+    for (chunks, reason) in [
+        (vec![json!(["A", "B", "C", "D", "E"])], "sizes"),
+        (vec![json!(["A", "B", "C"]), json!(["D", "E"])], "sizes"),
+        (
+            vec![json!(["A"]), json!(["A"]), json!(["B", "C", "D", "E"])],
+            "sizes",
+        ),
+        (vec![json!(["A", "B", "C", "D"]), json!(["D"])], "match"),
+    ] {
+        let mut rig = Rig::start().await;
+        rig.connect_booted().await;
+        let events = rig.station.subscribe();
+        for keys in chunks {
+            rig.csms
+                .send_call("GetConfiguration", json!({"key": keys}))
+                .await
+                .unwrap();
+        }
+        let report = timeout(
+            LIMIT,
+            run_scenario_with_events(&rig.station, &scenario, &CancelToken::new(), None, events),
+        )
+        .await
+        .unwrap();
+        let failed = &report.steps[0];
+        assert!(
+            matches!(&failed.status, StepStatus::Failed(message) if message.contains(reason)),
+            "{report:#?}"
+        );
+        let expected = failed.detail.expected.as_ref().unwrap();
+        assert_eq!(expected["batch"]["sizes"], json!([4, 1]));
+        assert_eq!(
+            expected["match"]["key"]["$contains"],
+            json!(["A", "B", "C", "D", "E"])
+        );
+        if reason == "match" {
+            assert_eq!(
+                failed.detail.actual.as_deref(),
+                Some(r#"{"key":["A","B","C","D","D"]}"#)
+            );
+        }
+        rig.shutdown().await;
+    }
 }
 
 #[test]

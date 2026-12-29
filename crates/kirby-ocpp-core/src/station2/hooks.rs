@@ -37,6 +37,7 @@ impl Station2Actor {
             TimerKey2::EventStreamSample(id) => self.on_stream_sample(id),
             TimerKey2::EventStreamFlush(id) => self.on_stream_flush(id),
             TimerKey2::Payment => self.on_payment_timer(),
+            TimerKey2::MasterPass => self.cancel_master_pass(),
             TimerKey2::V2xMode => self.v2x_after_settle(),
             TimerKey2::BatterySwap => self.on_battery_swap_timer(),
             TimerKey2::PersistFlush => self.on_persist_flush(),
@@ -78,6 +79,7 @@ impl Station2Actor {
                 let priority = tx.is_some_and(|tx| tx.priority_charging);
                 (
                     self.reservation_view(e.id),
+                    self.pending_authorization(e.id),
                     offered,
                     external,
                     limit,
@@ -94,6 +96,7 @@ impl Station2Actor {
             entry,
             (
                 reservation,
+                pending_authorization,
                 offered,
                 external,
                 limit,
@@ -107,6 +110,7 @@ impl Station2Actor {
         ) in self.state.evses.iter_mut().zip(views)
         {
             entry.reservation = reservation;
+            entry.pending_authorization = pending_authorization;
             entry.offered_w = offered;
             entry.external_limit = external;
             entry.transaction_limit = limit;
@@ -127,6 +131,7 @@ impl Station2Actor {
     pub(super) fn refresh_variables(&mut self) {
         self.refresh_variable_views();
         self.refresh_evse_views();
+        self.refresh_master_pass();
         self.refresh_certificate_counts();
         self.refresh_der_view();
         self.refresh_stream_view();

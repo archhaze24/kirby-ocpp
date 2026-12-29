@@ -182,6 +182,29 @@ fn wrapped_pane_text_breaks_between_words() {
 }
 
 #[test]
+fn narrow_headers_keep_the_connection_state_and_active_tab() {
+    let mut a = app();
+    a.snapshot.connection = ConnectionState::Disconnected;
+    for tab in Tab::ALL {
+        a.tab = tab;
+        let text = render(&a, 24, 8);
+        let mut lines = text.lines();
+        let status = lines.next().unwrap();
+        assert!(
+            status.contains("disconnected") && status.contains("not booted"),
+            "{text}"
+        );
+        assert!(lines.next().unwrap().contains("Available"), "{text}");
+        let label = format!("{} {}", tab.index() + 1, tab.title());
+        assert!(lines.next().unwrap().contains(&label), "{text}");
+        if tab == Tab::Maintenance {
+            let count = format!("1/{}", a.tab_actions().len());
+            assert!(lines.next().unwrap().contains(&count), "{text}");
+        }
+    }
+}
+
+#[test]
 fn the_tab_bar_keeps_short_tab_names_at_80_columns() {
     let mut a = app();
     let tabs = |a: &App, w: u16| render(a, w, 24).lines().nth(2).unwrap_or("").to_owned();
@@ -1174,6 +1197,23 @@ fn zoom_gives_the_focused_pane_the_whole_body_and_escape_restores_it() {
     assert!(log.contains("Log") && !log.contains("Actions"), "{log}");
     keys(&mut a, "z");
     assert!(!a.zoom);
+}
+
+#[test]
+fn short_terminals_keep_the_selected_connector_visible() {
+    let mut a = app();
+    keys(&mut a, "2]");
+    for (w, h) in [(24, 8), (80, 13)] {
+        let text = render(&a, w, h);
+        assert!(text.contains("p Plug / unplug"), "{text}");
+    }
+    key(&mut a, KeyCode::Left);
+    key(&mut a, KeyCode::Left);
+    for (w, h) in [(24, 8), (80, 13), (47, 16), (110, 16), (80, 17)] {
+        let text = render(&a, w, h);
+        assert!(text.contains("│2  Available"), "{text}");
+        assert!(text.contains("▲ 1 more") || h == 13, "{text}");
+    }
 }
 
 #[test]

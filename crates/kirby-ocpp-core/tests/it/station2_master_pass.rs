@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
 use super::station2_support::{STEP, wait_booted, wait_snapshot};
+use super::station2_transactions::{call, set_variables};
 
 const MASTER_GROUP: &str = "MASTERGROUP";
 
@@ -94,6 +95,19 @@ impl Rig {
                 token_type: IdTokenType::Iso14443,
             })
             .await
+    }
+
+    async fn show_choices(&self, id: &str) -> Result<Outcome2, StationError> {
+        self.station
+            .send(Command2::PresentMasterPass {
+                id_token: id.to_owned(),
+                token_type: IdTokenType::Iso14443,
+            })
+            .await
+    }
+
+    async fn select(&self, evse: Option<u32>) -> Result<Outcome2, StationError> {
+        self.station.send(Command2::SelectMasterPass { evse }).await
     }
 
     async fn set_master_group(&self, value: &str) {
@@ -216,6 +230,145 @@ async fn a_master_pass_ends_all_transactions_with_the_master_pass_reason() {
         assert_eq!(ids(&started), ids(&ended), "{protocol:?}");
         rig.stop().await;
     }
+}
+
+#[tokio::test]
+async fn a_master_pass_with_a_display_waits_for_one_choice_then_forgets_it() {
+    for protocol in VERSIONS {
+        let rig = Rig::new(protocol).await;
+        rig.set_master_group(MASTER_GROUP).await;
+        rig.start_on(1, "CARD1").await;
+        rig.start_on(2, "CARD2").await;
+        let before = rig.wait_events("Started", 2).await;
+        rig.show_choices("MASTER1").await.unwrap();
+        wait_snapshot(&rig.station, "master pass choices", |s| {
+            s.master_pass_evses == [1, 2]
+        })
+        .await;
+        assert_eq!(rig.events_of("Ended").len(), 0);
+        assert!(rig.select(Some(3)).await.is_err());
+        rig.select(Some(1)).await.unwrap();
+        let ended = rig.wait_events("Ended", 1).await;
+        assert_eq!(
+            ended[0]["transactionInfo"]["transactionId"],
+            before[0]["transactionInfo"]["transactionId"]
+        );
+        assert_eq!(ended[0]["transactionInfo"]["stoppedReason"], "MasterPass");
+        assert_eq!(ended[0]["idToken"]["idToken"], "MASTER1");
+        assert!(rig.select(Some(2)).await.is_err());
+        wait_snapshot(&rig.station, "only EVSE 2 still charging", |s| {
+            s.master_pass_evses.is_empty()
+                && s.evses[0].transaction.is_none()
+                && s.evses[1].transaction.is_some()
+        })
+        .await;
+        rig.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn station_reset_resumes_the_transaction_without_old_authorizations() {
+    tokio::time::timeout(STEP * 3, async {
+        let rig = Rig::new(Protocol::V21).await;
+        rig.set_master_group(MASTER_GROUP).await;
+        set_variables(&rig.csms, &[("TxCtrlr", "TxResumptionTimeout", None, "60")]).await;
+        rig.start_on(1, "CARD1").await;
+        rig.present(Some(2), "CARD2").await.unwrap();
+        rig.show_choices("MASTER1").await.unwrap();
+        wait_snapshot(&rig.station, "master pass and pending authorization", |s| {
+            s.master_pass_evses == [1] && s.evses[1].pending_authorization.is_some()
+        })
+        .await;
+
+        let mark = rig.csms.mark();
+        let reset = call(&rig.csms, "Reset", json!({"type": "ImmediateAndResume"})).await;
+        assert_eq!(reset["status"], "Accepted");
+        rig.csms
+            .wait_for_call_after(
+                mark,
+                "TransactionEvent",
+                |event| event["triggerReason"] == "TxResumed",
+                STEP,
+            )
+            .await
+            .expect("transaction resumed after boot");
+        let snapshot = rig.station.snapshot();
+        assert_eq!(snapshot.master_pass_evses, Vec::<u32>::new());
+        assert!(snapshot.evses[1].pending_authorization.is_none());
+        assert!(rig.select(Some(1)).await.is_err());
+        rig.send(Command2::PlugIn { evse: 2 }).await;
+        rig.send(Command2::Heartbeat).await;
+        let snapshot = rig.station.snapshot();
+        assert!(snapshot.evses[0].transaction.is_some());
+        assert!(snapshot.evses[1].transaction.is_none());
+        rig.stop().await;
+    })
+    .await
+    .expect("station reset completes");
+}
+
+#[tokio::test]
+async fn power_loss_discards_the_master_pass_screen_and_pending_authorizations() {
+    let rig = Rig::new(Protocol::V21).await;
+    rig.set_master_group(MASTER_GROUP).await;
+    rig.start_on(1, "CARD1").await;
+    rig.present(Some(2), "CARD2").await.unwrap();
+    rig.show_choices("MASTER1").await.unwrap();
+    wait_snapshot(&rig.station, "master pass and pending authorization", |s| {
+        s.master_pass_evses == [1] && s.evses[1].pending_authorization.is_some()
+    })
+    .await;
+    rig.send(Command2::PowerOff).await;
+    let snapshot = rig.station.snapshot();
+    assert!(snapshot.powered_off);
+    assert_eq!(snapshot.master_pass_evses, Vec::<u32>::new());
+    assert_eq!(snapshot.evses[1].pending_authorization, None);
+    rig.send(Command2::PowerOn).await;
+    wait_booted(&rig.station).await;
+    assert!(rig.select(Some(1)).await.is_err());
+    rig.stop().await;
+}
+
+#[tokio::test]
+async fn a_master_pass_can_stop_every_displayed_transaction() {
+    let rig = Rig::new(Protocol::V21).await;
+    rig.set_master_group(MASTER_GROUP).await;
+    rig.start_on(1, "CARD1").await;
+    rig.start_on(2, "CARD2").await;
+    rig.show_choices("MASTER2").await.unwrap();
+    rig.select(Some(0)).await.unwrap();
+    let ended = rig.wait_events("Ended", 2).await;
+    for event in &ended {
+        assert_eq!(event["transactionInfo"]["stoppedReason"], "MasterPass");
+        assert_eq!(event["idToken"]["idToken"], "MASTER2");
+    }
+    rig.wait_no_transactions().await;
+    rig.stop().await;
+}
+
+#[tokio::test]
+async fn a_master_pass_choice_cannot_outlive_a_changed_transaction_or_group() {
+    let rig = Rig::new(Protocol::V201).await;
+    assert!(rig.show_choices("MASTER1").await.is_err());
+    rig.set_master_group(MASTER_GROUP).await;
+    assert!(rig.show_choices("MASTER1").await.is_err());
+    rig.start_on(1, "CARD1").await;
+    assert!(rig.show_choices("CARD2").await.is_err());
+    assert!(rig.select(Some(0)).await.is_err());
+    rig.show_choices("MASTER1").await.unwrap();
+    rig.select(None).await.unwrap();
+    assert!(rig.select(Some(1)).await.is_err());
+    rig.show_choices("MASTER1").await.unwrap();
+    rig.set_master_group("OTHER").await;
+    rig.set_master_group(MASTER_GROUP).await;
+    assert!(rig.select(Some(1)).await.is_err());
+    rig.show_choices("MASTER1").await.unwrap();
+    rig.send(Command2::Unplug { evse: 1 }).await;
+    rig.wait_no_transactions().await;
+    rig.start_on(1, "CARD2").await;
+    assert!(rig.select(Some(0)).await.is_err());
+    assert_eq!(rig.wait_events("Ended", 1).await.len(), 1);
+    rig.stop().await;
 }
 
 #[tokio::test]

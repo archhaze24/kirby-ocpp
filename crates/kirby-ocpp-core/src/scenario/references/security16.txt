@@ -1,0 +1,9 @@
+csms-security-event|1.6|A04|A04.FR.03
+csms-security-invalid-firmware|1.6|A04,L01|A04.FR.03,L01.FR.02
+csms-security-log-idle|1.6|N01|N01.FR.12
+csms-security-log-upload|1.6|N01|N01.FR.07,N01.FR.08,N01.FR.09
+station-security-certificate-rejection|1.6|M03,M05|M03.FR.01,M03.FR.02,M05.FR.01,M05.FR.06
+station-security-invalid-firmware|1.6|L01|L01.FR.02,L01.FR.23,L01.FR.24
+station-security-log-idle|1.6|N01|N01.FR.12
+station-security-log-upload|1.6|N01|N01.FR.01,N01.FR.07,N01.FR.08,N01.FR.09
+station-security-offline-event|1.6|A04|A04.FR.01,A04.FR.02

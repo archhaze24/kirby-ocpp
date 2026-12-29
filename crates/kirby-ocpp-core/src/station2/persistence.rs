@@ -360,15 +360,33 @@ impl Station2Actor {
     }
 
     /// Final write at shutdown, including the interruption time for a 2.1 station.
-    pub(super) async fn finish_persistence(&mut self) {
+    pub(super) async fn finish_persistence(&mut self, interruption: Option<DateTime<Utc>>) {
         self.timers.cancel(&TimerKey2::PersistFlush);
         if self.protocol() == Protocol::V21 {
             self.persistence.writer.mark_dirty();
         }
+        if let Some(at) = interruption {
+            // E17.FR.02 starts the timeout at power loss, before waiting for the socket
+            // and disk. Keep the same checkpoint for power on with or without files.
+            let mut data = self.build_persisted();
+            data.saved_at = Some(at);
+            self.persistence.writer.loaded = Some(data);
+            self.persistence.writer.loaded_secrets = Some(self.build_secrets());
+            self.persistence.batching_reset = false;
+            self.persistence.reset_checkpoint = None;
+            if self.persistence.writer.files_probed {
+                self.persistence.boot_count = self.persistence.boot_count.saturating_add(1);
+            }
+        }
         let Some(due) = self.persistence.writer.begin_final_write().await else {
             return;
         };
-        let data = self.build_persisted();
+        let data = self
+            .persistence
+            .writer
+            .loaded
+            .clone()
+            .unwrap_or_else(|| self.build_persisted());
         let secrets = due.with_secrets.then(|| self.build_secrets());
         if let Some(message) = self
             .persistence

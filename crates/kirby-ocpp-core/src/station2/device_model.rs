@@ -31,6 +31,9 @@ use crate::ocpp::v2::messages::{
 use crate::ocpp::v2::types::{
     AttributeType, Component, Evse as EvseRef, Measurand, Variable, WireEnum,
 };
+use crate::ocpp::v2::{
+    MAX_PASSWORD_CHARS, MIN_PASSWORD_CHARS, basic_auth_password_length_ok, is_basic_auth_password,
+};
 use crate::station::LogLevel;
 use crate::station2::command::Outcome2;
 
@@ -42,14 +45,17 @@ pub struct DeviceModelPersist {
     pub values: BTreeMap<String, String>,
 }
 
-/// Longest accepted `BasicAuthPassword` (the schema limit).
-const MAX_PASSWORD_CHARS: usize = 64;
-/// Shortest `BasicAuthPassword` without a warning (A00.FR.205).
-const RECOMMENDED_PASSWORD_CHARS: usize = 16;
 /// Bound of `Snapshot2::variables`.
 const MAX_VIEWS: usize = 256;
 pub(super) const PLUG_LOCK: &str = "ConnectorPlugRetentionLock";
+const RETRY_MINIMUM: VarSpec = int(OCPP, "RetryBackOffWaitMinimum", Dflt::RetryMinimum)
+    .rw()
+    .u("s")
+    .lo(1);
 const FIXED_UNLOCK: VarSpec = flag(OCPP, "UnlockOnEVSideDisconnect", "false");
+const BASIC_GET_LIMIT: VarSpec = int(DEVICE, "ItemsPerMessage", Fixed("4"))
+    .at("GetVariables")
+    .lo(1);
 const BASIC_RATE_UNIT: VarSpec = members(SMART, "RateUnit", "A", "A,W");
 const BASIC_RESERVATIONS: VarSpec = flag(RESERVATION, "NonEvseSpecific", "false");
 
@@ -82,6 +88,10 @@ pub(crate) enum Dflt {
     CallTimeout,
     /// `--ws-ping`.
     WsPing,
+    /// `--reconnect-initial-ms`, reported in whole seconds.
+    RetryMinimum,
+    /// Doublings to reach `--reconnect-max-ms`.
+    RetryRepeats,
     /// `--phases`.
     Phases,
     /// `--additional-root-certificate-check`.
@@ -108,7 +118,7 @@ pub(crate) struct VarSpec {
     pub supports_monitoring: bool,
     /// Computed from the actor state on every read. The ids are bound per EVSE and connector.
     pub live: Option<LiveVar>,
-    /// A list value may be empty.
+    /// A list may be empty or an optional integer may be unset.
     pub empty_ok: bool,
     v21_only: bool,
 }
@@ -258,6 +268,7 @@ const fn connected_ev(v: &'static str, data_type: DataType, var: ConnectedEvVar)
 const CS: &str = "ChargingStation";
 const OCPP: &str = "OCPPCommCtrlr";
 const AUTH: &str = "AuthCtrlr";
+const TOKEN_TYPES_21: &str = "Central,DirectPayment,eMAID,EVCCID,ISO14443,ISO15693,KeyCode,Local,MacAddress,NEVI,NoAuthorization,VIN";
 const CACHE: &str = "AuthCacheCtrlr";
 const LOCAL_LIST: &str = "LocalAuthListCtrlr";
 const RESERVATION: &str = "ReservationCtrlr";
@@ -274,6 +285,7 @@ pub(super) const PAYMENT: &str = "PaymentCtrlr";
 pub(super) const WEB_PAYMENTS: &str = "WebPaymentsCtrlr";
 pub(super) const BATTERY_SWAP: &str = "BatterySwapCtrlr";
 const CARTRIDGE: &str = "BatteryCartridge";
+const MAX_EXTERNAL_ID: &str = "MaxExternalConstraintsId";
 
 /// The members of `PaymentCtrlr.PaymentDetails` (part 2, 2.4.1).
 pub(super) const PAYMENT_DETAILS: &str = "PspRef,SessionRef,MerchantRef,PaymentBrand,ReadingMethod,PaymentRecognition,CardBin,CardLast4Digits,CardExpiryDate,HashedCardNr,WalletUserId";
@@ -281,8 +293,25 @@ pub(super) const PAYMENT_DETAILS: &str = "PspRef,SessionRef,MerchantRef,PaymentB
 const SHARED_SECRET_CHARS: std::ops::RangeInclusive<usize> = 8..=255;
 
 /// Whether `spec` is `SecurityCtrlr.BasicAuthPassword`.
-pub(super) fn is_basic_auth_password(spec: &VarSpec) -> bool {
+pub(super) fn is_password_variable(spec: &VarSpec) -> bool {
     spec.component == SECURITY && spec.variable == "BasicAuthPassword"
+}
+
+/// New station and network profile passwords follow A00.FR.205 and A00.FR.304.
+pub(super) fn check_basic_auth_password(value: &str) -> Result<(), (&'static str, String)> {
+    if is_basic_auth_password(value) {
+        return Ok(());
+    }
+    if basic_auth_password_length_ok(value) {
+        return Err((
+            "InvalidValue",
+            "use only ASCII letters, digits and the characters * - _ = : + | @ .".to_owned(),
+        ));
+    }
+    Err((
+        "ValueOutOfRange",
+        format!("the password needs {MIN_PASSWORD_CHARS} to {MAX_PASSWORD_CHARS} characters"),
+    ))
 }
 
 /// Whether `spec` is `WebPaymentsCtrlr.SharedSecret`.
@@ -433,6 +462,9 @@ pub(crate) static TABLE: &[VarSpec] = &[
         .u("s")
         .hi(86_400),
     int(OCPP, "OfflineThreshold", Fixed("60")).rw().u("s"),
+    RETRY_MINIMUM,
+    int(OCPP, "RetryBackOffRandomRange", Fixed("0")).rw().u("s"),
+    int(OCPP, "RetryBackOffRepeatTimes", Dflt::RetryRepeats).rw(),
     int(OCPP, "WebSocketPingInterval", WsPing).rw().u("s"),
     int(OCPP, "ResetRetries", Fixed("3")).rw().hi(1_000),
     flag(OCPP, "UnlockOnEVSideDisconnect", "true").rw(),
@@ -458,6 +490,13 @@ pub(crate) static TABLE: &[VarSpec] = &[
     flag(OCPP, "QueueAllMessages", "false").rw(),
     // AuthCtrlr
     flag(AUTH, "Enabled", "true").rw(),
+    members(
+        AUTH,
+        "SupportedIdTokenTypes",
+        TOKEN_TYPES_21,
+        TOKEN_TYPES_21,
+    )
+    .v21_only(),
     flag(AUTH, "AuthorizeRemoteStart", "true").rw(),
     flag(AUTH, "LocalAuthorizeOffline", "true").rw(),
     flag(AUTH, "LocalPreAuthorize", "false").rw(),
@@ -512,6 +551,16 @@ pub(crate) static TABLE: &[VarSpec] = &[
     flag(SMART, "SupportsFeature", "true")
         .at("DynamicProfiles")
         .v21_only(),
+    row(
+        SMART,
+        Scope::Station,
+        MAX_EXTERNAL_ID,
+        DataType::Integer,
+        Fixed(""),
+    )
+    .rw()
+    .empty()
+    .v21_only(),
     // ACDERCtrlr (OCPP 2.1 DER control, per EVSE)
     row(
         "ACDERCtrlr",
@@ -689,7 +738,10 @@ pub(crate) static TABLE: &[VarSpec] = &[
     int(SECURITY, "CertificateEntries", Fixed("0"))
         .hi(super::certificates::MAX_ROOTS_I32)
         .live(LiveVar::CertificateEntries),
-    text(SECURITY, "BasicAuthPassword", "").wo(),
+    text(SECURITY, "BasicAuthPassword", "")
+        .wo()
+        .lo(MIN_PASSWORD_CHARS)
+        .hi(MAX_PASSWORD_CHARS),
     int(SECURITY, "MaxCertificateChainSize", Fixed("10000")).hi(10_000),
     int(SECURITY, "CertSigningWaitMinimum", Fixed("20"))
         .rw()
@@ -1005,14 +1057,6 @@ impl std::fmt::Display for SetFailure {
     }
 }
 
-/// A value was stored.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Applied {
-    pub spec: &'static VarSpec,
-    /// A password shorter than the recommended length was accepted.
-    pub weak_secret: bool,
-}
-
 fn reject(reason: &'static str, info: impl Into<String>) -> SetFailure {
     SetFailure::Rejected {
         reason,
@@ -1027,6 +1071,7 @@ fn validate(spec: &VarSpec, text: &str) -> Result<String, SetFailure> {
             "true" | "false" => Ok(text.to_owned()),
             _ => Err(reject("InvalidValue", "expected true or false")),
         },
+        DataType::Integer if spec.empty_ok && text.is_empty() => Ok(String::new()),
         DataType::Integer => {
             let number: i64 = text
                 .parse()
@@ -1158,9 +1203,12 @@ pub(crate) struct DeviceModel {
     /// outside the secrets file.
     web_secret: Option<String>,
     evse_count: u32,
+    nominal_power_w: u32,
     heartbeat: u32,
     call_timeout_secs: u64,
     ws_ping: u32,
+    retry_minimum_ms: u64,
+    default_retry_repeats: u32,
     phases: u8,
     /// `--additional-root-certificate-check`.
     additional_root_check: bool,
@@ -1216,6 +1264,14 @@ fn selector_matches(selector: &ComponentVariable, target: &Target) -> bool {
 impl DeviceModel {
     /// A model with the defaults of `config` and one connector per EVSE.
     pub(crate) fn new(config: &StationConfig) -> Self {
+        let retry_minimum_ms = config.reconnect.initial_delay_ms;
+        let ratio = config
+            .reconnect
+            .max_delay_ms
+            .div_ceil(retry_minimum_ms.max(1));
+        // Round log2(max / initial) up, with the same exponent limit as
+        // ReconnectConfig::delay_for_attempt.
+        let doublings = u64::BITS - ratio.saturating_sub(1).leading_zeros();
         Self {
             protocol: wire_protocol(config),
             hardware: config.hardware,
@@ -1225,9 +1281,12 @@ impl DeviceModel {
             password: None,
             web_secret: None,
             evse_count: config.connector_count.max(1),
+            nominal_power_w: config.nominal_power_w,
             heartbeat: config.heartbeat_interval_secs.max(1),
             call_timeout_secs: config.call_timeout_ms.div_ceil(1_000).max(1),
             ws_ping: config.ws_ping_interval_secs,
+            retry_minimum_ms,
+            default_retry_repeats: doublings.min(u64::BITS - 1),
             phases: config.phases.clamp(1, 3),
             additional_root_check: config.additional_root_certificate_check,
             security_profile: 0,
@@ -1246,9 +1305,11 @@ impl DeviceModel {
                 Some(&FIXED_UNLOCK)
             } else if basic {
                 match (spec.component, spec.variable, spec.instance) {
+                    (DEVICE, "ItemsPerMessage", Some("GetVariables")) => Some(&BASIC_GET_LIMIT),
                     (RESERVATION, "NonEvseSpecific", _) => Some(&BASIC_RESERVATIONS),
                     (SMART, "RateUnit", _) => Some(&BASIC_RATE_UNIT),
-                    (SMART, "SupportedAdditionalPurposes", _)
+                    (TX, "TxResumptionTimeout" | "TxAllowEnergyTransferResumption", _)
+                    | (SMART, "SupportedAdditionalPurposes", _)
                     | (SMART, "ChargingProfilePersistence", Some("LocalGeneration")) => None,
                     _ => Some(spec),
                 }
@@ -1279,6 +1340,10 @@ impl DeviceModel {
             Heartbeat => self.heartbeat.to_string(),
             CallTimeout => self.call_timeout_secs.to_string(),
             WsPing => self.ws_ping.to_string(),
+            Dflt::RetryMinimum => i32::try_from(self.retry_minimum_ms.div_ceil(1_000).max(1))
+                .unwrap_or(i32::MAX)
+                .to_string(),
+            Dflt::RetryRepeats => self.default_retry_repeats.to_string(),
             Phases => self.phases.to_string(),
             AdditionalRootCheck => self.additional_root_check.to_string(),
             Dflt::EvseReset => self.hardware.evse_reset.to_string(),
@@ -1425,7 +1490,7 @@ impl DeviceModel {
         variable: &Variable,
         attribute: Option<AttributeType>,
         text: &str,
-    ) -> Result<Applied, SetFailure> {
+    ) -> Result<&'static VarSpec, SetFailure> {
         let target = match self.find(component, variable) {
             Lookup::Found(target) => target,
             Lookup::UnknownComponent => return Err(SetFailure::UnknownComponent),
@@ -1450,32 +1515,17 @@ impl DeviceModel {
                 ));
             }
             self.web_secret = Some(text.to_owned());
-            return Ok(Applied {
-                spec,
-                weak_secret: false,
-            });
+            return Ok(spec);
         }
-        if spec.mutability == Mutability::WriteOnly {
-            let length = text.chars().count();
-            if length == 0 || length > MAX_PASSWORD_CHARS {
-                return Err(reject(
-                    "ValueOutOfRange",
-                    format!("the password needs 1 to {MAX_PASSWORD_CHARS} characters"),
-                ));
-            }
+        if is_password_variable(spec) {
+            check_basic_auth_password(text).map_err(|(reason, info)| reject(reason, info))?;
             self.password = Some(text.to_owned());
-            return Ok(Applied {
-                spec,
-                weak_secret: length < RECOMMENDED_PASSWORD_CHARS,
-            });
+            return Ok(spec);
         }
         let value = validate(&self.effective_spec(spec), text)?;
         self.check_swap_soc(spec, &value)?;
         self.store_at(spec, target.evse, value);
-        Ok(Applied {
-            spec,
-            weak_secret: false,
-        })
+        Ok(spec)
     }
 
     /// Keeps `value` only when it differs from the default.
@@ -1489,7 +1539,15 @@ impl DeviceModel {
             self.ended_measurands_revision = self.ended_measurands_revision.wrapping_add(1);
         }
         let key = Self::slot(spec, evse);
-        if value == self.default_value(spec) {
+        // Writing one second must override a subsecond launch delay even if
+        // the rounded GetVariables value was already "1".
+        let is_default = match spec.default {
+            Dflt::RetryMinimum => value
+                .parse::<u32>()
+                .is_ok_and(|seconds| u64::from(seconds) * 1_000 == self.retry_minimum_ms),
+            _ => value == self.default_value(spec),
+        };
+        if is_default {
             self.values.remove(&key);
         } else {
             self.values.insert(key, value);
@@ -1579,6 +1637,25 @@ impl DeviceModel {
         self.station_text(component, variable, instance)
             .parse()
             .unwrap_or(0)
+    }
+
+    /// Preserve the launch delay until the CSMS or a local command writes a minimum.
+    pub(super) fn retry_minimum(&self) -> Duration {
+        self.values
+            .get(&RETRY_MINIMUM.key())
+            .and_then(|value| value.parse().ok())
+            .map_or(
+                Duration::from_millis(self.retry_minimum_ms),
+                Duration::from_secs,
+            )
+    }
+
+    pub(super) fn retry_random_range(&self) -> Duration {
+        Duration::from_secs(u64::from(self.uint(OCPP, "RetryBackOffRandomRange", None)))
+    }
+
+    pub(super) fn retry_repeats(&self) -> u32 {
+        self.uint(OCPP, "RetryBackOffRepeatTimes", None)
     }
 
     fn flag(&self, component: &str, variable: &str) -> bool {
@@ -1793,7 +1870,11 @@ impl DeviceModel {
                 unit: spec.unit.map(str::to_owned),
                 data_type: spec.data_type,
                 min_limit: spec.min.map(f64::from),
-                max_limit: spec.max.map(f64::from),
+                max_limit: if matches!(spec.live, Some(LiveVar::EvsePower(_))) {
+                    Some(f64::from(self.nominal_power_w))
+                } else {
+                    spec.max.map(f64::from)
+                },
                 // Required for OptionList, SequenceList and MemberList (Part 2
                 // VariableCharacteristicsType); only those carry a values list.
                 values_list: spec.values_list.map(str::to_owned),
@@ -1880,6 +1961,28 @@ impl Station2Actor {
         self.flush_now();
     }
 
+    /// Check live state before a local edit or a `SetVariables` request changes the model.
+    pub(super) fn variable_change_refusal(
+        &self,
+        component: &Component,
+        variable: &Variable,
+        value: &str,
+    ) -> Option<(&'static str, String)> {
+        if variable.name == MAX_EXTERNAL_ID
+            && component.name == SMART
+            && matches!(self.dm.find(component, variable), Lookup::Found(_))
+            && let Ok(maximum) = value.parse::<i32>()
+            && let Some(id) = self.sc_conflicting_id(maximum)
+        {
+            return Some((
+                "InvalidValue",
+                format!("the new ID range conflicts with charging profile {id}"),
+            ));
+        }
+        self.swap_enable_refusal(component, variable, value)
+            .map(|info| ("Occupied", info))
+    }
+
     /// `Command2::SetVariable`.
     #[allow(
         clippy::needless_pass_by_value,
@@ -1892,7 +1995,7 @@ impl Station2Actor {
         value: String,
         reply: Reply2,
     ) {
-        if let Some(info) = self.swap_enable_refusal(&component, &variable, &value) {
+        if let Some((_, info)) = self.variable_change_refusal(&component, &variable, &value) {
             let _ = reply.send(Err(StationError::InvalidState {
                 connector: None,
                 reason: format!("{}.{}: {info}", component.name, variable.name),
@@ -1901,12 +2004,10 @@ impl Station2Actor {
         }
         let result = self.dm.set_value(&component, &variable, None, &value);
         let answer = match result {
-            Ok(applied) => {
-                if applied.weak_secret {
-                    self.log_weak_password();
-                }
-                self.apply_variable_effects(applied.spec);
-                if is_basic_auth_password(applied.spec) {
+            Ok(spec) => {
+                self.apply_variable_effects(spec);
+                if is_password_variable(spec) {
+                    self.invalidate_password_update();
                     // A local edit is not known to the CSMS: no reconnect (that is A01, a
                     // SetVariables from the CSMS).
                     self.log(
@@ -1924,14 +2025,6 @@ impl Station2Actor {
         };
         // The requester may have gone away; nothing to do about that.
         let _ = reply.send(answer);
-    }
-
-    /// Warns about a password below the recommended length, without naming it.
-    pub(super) fn log_weak_password(&self) {
-        self.log(
-            LogLevel::Warn,
-            format!("BasicAuthPassword has fewer than {RECOMMENDED_PASSWORD_CHARS} characters"),
-        );
     }
 
     /// The next `NotifyReport` chunk is due.
@@ -2246,6 +2339,14 @@ impl Station2Actor {
     /// `SmartChargingCtrlr.ExternalControlSignalsEnabled`.
     pub(super) fn smart_external_signals(&self) -> bool {
         self.dm.flag(SMART, "ExternalControlSignalsEnabled")
+    }
+
+    /// An unset maximum leaves both ID ranges open (K01.FR.80 to K01.FR.82).
+    pub(super) fn smart_max_external_id(&self) -> Option<i32> {
+        self.dm
+            .station_text(SMART, MAX_EXTERNAL_ID, None)
+            .parse()
+            .ok()
     }
 
     /// `SmartChargingCtrlr.ExternalConstraintsProfileDisallowed` (OCPP 2.1; false on 2.0.1).
@@ -2823,6 +2924,57 @@ mod tests {
     }
 
     #[test]
+    fn reconnect_variables_have_units_limits_and_persistent_overrides() {
+        for protocol in [Protocol::V201, Protocol::V21] {
+            let mut config = config(1);
+            config.protocol = protocol;
+            let mut dm = DeviceModel::new(&config);
+            let report = report_text(&dm, ReportBase::ConfigurationInventory);
+            for (name, unit, default, value, invalid) in [
+                ("RetryBackOffWaitMinimum", Some("s"), "1", "3", "0"),
+                ("RetryBackOffRandomRange", Some("s"), "0", "7", "-1"),
+                ("RetryBackOffRepeatTimes", None, "5", "0", "-1"),
+            ] {
+                let read =
+                    |dm: &DeviceModel| get(dm, comp(OCPP), var(name, None), None).attribute_value;
+                assert_eq!(read(&dm).as_deref(), Some(default), "{name}");
+                let row = report
+                    .iter()
+                    .find(|row| row.component.name == OCPP && row.variable.name == name)
+                    .unwrap();
+                let meta = row.variable_characteristics.as_ref().unwrap();
+                assert_eq!(meta.data_type, DataType::Integer);
+                assert_eq!(meta.unit.as_deref(), unit);
+                assert_eq!(
+                    row.variable_attribute[0].mutability,
+                    Some(Mutability::ReadWrite)
+                );
+                set_ok(&mut dm, OCPP, name, value);
+                for bad in [invalid, "1.5", "2147483648"] {
+                    let result = set(&mut dm, comp(OCPP), var(name, None), bad, None);
+                    assert_eq!(result.attribute_status, SetVariableStatus::Rejected);
+                }
+                let mut restored = DeviceModel::new(&config);
+                restored.restore(&dm.persist());
+                assert_eq!(read(&restored).as_deref(), Some(value), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn reconnect_minimum_distinguishes_a_write_from_a_rounded_launch_default() {
+        let mut config = config(1);
+        config.reconnect.initial_delay_ms = 1_500;
+        let mut dm = DeviceModel::new(&config);
+        assert_eq!(dm.uint(OCPP, "RetryBackOffWaitMinimum", None), 2);
+        assert_eq!(dm.retry_minimum(), Duration::from_millis(1_500));
+        set_ok(&mut dm, OCPP, "RetryBackOffWaitMinimum", "2");
+        let mut restored = DeviceModel::new(&config);
+        restored.restore(&dm.persist());
+        assert_eq!(restored.retry_minimum(), Duration::from_secs(2));
+    }
+
+    #[test]
     fn message_timeout_is_read_only_and_keeps_its_value() {
         let mut dm = model();
         let before = dm.uint(OCPP, "MessageTimeout", Some("Default"));
@@ -2856,24 +3008,53 @@ mod tests {
     }
 
     #[test]
-    fn password_length_rules() {
-        let mut dm = model();
-        let attempt = |dm: &mut DeviceModel, len: usize| {
-            dm.set_value(
-                &comp("SecurityCtrlr"),
-                &var("BasicAuthPassword", None),
-                None,
-                &"p".repeat(len),
-            )
-        };
-        assert!(attempt(&mut dm, 0).is_err());
-        assert!(attempt(&mut dm, 65).is_err());
-        assert_eq!(dm.password(), None);
-        assert!(attempt(&mut dm, 1).unwrap().weak_secret);
-        assert!(attempt(&mut dm, 15).unwrap().weak_secret);
-        assert!(!attempt(&mut dm, 16).unwrap().weak_secret);
-        assert!(!attempt(&mut dm, 64).unwrap().weak_secret);
-        assert_eq!(dm.password().map(str::len), Some(64));
+    fn basic_auth_password_accepts_the_allowed_symbols_and_length_limits() {
+        for protocol in [Protocol::V201, Protocol::V21] {
+            let mut cfg = config(1);
+            cfg.protocol = protocol;
+            let mut dm = DeviceModel::new(&cfg);
+            let suffix = "aZ9*-_=:+|@.";
+            for len in [16, 40, 64] {
+                let value = format!("{}{suffix}", "p".repeat(len - suffix.len()));
+                set_ok(&mut dm, SECURITY, "BasicAuthPassword", &value);
+                assert!(dm.password().is_some_and(|stored| stored == value));
+            }
+        }
+    }
+
+    #[test]
+    fn basic_auth_password_rejection_keeps_the_previous_value() {
+        for protocol in [Protocol::V201, Protocol::V21] {
+            let mut cfg = config(1);
+            cfg.protocol = protocol;
+            let mut dm = DeviceModel::new(&cfg);
+            let current = "Aa0.".repeat(6);
+            set_ok(&mut dm, SECURITY, "BasicAuthPassword", &current);
+            let mut check = |value: &str, reason: &str| {
+                let result = set(
+                    &mut dm,
+                    comp(SECURITY),
+                    var("BasicAuthPassword", None),
+                    value,
+                    None,
+                );
+                assert_eq!(result.attribute_status, SetVariableStatus::Rejected);
+                let info = result.attribute_status_info.unwrap();
+                assert_eq!(info.reason_code, reason);
+                let message = info.additional_info.unwrap();
+                assert!(!message.contains(&current));
+                if value.len() > 1 {
+                    assert!(!message.contains(value));
+                }
+                assert!(dm.password().is_some_and(|stored| stored == current));
+            };
+            for len in [0, 1, 15, 65] {
+                check(&"p".repeat(len), "ValueOutOfRange");
+            }
+            for ch in [' ', '\n', '/', '%', '!', 'é'] {
+                check(&format!("{}{ch}", "p".repeat(15)), "InvalidValue");
+            }
+        }
     }
 
     #[test]
@@ -3039,6 +3220,40 @@ mod tests {
     }
 
     #[test]
+    fn inventory_reports_the_power_limit_per_evse_and_the_21_token_types() {
+        for protocol in [Protocol::V201, Protocol::V21] {
+            let mut config = config(2);
+            config.protocol = protocol;
+            config.nominal_power_w = 11_000;
+            let entries = report_text(&DeviceModel::new(&config), ReportBase::FullInventory);
+            let powers: Vec<_> = entries
+                .iter()
+                .filter(|row| row.component.name == "EVSE" && row.variable.name == "Power")
+                .collect();
+            assert_eq!(powers.len(), 2);
+            for row in powers {
+                let meta = row.variable_characteristics.as_ref().unwrap();
+                assert_eq!(meta.max_limit, Some(11_000.0));
+            }
+            let tokens = entries.iter().find(|row| {
+                row.component.name == AUTH && row.variable.name == "SupportedIdTokenTypes"
+            });
+            assert_eq!(tokens.is_some(), protocol == Protocol::V21);
+            if let Some(tokens) = tokens {
+                let list = crate::ocpp::v2::types::IdTokenType::V21_NAMES.join(",");
+                let meta = tokens.variable_characteristics.as_ref().unwrap();
+                assert_eq!(meta.data_type, DataType::MemberList);
+                assert_eq!(meta.values_list, Some(list.clone()));
+                assert_eq!(
+                    tokens.variable_attribute[0].mutability,
+                    Some(Mutability::ReadOnly)
+                );
+                assert_eq!(tokens.variable_attribute[0].value, Some(list));
+            }
+        }
+    }
+
+    #[test]
     fn supported_limits_is_a_21_only_read_only_member_list() {
         let selector = ComponentVariable {
             component: comp(TX),
@@ -3078,6 +3293,33 @@ mod tests {
                 .iter()
                 .all(|row| row.variable.name != "SupportedLimits")
         );
+    }
+
+    #[test]
+    fn basic_profile_omits_transaction_resumption() {
+        let mut config = config(1);
+        config.protocol = Protocol::V21;
+        config.hardware.basic_profile = true;
+        let mut dm = DeviceModel::new(&config);
+        for (variable, value) in [
+            ("TxResumptionTimeout", "60"),
+            ("TxAllowEnergyTransferResumption", "true"),
+        ] {
+            let read = get(&dm, comp(TX), var(variable, None), None);
+            assert_eq!(read.attribute_status, GetVariableStatus::UnknownVariable);
+            let write = set(&mut dm, comp(TX), var(variable, None), value, None);
+            assert_eq!(write.attribute_status, SetVariableStatus::UnknownVariable);
+            for base in [
+                ReportBase::FullInventory,
+                ReportBase::ConfigurationInventory,
+            ] {
+                assert!(
+                    report_text(&dm, base)
+                        .iter()
+                        .all(|item| item.variable.name != variable)
+                );
+            }
+        }
     }
 
     #[test]
@@ -3227,6 +3469,9 @@ mod tests {
             password.variable_attribute[0].mutability,
             Some(Mutability::WriteOnly)
         );
+        let limits = password.variable_characteristics.as_ref().unwrap();
+        assert_eq!(limits.min_limit, Some(16.0));
+        assert_eq!(limits.max_limit, Some(64.0));
     }
 
     #[test]
@@ -3330,7 +3575,24 @@ mod tests {
             tx,
         );
         assert!(matches!(rx.await, Ok(Ok(Outcome2::Done))));
-        assert_eq!(actor.basic_auth_password(), Some(SECRET));
+        assert!(matches!(actor.basic_auth_password(), Some(SECRET)));
+
+        let legacy = "p".repeat(8);
+        actor.dm.set_password(Some(legacy.clone()));
+        let (tx, rx) = oneshot::channel();
+        let short = "x".repeat(15);
+        actor.cmd_set_variable(
+            comp(SECURITY),
+            var("BasicAuthPassword", None),
+            short.clone(),
+            tx,
+        );
+        let Err(StationError::InvalidArgument(message)) = rx.await.unwrap() else {
+            panic!("a short password must be rejected");
+        };
+        assert!(!message.contains(&short));
+        assert!(!message.contains(&legacy));
+        assert!(matches!(actor.basic_auth_password(), Some(stored) if stored == legacy));
     }
 
     #[test]

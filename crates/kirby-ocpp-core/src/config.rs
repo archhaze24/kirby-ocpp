@@ -332,7 +332,7 @@ impl StationHardware {
 }
 
 /// Everything needed to run one emulated charge point.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 #[allow(
     clippy::struct_excessive_bools,
@@ -341,6 +341,9 @@ impl StationHardware {
 pub struct StationConfig {
     /// TS: `centralSystemUrl`. Base URL; the charge point id is appended as the last path segment.
     pub url: String,
+    /// Seed `SecurityCtrlr.BasicAuthPassword` once with the URL password for an ephemeral
+    /// OCPP 2.x station on loopback. Subsequent connections use the device model.
+    pub bootstrap_basic_auth: bool,
     /// TS: `chargePointId`.
     pub charge_point_id: String,
     pub vendor: String,
@@ -396,10 +399,57 @@ pub struct StationConfig {
     pub protocol: Protocol,
 }
 
+impl std::fmt::Debug for StationConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Credentials can occur in the URL userinfo, path or query. Never echo a malformed URL.
+        let endpoint = Url::parse(&self.url)
+            .ok()
+            .filter(|url| matches!(url.scheme(), "ws" | "wss"))
+            .map(|url| url.origin().ascii_serialization());
+        f.debug_struct("StationConfig")
+            .field("endpoint", &endpoint)
+            .field("bootstrap_basic_auth", &self.bootstrap_basic_auth)
+            .field("charge_point_id", &self.charge_point_id)
+            .field("vendor", &self.vendor)
+            .field("model", &self.model)
+            .field("serial_number", &self.serial_number)
+            .field("firmware_version", &self.firmware_version)
+            .field("initial_connector", &self.initial_connector)
+            .field("connector_count", &self.connector_count)
+            .field("hardware", &self.hardware)
+            .field("heartbeat_interval_secs", &self.heartbeat_interval_secs)
+            .field("ws_subprotocol", &self.ws_subprotocol)
+            .field("ws_ping_interval_secs", &self.ws_ping_interval_secs)
+            .field("reconnect", &self.reconnect)
+            .field("call_timeout_ms", &self.call_timeout_ms)
+            .field("tls", &self.tls)
+            .field("persist", &self.persist)
+            .field("state_dir", &self.state_dir)
+            .field("nominal_power_w", &self.nominal_power_w)
+            .field("ev", &self.ev)
+            .field("voltage_v", &self.voltage_v)
+            .field("phases", &self.phases)
+            .field("response_rules", &self.response_rules.len())
+            .field("show_secrets", &self.show_secrets)
+            .field(
+                "additional_root_certificate_check",
+                &self.additional_root_certificate_check,
+            )
+            .field("security_profile_fallback", &self.security_profile_fallback)
+            .field(
+                "authorization_key_encoding",
+                &self.authorization_key_encoding,
+            )
+            .field("protocol", &self.protocol)
+            .finish()
+    }
+}
+
 impl Default for StationConfig {
     fn default() -> Self {
         Self {
             url: String::new(),
+            bootstrap_basic_auth: false,
             charge_point_id: defaults::CHARGE_POINT_ID.to_owned(),
             vendor: defaults::VENDOR.to_owned(),
             model: defaults::MODEL.to_owned(),
@@ -435,6 +485,8 @@ impl Default for StationConfig {
 pub enum ConfigError {
     #[error("url: {0}")]
     InvalidUrl(String),
+    #[error("--bootstrap-basic-auth {0}")]
+    InvalidBasicAuthBootstrap(&'static str),
     #[error("charge point id `{0}` cannot be used as a URL path segment")]
     InvalidChargePointId(String),
     #[error("ws_subprotocol `{0}` must consist of RFC 6455 token characters")]
@@ -571,7 +623,11 @@ impl StationConfig {
 
     /// Checks the invariants the rest of the code relies on.
     pub fn validate(&self) -> Result<(), ConfigError> {
-        validate_ws_url(&self.url).map_err(ConfigError::InvalidUrl)?;
+        if self.bootstrap_basic_auth {
+            self.validate_basic_auth_bootstrap()?;
+        } else {
+            validate_ws_url(&self.url).map_err(ConfigError::InvalidUrl)?;
+        }
         for (field, value) in [
             ("charge_point_id", &self.charge_point_id),
             ("vendor", &self.vendor),
@@ -616,6 +672,48 @@ impl StationConfig {
             }
         }
         self.validate_rest()
+    }
+
+    /// Keep the URL out of errors, even when it cannot be parsed.
+    pub(crate) fn validate_basic_auth_bootstrap(&self) -> Result<(), ConfigError> {
+        use ConfigError::InvalidBasicAuthBootstrap as Invalid;
+        use percent_encoding::percent_decode_str;
+
+        if self.protocol == Protocol::V16 {
+            return Err(Invalid("requires OCPP 2.0.1 or 2.1"));
+        }
+        if self.persist {
+            return Err(Invalid(
+                "requires --no-persist and cannot be used with run --persist",
+            ));
+        }
+        if self.show_secrets {
+            return Err(Invalid("cannot be used with --show-secrets"));
+        }
+        let url = Url::parse(&self.url)
+            .ok()
+            .filter(|url| matches!(url.scheme(), "ws" | "wss") && is_loopback_ip(url))
+            .ok_or(Invalid(
+                "requires a ws:// or wss:// URL with a loopback IP address",
+            ))?;
+        if url.username().is_empty()
+            || self.charge_point_id.contains(':')
+            || !percent_decode_str(url.username()).eq(self.charge_point_id.bytes())
+        {
+            return Err(Invalid(
+                "requires a URL username equal to --id, with no colon",
+            ));
+        }
+        if !url
+            .password()
+            .and_then(|value| percent_decode_str(value).decode_utf8().ok())
+            .is_some_and(|value| crate::ocpp::v2::is_basic_auth_password(&value))
+        {
+            return Err(Invalid(
+                "requires a URL password with 16 to 64 ASCII letters, digits or * - _ = : + | @ .",
+            ));
+        }
+        Ok(())
     }
 
     /// Length limits of the `BootNotification` identity fields and the EVSE count, which
@@ -753,6 +851,15 @@ pub fn is_http_token(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
 }
 
+/// A literal loopback address, independent of DNS or the hosts file.
+pub(crate) fn is_loopback_ip(url: &Url) -> bool {
+    match url.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        _ => false,
+    }
+}
+
 /// Checks that `value` is an absolute `ws://` or `wss://` URL with a host.
 /// Used by [`StationConfig::validate`] and by CLI value parsers.
 pub fn validate_ws_url(value: &str) -> Result<(), String> {
@@ -817,6 +924,58 @@ mod tests {
 
     fn valid() -> StationConfig {
         StationConfig::new("ws://localhost:9000/ocpp")
+    }
+
+    #[test]
+    fn station_debug_keeps_the_endpoint_without_credentials_or_query_values() {
+        let value = uuid::Uuid::new_v4().simple().to_string();
+        let mut config = valid().with_charge_point_id("CP-DIAGNOSTIC");
+        config.show_secrets = true;
+        config.url = format!("wss://user:{value}@localhost:9000/ocpp?ticket={value}");
+        let shown = format!("{config:?}");
+        assert!(!shown.contains(&value));
+        assert!(shown.contains("wss://localhost:9000"));
+        assert!(shown.contains("CP-DIAGNOSTIC"));
+        assert!(shown.contains("ocpp1.6"));
+        config.url = format!("ws://user:{value}@[broken");
+        assert!(!format!("{config:#?}").contains(&value));
+    }
+
+    #[test]
+    fn bootstrap_basic_auth_requires_a_matching_local_ocpp_2_password() {
+        let value = uuid::Uuid::new_v4().simple().to_string();
+        let mut config = valid().without_persistence();
+        config.bootstrap_basic_auth = true;
+        config.url = format!("ws://CP%2D001:{value}%40@127.0.0.1/ocpp");
+        assert!(config.validate().is_err(), "OCPP 1.6");
+        for protocol in [Protocol::V201, Protocol::V21] {
+            config.protocol = protocol;
+            assert!(config.validate().is_ok());
+        }
+        for url in [
+            format!("ws://CP-001:{value}@localhost/"),
+            format!("ws://CP-001:{value}@192.0.2.1/"),
+            format!("ws://CP-001:{value}@[::]/"),
+            format!("ws://CP-001:{value}@[broken"),
+            format!("http://CP-001:{value}@127.0.0.1/"),
+            format!("ws://other:{value}@127.0.0.1/"),
+            format!("ws://:{value}@127.0.0.1/"),
+            format!("ws://CP-001:{value}%FF@127.0.0.1/"),
+            format!("ws://CP-001:{value}%2F@127.0.0.1/"),
+            format!("ws://CP-001:{value}{value}1@127.0.0.1/"),
+            "ws://CP-001:short@127.0.0.1/".to_owned(),
+            "ws://CP-001@127.0.0.1/".to_owned(),
+            "ws://127.0.0.1/".to_owned(),
+        ] {
+            config.url = url;
+            let error = config.validate().unwrap_err().to_string();
+            assert!(error.contains("--bootstrap-basic-auth"));
+            assert!(!error.contains(&value));
+            assert!(!format!("{config:?}").contains(&value));
+        }
+        config.url = format!("ws://CP%3A1:{value}@127.0.0.1/");
+        config.charge_point_id = "CP:1".to_owned();
+        assert!(config.validate().is_err());
     }
 
     #[test]

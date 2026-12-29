@@ -122,8 +122,10 @@ pub fn step_from_json(value: &Value, protocol: Protocol) -> Result<Step, StepErr
     if has_variables(value) {
         return Err(StepError::Variables);
     }
-    if let Some(action @ ("expect_call" | "expect_reply" | "manual_action" | "repeat")) =
-        value.get("action").and_then(Value::as_str)
+    if let Some(
+        action @ ("expect_call" | "expect_reply" | "manual_action" | "set_time"
+        | "check_subprotocol" | "repeat"),
+    ) = value.get("action").and_then(Value::as_str)
     {
         return Err(StepError::Unsupported(format!(
             "`{action}` needs a scenario; run it with `kirby-ocpp run`"
@@ -257,7 +259,14 @@ mod tests {
 
     #[test]
     fn rejects_steps_that_need_a_scenario() {
-        for action in ["expect_call", "expect_reply", "manual_action", "repeat"] {
+        for action in [
+            "expect_call",
+            "expect_reply",
+            "manual_action",
+            "set_time",
+            "check_subprotocol",
+            "repeat",
+        ] {
             let error = step_from_json(&json!({"action":action}), Protocol::V16).unwrap_err();
             assert!(matches!(error, StepError::Unsupported(_)));
             assert_eq!(

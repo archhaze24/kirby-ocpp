@@ -743,9 +743,9 @@ pub(super) fn response(app: &mut App2, label: &str, payload: &Value) -> bool {
                     "card payment {psp} accepted on EVSE {evse}; transaction {} runs",
                     sanitize(tx)
                 ),
-                None if status == "Accepted" => format!(
-                    "card payment {psp} accepted on EVSE {evse}; the transaction starts when the EV is plugged in"
-                ),
+                None if status == "Accepted" => {
+                    format!("card payment {psp} accepted on EVSE {evse}. No transaction started.")
+                }
                 _ => format!(
                     "card payment {psp} on EVSE {evse}: {}",
                     super::update::status_in_words(&status, Some(evse))

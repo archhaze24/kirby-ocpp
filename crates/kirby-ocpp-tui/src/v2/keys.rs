@@ -9,7 +9,9 @@ use kirby_ocpp_core::station2::VariableView;
 use super::actions::{ActionId2, Tab2, palette_rows};
 use super::app::{App2, ConfirmAction2, Effect2, Mode2};
 use super::browser::{BrowserEvent, DeviceBrowser};
-use super::forms::{apply_form, choice_effect, is_secret_variable, set_variable_form};
+use super::forms::{
+    apply_form, choice_effect, is_master_choice, is_secret_variable, set_variable_form,
+};
 use crate::app::{Detail, Focus, NoticeLevel};
 use crate::forms::{Choice, Form, FormEvent};
 use crate::help::{HelpEvent, HelpState};
@@ -51,7 +53,7 @@ pub(super) fn handle_key(app: &mut App2, key: KeyEvent, fx: &mut Vec<Effect2>) {
         }
         Mode2::Detail(d) => detail(app, d, key, fx),
         Mode2::Confirm(c) => match key.code {
-            KeyCode::Char('y' | 'Y') => confirmed(app, &c.action),
+            KeyCode::Char('y' | 'Y') => confirmed(app, &c.action, fx),
             KeyCode::Char('q' | 'Q') if c.action == ConfirmAction2::Quit => app.quit = true,
             _ => {
                 if let Some(previous) = app.quit_prev.take() {
@@ -91,8 +93,13 @@ fn pending(app: &mut App2, sel: usize, key: KeyEvent, fx: &mut Vec<Effect2>) {
     app.mode = Mode2::Pending(sel.min(last));
 }
 
-fn confirmed(app: &mut App2, action: &ConfirmAction2) {
+fn confirmed(app: &mut App2, action: &ConfirmAction2, fx: &mut Vec<Effect2>) {
     match action {
+        ConfirmAction2::PowerOff => fx.push(Effect2::Send {
+            label: "power off".to_owned(),
+            commands: vec![kirby_ocpp_core::station2::Command2::PowerOff],
+            show_response: false,
+        }),
         ConfirmAction2::Quit => app.quit = true,
         ConfirmAction2::ClearLog => {
             app.log.clear();
@@ -323,7 +330,18 @@ fn form(app: &mut App2, mut f: Form, key: KeyEvent, fx: &mut Vec<Effect2>) {
 
 fn choice(app: &mut App2, mut c: Choice, key: KeyEvent, fx: &mut Vec<Effect2>) {
     match key.code {
-        KeyCode::Esc | KeyCode::Char('q') => return,
+        KeyCode::Esc | KeyCode::Char('q') => {
+            if is_master_choice(&c) {
+                fx.push(Effect2::Send {
+                    label: "cancel master pass".to_owned(),
+                    commands: vec![kirby_ocpp_core::station2::Command2::SelectMasterPass {
+                        evse: None,
+                    }],
+                    show_response: false,
+                });
+            }
+            return;
+        }
         KeyCode::Up | KeyCode::Char('k') => c.move_by(-1),
         KeyCode::Down | KeyCode::Char('j') => c.move_by(1),
         KeyCode::Home => c.selected = 0,

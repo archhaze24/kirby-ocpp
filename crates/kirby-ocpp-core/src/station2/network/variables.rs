@@ -1,7 +1,8 @@
 //! The device-model side of the network profiles.
 //!
-//! * `OCPPCommCtrlr.NetworkConfigurationPriority` (both versions): a list that only removes
-//!   entries is `Accepted` (B09.FR.20); any other change is `RebootRequired` (B10.FR.01).
+//! * `OCPPCommCtrlr.NetworkConfigurationPriority` returns `Accepted` for removals on both
+//!   versions and additions on 2.1 when the existing slots stay in order (B09.FR.20, FR.33).
+//!   Other valid changes return `RebootRequired` (B10.FR.01).
 //!   Every slot of the new list must be configured and valid, else `Rejected` with
 //!   `InvalidNetworkConf` (B10.FR.02, B09.FR.33/34); a slot with a lower security profile
 //!   than the one in use is `Rejected` with `NoSecurityDowngrade` (A05.FR.10).
@@ -13,10 +14,7 @@
 //!   stored (FR.23); a `SecurityProfile` below the one in use is `Rejected` with
 //!   `NoSecurityDowngrade` (FR.35). A slot is checked when it enters the priority list.
 
-use super::{
-    NetworkSlot, PRIORITY, SLOTS, identity_problem, parse_priority, password_problem,
-    url_has_credentials,
-};
+use super::{NetworkSlot, PRIORITY, SLOTS, identity_problem, parse_priority, url_has_credentials};
 use crate::ocpp::Protocol;
 use crate::ocpp::v2::messages::{
     ComponentCriterion, ComponentVariable, DataType, GetVariableData, GetVariableResult,
@@ -24,7 +22,9 @@ use crate::ocpp::v2::messages::{
     SetVariableStatus, VariableAttribute, VariableCharacteristics,
 };
 use crate::ocpp::v2::types::{AttributeType, Component, StatusInfo, Variable};
+use crate::ocpp::v2::{MAX_PASSWORD_CHARS, MIN_PASSWORD_CHARS};
 use crate::station2::actor::Station2Actor;
+use crate::station2::device_model::check_basic_auth_password;
 use crate::station2::handlers::device_model::answer_set;
 
 /// The component of the slots (OCPP 2.1).
@@ -88,7 +88,8 @@ const VARS: [NetVar; 10] = [
     },
     NetVar {
         mutability: Mutability::WriteOnly,
-        max: Some(64),
+        min: Some(MIN_PASSWORD_CHARS),
+        max: Some(MAX_PASSWORD_CHARS),
         ..var("BasicAuthPassword", DataType::String)
     },
     NetVar {
@@ -187,10 +188,10 @@ fn check(spec: &NetVar, text: &str) -> Result<(), Refusal> {
     }
 }
 
-/// Whether `new` keeps the order of `old` and only drops entries.
-fn only_removes(old: &[u8], new: &[u8]) -> bool {
-    let mut rest = old.iter();
-    new.iter().all(|slot| rest.any(|entry| entry == slot))
+/// Whether `list` contains all `slots` in order, with gaps allowed.
+fn contains_in_order(list: &[u8], slots: &[u8]) -> bool {
+    let mut rest = list.iter();
+    slots.iter().all(|slot| rest.any(|entry| entry == slot))
 }
 
 fn status_info(reason: &str, info: String) -> StatusInfo {
@@ -306,6 +307,12 @@ impl Station2Actor {
         if spec.mutability == Mutability::ReadOnly {
             return Err(("ReadOnly", "the variable is read-only".to_owned()));
         }
+        if spec.name == "BasicAuthPassword" {
+            check_basic_auth_password(text)?;
+            self.network_materialize(slot);
+            self.network_store_password(slot, Some(text.to_owned()));
+            return Ok(());
+        }
         check(spec, text)?;
         if spec.name == "SecurityProfile"
             && text
@@ -319,14 +326,6 @@ impl Station2Actor {
                     self.state.security_profile
                 ),
             ));
-        }
-        if spec.name == "BasicAuthPassword" {
-            if let Some(problem) = password_problem(text) {
-                return Err(("ValueOutOfRange", problem.to_owned()));
-            }
-            self.network_materialize(slot);
-            self.network_store_password(slot, Some(text.to_owned()));
-            return Ok(());
         }
         if spec.name == "Identity"
             && !text.is_empty()
@@ -358,7 +357,7 @@ impl Station2Actor {
         Ok(())
     }
 
-    /// `SetVariables` of `NetworkConfigurationPriority` (B09.FR.20, B10.FR.01/02, A05.FR.10).
+    /// `SetVariables` of `NetworkConfigurationPriority` (B09.FR.20/33/34, B10.FR.01/02, A05.FR.10).
     fn network_set_priority_variable(&mut self, data: &SetVariableData) -> SetVariableResult {
         let old = self.network_priority();
         let new = parse_priority(&data.attribute_value);
@@ -379,7 +378,9 @@ impl Station2Actor {
         let (mut result, applied) = answer_set(&mut self.dm, data);
         if applied.is_some() {
             self.mark_dirty();
-            if !only_removes(&old, &self.network_priority()) {
+            let removal = contains_in_order(&old, &new);
+            let addition = self.protocol() == Protocol::V21 && contains_in_order(&new, &old);
+            if !removal && !addition {
                 result.attribute_status = SetVariableStatus::RebootRequired;
             }
         }
@@ -394,6 +395,12 @@ impl Station2Actor {
                 format!("network profile {slot} is not configured"),
             ));
         }
+        let invalid = |problem| {
+            (
+                "InvalidNetworkConf",
+                format!("network profile {slot}: {problem}"),
+            )
+        };
         if let Some(data) = self.network_written(slot)
             && let Some(problem) = self.network_slot_problem(data).or_else(|| {
                 let own = self
@@ -404,12 +411,13 @@ impl Station2Actor {
                 self.network_password_problem(data.security_profile, own)
             })
         {
-            return Some((
-                "InvalidNetworkConf",
-                format!("network profile {slot}: {problem}"),
-            ));
+            return Some(invalid(problem));
         }
+        // The command line slot can also upgrade the current connection.
         let profile = self.network_slot_view(slot).security_profile;
+        if let Some(problem) = self.network_certificate_problem(profile) {
+            return Some(invalid(problem));
+        }
         (profile < self.state.security_profile).then(|| {
             (
                 "NoSecurityDowngrade",
@@ -520,12 +528,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn removing_entries_keeps_the_order() {
-        assert!(only_removes(&[1, 0], &[1]));
-        assert!(only_removes(&[1, 0], &[0]));
-        assert!(only_removes(&[0], &[0]));
-        assert!(!only_removes(&[0, 1], &[1, 0]));
-        assert!(!only_removes(&[0], &[1, 0]));
+    fn slots_can_have_gaps_but_must_stay_in_order() {
+        assert!(contains_in_order(&[1, 0], &[1]));
+        assert!(contains_in_order(&[1, 0], &[0]));
+        assert!(contains_in_order(&[0, 1, 2], &[0, 2]));
+        assert!(contains_in_order(&[0], &[0]));
+        assert!(!contains_in_order(&[0, 1], &[1, 0]));
+        assert!(!contains_in_order(&[0], &[1, 0]));
     }
 
     #[test]

@@ -14,24 +14,73 @@
 
 use std::fmt;
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use rustls::client::WebPkiServerVerifier;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
+use rustls::pki_types::{
+    CertificateDer, PrivateKeyDer, ServerName, SubjectPublicKeyInfoDer, UnixTime,
+};
+use rustls::sign::{CertifiedKey, Signer, SigningKey, SingleCertAndKey};
 use rustls::{
     CertificateError, ClientConfig, DigitallySignedStruct, OtherError, RootCertStore,
-    SignatureScheme,
+    SignatureAlgorithm, SignatureScheme,
 };
 use url::Url;
 
-use super::ConnectError;
+use super::{ClientCertificate, ConnectError};
 use crate::config::TlsConfig;
 
 /// Builds the rustls client configuration for `tls`, reading the PEM files now.
 pub(super) async fn client_config(tls: &TlsConfig) -> Result<Arc<ClientConfig>, ConnectError> {
+    connection_config(tls, None).await
+}
+
+/// A server may finish the handshake without requesting the configured certificate.
+/// Record the leaf only after its key signs CertificateVerify on this connection.
+#[derive(Debug)]
+struct ClientAuth<T> {
+    inner: T,
+    leaf: ClientCertificate,
+    signed: Arc<OnceLock<ClientCertificate>>,
+}
+
+impl SigningKey for ClientAuth<Arc<dyn SigningKey>> {
+    fn choose_scheme(&self, offered: &[SignatureScheme]) -> Option<Box<dyn Signer>> {
+        Some(Box::new(ClientAuth {
+            inner: self.inner.choose_scheme(offered)?,
+            leaf: self.leaf,
+            signed: Arc::clone(&self.signed),
+        }))
+    }
+
+    fn public_key(&self) -> Option<SubjectPublicKeyInfoDer<'_>> {
+        self.inner.public_key()
+    }
+
+    fn algorithm(&self) -> SignatureAlgorithm {
+        self.inner.algorithm()
+    }
+}
+
+impl Signer for ClientAuth<Box<dyn Signer>> {
+    fn sign(&self, message: &[u8]) -> Result<Vec<u8>, rustls::Error> {
+        let signature = self.inner.sign(message)?;
+        let _ = self.signed.set(self.leaf);
+        Ok(signature)
+    }
+
+    fn scheme(&self) -> SignatureScheme {
+        self.inner.scheme()
+    }
+}
+
+pub(super) async fn connection_config(
+    tls: &TlsConfig,
+    signed: Option<Arc<OnceLock<ClientCertificate>>>,
+) -> Result<Arc<ClientConfig>, ConnectError> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let builder = ClientConfig::builder_with_provider(Arc::clone(&provider))
         .with_safe_default_protocol_versions()
@@ -60,9 +109,22 @@ pub(super) async fn client_config(tls: &TlsConfig) -> Result<Arc<ClientConfig>, 
     };
 
     let config = match client_identity(tls).await? {
-        Some((chain, key)) => builder
-            .with_client_auth_cert(chain, key)
-            .map_err(|e| ConnectError::Tls(format!("client certificate rejected: {e}")))?,
+        Some((chain, key)) => {
+            // Use the same key checks and certificate resolver as with_client_auth_cert.
+            let mut identity = CertifiedKey::from_der(chain, key, &provider)
+                .map_err(|e| ConnectError::Tls(format!("client certificate rejected: {e}")))?;
+            if !tls.skip_verify
+                && let Some(signed) = signed
+                && let Some(leaf) = identity.cert.first()
+            {
+                identity.key = Arc::new(ClientAuth {
+                    inner: identity.key,
+                    leaf: ClientCertificate::from_der(leaf),
+                    signed,
+                });
+            }
+            builder.with_client_cert_resolver(Arc::new(SingleCertAndKey::from(identity)))
+        }
         None => builder.with_no_client_auth(),
     };
     Ok(Arc::new(config))

@@ -12,6 +12,8 @@
 //! adds no limit. At most [`CACHE_LIMIT`] entries are kept: entries that are not `Accepted`
 //! go first, then the oldest (C10.FR.07).
 
+mod master_pass;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -77,6 +79,7 @@ pub struct AuthCachePersist {
 pub(crate) struct AuthState {
     /// Cache entries, oldest first.
     cache: Vec<(String, CacheEntry)>,
+    master_pass: master_pass::Selection,
     /// When the reset stops waiting for its transaction events to be delivered.
     /// Uses monotonic time because the station clock may be a manual one.
     pub(super) reset_deadline: Option<Instant>,
@@ -386,12 +389,24 @@ impl Station2Actor {
         });
     }
 
-    /// The decision for the answer of an `Authorize` CALL; a failed CALL counts as offline.
+    /// A restart cancels unanswered requests. An ordinary disconnect can still use
+    /// offline authorization.
+    fn authorization_interrupted(&self) -> bool {
+        self.state.powered_off || self.auth.reset_prepared
+    }
+
+    /// The decision for an `Authorize` CALL.
     pub(super) fn decision_from_answer(
         &mut self,
         token: &IdTokenRef,
         result: Result<AuthorizeResponse, CallError>,
     ) -> AuthDecision {
+        if self.authorization_interrupted() {
+            return AuthDecision::Rejected {
+                status: "Unknown".to_owned(),
+                info: None,
+            };
+        }
         match result {
             Ok(response) => {
                 self.iso_note_allowed(token, response.allowed_energy_transfer.as_deref());
@@ -600,6 +615,7 @@ impl Station2Actor {
         reply: Reply2,
     ) {
         let token = IdTokenRef::new(id_token, token_type);
+        self.cancel_master_pass();
         if self.present_unlock_token(evse, &token) {
             let _ = reply.send(Ok(Outcome2::Done));
             return;
@@ -654,6 +670,11 @@ impl Station2Actor {
         }
         let presented = token.clone();
         self.authorize(token, move |actor, decision| {
+            // Even a rejected master pass can match the token that started the transaction.
+            if actor.authorization_interrupted() {
+                let _ = reply.send(Err(StationError::NotConnected));
+                return;
+            }
             if actor.is_master_pass(&presented, &decision) {
                 actor.stop_all_by_master_pass(&presented);
                 // The requester may have gone away; nothing to do about that.
@@ -836,6 +857,10 @@ impl Station2Actor {
         decision: AuthDecision,
         reply: Reply2,
     ) {
+        if self.authorization_interrupted() {
+            let _ = reply.send(Err(StationError::NotConnected));
+            return;
+        }
         let (accepted, status, info, tariff) = match decision {
             AuthDecision::Accepted(info, tariff) => (true, ACCEPTED.to_owned(), info, tariff),
             AuthDecision::Rejected { status, info } => {

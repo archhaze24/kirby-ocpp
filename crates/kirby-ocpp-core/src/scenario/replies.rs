@@ -1,4 +1,5 @@
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -13,7 +14,13 @@ use crate::station::{Direction, FrameRecord};
 
 #[derive(Default)]
 pub(super) struct Replies {
+    /// Ordinal in the same event stream as the CALL queue.
+    pub(super) position: u64,
+    last_call: Option<(u64, String)>,
+    pub(super) matched_through: Option<u64>,
     wanted: HashMap<String, Wanted>,
+    track_boot: bool,
+    answered_boot: Option<Arc<str>>,
     pending: VecDeque<Sent>,
     pending_bytes: usize,
     answers: VecDeque<(Answer, usize)>,
@@ -24,12 +31,16 @@ pub(super) struct Replies {
 
 #[derive(Default)]
 struct Wanted {
+    command: bool,
     request: bool,
     result: bool,
 }
 
 struct Sent {
+    position: u64,
+    direction: Direction,
     id: String,
+    boot: Option<Arc<str>>,
     call: String,
     at: DateTime<Utc>,
     request: Option<Value>,
@@ -37,7 +48,11 @@ struct Sent {
 }
 
 struct Answer {
+    request_position: u64,
+    position: u64,
+    direction: Direction,
     call: String,
+    boot: Option<Arc<str>>,
     elapsed: Duration,
     request: Option<Value>,
     body: Body,
@@ -60,14 +75,17 @@ impl Replies {
     pub(super) fn new(scenario: &Scenario) -> Self {
         let mut replies = Self::default();
         for flat in scenario.expanded_steps() {
+            replies.track_boot |= flat.step.action.selects_current_boot();
             if let Action::ExpectReply {
                 call,
                 request,
                 matches,
+                for_last_call,
                 ..
             } = &flat.step.action
             {
                 let wanted = replies.wanted.entry(call.clone()).or_default();
+                wanted.command |= *for_last_call;
                 wanted.request |= request.is_some();
                 wanted.result |= matches.is_some();
             }
@@ -75,7 +93,18 @@ impl Replies {
         replies
     }
 
+    pub(super) fn remember_call(&mut self, position: u64, record: &FrameRecord) {
+        self.last_call = match (
+            record.frame.get(0).and_then(Value::as_u64),
+            record.frame.get(2).and_then(Value::as_str),
+        ) {
+            (Some(2), Some(call)) => Some((position, call.to_owned())),
+            _ => None,
+        };
+    }
+
     pub(super) fn record(&mut self, frame: &FrameRecord, protocol: Protocol) {
+        self.position = self.position.saturating_add(1);
         if self.wanted.is_empty() {
             return;
         }
@@ -83,10 +112,11 @@ impl Replies {
             return;
         };
         let kind = frame.frame.get(0).and_then(Value::as_u64);
-        match (frame.direction, kind) {
-            (Direction::Out, Some(2)) => {
+        match kind {
+            Some(2) => {
                 if let Some(call) = frame.frame.get(2).and_then(Value::as_str)
                     && let Some(wanted) = self.wanted.get(call)
+                    && (frame.direction == Direction::Out || wanted.command)
                 {
                     let request = if wanted.request {
                         frame.frame.get(3).cloned()
@@ -95,8 +125,17 @@ impl Replies {
                     };
                     let request_bytes = request.as_ref().map_or(0, |p| p.to_string().len());
                     self.pending_bytes += request_bytes;
+                    // Tag the request at send time. An earlier status can arrive late.
+                    let boot = if self.track_boot && call == "BootNotification" {
+                        Some(Arc::from(id))
+                    } else {
+                        self.answered_boot.clone()
+                    };
                     self.pending.push_back(Sent {
+                        position: self.position,
+                        direction: frame.direction,
                         id: id.to_owned(),
+                        boot,
                         call: call.to_owned(),
                         at: frame.ts,
                         request,
@@ -112,7 +151,13 @@ impl Replies {
                     }
                 }
             }
-            (Direction::In, Some(3 | 4)) => {
+            Some(3 | 4) => {
+                if frame.direction == Direction::In
+                    && self.track_boot
+                    && frame.action.as_deref() == Some("BootNotification")
+                {
+                    self.answered_boot = Some(Arc::from(id));
+                }
                 self.record_answer(frame, protocol, id, kind == Some(3));
             }
             _ => {}
@@ -120,7 +165,11 @@ impl Replies {
     }
 
     fn record_answer(&mut self, frame: &FrameRecord, protocol: Protocol, id: &str, result: bool) {
-        let Some(index) = self.pending.iter().rposition(|sent| sent.id == id) else {
+        let Some(index) = self
+            .pending
+            .iter()
+            .rposition(|sent| sent.id == id && sent.direction != frame.direction)
+        else {
             return;
         };
         let Some(sent) = self.pending.remove(index) else {
@@ -169,7 +218,11 @@ impl Replies {
             }
         };
         let answer = Answer {
+            position: self.position,
+            request_position: sent.position,
+            direction: sent.direction,
             call: sent.call,
+            boot: sent.boot,
             elapsed: (frame.ts - sent.at).to_std().unwrap_or_default(),
             request: sent.request,
             body,
@@ -203,7 +256,10 @@ impl Replies {
         let mut index = 0;
         let mut consumed = 0;
         self.answers.retain(|(answer, bytes)| {
-            let remove = index <= through && answer.call == call && answer.matches_request(request);
+            let remove = index <= through
+                && answer.direction == Direction::Out
+                && answer.call == call
+                && answer.matches_request(request);
             index += 1;
             if remove {
                 self.bytes -= bytes;
@@ -214,16 +270,27 @@ impl Replies {
         self.loss_at = self.loss_at.map(|at| at.saturating_sub(consumed));
     }
 
+    fn consume_one(&mut self, index: usize) {
+        if let Some((answer, size)) = self.answers.remove(index) {
+            self.last_call = None;
+            self.matched_through = Some(answer.position);
+            self.bytes -= size;
+            self.loss_at = self.loss_at.map(|at| at.saturating_sub(1));
+        }
+    }
+
     /// Returns a verdict when the first match, a gap in observations, or the deadline
     /// determines the result. Evidence is collected only for a failure.
     pub(super) fn verdict(
         &mut self,
         step: &Action,
+        boot: Option<&str>,
         expired: bool,
         evidence: &mut super::runner::Evidence,
     ) -> Option<Result<(), String>> {
         let Action::ExpectReply {
             call,
+            for_last_call,
             request,
             matches,
             error,
@@ -234,8 +301,28 @@ impl Replies {
         else {
             return None;
         };
-        let found = self.answers.iter().position(|(answer, _)| {
+        let selected = if *for_last_call {
+            let Some((position, name)) = self.last_call.as_ref() else {
+                return Some(Err(format!(
+                    "no preceding CALL matched for the {call} reply"
+                )));
+            };
+            if name != call {
+                return Some(Err(format!("the last matched CALL was not {call}")));
+            }
+            Some(*position)
+        } else {
+            None
+        };
+        let in_scope = |answer: &Answer| {
             answer.call == *call
+                && selected.map_or(answer.direction == Direction::Out, |seq| {
+                    answer.request_position == seq
+                })
+                && boot.is_none_or(|id| answer.boot.as_deref() == Some(id))
+        };
+        let found = self.answers.iter().position(|(answer, _)| {
+            in_scope(answer)
                 && request
                     .as_ref()
                     .is_none_or(|request| answer.matches_request(request))
@@ -250,15 +337,17 @@ impl Replies {
             .iter()
             .rev()
             .map(|(answer, _)| answer)
-            .find(|answer| answer.call == *call);
+            .find(|answer| in_scope(answer));
         let (reason, answer) =
             if let Some(index) = found.filter(|&i| self.loss_at.is_none_or(|at| i < at)) {
                 let (answer, _) = &self.answers[index];
                 let failure = answer.failure(*within_ms);
                 if let Some(reason) = failure {
-                    (reason, last)
+                    (reason, Some(answer))
                 } else {
-                    if let Some(request) = request {
+                    if *for_last_call {
+                        self.consume_one(index);
+                    } else if let Some(request) = request {
                         self.consume_matching_requests(index, call, request);
                     } else {
                         self.consume(index + 1);
@@ -274,6 +363,14 @@ impl Replies {
                     ),
                     last,
                 )
+            } else if *for_last_call && let Some(answer) = last {
+                (
+                    format!(
+                        "the reply to the matched {call} did not match: {}",
+                        answer.body.summary()
+                    ),
+                    Some(answer),
+                )
             } else if expired {
                 let reason = match last {
                     Some(answer) => format!(
@@ -286,6 +383,27 @@ impl Replies {
             } else {
                 return None;
             };
+        Self::failure_evidence(step, answer, evidence);
+        Some(Err(reason))
+    }
+
+    fn failure_evidence(
+        step: &Action,
+        answer: Option<&Answer>,
+        evidence: &mut super::runner::Evidence,
+    ) {
+        let Action::ExpectReply {
+            call,
+            matches,
+            request,
+            error,
+            error_code,
+            within_ms,
+            ..
+        } = step
+        else {
+            return;
+        };
         let mut expected = serde_json::Map::new();
         if let Some(pattern) = matches {
             expected.insert("match".to_owned(), redacted(pattern));
@@ -305,7 +423,6 @@ impl Replies {
         evidence.action = Some(call.clone());
         evidence.expected = Some(Value::Object(expected));
         evidence.actual = answer.map(|answer| answer.body.actual());
-        Some(Err(reason))
     }
 }
 
@@ -390,5 +507,64 @@ impl Body {
                 "error": {"code": code, "description": description}
             })),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scenario::runner::Evidence;
+
+    fn heartbeat_failure(first: &Value, delay_ms: i64) -> (String, String) {
+        let scenario = Scenario::from_toml(
+            r#"name = "two replies"
+[[steps]]
+action = "expect_reply"
+call = "Heartbeat"
+within_ms = 50
+"#,
+        )
+        .unwrap();
+        let mut replies = Replies::new(&scenario);
+        let later = json!({"currentTime": "2026-01-01T00:00:01Z"});
+        for (ms, id, direction, frame) in [
+            (0, "a", Direction::Out, json!([2, "a", "Heartbeat", {}])),
+            (delay_ms, "a", Direction::In, json!([3, "a", first])),
+            (100, "b", Direction::Out, json!([2, "b", "Heartbeat", {}])),
+            (101, "b", Direction::In, json!([3, "b", later])),
+        ] {
+            replies.record(
+                &FrameRecord {
+                    ts: DateTime::from_timestamp_millis(ms).unwrap(),
+                    direction,
+                    msg_id: Some(id.to_owned()),
+                    action: Some("Heartbeat".to_owned()),
+                    frame,
+                },
+                Protocol::V16,
+            );
+        }
+        let mut evidence = Evidence::default();
+        let reason = replies
+            .verdict(&scenario.steps[0].action, None, false, &mut evidence)
+            .unwrap()
+            .unwrap_err();
+        (reason, evidence.actual.unwrap())
+    }
+
+    #[test]
+    fn a_late_reply_is_its_own_failure_evidence() {
+        let first = json!({"currentTime": "2026-01-01T00:00:00Z"});
+        let (reason, actual) = heartbeat_failure(&first, 75);
+        assert!(reason.contains("took 75 ms"), "{reason}");
+        assert_eq!(actual, json!({"result": first}).to_string());
+    }
+
+    #[test]
+    fn a_schema_failure_shows_the_invalid_reply() {
+        let first = json!({});
+        let (reason, actual) = heartbeat_failure(&first, 1);
+        assert!(reason.contains("violates its response schema"), "{reason}");
+        assert_eq!(actual, json!({"result": first}).to_string());
     }
 }

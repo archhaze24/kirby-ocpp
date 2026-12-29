@@ -1088,6 +1088,40 @@ fn conversion_2_x_maps_recorded_commands() {
 }
 
 #[test]
+fn conversion_preserves_master_pass_choices_limits_and_power_cycles() {
+    let body = [
+        cmd(json!({"command": "set_transaction_limit", "evse": 1,
+            "limit": {"max_energy_wh": null, "max_cost": 2.50, "max_time_s": 900}})),
+        cmd(json!({"command": "power_off"})),
+        cmd(json!({"command": "power_on"})),
+        cmd(
+            json!({"command": "present_master_pass", "id_token": "TOKEN", "token_type": "ISO14443"}),
+        ),
+        cmd(json!({"command": "select_master_pass", "evse": 0})),
+        cmd(json!({"command": "select_master_pass", "evse": null})),
+    ];
+    let converted = to_scenario(&lines("emulator", "2.1", &body)).unwrap();
+    let scenario = Scenario::from_toml(&converted.toml).unwrap();
+    let expected = Scenario::from_toml(
+        r#"
+name = "x"
+ocpp_version = "2.1"
+steps = [
+    { action = "set_transaction_limit", evse = 1, max_cost = 2.5, max_time_s = 900 },
+    { action = "power_off" },
+    { action = "power_on" },
+    { action = "present_master_pass", id_token = "TOKEN", type = "ISO14443" },
+    { action = "select_master_pass", evse = 0 },
+    { action = "select_master_pass" },
+]
+"#,
+    )
+    .unwrap();
+    assert_eq!(scenario.steps, expected.steps);
+    assert_eq!(converted.warnings, Vec::<String>::new());
+}
+
+#[test]
 fn conversion_2_1_maps_der_alarms_and_event_streams() {
     let body = [
         cmd(json!({"command": "der_alarm", "control_type": "FreqDroop",

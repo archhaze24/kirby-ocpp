@@ -14,7 +14,7 @@ use super::app::{App2, ConfirmAction2, Mode2};
 use super::{browser, panes};
 use crate::app::{Focus, NoticeLevel};
 use crate::help::{HelpSection, row};
-use crate::text::{sanitize, truncate, truncate_middle, width};
+use crate::text::{sanitize, truncate, width};
 use crate::theme::{Level, level_mark};
 use crate::ui::overlays::{self, PendingRow, help_everywhere, tab_rows};
 use crate::ui::{MIN_SIZE, WIDE, chip, dim, hint_line, hint_line_pinned, too_small};
@@ -47,7 +47,7 @@ pub(crate) fn draw_in(f: &mut Frame<'_>, app: &App2, area: Rect) {
 }
 
 fn draw_body(f: &mut Frame<'_>, app: &App2, area: Rect) {
-    if app.zoom {
+    if app.zoom || area.height < crate::ui::MIN_STACK_HEIGHT {
         match app.focus {
             Focus::Connectors => panes::evses(f, app, area),
             Focus::Details => panes::details(f, app, area),
@@ -99,8 +99,13 @@ fn draw_body(f: &mut Frame<'_>, app: &App2, area: Rect) {
 fn draw_header(f: &mut Frame<'_>, app: &App2, area: Rect) {
     let s = &app.snapshot;
     let w = usize::from(area.width);
-    let (conn_text, conn_color) = panes::connection_text(s.connection);
+    let (conn_text, conn_color) = if s.powered_off {
+        ("Power off".to_owned(), Color::Yellow)
+    } else {
+        panes::connection_text(s.connection)
+    };
     let (reg_text, reg_color) = match s.registration {
+        _ if s.powered_off => ("1 P to restart".to_owned(), Color::Yellow),
         Some(r) if s.booted() => (r.as_str().to_owned(), Color::Green),
         Some(r) => (r.as_str().to_owned(), Color::Yellow),
         None => ("not booted".to_owned(), crate::theme::SECONDARY),
@@ -145,20 +150,7 @@ fn draw_header(f: &mut Frame<'_>, app: &App2, area: Rect) {
             chips.push(c);
         }
     }
-    let chips_w: usize = chips.iter().map(|c| c.width() + 1).sum();
-    // A long id gives way (middle cut) so the connection state always stays visible.
-    let id_room = w.saturating_sub(chips_w + 2).max(8);
-    let mut spans = vec![Span::styled(
-        format!(
-            " {} ",
-            truncate_middle(&sanitize(&s.charge_point_id), id_room)
-        ),
-        Style::new().add_modifier(Modifier::BOLD),
-    )];
-    for c in chips {
-        spans.push(c);
-        spans.push(Span::raw(" "));
-    }
+    let mut spans = crate::ui::station_status(&s.charge_point_id, chips, w);
     let used: usize = spans.iter().map(Span::width).sum();
     if w > used + 4 {
         spans.push(Span::styled(
@@ -169,19 +161,23 @@ fn draw_header(f: &mut Frame<'_>, app: &App2, area: Rect) {
     let evse_line = match app.selected_evse() {
         Some(e) => {
             let status = e.connectors.first().map_or("-", |c| c.status.as_str());
-            let tx = e.transaction.as_ref().map_or_else(
-                || "no transaction".to_owned(),
-                |t| {
-                    format!(
-                        "tx {}",
-                        sanitize(&t.transaction_id)
-                            .chars()
-                            .take(8)
-                            .collect::<String>()
-                    )
-                },
-            );
-            format!(" EVSE {} | {status} | {tx} | {} Wh", e.id, e.meter_wh)
+            if e.transaction.is_none() && app.ev_waits.at(e.id).is_some() {
+                format!(" EVSE {} | EV wait | {status} | {} Wh", e.id, e.meter_wh)
+            } else {
+                let tx = e.transaction.as_ref().map_or_else(
+                    || "no transaction".to_owned(),
+                    |t| {
+                        format!(
+                            "tx {}",
+                            sanitize(&t.transaction_id)
+                                .chars()
+                                .take(8)
+                                .collect::<String>()
+                        )
+                    },
+                );
+                format!(" EVSE {} | {status} | {tx} | {} Wh", e.id, e.meter_wh)
+            }
         }
         None => " no EVSE".to_owned(),
     };
@@ -199,6 +195,11 @@ fn tab_line(app: &App2, w: usize) -> Line<'static> {
         .fg(Color::Black)
         .bg(Color::Cyan)
         .add_modifier(Modifier::BOLD);
+    if let Some(line) =
+        crate::ui::compact_tabs(w, Tab2::ALL.len(), app.tab.index(), app.tab.title(), active)
+    {
+        return line;
+    }
     let spans: Vec<Span<'static>> = Tab2::ALL
         .iter()
         .flat_map(|t| {
@@ -322,6 +323,9 @@ fn hints(app: &App2) -> Vec<(&'static str, &'static str)> {
             ("Tab", "next field"),
             ("←→", "choose/move"),
         ],
+        Mode2::Choice(c) if super::forms::is_master_choice(c) => {
+            vec![("Enter", "stop"), ("Esc", "cancel"), ("↑↓", "move")]
+        }
         Mode2::Choice(_) => vec![("Enter", "select"), ("Esc", "cancel"), ("↑↓", "move")],
         Mode2::Help(_) => vec![("←→", "section"), ("↑↓", "scroll"), ("Esc", "close")],
         Mode2::Detail(_) => vec![("Esc", "close"), ("↑↓", "scroll"), ("c", "copy")],

@@ -62,7 +62,7 @@ fn invalid_patterns_and_reply_steps_are_load_errors() {
             (r#"{ a = { "$exists" = 1 } }"#, "`$exists` needs a boolean"),
             (
                 r#"{ "$foo" = 1 }"#,
-                "unknown match operator `$foo` (supported: $exists, $type, $gt, $gte, $lt, $lte, $in, $ne, $datetime, $contains, $size, $every, $or)",
+                "unknown match operator `$foo` (supported: $exists, $type, $gt, $gte, $lt, $lte, $in, $ne, $datetime, $contains, $size, $integer, $every, $or)",
             ),
             (
                 r#"{ "$gt" = 1, a = 1 }"#,
@@ -563,6 +563,7 @@ async fn reply_request_pattern_selects_status_notification_v201() {
 async fn reply_numeric_operand_placeholders_are_validated_after_substitution() {
     let mut rig = Rig::start().await;
     rig.connect_booted().await;
+    let invalid_operand = Some("`$gt` needs a number or an RFC 3339 timestamp");
     for (interval, operand, reason) in [
         (6, "5", None),
         (
@@ -570,8 +571,8 @@ async fn reply_numeric_operand_placeholders_are_validated_after_substitution() {
             "5",
             Some("no answer to BootNotification matched within 100 ms"),
         ),
-        (6, r#""5""#, Some("`$gt` needs a number")),
-        (6, r#""${other}""#, Some("`$gt` needs a number")),
+        (6, r#""5""#, invalid_operand),
+        (6, r#""${other}""#, invalid_operand),
     ] {
         rig.csms.respond("BootNotification", move |_| {
             Reply::Result(json!({

@@ -81,7 +81,7 @@ impl Station2Actor {
         }
     }
 
-    fn log_withdrawn<'a>(&self, commands: impl IntoIterator<Item = &'a Command2>) {
+    pub(super) fn log_withdrawn<'a>(&self, commands: impl IntoIterator<Item = &'a Command2>) {
         for command in commands {
             self.log(
                 LogLevel::Info,
@@ -98,6 +98,7 @@ impl Station2Actor {
         match command {
             Command2::Connect => self.cmd_connect(reply),
             Command2::Disconnect => self.cmd_disconnect(reply),
+            Command2::CheckSubprotocol => self.cmd_check_subprotocol(reply),
             Command2::Reconnect => self.cmd_reconnect(reply),
             Command2::Boot => self.cmd_boot(reply),
             Command2::Heartbeat => self.cmd_heartbeat(reply),
@@ -105,33 +106,20 @@ impl Station2Actor {
                 let result = self.cancel_call(&action).map(|()| Outcome2::Done);
                 let _ = reply.send(result);
             }
-            Command2::PlugIn { .. }
-            | Command2::Unplug { .. }
-            | Command2::PlugLoose { .. }
-            | Command2::UnplugStation { .. }
-            | Command2::SetEvReady { .. }
-                if self.swap_refuses_cable().is_err() =>
-            {
-                let _ = reply.send(self.swap_refuses_cable().map(|()| Outcome2::Done));
-            }
-            Command2::PlugIn { evse } => self.cmd_plug_in(evse, reply),
-            Command2::Unplug { evse } => self.cmd_unplug(evse, reply),
-            Command2::SetEvReady { evse, ready } => {
-                let _ = reply.send(self.set_ev_ready(evse, ready).map(|()| Outcome2::Done));
-            }
-            Command2::PlugLoose { evse } => {
-                let _ = reply.send(self.plug_loose(evse).map(|()| Outcome2::Done));
-            }
-            Command2::UnplugStation { evse } => {
-                let _ = reply.send(self.unplug_station(evse).map(|()| Outcome2::Done));
-            }
-            Command2::Park { evse } => self.cmd_park(evse, true, reply),
-            Command2::Unpark { evse } => self.cmd_park(evse, false, reply),
             Command2::PresentToken {
                 evse,
                 id_token,
                 token_type,
             } => self.cmd_present_token(evse, id_token, token_type, reply),
+            Command2::PresentMasterPass {
+                id_token,
+                token_type,
+            } => {
+                self.present_master_pass(id_token, token_type, reply);
+            }
+            Command2::SelectMasterPass { evse } => {
+                let _ = reply.send(self.select_master_pass(evse).map(|()| Outcome2::Done));
+            }
             Command2::Authorize {
                 id_token,
                 token_type,
@@ -194,6 +182,47 @@ impl Station2Actor {
             Command2::Shutdown => {
                 let _ = reply.send(Ok(Outcome2::Done));
             }
+            other => self.execute_hardware(other, reply),
+        }
+    }
+
+    /// The physical controls of the simulated station.
+    fn execute_hardware(&mut self, command: Command2, reply: Reply2) {
+        match command {
+            // The actor loop handles power loss and waits for power to return.
+            Command2::PowerOff | Command2::PowerOn => {
+                let reason = if self.protocol() == crate::ocpp::Protocol::V21 {
+                    "the station is already on"
+                } else {
+                    "power interruptions require OCPP 2.1"
+                };
+                let _ = reply.send(Err(crate::error::StationError::InvalidState {
+                    connector: None,
+                    reason: reason.into(),
+                }));
+            }
+            Command2::PlugIn { .. }
+            | Command2::Unplug { .. }
+            | Command2::PlugLoose { .. }
+            | Command2::UnplugStation { .. }
+            | Command2::SetEvReady { .. }
+                if self.swap_refuses_cable().is_err() =>
+            {
+                let _ = reply.send(self.swap_refuses_cable().map(|()| Outcome2::Done));
+            }
+            Command2::PlugIn { evse } => self.cmd_plug_in(evse, reply),
+            Command2::Unplug { evse } => self.cmd_unplug(evse, reply),
+            Command2::SetEvReady { evse, ready } => {
+                let _ = reply.send(self.set_ev_ready(evse, ready).map(|()| Outcome2::Done));
+            }
+            Command2::PlugLoose { evse } => {
+                let _ = reply.send(self.plug_loose(evse).map(|()| Outcome2::Done));
+            }
+            Command2::UnplugStation { evse } => {
+                let _ = reply.send(self.unplug_station(evse).map(|()| Outcome2::Done));
+            }
+            Command2::Park { evse } => self.cmd_park(evse, true, reply),
+            Command2::Unpark { evse } => self.cmd_park(evse, false, reply),
             other => self.execute_device(other, reply),
         }
     }

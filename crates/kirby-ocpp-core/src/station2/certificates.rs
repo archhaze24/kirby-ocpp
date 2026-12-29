@@ -22,6 +22,7 @@
 //! The inbound CALLs (`CertificateSigned`, `InstallCertificate`, `DeleteCertificate`,
 //! `GetInstalledCertificateIds`) are in `handlers::certificates`.
 
+mod activation;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 mod signing;
@@ -213,8 +214,8 @@ pub(crate) struct CertState {
     presented: Presented,
     /// Security events already raised in the current series of failed attempts.
     failure_series: HashSet<&'static str>,
-    /// End of the validity of the `--tls-cert` certificate, read at start.
-    cli_certificate_not_after: Option<DateTime<Utc>>,
+    /// Public certificate lifetimes from the TLS configuration at startup.
+    configured: activation::ConfiguredCertificates,
     /// A charging station certificate request gave up or was refused: the expiry check
     /// starts no new one until a trigger, a command or a new certificate (A02.FR.19,
     /// A03.FR.19; runtime only).
@@ -232,7 +233,7 @@ impl Default for CertState {
             rotation: Rotation::default(),
             presented: Presented::None,
             failure_series: HashSet::new(),
-            cli_certificate_not_after: None,
+            configured: activation::ConfiguredCertificates::default(),
             renewal_on_hold: false,
         }
     }
@@ -305,7 +306,7 @@ impl Station2Actor {
     /// Called once at start, after the state was restored: the `--tls-cert` expiry, the next
     /// `requestId` and the snapshot rows.
     pub(super) fn init_certificates(&mut self) {
-        self.certs.cli_certificate_not_after = self.read_cli_certificate_not_after();
+        self.certs.configured = activation::ConfiguredCertificates::load(&self.config.tls);
         let highest = self
             .certs
             .keys
@@ -316,19 +317,6 @@ impl Station2Actor {
             .unwrap_or(0);
         self.certs.next_request_id = highest.saturating_add(1).max(1);
         self.sync_certificate_views();
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn read_cli_certificate_not_after(&self) -> Option<DateTime<Utc>> {
-        let path = self.config.tls.cert_file.as_ref()?;
-        let text = std::fs::read_to_string(path).ok()?;
-        leaf_not_after(&text)
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    #[allow(clippy::unused_self, reason = "same signature as the native reader")]
-    fn read_cli_certificate_not_after(&self) -> Option<DateTime<Utc>> {
-        None
     }
 
     /// The certificates of the state file.
@@ -357,6 +345,16 @@ impl Station2Actor {
     /// Rebuilds `Snapshot2::certificates` (parsing happens only here, after a change).
     pub(super) fn sync_certificate_views(&mut self) {
         let store = &self.certs.store;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let leaf = |chain: &str| {
+                let certs = crate::pki::x509::parse_pem_chain(chain).ok()?;
+                Some(crate::ws::ClientCertificate::from_der(&certs.first()?.der))
+            };
+            self.state.installed_client_certificate =
+                store.charging_station_chain.as_deref().and_then(leaf);
+            self.state.installed_v2g_certificate = store.v2g_chain.as_deref().and_then(leaf);
+        }
         let mut rows = store.roots.summaries();
         if let Some(chain) = &store.charging_station_chain {
             rows.extend(
@@ -384,6 +382,16 @@ impl Station2Actor {
 
     /// The counters of the snapshot; cheap, run before every publish.
     pub(super) fn refresh_certificate_counts(&mut self) {
+        self.state.client_certificate = self
+            .link
+            .conn
+            .as_ref()
+            .filter(|connection| {
+                self.state.security_profile == 3
+                    && self.certs.presented != Presented::Previous
+                    && connection.is_open()
+            })
+            .and_then(|connection| connection.client_certificate);
         self.state.pending_certificate_requests =
             u32::try_from(self.certs.series.len()).unwrap_or(u32::MAX);
         self.state.pending_security_events = self.pending_security_event_count();

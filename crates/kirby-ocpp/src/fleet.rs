@@ -410,7 +410,7 @@ pub async fn run(
                 if !report.passed {
                     failed.push(id);
                 }
-                stations.push(json!({
+                let mut entry = json!({
                     "station": id,
                     "schema": SCHEMA_VERSION,
                     "ocpp_version": report.ocpp_version,
@@ -422,7 +422,11 @@ pub async fn run(
                     "status": report.status.as_str(),
                     "passed": report.passed,
                     "load": load,
-                }));
+                });
+                if let Some(case) = &report.test_case {
+                    entry["test_case"] = json!(case);
+                }
+                stations.push(entry);
             }
             Err(error) => {
                 // The text may come from the peer (handshake and close reasons).

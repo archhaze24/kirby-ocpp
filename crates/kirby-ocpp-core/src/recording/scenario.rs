@@ -455,9 +455,32 @@ impl<'a> Converter<'a> {
                 return self.command(command, scope, at);
             }
             "plug_in" => ("plug", &["evse"]),
-            "unplug" | "plug_loose" | "unplug_station" | "park" | "unpark" => (tag, &["evse"]),
+            "unplug" | "plug_loose" | "unplug_station" | "park" | "unpark"
+            | "select_master_pass" => (tag, &["evse"]),
             "present_token" => (tag, &["evse", "id_token", "token_type"]),
-            "authorize" => (tag, &["id_token", "token_type"]),
+            "authorize" | "present_master_pass" => (tag, &["id_token", "token_type"]),
+            "check_subprotocol" => (tag, &[]),
+            "power_off" | "power_on"
+                if self.recording.header.ocpp_version == Protocol::V21.ocpp_version() =>
+            {
+                (tag, &[])
+            }
+            "set_transaction_limit"
+                if self.recording.header.ocpp_version == Protocol::V21.ocpp_version() =>
+            {
+                let mut step = json!({"action": tag, "evse": evse});
+                for key in ["max_energy_wh", "max_time_s", "max_cost"] {
+                    if let Some(value) = command
+                        .get("limit")
+                        .and_then(|limit| limit.get(key))
+                        .filter(|n| !n.is_null())
+                    {
+                        step[key] = value.clone();
+                    }
+                }
+                self.push(step, at);
+                return;
+            }
             "stop_transaction" => ("stop_session", &["evse", "reason"]),
             "advance_meter" => ("meter", &["evse", "wh_delta"]),
             "set_ev_ready" => ("ev_ready", &["evse", "ready"]),

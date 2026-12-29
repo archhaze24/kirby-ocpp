@@ -77,11 +77,15 @@ impl DeviceBrowser {
         }
         let mut matcher = Matcher::new(Config::DEFAULT);
         let pattern = Pattern::parse(query, CaseMatching::Ignore, Normalization::Smart);
+        // The key hints and the edit form use Component.Variable.
+        let dotted = query.contains('.') && !query.contains('/');
         let mut buf = Vec::new();
         let mut rows: Vec<(u32, usize, String)> = all
             .filter_map(|(index, text)| {
+                let alias = dotted.then(|| text.replacen(" / ", ".", 1));
+                let target = alias.as_deref().unwrap_or(&text);
                 pattern
-                    .score(Utf32Str::new(&text, &mut buf), &mut matcher)
+                    .score(Utf32Str::new(target, &mut buf), &mut matcher)
                     .map(|score| (score, index, text))
             })
             .collect();

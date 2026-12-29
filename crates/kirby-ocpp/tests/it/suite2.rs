@@ -88,6 +88,68 @@ fn unused_url() -> String {
     kirby_ocpp_testkit::refused_url()
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_csms_check_names_the_requirement_and_loop_body() {
+    let csms = v201_csms().await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = write(
+        dir.path(),
+        "cold.toml",
+        r#"name = "TC_B_01_CSMS"
+ocpp_version = "2.0.1"
+tags = ["csms-check"]
+[[steps]]
+action = "repeat"
+count = 2
+[[steps.steps]]
+action = "expect_reply"
+call = "BootNotification"
+timeout_ms = 250
+match = { status = "Rejected" }
+"#,
+    );
+    let (report, junit) = (dir.path().join("r.json"), dir.path().join("j.xml"));
+    let output = run_emulator(station(
+        csms.url(),
+        &[
+            "suite",
+            &file,
+            "--report",
+            path_str(&report),
+            "--junit",
+            path_str(&junit),
+            "--github-annotations",
+        ],
+    ))
+    .await;
+    csms.shutdown().await;
+    let text = stdout(&output);
+    assert_eq!(output.status.code(), Some(1), "{text} {}", stderr(&output));
+    let annotation = text
+        .lines()
+        .find(|line| line.starts_with("::error "))
+        .unwrap();
+    for part in [
+        "line=7,",
+        "TC_B_01_CSMS",
+        "B01.FR.02",
+        "expected",
+        "Rejected",
+        "actual",
+        "Accepted",
+    ] {
+        assert!(annotation.contains(part), "{part} missing: {annotation}");
+    }
+    let case = &json(&report)["scenarios"][0]["report"]["test_case"];
+    assert_eq!(case["requirements"][0], "B01.FR.02");
+    let xml = std::fs::read_to_string(junit).unwrap();
+    assert!(
+        xml.contains(r#"<property name="requirements" value="B01.FR.02"/>"#),
+        "{xml}"
+    );
+    assert!(xml.contains("case: TC_B_01_CSMS (B01.FR.02)"), "{xml}");
+}
+
 // run
 
 #[tokio::test(flavor = "multi_thread")]

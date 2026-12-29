@@ -3,7 +3,7 @@
 //! The 1.6 grammar in [`super::model`] is typed with 1.6 connectors and idTags; the steps
 //! whose parameters differ in 2.0.1 live here. Protocol-neutral steps (`connect`,
 //! `disconnect`, `reconnect`, `boot`, `heartbeat`, `sleep`, `expect_call`, `expect_reply`,
-//! `manual_action`, `send_raw`, `reply`, `repeat`) reuse the [`Action`](super::Action)
+//! `manual_action`, `set_time`, `send_raw`, `reply`, `repeat`) reuse the [`Action`](super::Action)
 //! variants. A 2.0.1 scenario file is parsed in its own mode and carries these steps as
 //! [`Action::V201`](super::Action::V201).
 //!
@@ -61,6 +61,8 @@ pub struct VariableRef {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action2 {
+    /// Verify the CSMS selection from a mixed WebSocket protocol offer.
+    CheckSubprotocol {},
     /// Simulate an EV plugging in.
     Plug {
         evse: u32,
@@ -109,6 +111,21 @@ pub enum Action2 {
         #[serde(rename = "type", default = "default_token_type")]
         token_type: IdTokenType,
     },
+    /// Ask for a transaction selection after accepting a master pass (C16.FR.01).
+    PresentMasterPass {
+        id_token: String,
+        #[serde(rename = "type", default = "default_token_type")]
+        token_type: IdTokenType,
+    },
+    /// Select a displayed transaction, all of them (0), or cancel (no EVSE).
+    SelectMasterPass {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        evse: Option<u32>,
+    },
+    /// Stop the simulated station until power returns (OCPP 2.1).
+    PowerOff {},
+    /// Restore the station and reconnect after a power interruption (OCPP 2.1).
+    PowerOn {},
     /// Stop the transaction of an EVSE. Also spelled `stop_session`.
     #[serde(alias = "stop_session")]
     StopTx {
@@ -121,6 +138,16 @@ pub enum Action2 {
         evse: u32,
         #[serde(default = "default_wh_delta")]
         wh_delta: u64,
+    },
+    /// OCPP 2.1: set or change the driver's limits on an active transaction (E16).
+    SetTransactionLimit {
+        evse: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_energy_wh: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_time_s: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_cost: Option<f64>,
     },
     /// Set the charging state of the transaction on an EVSE.
     ChargingState {
@@ -337,6 +364,42 @@ const INSTALLED_KINDS: [&str; 7] = [
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Condition2 {
     Connected {},
+    /// The current session used Basic authentication for this station (A_01).
+    BasicAuth {
+        /// Require a boot on this connection and match subsequent replies to that boot.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        current_boot: bool,
+        /// With `--bootstrap-basic-auth`, require the initial password (false) or
+        /// the different password accepted in one CSMS `SetVariables` call (true).
+        #[serde(
+            default,
+            deserialize_with = "present_value",
+            skip_serializing_if = "Option::is_none"
+        )]
+        updated: Option<bool>,
+    },
+    /// Require an authenticated profile 3 connection. Supply both fields to require
+    /// the installed leaf issued for a specific CSR on that connection.
+    ClientCertificate {
+        #[serde(
+            default,
+            deserialize_with = "present_value",
+            skip_serializing_if = "Option::is_none"
+        )]
+        certificate_chain: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "present_value",
+            skip_serializing_if = "Option::is_none"
+        )]
+        csr: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "present_value",
+            skip_serializing_if = "Option::is_none"
+        )]
+        root_certificate: Option<String>,
+    },
     Disconnected {},
     Registration {
         status: RegistrationStatus,
@@ -353,6 +416,14 @@ pub enum Condition2 {
     TxIdle {
         evse: u32,
     },
+    /// Match the price of this transaction, either live or after it ended.
+    TxCost {
+        evse: u32,
+        transaction_id: String,
+        total: f64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        final_cost: bool,
+    },
     /// The transaction on the EVSE is in this charging state.
     ChargingState {
         evse: u32,
@@ -364,17 +435,175 @@ pub enum Condition2 {
     CertificateInstalled {
         #[serde(default = "default_installed_certificate")]
         certificate_type: String,
+        #[serde(
+            default,
+            deserialize_with = "present_value",
+            skip_serializing_if = "Option::is_none"
+        )]
+        certificate_chain: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "present_value",
+            skip_serializing_if = "Option::is_none"
+        )]
+        csr: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "present_value",
+            skip_serializing_if = "Option::is_none"
+        )]
+        root_certificate: Option<String>,
     },
 }
 
+// Substitution must not turn a null capture into a less restrictive condition.
+fn present_value<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(input).map(Some)
+}
+
+impl Condition2 {
+    fn validate(&self) -> Result<(), String> {
+        match self {
+            Self::CertificateInstalled {
+                certificate_type, ..
+            } if !INSTALLED_KINDS.contains(&certificate_type.as_str()) => {
+                let list = INSTALLED_KINDS
+                    .iter()
+                    .map(|name| format!("`{name}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Err(format!(
+                    "`certificate_type` must be one of {list}, not `{}`",
+                    super::vars::clip_text(certificate_type)
+                ))
+            }
+            Self::TxCost {
+                transaction_id,
+                total,
+                ..
+            } => {
+                if !total.is_finite() {
+                    return Err("total must be a finite number".to_owned());
+                }
+                check_len("transaction_id", transaction_id, 1, 36)
+            }
+            _ => self.requested_leaf(false).map(|_| ()),
+        }
+    }
+
+    /// Validate the condition once before watching snapshots. At load time a variable
+    /// can still stand in for any PEM value.
+    pub(super) fn requested_leaf(
+        &self,
+        resolved: bool,
+    ) -> Result<Option<crate::ws::ClientCertificate>, String> {
+        let (Self::ClientCertificate {
+            certificate_chain,
+            csr,
+            root_certificate,
+        }
+        | Self::CertificateInstalled {
+            certificate_chain,
+            csr,
+            root_certificate,
+            ..
+        }) = self
+        else {
+            return Ok(None);
+        };
+        let (chain, csr) = match (certificate_chain, csr) {
+            (None, None) if root_certificate.is_none() => return Ok(None),
+            (Some(chain), Some(csr)) => (chain, csr),
+            _ => {
+                return Err(
+                    "supply `certificate_chain` and `csr` together, optionally with `root_certificate`"
+                        .to_owned(),
+                );
+            }
+        };
+        if let Self::CertificateInstalled {
+            certificate_type, ..
+        } = self
+            && !matches!(
+                certificate_type.as_str(),
+                "ChargingStationCertificate" | "V2GCertificate"
+            )
+        {
+            return Err("only a charging station or V2G certificate can match a CSR".to_owned());
+        }
+        if !resolved {
+            check_len("certificate_chain", chain, 1, 10_000)?;
+            check_len("csr", csr, 1, 5_500)?;
+            if let Some(root) = root_certificate {
+                check_len("root_certificate", root, 1, 10_000)?;
+            }
+            if static_len(chain).is_none()
+                || static_len(csr).is_none()
+                || root_certificate
+                    .as_ref()
+                    .is_some_and(|root| static_len(root).is_none())
+            {
+                return Ok(None);
+            }
+        }
+        if chain.len() > 10_000
+            || csr.len() > 5_500
+            || root_certificate
+                .as_ref()
+                .is_some_and(|root| root.len() > 10_000)
+        {
+            return Err("certificate or CSR exceeds the OCPP size limit".to_owned());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use rcgen::PublicKeyData as _;
+            let chain = crate::pki::x509::parse_pem_chain(chain)
+                .map_err(|_| "invalid certificate chain".to_owned())?;
+            let leaf = chain.first().ok_or("empty certificate chain")?;
+            let request = rcgen::CertificateSigningRequestParams::from_pem(csr)
+                .map_err(|_| "invalid certificate signing request".to_owned())?;
+            if request.public_key.subject_public_key_info() != leaf.spki_der {
+                return Err("the certificate does not match the CSR".to_owned());
+            }
+            if let Some(root) = root_certificate {
+                verify_issuer(&chain, root)?;
+            }
+            Ok(Some(crate::ws::ClientCertificate::from_der(&leaf.der)))
+        }
+        #[cfg(target_arch = "wasm32")]
+        Err(crate::UNSUPPORTED_IN_BROWSER.to_owned())
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn verify_issuer(chain: &[crate::pki::x509::ParsedCert], root: &str) -> Result<(), String> {
+    let roots = crate::pki::x509::parse_pem_chain(root)
+        .map_err(|_| "invalid root certificate".to_owned())?;
+    let [root] = roots.as_slice() else {
+        return Err("`root_certificate` must hold exactly one certificate".to_owned());
+    };
+    let top = chain.last().ok_or("empty certificate chain")?;
+    let linked = chain
+        .iter()
+        .zip(chain.iter().skip(1))
+        .all(|(cert, issuer)| cert.issued_by_name(issuer) && cert.signed_by(issuer));
+    if !linked || !(top.der == root.der || (top.issued_by_name(root) && top.signed_by(root))) {
+        return Err("the chain does not lead to the configured root certificate".to_owned());
+    }
+    Ok(())
+}
+
 /// Steps that read and write like their 1.6 counterparts.
-const NEUTRAL_TAGS: [&str; 11] = [
+const NEUTRAL_TAGS: [&str; 12] = [
     "connect",
     "disconnect",
     "reconnect",
     "boot",
     "heartbeat",
     "sleep",
+    "set_time",
     "expect_call",
     "expect_reply",
     "manual_action",
@@ -389,7 +618,8 @@ const EXTERNAL_TAGS: [&str; 2] = ["external_limit", "clear_external_limit"];
 const ISO15118_TAGS: [&str; 1] = ["ev_charging_needs"];
 
 /// Steps typed by [`Action2`], with their aliases.
-const V201_TAGS: [&str; 25] = [
+const V201_TAGS: [&str; 28] = [
+    "check_subprotocol",
     "plug",
     "unplug",
     "ev_ready",
@@ -401,6 +631,8 @@ const V201_TAGS: [&str; 25] = [
     "start_tx",
     "start_session",
     "present_token",
+    "present_master_pass",
+    "select_master_pass",
     "stop_tx",
     "stop_session",
     "meter",
@@ -432,9 +664,11 @@ const PAYMENT_DETAILS: [&str; 11] = [
     "WalletUserId",
 ];
 
-/// Steps typed by [`Action2`] that only an OCPP 2.1 file may use: the external limit update,
-/// payments, DER alarms, periodic event streams and battery swap.
-const V21_TAGS: [&str; 10] = [
+/// Steps typed by [`Action2`] that only an OCPP 2.1 file may use.
+const V21_TAGS: [&str; 13] = [
+    "power_off",
+    "power_on",
+    "set_transaction_limit",
     "update_external_limit",
     "pay_by_card",
     "validate_vat_number",
@@ -556,6 +790,7 @@ fn check_values_of(action: &Action2, protocol: Protocol) -> Result<(), String> {
     match action {
         Action2::Authorize { token_type, .. }
         | Action2::StartTx { token_type, .. }
+        | Action2::PresentMasterPass { token_type, .. }
         | Action2::PresentToken { token_type, .. } => {
             if let IdTokenType::Other(text) = token_type {
                 let known: Vec<&str> = IdTokenType::KNOWN.iter().map(IdTokenType::as_str).collect();
@@ -581,7 +816,10 @@ fn check_values_of(action: &Action2, protocol: Protocol) -> Result<(), String> {
             ..
         } => return Err("`max_chains` needs OCPP 2.1".to_owned()),
         Action2::WaitFor {
-            condition: Condition2::CertificateInstalled { certificate_type },
+            condition:
+                Condition2::CertificateInstalled {
+                    certificate_type, ..
+                },
             ..
         } if certificate_type == "OEMRootCertificate" => {
             return Err(unknown(
@@ -680,6 +918,7 @@ pub(super) fn retarget_steps(steps: &mut [Step], evse: Option<u32>, id_token: Op
                 | Action2::Unpark { evse: e }
                 | Action2::StopTx { evse: e, .. }
                 | Action2::Meter { evse: e, .. }
+                | Action2::SetTransactionLimit { evse: e, .. }
                 | Action2::ChargingState { evse: e, .. }
                 | Action2::Fault { evse: e, .. }
                 | Action2::ClearFault { evse: e, .. }
@@ -695,6 +934,7 @@ pub(super) fn retarget_steps(steps: &mut [Step], evse: Option<u32>, id_token: Op
                         Condition2::ConnectorStatus { evse: e, .. }
                         | Condition2::TxActive { evse: e }
                         | Condition2::TxIdle { evse: e }
+                        | Condition2::TxCost { evse: e, .. }
                         | Condition2::ChargingState { evse: e, .. },
                     ..
                 } => set_evse(e),
@@ -716,11 +956,13 @@ pub(super) fn retarget_steps(steps: &mut [Step], evse: Option<u32>, id_token: Op
                     }
                     set_token(t);
                 }
-                Action2::Authorize { id_token: t, .. } => set_token(t),
+                Action2::Authorize { id_token: t, .. }
+                | Action2::PresentMasterPass { id_token: t, .. } => set_token(t),
                 // EVSE 0 is the whole station and stays so.
                 Action2::ExternalLimit { evse: e, .. }
                 | Action2::UpdateExternalLimit { evse: e, .. }
                 | Action2::ClearExternalLimit { evse: e }
+                | Action2::SelectMasterPass { evse: Some(e) }
                     if *e != 0 =>
                 {
                     set_evse(e);
@@ -729,6 +971,15 @@ pub(super) fn retarget_steps(steps: &mut [Step], evse: Option<u32>, id_token: Op
             },
             _ => {}
         }
+    }
+}
+
+impl Action {
+    pub(super) fn selects_current_boot(&self) -> bool {
+        matches!(self, Self::V201(action) if matches!(**action, Action2::WaitFor {
+            condition: Condition2::BasicAuth { current_boot: true, .. },
+            ..
+        }))
     }
 }
 
@@ -746,8 +997,14 @@ impl Action2 {
             Self::Authorize { .. } => "authorize",
             Self::StartTx { .. } => "start_tx",
             Self::PresentToken { .. } => "present_token",
+            Self::PresentMasterPass { .. } => "present_master_pass",
+            Self::SelectMasterPass { .. } => "select_master_pass",
+            Self::CheckSubprotocol {} => "check_subprotocol",
+            Self::PowerOff {} => "power_off",
+            Self::PowerOn {} => "power_on",
             Self::StopTx { .. } => "stop_tx",
             Self::Meter { .. } => "meter",
+            Self::SetTransactionLimit { .. } => "set_transaction_limit",
             Self::ChargingState { .. } => "charging_state",
             Self::Fault { .. } => "fault",
             Self::ClearFault { .. } => "clear_fault",
@@ -931,6 +1188,7 @@ impl Action2 {
         match self {
             Self::Authorize { token_type, .. }
             | Self::StartTx { token_type, .. }
+            | Self::PresentMasterPass { token_type, .. }
             | Self::PresentToken { token_type, .. } => match token_type {
                 IdTokenType::Other(text) => check_len("type", text, 0, 20),
                 _ => Ok(()),
@@ -982,6 +1240,10 @@ impl Action2 {
                 id_token,
                 token_type,
                 ..
+            }
+            | Self::PresentMasterPass {
+                id_token,
+                token_type,
             }
             | Self::PresentToken {
                 id_token,
@@ -1040,20 +1302,7 @@ impl Action2 {
                     .as_deref()
                     .map_or(Ok(()), |text| check_len("schema_version", text, 1, 50))
             }
-            Self::WaitFor {
-                condition: Condition2::CertificateInstalled { certificate_type },
-                ..
-            } if !INSTALLED_KINDS.contains(&certificate_type.as_str()) => {
-                let list = INSTALLED_KINDS
-                    .iter()
-                    .map(|name| format!("`{name}`"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                Err(format!(
-                    "`certificate_type` must be one of {list}, not `{}`",
-                    super::vars::clip_text(certificate_type)
-                ))
-            }
+            Self::WaitFor { condition, .. } => condition.validate(),
             Self::PayByCard { .. } | Self::ValidateVatNumber { .. } => {
                 self.validate_payment_texts()
             }
@@ -1073,6 +1322,7 @@ impl Action2 {
             | Self::StartTx { evse, .. }
             | Self::StopTx { evse, .. }
             | Self::Meter { evse, .. }
+            | Self::SetTransactionLimit { evse, .. }
             | Self::ChargingState { evse, .. }
             | Self::Fault { evse, .. }
             | Self::ClearFault { evse, .. }
@@ -1085,6 +1335,7 @@ impl Action2 {
                     Condition2::ConnectorStatus { evse, .. }
                     | Condition2::TxActive { evse }
                     | Condition2::TxIdle { evse }
+                    | Condition2::TxCost { evse, .. }
                     | Condition2::ChargingState { evse, .. },
                 ..
             } => Some(*evse),
@@ -1138,9 +1389,28 @@ impl Action2 {
         Ok(())
     }
 
-    /// The numbers of the OCPP 2.1 payment steps and of the external limit steps.
+    /// The numbers of the payment and limit steps.
     fn validate_payment_and_limit_numbers(&self) -> Result<(), String> {
         match self {
+            Self::SetTransactionLimit {
+                max_energy_wh,
+                max_time_s,
+                max_cost,
+                ..
+            } => {
+                if max_energy_wh.is_none() && max_time_s.is_none() && max_cost.is_none() {
+                    return Err(
+                        "supply at least one of `max_energy_wh`, `max_time_s` or `max_cost`"
+                            .to_owned(),
+                    );
+                }
+                // E16.FR.10 also covers limits that have already been exceeded.
+                for (key, value) in [("max_energy_wh", max_energy_wh), ("max_cost", max_cost)] {
+                    if value.is_some_and(|value| !value.is_finite()) {
+                        return Err(format!("`{key}` must be a finite number"));
+                    }
+                }
+            }
             Self::PayByCard { evse: Some(0), .. }
             | Self::ValidateVatNumber { evse: Some(0), .. }
             | Self::WebPaymentUrl { evse: 0, .. } => {

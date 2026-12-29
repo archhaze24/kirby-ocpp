@@ -28,8 +28,14 @@ pub enum Command2 {
     Connect,
     /// Close the connection and stop automatic reconnects.
     Disconnect,
+    /// Check WebSocket version negotiation while disconnected (TC_B_58_CSMS).
+    CheckSubprotocol,
     /// `Disconnect` followed by `Connect`.
     Reconnect,
+    /// Simulate a power interruption until `PowerOn` or `Shutdown` (OCPP 2.1).
+    PowerOff,
+    /// Restore the interrupted station and start a fresh connection (OCPP 2.1).
+    PowerOn,
     /// Send `BootNotification`.
     Boot,
     /// Send `Heartbeat`.
@@ -60,6 +66,13 @@ pub enum Command2 {
         id_token: String,
         token_type: IdTokenType,
     },
+    /// Present a master pass and wait for the user to select transactions (C16).
+    PresentMasterPass {
+        id_token: String,
+        token_type: IdTokenType,
+    },
+    /// Select an EVSE, all displayed EVSEs (0), or cancel the selection (None).
+    SelectMasterPass { evse: Option<u32> },
     /// Send a bare `Authorize`.
     Authorize {
         id_token: String,
@@ -304,6 +317,9 @@ impl Command2 {
             Self::Connect => "connect",
             Self::Disconnect => "disconnect",
             Self::Reconnect => "reconnect",
+            Self::CheckSubprotocol => "check_subprotocol",
+            Self::PowerOff => "power_off",
+            Self::PowerOn => "power_on",
             Self::Boot => "boot",
             Self::Heartbeat => "heartbeat",
             Self::CancelCall { .. } => "cancel_call",
@@ -315,6 +331,8 @@ impl Command2 {
             Self::Park { .. } => "park",
             Self::Unpark { .. } => "unpark",
             Self::PresentToken { .. } => "present_token",
+            Self::PresentMasterPass { .. } => "present_master_pass",
+            Self::SelectMasterPass { .. } => "select_master_pass",
             Self::Authorize { .. } => "authorize",
             Self::StopTransaction { .. } => "stop_transaction",
             Self::AdvanceMeter { .. } => "advance_meter",
@@ -359,6 +377,7 @@ impl Command2 {
             Self::Boot
             | Self::Heartbeat
             | Self::PresentToken { .. }
+            | Self::PresentMasterPass { .. }
             | Self::Authorize { .. }
             | Self::StatusNotification { .. }
             | Self::SendSecurityEvent { .. }
@@ -380,12 +399,16 @@ impl Command2 {
             Self::Connect
             | Self::Disconnect
             | Self::Reconnect
+            | Self::CheckSubprotocol
+            | Self::PowerOff
+            | Self::PowerOn
             | Self::CancelCall { .. }
             | Self::PlugIn { .. }
             | Self::Unplug { .. }
             | Self::SetEvReady { .. }
             | Self::PlugLoose { .. }
             | Self::UnplugStation { .. }
+            | Self::SelectMasterPass { .. }
             | Self::Park { .. }
             | Self::Unpark { .. }
             | Self::StopTransaction { .. }

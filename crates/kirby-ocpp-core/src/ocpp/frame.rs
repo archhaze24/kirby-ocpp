@@ -638,15 +638,16 @@ pub fn redact_secrets(frame: &Frame) -> Frame {
     copy
 }
 
-/// OCPP 2.0.1 device-model variables whose values are secrets, as
+/// OCPP 2.x device-model variables whose values are secrets, as
 /// `(component, variable)`. Names match case-insensitively; component and variable
 /// instances and the EVSE qualifier do not matter.
-const SECRET_VARIABLES: [(&str, &str); 6] = [
+const SECRET_VARIABLES: [(&str, &str); 7] = [
     ("SecurityCtrlr", "BasicAuthPassword"),
     ("NetworkConfiguration", "BasicAuthPassword"),
     ("NetworkConfiguration", "VpnPassword"),
     ("NetworkConfiguration", "VpnKey"),
     ("NetworkConfiguration", "ApnPassword"),
+    ("NetworkConfiguration", "SimPin"),
     ("WebPaymentsCtrlr", "SharedSecret"),
 ];
 
@@ -659,13 +660,23 @@ const NETWORK_SECRET_PATHS: [&str; 5] = [
     "/basicAuthPassword",
 ];
 
+fn is_pattern(value: &Value) -> bool {
+    value
+        .as_object()
+        .is_some_and(|fields| fields.keys().any(|key| key.starts_with('$')))
+}
+
+/// A matcher can replace an entire object at any level. A JSON pointer then
+/// cannot distinguish which branch might carry a password.
+fn network_pattern(data: &Value) -> bool {
+    is_pattern(data)
+        || ["apn", "vpn"]
+            .iter()
+            .any(|key| data.get(key).is_some_and(is_pattern))
+}
+
 /// `true` when `fields` names or could match a secret device-model variable.
 pub(crate) fn names_secret_variable(fields: &serde_json::Map<String, Value>) -> bool {
-    let is_pattern = |value: &Value| {
-        value
-            .as_object()
-            .is_some_and(|fields| fields.keys().any(|key| key.starts_with('$')))
-    };
     if ["component", "variable"]
         .into_iter()
         .filter_map(|key| fields.get(key))
@@ -680,11 +691,33 @@ pub(crate) fn names_secret_variable(fields: &serde_json::Map<String, Value>) -> 
             .and_then(Value::as_str)
     };
     match (name("component"), name("variable")) {
-        (Some(component), Some(variable)) => SECRET_VARIABLES
-            .iter()
-            .any(|(c, v)| component.eq_ignore_ascii_case(c) && variable.eq_ignore_ascii_case(v)),
+        (Some(component), Some(variable)) => is_secret_variable(component, variable),
+        (None, Some(variable)) => is_secret_variable("", variable),
         _ => false,
     }
+}
+
+/// Whether a device-model variable holds a credential. Instances and EVSE qualifiers
+/// do not change the sensitivity of the variable.
+#[must_use]
+pub fn is_secret_variable(component: &str, variable: &str) -> bool {
+    let variable = variable.trim();
+    let component = component.trim();
+    variable.eq_ignore_ascii_case("AuthorizationKey")
+        || SECRET_VARIABLES.iter().any(|(c, v)| {
+            (component.is_empty() || component.eq_ignore_ascii_case(c))
+                && variable.eq_ignore_ascii_case(v)
+        })
+}
+
+fn write_only_value(fields: &serde_json::Map<String, Value>) -> bool {
+    fields.contains_key("value")
+        && fields.get("mutability").is_some_and(|kind| {
+            is_pattern(kind)
+                || kind
+                    .as_str()
+                    .is_some_and(|s| s.trim().eq_ignore_ascii_case("WriteOnly"))
+        })
 }
 
 /// Replaces the values of a secret device-model variable in one JSON object:
@@ -699,9 +732,15 @@ fn redact_variable_values(fields: &mut serde_json::Map<String, Value>) {
             *value = Value::from(REDACTED);
         }
     }
-    if let Some(Value::Array(attributes)) = fields.get_mut("variableAttribute") {
-        for attribute in attributes {
-            if let Some(value) = attribute.get_mut("value") {
+    if let Some(attributes) = fields.get_mut("variableAttribute") {
+        let Value::Array(items) = attributes else {
+            *attributes = Value::from(REDACTED);
+            return;
+        };
+        for attribute in items {
+            if is_pattern(attribute) || !attribute.is_object() {
+                *attribute = Value::from(REDACTED);
+            } else if let Some(value) = attribute.get_mut("value") {
                 *value = Value::from(REDACTED);
             }
         }
@@ -713,14 +752,16 @@ fn redact_variable_values(fields: &mut serde_json::Map<String, Value>) {
 pub(crate) fn carries_device_model_secret(payload: &Value) -> bool {
     match payload {
         Value::Object(fields) => {
-            (names_secret_variable(fields)
-                && ["attributeValue", "variableAttribute", "actualValue"]
-                    .iter()
-                    .any(|key| fields.contains_key(*key)))
-                || fields.get("connectionData").is_some_and(|data| {
-                    NETWORK_SECRET_PATHS
+            write_only_value(fields)
+                || (names_secret_variable(fields)
+                    && ["attributeValue", "variableAttribute", "actualValue"]
                         .iter()
-                        .any(|path| data.pointer(path).is_some())
+                        .any(|key| fields.contains_key(*key)))
+                || fields.get("connectionData").is_some_and(|data| {
+                    network_pattern(data)
+                        || NETWORK_SECRET_PATHS
+                            .iter()
+                            .any(|path| data.pointer(path).is_some())
                 })
                 || fields.values().any(carries_device_model_secret)
         }
@@ -737,18 +778,23 @@ pub fn redact_payload(payload: &mut Value) {
         Value::Object(fields) => {
             redact_variable_values(fields);
             if let Some(data) = fields.get_mut("connectionData") {
+                if network_pattern(data) {
+                    *data = Value::from(REDACTED);
+                }
                 for path in NETWORK_SECRET_PATHS {
                     if let Some(value) = data.pointer_mut(path) {
                         *value = Value::from(REDACTED);
                     }
                 }
             }
-            if fields.get("key").is_some_and(|key| {
-                key.is_object()
-                    || key
-                        .as_str()
-                        .is_some_and(|key| key.eq_ignore_ascii_case("AuthorizationKey"))
-            }) && let Some(value) = fields.get_mut("value")
+            if (write_only_value(fields)
+                || fields.get("key").is_some_and(|key| {
+                    key.is_object()
+                        || key
+                            .as_str()
+                            .is_some_and(|key| key.trim().eq_ignore_ascii_case("AuthorizationKey"))
+                }))
+                && let Some(value) = fields.get_mut("value")
             {
                 *value = Value::from(REDACTED);
             }
@@ -1483,6 +1529,52 @@ mod tests {
             }
         }
         assert!(leaks.is_empty(), "unredacted frames or payloads: {leaks:?}");
+    }
+
+    #[test]
+    fn private_report_attributes_are_hidden_in_frames_and_schema_errors() {
+        for data in [
+            json!({"component":{"name":"networkConfiguration","instance":"1"},
+                  "variable":{"name":"simPin"}, "variableAttribute":[{"value":SENTINEL}]}),
+            json!({"component":{"name":"Custom"},"variable":{"name":"authorizationKey"},
+                  "variableAttribute":[{"value":SENTINEL}]}),
+            json!({"variable":{"name":"AuthorizationKey"},"actualValue":SENTINEL}),
+            json!({"component":{"name":"Vendor"},"variable":{"name":"Slot"},
+                  "variableAttribute":[{"mutability":"writeONLY","value":SENTINEL},
+                  {"mutability":"ReadOnly","type":"Target","value":"keep"}]}),
+        ] {
+            assert!(carries_device_model_secret(&data));
+            let out = redacted(data.clone());
+            assert!(!out.to_string().contains(SENTINEL));
+            if data.to_string().contains("keep") {
+                assert!(out.to_string().contains("keep"));
+            }
+        }
+    }
+
+    #[test]
+    fn report_and_network_matchers_keep_the_secret_context() {
+        for attributes in [
+            json!({"$contains": [{"value": SENTINEL}]}),
+            json!([{"$or":[{"value":SENTINEL},{"value":"other"}]}]),
+            json!([{"value":{"$in":[SENTINEL]}}]),
+        ] {
+            let pattern = json!({"reportData":{"$contains":[{
+                "component":{"name":"SecurityCtrlr"}, "variable":{"name":"BasicAuthPassword"},
+                "variableAttribute":attributes
+            }]}});
+            assert!(!redacted(pattern).to_string().contains(SENTINEL));
+        }
+        for data in [
+            json!({"$or":[{"vpn":{"password":SENTINEL}},{"apn":{"simPin":SENTINEL}}]}),
+            json!({"vpn":{"$or":[{"key":SENTINEL},{"password":SENTINEL}]}}),
+            json!({"apn":{"$or":[{"apnPassword":SENTINEL}]}}),
+            json!({"$eq":{"basicAuthPassword":SENTINEL}}),
+        ] {
+            let pattern = json!({"connectionData":data});
+            assert!(carries_device_model_secret(&pattern));
+            assert!(!redacted(pattern).to_string().contains(SENTINEL));
+        }
     }
 
     #[test]

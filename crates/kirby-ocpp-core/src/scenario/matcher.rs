@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 
+use chrono::{DateTime, FixedOffset};
 use serde_json::{Number, Value};
 
 use super::model::{Action, Expect};
@@ -7,8 +8,7 @@ use super::vars::exact_reference;
 
 const TYPES: &str = "string, integer, number, boolean, object, array, null";
 
-const OPERATORS: &str =
-    "$exists, $type, $gt, $gte, $lt, $lte, $in, $ne, $datetime, $contains, $size, $every, $or";
+const OPERATORS: &str = "$exists, $type, $gt, $gte, $lt, $lte, $in, $ne, $datetime, $contains, $size, $integer, $every, $or";
 
 /// Most patterns of one `$contains`.
 const MAX_CONTAINS: usize = 64;
@@ -40,6 +40,8 @@ pub(super) fn validate_patterns(
 /// every `$` operator must be known and have an operand of the right kind, and an object
 /// must not mix operators and plain keys.
 ///
+/// The bounds of a range must all be numbers or all be RFC 3339 timestamps. Timestamp
+/// comparisons use the instant, including the offset and fractional seconds.
 /// With `allow_references`, an operand of `$gt`, `$gte`, `$lt`, `$lte`, `$in` or `$type` may
 /// be a variable written as exactly `"${name}"` (check the pattern again with `false` after
 /// the variables are substituted). The pattern is the value matched against a whole payload,
@@ -69,8 +71,27 @@ fn validate_at(pattern: &Value, object_value: bool, allow_references: bool) -> R
             if fields.keys().any(|key| !key.starts_with('$')) {
                 return Err("a match object cannot mix operators ($...) and plain keys".to_owned());
             }
+            let mut numeric_bounds = None;
             for (op, arg) in fields {
-                validate_operator(op, arg, object_value, allow_references)?;
+                let comparison = matches!(op.as_str(), "$gt" | "$gte" | "$lt" | "$lte");
+                if allow_references
+                    && (comparison || matches!(op.as_str(), "$in" | "$type"))
+                    && arg.as_str().and_then(exact_reference).is_some()
+                {
+                    continue;
+                }
+                if comparison {
+                    let numeric = arg.is_number();
+                    if !numeric && timestamp(arg).is_none() {
+                        return Err(format!("`{op}` needs a number or an RFC 3339 timestamp"));
+                    }
+                    if numeric_bounds.is_some_and(|n| n != numeric) {
+                        return Err("a range cannot mix numbers and timestamps".to_owned());
+                    }
+                    numeric_bounds = Some(numeric);
+                } else {
+                    validate_operator(op, arg, object_value, allow_references)?;
+                }
             }
             Ok(())
         }
@@ -88,8 +109,6 @@ fn validate_operator(
     allow_references: bool,
 ) -> Result<(), String> {
     match op {
-        "$gt" | "$gte" | "$lt" | "$lte" | "$in" | "$type"
-            if allow_references && arg.as_str().and_then(exact_reference).is_some() => {}
         "$exists" if !object_value => {
             return Err("`$exists` is only allowed as the value of an object key".to_owned());
         }
@@ -103,9 +122,6 @@ fn validate_operator(
             }
             None => return Err(format!("`$type` needs a string (supported: {TYPES})")),
         },
-        "$gt" | "$gte" | "$lt" | "$lte" if !arg.is_number() => {
-            return Err(format!("`{op}` needs a number"));
-        }
         "$in" if !arg.is_array() => return Err("`$in` needs an array".to_owned()),
         "$datetime" if arg.as_bool() != Some(true) => {
             return Err("`$datetime` must be true".to_owned());
@@ -123,6 +139,13 @@ fn validate_operator(
             }
         },
         "$size" => validate_size(arg)?,
+        "$integer" => {
+            if arg.as_i64().is_none() && !numeric_bounds(arg) {
+                return Err(
+                    "`$integer` needs a signed integer or a table of numeric bounds".to_owned(),
+                );
+            }
+        }
         "$every" => validate_at(arg, false, allow_references)?,
         "$or" => match arg.as_array() {
             Some(branches) if OR_BRANCHES.contains(&branches.len()) => {
@@ -138,7 +161,7 @@ fn validate_operator(
                 ));
             }
         },
-        "$exists" | "$gt" | "$gte" | "$lt" | "$lte" | "$in" | "$ne" | "$datetime" => {}
+        "$exists" | "$in" | "$ne" | "$datetime" => {}
         _ => {
             return Err(format!(
                 "unknown match operator `{op}` (supported: {OPERATORS})"
@@ -152,18 +175,20 @@ fn validate_operator(
 fn validate_size(arg: &Value) -> Result<(), String> {
     const NEEDS: &str =
         "`$size` needs a non-negative integer or a table of `$gt`, `$gte`, `$lt`, `$lte` numbers";
-    match arg {
-        Value::Number(n) if n.as_u64().is_some() => Ok(()),
-        Value::Object(bounds)
-            if !bounds.is_empty()
-                && bounds.iter().all(|(key, value)| {
-                    matches!(key.as_str(), "$gt" | "$gte" | "$lt" | "$lte") && value.is_number()
-                }) =>
-        {
-            Ok(())
-        }
-        _ => Err(NEEDS.to_owned()),
+    if arg.as_u64().is_some() || numeric_bounds(arg) {
+        Ok(())
+    } else {
+        Err(NEEDS.to_owned())
     }
+}
+
+fn numeric_bounds(arg: &Value) -> bool {
+    arg.as_object().is_some_and(|bounds| {
+        !bounds.is_empty()
+            && bounds.iter().all(|(key, value)| {
+                matches!(key.as_str(), "$gt" | "$gte" | "$lt" | "$lte") && value.is_number()
+            })
+    })
 }
 
 /// Matches objects by key and arrays element by element, with operators at any depth.
@@ -184,7 +209,24 @@ fn matches_value(expected: &Value, actual: Option<&Value>, object_value: bool) -
         (Value::Array(e), Some(Value::Array(a))) => {
             e.len() == a.len() && e.iter().zip(a).all(|(e, a)| json_subset(e, a))
         }
-        _ => actual == Some(expected),
+        _ => actual.is_some_and(|value| literal_eq(expected, value)),
+    }
+}
+
+/// Compare complete JSON values. Inside `$in` and `$ne` a captured key such as
+/// `$gt` is literal, and a number keeps its value across changes like 10 to 10.0.
+fn literal_eq(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Number(a), Value::Number(b)) => compare_numbers(a, b).is_some_and(Ordering::is_eq),
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| literal_eq(x, y))
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(key, x)| b.get(key).is_some_and(|y| literal_eq(x, y)))
+        }
+        _ => left == right,
     }
 }
 
@@ -216,25 +258,31 @@ fn matches_operator(op: &str, arg: &Value, actual: Option<&Value>, object_value:
             Some("null") => actual.is_null(),
             _ => false,
         },
-        "$gt" | "$gte" | "$lt" | "$lte" => actual
-            .as_number()
-            .zip(arg.as_number())
-            .is_some_and(|(a, b)| compares(op, a, b)),
-        "$in" => arg.as_array().is_some_and(|items| items.contains(actual)),
-        "$ne" => actual != arg,
-        "$datetime" => {
-            arg.as_bool() == Some(true)
-                && actual
-                    .as_str()
-                    .is_some_and(|text| chrono::DateTime::parse_from_rfc3339(text).is_ok())
+        "$gt" | "$gte" | "$lt" | "$lte" => {
+            let order = match (actual, arg) {
+                (Value::Number(a), Value::Number(b)) => compare_numbers(a, b),
+                _ => timestamp(actual)
+                    .zip(timestamp(arg))
+                    .map(|(a, b)| a.cmp(&b)),
+            };
+            order.is_some_and(|order| compares(op, order))
         }
+        "$in" => arg
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| literal_eq(item, actual))),
+        "$ne" => !literal_eq(arg, actual),
+        "$datetime" => arg.as_bool() == Some(true) && timestamp(actual).is_some(),
         "$contains" => match (arg.as_array(), actual.as_array()) {
             (Some(patterns), Some(items)) => contains_all(patterns, items),
             _ => false,
         },
+        "$integer" => actual
+            .as_str()
+            .and_then(|text| text.parse::<i64>().ok())
+            .is_some_and(|value| numeric_match(arg, &Number::from(value))),
         "$size" => actual
             .as_array()
-            .is_some_and(|items| size_matches(arg, items.len())),
+            .is_some_and(|items| numeric_match(arg, &Number::from(items.len()))),
         "$every" => actual
             .as_array()
             .is_some_and(|items| items.iter().all(|item| json_subset(arg, item))),
@@ -242,24 +290,27 @@ fn matches_operator(op: &str, arg: &Value, actual: Option<&Value>, object_value:
     }
 }
 
-/// Does `ordering(a, b)` satisfy the comparison operator `op`?
-fn compares(op: &str, a: &Number, b: &Number) -> bool {
-    compare_numbers(a, b).is_some_and(|ordering| match op {
+fn timestamp(value: &Value) -> Option<DateTime<FixedOffset>> {
+    DateTime::parse_from_rfc3339(value.as_str()?).ok()
+}
+
+fn compares(op: &str, ordering: Ordering) -> bool {
+    match op {
         "$gt" => ordering.is_gt(),
         "$gte" => ordering.is_ge(),
         "$lt" => ordering.is_lt(),
         _ => ordering.is_le(),
-    })
+    }
 }
 
-fn size_matches(arg: &Value, len: usize) -> bool {
-    let len = Number::from(u64::try_from(len).unwrap_or(u64::MAX));
+fn numeric_match(arg: &Value, value: &Number) -> bool {
     match arg {
-        Value::Number(n) => compare_numbers(&len, n).is_some_and(Ordering::is_eq),
+        Value::Number(n) => compare_numbers(value, n).is_some_and(Ordering::is_eq),
         Value::Object(bounds) => bounds.iter().all(|(op, bound)| {
             bound
                 .as_number()
-                .is_some_and(|bound| compares(op, &len, bound))
+                .and_then(|bound| compare_numbers(value, bound))
+                .is_some_and(|order| compares(op, order))
         }),
         _ => false,
     }
@@ -353,6 +404,130 @@ mod tests {
 
     fn check(pattern: &Value) -> Result<(), String> {
         validate_at(pattern, false, true)
+    }
+
+    #[test]
+    fn numeric_equality_preserves_large_integers_and_json_types() {
+        for (expected, actual, equal) in [
+            (json!(10), json!(10.0), true),
+            (json!(-2.0), json!(-2), true),
+            (json!(-1), json!(-1.25), false),
+            (json!(0), json!(false), false),
+            (json!("10"), json!(10), false),
+            (
+                json!(9_007_199_254_740_993_u64),
+                json!(9_007_199_254_740_992.0),
+                false,
+            ),
+            (json!(u64::MAX), json!(18_446_744_073_709_551_616.0), false),
+        ] {
+            assert_eq!(match_json(&expected, &actual), equal);
+            assert_eq!(match_json(&json!({"$in": [expected]}), &actual), equal);
+            assert_eq!(match_json(&json!({"$ne": expected}), &actual), !equal);
+        }
+        assert!(match_json(
+            &json!({"n": [10]}),
+            &json!({"n": [10.0], "extra": 1})
+        ));
+    }
+
+    #[test]
+    fn in_and_ne_compare_complete_values_with_literal_dollar_keys() {
+        let captured = json!({"$gt": 5, "periods": [{"limit": 10}, {"limit": 8}]});
+        let included = json!({"$in": [captured]});
+        let different = json!({"$ne": captured});
+        for pattern in [&included, &different] {
+            validate_match(pattern, false).unwrap();
+        }
+        let same = json!({"periods": [{"limit": 10.0}, {"limit": 8}], "$gt": 5});
+        assert!(match_json(&included, &same));
+        assert!(!match_json(&different, &same));
+        for other in [
+            json!(6),
+            json!({"$gt": 5, "periods": [{"limit": 10, "extra": 1}, {"limit": 8}]}),
+            json!({"$gt": 5, "periods": [{"limit": 8}, {"limit": 10}]}),
+            json!({"$gt": 5, "periods": [{"limit": 10}]}),
+        ] {
+            assert!(!match_json(&included, &other));
+            assert!(match_json(&different, &other));
+        }
+    }
+
+    #[test]
+    fn numeric_equality_at_the_json_depth_limit() {
+        let nested = |n: &str| {
+            serde_json::from_str::<Value>(&format!("{}{n}{}", "[".repeat(127), "]".repeat(127)))
+                .unwrap()
+        };
+        let expected = nested("10");
+        let actual = nested("10.0");
+        assert!(match_json(&expected, &actual));
+        assert!(match_json(&json!({"$in": [expected]}), &actual));
+        assert!(!match_json(&json!({"$ne": expected}), &actual));
+    }
+
+    #[test]
+    fn integer_attributes_are_compared_as_signed_decimal_text() {
+        let minimum = json!({"$integer":{"$gte":10}});
+        check(&minimum).unwrap();
+        for accepted in ["10", "100", "+10", "0011"] {
+            assert!(match_json(&minimum, &json!(accepted)));
+        }
+        for rejected in ["9", "10.0", "1e2", " 10", "ff", "9223372036854775808"] {
+            assert!(!match_json(&minimum, &json!(rejected)));
+        }
+        assert!(!match_json(&minimum, &json!(10)));
+        assert!(match_json(&json!({"$integer":-5}), &json!("-5")));
+        for bad in [
+            json!({"$integer":true}),
+            json!({"$integer":{}}),
+            json!({"$integer":{"$type":"string"}}),
+            json!({"$integer":1.5}),
+        ] {
+            assert!(check(&bad).unwrap_err().contains("$integer"));
+        }
+    }
+
+    #[test]
+    fn timestamp_bounds_compare_instants_with_offsets_and_fractional_seconds() {
+        let window = json!({
+            "$gte": "2026-03-01T00:00:00.500Z",
+            "$lt": "2026-03-01T00:00:01Z"
+        });
+        validate_match(&window, false).unwrap();
+        assert!(match_json(&window, &json!("2026-02-28T19:00:00.5-05:00")));
+        assert!(match_json(&window, &json!("2026-03-01T01:00:00.999+01:00")));
+        assert!(!match_json(&window, &json!("2026-03-01T00:00:00.499Z")));
+        assert!(!match_json(&window, &json!("2026-03-01T00:00:01Z")));
+        assert!(!match_json(&window, &json!("2026-03-01T00:00:00.6")));
+        assert!(!match_json(&window, &json!(0.75)));
+        assert!(!match_json(
+            &json!({"$gt": 0}),
+            &json!("2026-03-01T00:00:01Z")
+        ));
+
+        let instant = json!("2026-03-01T00:00:01Z");
+        let bounds = json!({"$gt": "2026-03-01T00:00:00Z", "$lte": instant});
+        validate_match(&bounds, false).unwrap();
+        assert!(match_json(&bounds, &instant));
+        assert!(!match_json(&bounds, &json!("2026-03-01T00:00:00Z")));
+    }
+
+    #[test]
+    fn timestamp_bounds_allow_references_but_reject_invalid_or_mixed_bounds() {
+        let deferred = json!({"$gt": "${start}", "$lte": "2026-03-01T00:00:01Z"});
+        validate_match(&deferred, true).unwrap();
+        assert!(validate_match(&deferred, false).is_err());
+        for pattern in [
+            json!({"$lt": "2026-02-30T00:00:00Z"}),
+            json!({"$gt": "2026-02-28T00:00:00"}),
+            json!({"$gte": "42"}),
+            json!({"$gte": "2026-03-01T00:00:00Z", "$lt": 3}),
+            json!({"$gte": 3, "$lt": "2026-03-01T00:00:00Z"}),
+            json!({"$size": {"$gt": "2026-03-01T00:00:00Z"}}),
+        ] {
+            assert!(check(&pattern).is_err(), "{pattern}");
+        }
     }
 
     #[test]

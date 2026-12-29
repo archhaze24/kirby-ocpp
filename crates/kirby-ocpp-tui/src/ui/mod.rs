@@ -24,6 +24,8 @@ use crate::theme::{Level, level_mark};
 /// Width from which the three-column layout is used.
 pub const WIDE: u16 = 110;
 pub const MIN_SIZE: (u16, u16) = (24, 8);
+/// Three stacked panes each need two borders and one content row.
+pub(crate) const MIN_STACK_HEIGHT: u16 = 9;
 
 /// Secondary text style (labels, hints, inactive items): readable, not dimmed.
 pub fn dim() -> Style {
@@ -195,6 +197,24 @@ pub fn count_of(selected: usize, rows: usize, len: usize) -> String {
     }
 }
 
+/// Leave the selection count and the scroll marker intact when the tab name is too long.
+pub(crate) fn actions_title(tab: &str, count: &str, above: usize, w: u16) -> String {
+    let marker = if above == 0 {
+        0
+    } else {
+        width(&more_above(above)) + 1
+    };
+    let room = usize::from(w).saturating_sub(2 + marker + width(count));
+    let title = format!("Actions: {tab}");
+    if width(&title) <= room {
+        format!("{title}{count}")
+    } else if room >= "Actions".len() {
+        format!("Actions{count}")
+    } else {
+        count.trim().to_owned()
+    }
+}
+
 /// Wraps styled lines to `w` cells, keeping the styles: a row breaks after its last space, or
 /// at the cell edge when a word is wider than the row. A pane that scrolls needs the number
 /// of rows its text takes, which a word-wrapping widget does not tell.
@@ -336,6 +356,13 @@ pub(crate) fn list_height(rows: usize, area_height: u16, cap: u16) -> u16 {
     want.min(cap).min(area_height / 3).max(3)
 }
 
+/// Data rows and whether a column header fits above the selected connector or EVSE.
+pub(crate) fn table_space(height: u16) -> (usize, bool) {
+    let rows = usize::from(height.saturating_sub(2));
+    let header = rows > 1;
+    (rows - usize::from(header), header)
+}
+
 /// The panes of the wide layout as `[list, details, actions, log]`: the list (`rows` rows),
 /// the details and the actions (`actions` of them) stacked on the left half, the log on the
 /// right half. Log rows get the width; a short list or action list leaves its height to the
@@ -365,7 +392,7 @@ pub(crate) fn band_height(area_height: u16, list: u16) -> u16 {
 }
 
 fn draw_body(f: &mut Frame<'_>, app: &App, area: Rect) {
-    if app.zoom {
+    if app.zoom || area.height < MIN_STACK_HEIGHT {
         match app.focus {
             crate::app::Focus::Connectors => panes::connectors(f, app, area),
             crate::app::Focus::Details => panes::details(f, app, area),
@@ -412,6 +439,39 @@ pub(crate) fn chip(text: &str, color: Color) -> Span<'static> {
     Span::styled(format!(" {text} "), Style::new().fg(Color::Black).bg(color))
 }
 
+/// Keep the connection and registration readable, even when only the two states fit.
+pub(crate) fn station_status(
+    id: &str,
+    mut chips: Vec<Span<'static>>,
+    w: usize,
+) -> Vec<Span<'static>> {
+    let chip_width = |chips: &[Span<'_>]| {
+        chips.iter().map(Span::width).sum::<usize>() + chips.len().saturating_sub(1)
+    };
+    // Allow room for at least the first and last characters and an ellipsis.
+    if chip_width(&chips) + 5 > w {
+        for chip in &mut chips {
+            chip.content = chip.content.trim().to_owned().into();
+        }
+    }
+    let id_room = w.saturating_sub(chip_width(&chips) + 2);
+    let mut spans = Vec::new();
+    if id_room >= 3 {
+        let id = crate::text::truncate_middle(&sanitize(id), id_room);
+        spans.push(Span::styled(
+            format!(" {id} "),
+            Style::new().add_modifier(Modifier::BOLD),
+        ));
+    }
+    for (i, chip) in chips.into_iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::raw(" "));
+        }
+        spans.push(chip);
+    }
+    spans
+}
+
 fn draw_header(f: &mut Frame<'_>, app: &App, area: Rect) {
     use kirby_ocpp_core::ws::ConnectionState as C;
     let s = &app.snapshot;
@@ -429,22 +489,7 @@ fn draw_header(f: &mut Frame<'_>, app: &App, area: Rect) {
     let w = usize::from(area.width);
     let conn_chip = chip(&conn_text, conn_color);
     let reg_chip = chip(&reg_text, reg_color);
-    // A long id gives way (middle cut) so the connection state always stays visible.
-    let id_room = w
-        .saturating_sub(conn_chip.width() + reg_chip.width() + 3)
-        .max(8);
-    let mut spans = vec![
-        Span::styled(
-            format!(
-                " {} ",
-                crate::text::truncate_middle(&crate::text::sanitize(&s.charge_point_id), id_room)
-            ),
-            Style::new().add_modifier(Modifier::BOLD),
-        ),
-        conn_chip,
-        Span::raw(" "),
-        reg_chip,
-    ];
+    let mut spans = station_status(&s.charge_point_id, vec![conn_chip, reg_chip], w);
     // The protocol chip goes after the registration when the line has room for it.
     let protocol = chip("OCPP 1.6", Color::Blue);
     let used: usize = spans.iter().map(Span::width).sum();
@@ -467,10 +512,12 @@ fn draw_header(f: &mut Frame<'_>, app: &App, area: Rect) {
             let tx = c
                 .tx_id()
                 .map_or_else(|| "no tx".to_owned(), |t| format!("tx {t}"));
-            format!(
-                " connector {} | {} | {tx} | {} Wh",
-                c.id, c.status, c.meter_wh
-            )
+            let prefix = format!(" connector {} | {}", c.id, c.status);
+            if width(&prefix) >= w {
+                format!(" #{} | {} | {tx}", c.id, c.status)
+            } else {
+                format!("{prefix} | {tx} | {} Wh", c.meter_wh)
+            }
         }
         None => " no connector".to_owned(),
     };
@@ -480,6 +527,23 @@ fn draw_header(f: &mut Frame<'_>, app: &App, area: Rect) {
         tab_line(app, w),
     ];
     f.render_widget(Paragraph::new(lines), area);
+}
+
+/// At the narrowest widths, show the current tab and the range of tab keys.
+pub(crate) fn compact_tabs(
+    w: usize,
+    count: usize,
+    index: usize,
+    title: &str,
+    active: Style,
+) -> Option<Line<'static>> {
+    // Each number takes four cells with padding and a separator.
+    (w < count * 4 + width(title)).then(|| {
+        Line::from(vec![
+            Span::styled(format!(" {} {title} ", index + 1), active),
+            Span::raw(format!(" 1-{count} tabs")),
+        ])
+    })
 }
 
 fn tab_line(app: &App, w: usize) -> Line<'static> {
@@ -494,6 +558,9 @@ fn tab_line(app: &App, w: usize) -> Line<'static> {
         .fg(Color::Black)
         .bg(Color::Cyan)
         .add_modifier(Modifier::BOLD);
+    if let Some(line) = compact_tabs(w, Tab::ALL.len(), app.tab.index(), app.tab.title(), active) {
+        return line;
+    }
     let spans: Vec<Span<'static>> = Tab::ALL
         .iter()
         .flat_map(|t| {

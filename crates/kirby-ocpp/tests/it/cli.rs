@@ -8,6 +8,7 @@ use serde_json::Value;
 
 const ENV_VARS: &[&str] = &[
     "OCPP_URL",
+    "OCPP_BOOTSTRAP_BASIC_AUTH",
     "OCPP_CHARGE_POINT_ID",
     "OCPP_VENDOR",
     "OCPP_MODEL",
@@ -89,6 +90,7 @@ fn missing_url_fails_and_mentions_the_env_var() {
 fn defaults_match_the_ts_cli() {
     let c = config(URL, &[]);
     assert_eq!(c["url"], "ws://localhost:9000/ocpp");
+    assert_eq!(c["bootstrap_basic_auth"], false);
     assert_eq!(c["charge_point_id"], "CP-001");
     assert_eq!(c["vendor"], "archhaze24");
     assert_eq!(c["model"], "kirby-ocpp");
@@ -212,6 +214,7 @@ fn garbage_booleans_are_rejected() {
     for (var, value, flag) in [
         ("OCPP_TLS_SKIP_VERIFY", "maybe", "--tls-skip-verify"),
         ("OCPP_RECONNECT", "banana", "--reconnect"),
+        ("OCPP_BOOTSTRAP_BASIC_AUTH", "2", "--bootstrap-basic-auth"),
         ("KIRBY_OCPP_NO_PERSIST", "2", "--no-persist"),
     ] {
         let mut args = vec!["--print-config"];
@@ -383,6 +386,103 @@ fn print_config_does_not_leak_url_credentials() {
         "{text}"
     );
     assert!(text.contains("ws://h:9000/ocpp"), "{text}");
+}
+
+#[test]
+fn bootstrap_basic_auth_accepts_only_ephemeral_single_stations() {
+    let dir = tempfile::tempdir().unwrap();
+    let value = format!(
+        "station-{}",
+        dir.path().file_name().unwrap().to_string_lossy()
+    );
+    let url = format!("ws://CP-001:{value}@127.0.0.1:9000/ocpp");
+    let common = [
+        "--print-config",
+        "--protocol",
+        "2.0.1",
+        "--bootstrap-basic-auth",
+    ];
+    for (extra, reason) in [
+        (vec![], "--no-persist"),
+        (vec!["--no-persist", "--show-secrets"], "--show-secrets"),
+        (vec!["--no-persist", "--count", "2"], "--count"),
+        (vec!["--no-persist", "--id", "CP-002"], "--id"),
+        (
+            vec!["run", "--scenario", "charge-session", "--persist"],
+            "--persist",
+        ),
+        (vec!["suite", "--jobs", "2"], "--jobs"),
+        (vec!["check"], "run"),
+        (vec!["replay", "unused.jsonl"], "run"),
+        (vec!["state", "path"], "run"),
+        (vec!["scenarios", "list"], "run"),
+        (vec!["version"], "run"),
+        (vec!["--licenses"], "run"),
+    ] {
+        let mut args = common.to_vec();
+        args.extend(extra);
+        let output = run(&args, &[("OCPP_URL", &url)]);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        let text = stderr(&output);
+        assert!(
+            text.contains("--bootstrap-basic-auth") && text.contains(reason),
+            "{args:?}"
+        );
+        assert!(
+            !text.contains(&value) && !String::from_utf8_lossy(&output.stdout).contains(&value)
+        );
+    }
+    for extra in [
+        vec!["--no-persist"],
+        vec!["run", "--scenario", "charge-session"],
+        vec!["suite", "--jobs", "1"],
+    ] {
+        let mut args = common.to_vec();
+        args.extend(extra);
+        let output = run(
+            &args,
+            &[("OCPP_URL", &url), ("OCPP_BOOTSTRAP_BASIC_AUTH", "0")],
+        );
+        assert!(output.status.success(), "{args:?}");
+        assert!(!stderr(&output).contains(&value));
+        let printed: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(!printed.to_string().contains(&value));
+        assert_eq!(printed["url"], "ws://127.0.0.1:9000/ocpp");
+        assert_eq!(printed["bootstrap_basic_auth"], true);
+        assert_eq!(printed["persist"], false);
+    }
+}
+
+#[test]
+fn bootstrap_basic_auth_toml_keeps_only_the_switch() {
+    let dir = tempfile::tempdir().unwrap();
+    let value = format!(
+        "station-{}",
+        dir.path().file_name().unwrap().to_string_lossy()
+    );
+    let url = format!("wss://CP-001:{value}@[::1]:9000/ocpp");
+    let output = run(
+        &["--print-config=toml", "--protocol", "2.1", "suite"],
+        &[("OCPP_URL", &url), ("OCPP_BOOTSTRAP_BASIC_AUTH", "yes")],
+    );
+    assert!(output.status.success());
+    let toml = String::from_utf8(output.stdout).unwrap();
+    assert!(toml.contains("bootstrap_basic_auth = true"));
+    assert!(toml.contains("no_persist = true"));
+    assert!(toml.contains("wss://[::1]:9000/ocpp"));
+    assert!(!toml.contains(&value));
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, toml).unwrap();
+    let args = ["--config", path.to_str().unwrap()];
+    assert_eq!(
+        config(&args, &[("OCPP_URL", &url)])["bootstrap_basic_auth"],
+        true
+    );
+    let overridden = config(
+        &args,
+        &[("OCPP_URL", &url), ("OCPP_BOOTSTRAP_BASIC_AUTH", "off")],
+    );
+    assert_eq!(overridden["bootstrap_basic_auth"], false);
 }
 
 #[test]

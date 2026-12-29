@@ -24,6 +24,7 @@ use crate::palette::Palette;
 /// What a confirmation question does when answered yes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfirmAction2 {
+    PowerOff,
     ClearLog,
     Quit,
 }
@@ -178,7 +179,7 @@ pub struct App2 {
     pub details: DetailsView,
     /// The simulated EV speaks ISO 15118 (`--ev-iso15118`; the snapshot does not say).
     pub ev_iso15118: bool,
-    /// Accepted remote starts that wait for the EV (the snapshot does not say).
+    /// Local and remote authorizations waiting for an EV.
     pub ev_waits: EvWaits,
 }
 
@@ -199,6 +200,8 @@ impl App2 {
             catalog.retain(|def| !is_v21_only(def.id));
         }
         let evse = snapshot.evses.first().map_or(0, |e| e.id);
+        let now = Instant::now();
+        let ev_waits = EvWaits::from_snapshot(&snapshot, now);
         Self {
             protocol,
             size: (120, 40),
@@ -220,7 +223,7 @@ impl App2 {
             quit: false,
             quit_prev: None,
             pending: Vec::new(),
-            now: Instant::now(),
+            now,
             mono: false,
             in_fleet: false,
             time: TimeMode::Utc,
@@ -229,7 +232,7 @@ impl App2 {
             zoom: false,
             details: DetailsView::new(),
             ev_iso15118: false,
-            ev_waits: EvWaits::default(),
+            ev_waits,
         }
     }
 

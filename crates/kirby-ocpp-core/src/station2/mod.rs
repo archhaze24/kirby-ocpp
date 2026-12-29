@@ -88,8 +88,8 @@ pub use self::reservation::{Reservation, ReservationPersist};
 pub use self::security_events::PendingSecurityEvent as PendingSecurityEvent2;
 pub use self::smart_charging::{SmartChargingPersist, StoredProfile2};
 pub use self::snapshot::{
-    ConnectorSnapshot2, EvseSnapshot, ReservationView2, Snapshot2, SocketCable,
-    TransactionSnapshot, VariableView,
+    ConnectorSnapshot2, EvseSnapshot, LastTransaction, PendingAuthorization, ReservationView2,
+    Snapshot2, SocketCable, TransactionSnapshot, VariableView,
 };
 pub use self::snapshot::{DerAlarmView, DerControlView, EventStreamView};
 pub use self::transactions::{
@@ -97,6 +97,7 @@ pub use self::transactions::{
 };
 pub use self::tx_queue::{QueuePersist, QueuedEvent};
 pub use self::types::{IdTokenRef, StartStopPoint, TxId2};
+pub use crate::ocpp::v2::is_basic_auth_password;
 
 use self::actor::Station2Actor;
 use crate::clock::Clock;
@@ -136,16 +137,11 @@ impl Station2 {
         let (command_tx, command_rx) = mpsc::channel(COMMAND_QUEUE);
         let (event_tx, _) = broadcast::channel(EVENT_BUFFER);
 
-        let (actor, snapshot_rx) = Station2Actor::new(
-            config.clone(),
-            clock,
-            command_rx,
-            event_tx.clone(),
-            recording,
-        );
+        let (actor, snapshot_rx) =
+            Station2Actor::new(config, clock, command_rx, event_tx.clone(), recording);
         let handle = Station2Handle::new(
             actor.load.clone(),
-            Arc::new(config),
+            Arc::new(actor.config.clone()),
             command_tx,
             snapshot_rx,
             event_tx,

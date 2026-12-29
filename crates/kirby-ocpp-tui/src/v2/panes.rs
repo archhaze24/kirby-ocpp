@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use chrono::{DateTime, Utc};
 use kirby_ocpp_core::ocpp::v2::types::WireEnum;
 use kirby_ocpp_core::station::{Direction, LogLevel};
-use kirby_ocpp_core::station2::{EvseSnapshot, TransactionSnapshot};
+use kirby_ocpp_core::station2::{EvseSnapshot, SocketCable, TransactionSnapshot};
 use kirby_ocpp_core::timefmt::TimeMode;
 use kirby_ocpp_core::ws::ConnectionState;
 use ratatui::Frame;
@@ -154,8 +154,7 @@ pub(super) fn evses(f: &mut Frame<'_>, app: &App2, area: Rect) {
     let n = evse_cols(area.width.saturating_sub(2));
     let (rows, selected) = evse_rows(app, n);
     let total = rows.len();
-    // Borders and the header row take three rows; the rest is the window over the list.
-    let room = usize::from(area.height.saturating_sub(3));
+    let (room, header) = crate::ui::table_space(area.height);
     let start = window_start(selected.unwrap_or(0), room, total);
     let rows: Vec<Row<'static>> = rows.into_iter().skip(start).take(room).collect();
     let widths = EVSE_COLS
@@ -168,8 +167,7 @@ pub(super) fn evses(f: &mut Frame<'_>, app: &App2, area: Rect) {
         .iter()
         .position(|e| e.id == app.evse)
         .unwrap_or(0);
-    let table = Table::new(rows, widths)
-        .header(Row::new(EVSE_COLS.iter().take(n).map(|c| c.0)).style(dim()))
+    let mut table = Table::new(rows, widths)
         .row_highlight_style(SELECTED)
         .block(with_markers(
             block(
@@ -187,6 +185,9 @@ pub(super) fn evses(f: &mut Frame<'_>, app: &App2, area: Rect) {
             start,
             total.saturating_sub(start + room),
         ));
+    if header {
+        table = table.header(Row::new(EVSE_COLS.iter().take(n).map(|c| c.0)).style(dim()));
+    }
     let mut state = TableState::default().with_selected(selected.map(|s| s - start));
     f.render_stateful_widget(table, area, &mut state);
 }
@@ -293,7 +294,7 @@ fn transaction_lines(tx: &TransactionSnapshot) -> Vec<Line<'static>> {
     ]
 }
 
-/// The OCPP 2.1 limit, cost, tariff and priority rows of an EVSE; each only with content.
+/// Show limits, costs, tariffs and priority when known.
 fn evse_extra_lines(evse: &EvseSnapshot) -> Vec<Line<'static>> {
     let mut v = Vec::new();
     // The currency of the tariff in force, shown after every cost; none known: the number alone.
@@ -306,6 +307,16 @@ fn evse_extra_lines(evse: &EvseSnapshot) -> Vec<Line<'static>> {
         Some(c) => format!("{value:.2} {c}"),
         None => format!("{value:.2}"),
     };
+    if evse.transaction.is_none()
+        && let Some(last) = &evse.last_transaction
+        && let Some(cost) = last.total_cost
+    {
+        let amount = last.cost_currency.as_deref().map_or_else(
+            || format!("{cost:.2}"),
+            |code| format!("{cost:.2} {}", truncate(&sanitize(code), 8)),
+        );
+        v.push(kv("final cost", amount));
+    }
     // One line per limit kind: the details pane is narrow and does not wrap.
     if let Some(limit) = &evse.transaction_limit {
         if let Some(wh) = limit.max_energy_wh {
@@ -348,6 +359,12 @@ fn evse_extra_lines(evse: &EvseSnapshot) -> Vec<Line<'static>> {
 }
 
 fn evse_lines(app: &App2, transaction_first: bool) -> Vec<Line<'static>> {
+    if app.snapshot.powered_off {
+        return vec![Line::styled(
+            "Power is off. Press 1 then P to restart.",
+            dim(),
+        )];
+    }
     let Some(evse) = app.selected_evse() else {
         return vec![Line::styled("The station has no EVSE.", dim())];
     };
@@ -368,15 +385,16 @@ fn evse_lines(app: &App2, transaction_first: bool) -> Vec<Line<'static>> {
             base.push(kv(connection, readiness));
         }
         if let Some(cable) = c.socket_cable {
-            use kirby_ocpp_core::station2::SocketCable;
             base.push(kv(
                 "  socket",
                 match cable {
                     SocketCable::Empty => "empty",
-                    SocketCable::Unlocked => "unlocked (r to remove)",
+                    SocketCable::Unlocked if transaction_first => "unlocked (2 then r)",
+                    SocketCable::Unlocked => "unlocked (press r)",
                     SocketCable::Locked => "locked",
                     SocketCable::Loose => "loose plug",
-                    SocketCable::LockFailed => "lock failed (r to remove)",
+                    SocketCable::LockFailed if transaction_first => "lock failed",
+                    SocketCable::LockFailed => "lock failed (press r)",
                 },
             ));
         }
@@ -414,11 +432,27 @@ fn evse_lines(app: &App2, transaction_first: bool) -> Vec<Line<'static>> {
             super::ev_wait::wait_text(wait, app.now),
             Style::new().fg(Color::Yellow),
         )],
-        (None, None) => vec![kv("transaction", "none")],
+        (None, None) => evse.pending_authorization.as_ref().map_or_else(
+            || vec![kv("transaction", "none")],
+            |auth| vec![kv("authorized token", sanitize(&auth.id_token))],
+        ),
     };
     tx.extend(evse_extra_lines(evse));
     tx.extend(super::feature_panes::evse_lines(&app.snapshot, evse.id));
     if transaction_first {
+        if evse
+            .connectors
+            .iter()
+            .any(|c| c.socket_cable == Some(SocketCable::LockFailed))
+        {
+            tx.insert(
+                0,
+                Line::styled(
+                    "Cable lock failed. Press 2 then r to remove the plug.",
+                    Style::new().fg(Color::Red),
+                ),
+            );
+        }
         let mut v = tx;
         v.extend(base);
         v
@@ -504,10 +538,11 @@ pub(super) fn actions(f: &mut Frame<'_>, app: &App2, area: Rect) {
         .highlight_style(SELECTED)
         .block(with_markers(
             block(
-                format!(
-                    "Actions: {}{}",
+                crate::ui::actions_title(
                     app.tab.title(),
-                    count_of(selected, room, idx.len())
+                    &count_of(selected, room, idx.len()),
+                    start,
+                    area.width,
                 ),
                 app.focus == Focus::Actions,
             ),

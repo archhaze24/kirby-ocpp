@@ -218,7 +218,7 @@ impl Station2Actor {
                 .as_deref()
                 .and_then(leaf_not_after)
         } else {
-            self.certs.cli_certificate_not_after
+            self.certs.configured.client_expiry()
         };
         let Some(not_after) = not_after else {
             return;

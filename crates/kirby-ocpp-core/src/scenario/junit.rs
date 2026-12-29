@@ -170,7 +170,7 @@ fn earlier_elements(retries: &JunitRetries<'_>, final_passed: bool) -> HashMap<u
                             format!(
                                 "      <{failure} message=\"{}\" type=\"StepFailed\">{}</{failure}>\n",
                                 escape(reason),
-                                escape(&failure_text(step, reason))
+                                escape(&failure_text(step, reason, report.test_case.as_deref()))
                             ),
                         )
                     }
@@ -243,6 +243,11 @@ fn render_suite(
     match suite.outcome {
         Ok(report) => {
             counts.millis = report.duration_ms;
+            if let Some(case) = report.test_case.as_deref() {
+                properties.push(("test_case", case.id.to_owned()));
+                properties.push(("use_cases", case.use_cases.join(", ")));
+                properties.push(("requirements", case.requirements.join(", ")));
+            }
             // An element whose step index the final run lacks goes to its first case.
             reroute_strays(&mut extras, report);
             station = station.or_else(|| report.station.clone());
@@ -287,7 +292,15 @@ fn render_suite(
                     base.to_owned()
                 };
                 let extra = extras.remove(&step.index).unwrap_or_default();
-                render_case(&mut cases, &mut counts, &classname, step, &label, &extra);
+                render_case(
+                    &mut cases,
+                    &mut counts,
+                    &classname,
+                    step,
+                    &label,
+                    &extra,
+                    report.test_case.as_deref(),
+                );
             }
         }
         Err(error) => {
@@ -343,6 +356,7 @@ fn render_case(
     step: &StepReport,
     label: &str,
     extra: &str,
+    reference: Option<&super::TestCase>,
 ) {
     let case_name = escape(label);
     let time = seconds(step.duration_ms);
@@ -366,7 +380,7 @@ fn render_case(
         StepStatus::Passed => {}
         StepStatus::Failed(reason) => {
             counts.failures += 1;
-            let text = escape(&failure_text(step, reason));
+            let text = escape(&failure_text(step, reason, reference));
             let reason = escape(reason);
             let _ = writeln!(
                 cases,
@@ -383,8 +397,11 @@ fn render_case(
 }
 
 /// The text of a `<failure>`: the reason plus the step's evidence, one item per line.
-fn failure_text(step: &StepReport, reason: &str) -> String {
+fn failure_text(step: &StepReport, reason: &str, reference: Option<&super::TestCase>) -> String {
     let mut text = reason.to_owned();
+    if let Some(case) = reference {
+        let _ = write!(text, "\ncase: {case}");
+    }
     if !step.detail.action.is_empty() {
         let _ = write!(text, "\naction: {}", step.detail.action);
     }

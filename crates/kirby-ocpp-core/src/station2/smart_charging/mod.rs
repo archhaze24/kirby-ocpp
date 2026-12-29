@@ -202,6 +202,10 @@ impl Entry {
         self.stored.source == EXTERNAL_SOURCE
     }
 
+    fn id_allowed(&self, maximum: i32) -> bool {
+        admission::id_allowed(&self.typed, self.by_external_system(), maximum)
+    }
+
     /// `validTo` is exclusive (K01.FR.37).
     fn expired(&self, now: DateTime<Utc>) -> bool {
         self.typed.valid_to.is_some_and(|to| to <= now)
@@ -326,11 +330,24 @@ impl Station2Actor {
             max_stack: self.smart_stack_limit(),
             max_periods: self.smart_period_limit(),
             max_entries: usize::try_from(MAX_PROFILES).unwrap_or(usize::MAX),
+            max_external_id: self.smart_max_external_id(),
             units: self.smart_rate_units(),
             purposes: self.smart_additional_purposes(),
             tx_schedules: 1,
             bidirectional: false,
         }
+    }
+
+    /// An installed profile or an accepted remote start that needs its current ID.
+    pub(super) fn sc_conflicting_id(&self, maximum: i32) -> Option<i32> {
+        let now = self.clock.now_utc();
+        self.charging
+            .entries
+            .iter()
+            .filter(|entry| !entry.expired(now))
+            .chain(self.charging.pending.values().map(|start| &start.entry))
+            .find(|entry| !entry.id_allowed(maximum))
+            .map(Entry::id)
     }
 
     /// The evaluation of the installed profiles; inert while smart charging is disabled.
@@ -484,6 +501,16 @@ impl Station2Actor {
         }
     }
 
+    /// A station reboot keeps the same profiles as the state file. After a
+    /// TxResumed event the CSMS can send the transaction profile again (B13.FR.31).
+    pub(super) fn sc_reboot(&mut self) {
+        self.charging.pending.clear();
+        self.charging
+            .entries
+            .retain(|entry| entry.purpose() != ChargingProfilePurpose::TxProfile);
+        self.arm_dynamic_profiles();
+    }
+
     /// A transaction ended: its `TxProfile`s end with it (K01.FR.04).
     pub(super) fn sc_tx_ended(&mut self, tx_id: &str) {
         self.charging.entries.retain(|entry| {
@@ -601,7 +628,7 @@ impl Station2Actor {
         }
     }
 
-    /// Restore unexpired profiles for known EVSEs with unique ids, supported purposes and
+    /// Restore unexpired profiles for known EVSEs with unique IDs in range, supported purposes and
     /// supported rate units. A `TxProfile` ends with its transaction.
     pub(super) fn sc_restore(&mut self, persisted: SmartChargingPersist) {
         let protocol = self.protocol().token();
@@ -636,6 +663,9 @@ impl Station2Actor {
             if entry.purpose() == ChargingProfilePurpose::TxProfile
                 || (self.protocol() != Protocol::V21 && entry.dynamic.is_some())
                 || !limits.supports_purpose(entry.purpose())
+                || limits
+                    .max_external_id
+                    .is_some_and(|max| !entry.id_allowed(max))
                 || entry
                     .typed
                     .charging_schedule
@@ -1158,6 +1188,7 @@ mod tests {
             max_stack: 10,
             max_periods: 24,
             max_entries: usize::try_from(MAX_PROFILES).expect("positive"),
+            max_external_id: None,
             units: vec![ChargingRateUnit::A, ChargingRateUnit::W],
             purposes: vec!["PriorityCharging".to_owned(), "LocalGeneration".to_owned()],
             tx_schedules: 1,
@@ -2821,6 +2852,33 @@ mod tests {
         basic.sc_restore(stored);
         let ids: Vec<_> = basic.charging.entries.iter().map(Entry::id).collect();
         assert_eq!(ids, [1]);
+    }
+
+    #[tokio::test]
+    async fn external_id_limit_and_only_consistent_profiles_survive_a_restart() {
+        let mut a = actor_with_profile(Protocol::V21, false);
+        set_var(&mut a, "MaxExternalConstraintsId", "10");
+        let mut stored = SmartChargingPersist::default();
+        for (id, purpose, source) in [
+            (10, "ChargingStationExternalConstraints", EXTERNAL_SOURCE),
+            (11, "TxDefaultProfile", CSMS_SOURCE),
+            (12, "ChargingStationExternalConstraints", EXTERNAL_SOURCE),
+            (9, "ChargingStationMaxProfile", CSMS_SOURCE),
+            (13, "LocalGeneration", EXTERNAL_SOURCE),
+        ] {
+            stored.profiles.push(StoredProfile2 {
+                evse: 0,
+                profile: profile(id, 0, purpose, "A", &[(0, 6.0)]),
+                transaction_id: None,
+                installed_at: a.clock.now_utc(),
+                source: source.to_owned(),
+            });
+        }
+        let mut b = actor_with_profile(Protocol::V21, false);
+        b.dm.restore(&a.dm.persist());
+        b.sc_restore(stored);
+        let ids: Vec<_> = b.charging.entries.iter().map(Entry::id).collect();
+        assert_eq!(ids, [10, 11, 13]);
     }
 
     #[tokio::test]

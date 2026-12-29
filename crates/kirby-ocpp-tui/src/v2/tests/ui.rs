@@ -67,6 +67,8 @@ fn status(name: &str) -> ConnectorStatus {
 fn evse(id: u32, status_name: &str, plugged: bool, tx: Option<&str>) -> EvseSnapshot {
     EvseSnapshot {
         id,
+        last_transaction: None,
+        pending_authorization: None,
         operative: true,
         connectors: vec![ConnectorSnapshot2 {
             id: 1,
@@ -351,6 +353,27 @@ fn evse_details_show_the_reservation_and_the_limit() {
     a.snapshot.evses[0].offered_w = Some(3000.0);
     let text = render(&a, 200, 40);
     assert!(text.contains("3.0 kW (external)"), "{text}");
+}
+
+#[test]
+fn idle_evse_shows_the_final_amount_even_when_it_is_zero() {
+    let mut a = app();
+    a.set_tab(Tab2::Evse);
+    let idle = &mut a.snapshot.evses[0];
+    idle.transaction = None;
+    idle.last_transaction = Some(kirby_ocpp_core::station2::LastTransaction {
+        transaction_id: TX.to_owned(),
+        cost_currency: Some("EUR".to_owned()),
+        total_cost: Some(0.0),
+    });
+    let text = render(&a, 110, 42);
+    assert!(text.contains("final cost       0.00 EUR"), "{text}");
+    a.snapshot.evses[0]
+        .last_transaction
+        .as_mut()
+        .unwrap()
+        .total_cost = None;
+    assert!(!render(&a, 110, 42).contains("final cost"));
 }
 
 #[test]

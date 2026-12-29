@@ -16,7 +16,7 @@ use crate::ocpp::v2::messages::{
 use crate::ocpp::v2::types::{AttributeType, StatusInfo};
 use crate::station2::actor::{Station2Actor, TimerKey2};
 use crate::station2::device_model::{
-    Applied, DeviceModel, LiveFn, Lookup, ReportJob, SetFailure, is_basic_auth_password,
+    DeviceModel, LiveFn, Lookup, ReportJob, SetFailure, VarSpec, is_password_variable,
 };
 use crate::station2::types::ItemsPer;
 
@@ -65,7 +65,7 @@ pub(in crate::station2) fn answer_get(
 pub(in crate::station2) fn answer_set(
     model: &mut DeviceModel,
     data: &SetVariableData,
-) -> (SetVariableResult, Option<Applied>) {
+) -> (SetVariableResult, Option<&'static VarSpec>) {
     let kind = data.attribute_type.unwrap_or(AttributeType::Actual);
     let outcome = model.set_value(
         &data.component,
@@ -157,31 +157,43 @@ pub(in crate::station2) fn set_variables(
             results.push(result);
             continue;
         }
-        // OCPP 2.1 battery swap: not while a cable EV or transaction holds an EVSE.
+        // Check the state that would conflict with the new value.
         if data
             .attribute_type
             .is_none_or(|kind| kind == AttributeType::Actual)
-            && let Some(info) =
-                actor.swap_enable_refusal(&data.component, &data.variable, &data.attribute_value)
+            && let Some((reason, info)) = actor.variable_change_refusal(
+                &data.component,
+                &data.variable,
+                &data.attribute_value,
+            )
         {
             results.push(SetVariableResult {
                 attribute_type: Some(AttributeType::Actual),
                 attribute_status: SetVariableStatus::Rejected,
-                attribute_status_info: Some(status_info("Occupied", info)),
+                attribute_status_info: Some(status_info(reason, info)),
                 component: data.component.clone(),
                 variable: data.variable.clone(),
                 custom_data: None,
             });
             continue;
         }
+        // Compare before replacing the write-only value. A batch cannot
+        // establish which single update the scenario observed.
+        let replacement = actor.config.bootstrap_basic_auth
+            && request.set_variable_data.len() == 1
+            && data.component.name == "SecurityCtrlr"
+            && data.variable.name == "BasicAuthPassword"
+            && actor
+                .basic_auth_password()
+                .is_some_and(|old| old != data.attribute_value);
         let (result, applied) = answer_set(&mut actor.dm, data);
-        if let Some(applied) = applied {
+        if let Some(spec) = applied {
             applied_any = true;
-            if applied.weak_secret {
-                actor.log_weak_password();
+            if is_password_variable(spec) {
+                password_changed = true;
+                actor.accept_password_update(responder.message_id(), replacement);
             }
-            password_changed |= is_basic_auth_password(applied.spec);
-            actor.apply_variable_effects(applied.spec);
+            actor.apply_variable_effects(spec);
         }
         results.push(result);
     }

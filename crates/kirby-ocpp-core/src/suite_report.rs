@@ -15,6 +15,8 @@ use serde_json::{Value, json};
 use crate::scenario::{SCHEMA_VERSION, ScenarioReport, StepStatus, TOOL_VERSION};
 use crate::text::escape_unsafe;
 
+mod source;
+
 /// The `*.toml` files directly inside `dir`, sorted by file name.
 pub fn toml_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
     toml_files_noting(dir).map(|(files, _)| files)
@@ -164,7 +166,12 @@ pub fn failure_reason(outcome: &Outcome) -> Option<String> {
                             .strip_prefix(step.name.as_str())
                             .and_then(|rest| rest.strip_prefix(": "))
                             .unwrap_or(reason);
-                        Some(format!("step {} {}: {rest}", step.index + 1, step.name))
+                        let mut message = format!("step {} {}: {rest}", step.index + 1, step.name);
+                        if let Some(case) = &report.test_case {
+                            let _ = write!(message, " | {case}");
+                        }
+                        message.push_str(&step.comparison());
+                        Some(message)
                     }
                     _ => None,
                 })
@@ -181,7 +188,7 @@ pub fn failure_reason(outcome: &Outcome) -> Option<String> {
     }
 }
 
-/// Most bytes of a scenario file read to find the lines of its steps.
+/// Largest scenario file for which annotations can include line numbers.
 pub const MAX_SCAN_BYTES: u64 = 4 * 1024 * 1024;
 
 /// The 1-based line numbers of the top-level `[[steps]]` headers of a scenario file, in order.
@@ -198,7 +205,7 @@ pub fn step_header_lines(text: &str) -> Vec<usize> {
 }
 
 /// The line of the scenario file where the first failed step starts, when the file can be
-/// read and its `[[steps]]` headers match the steps of the report one to one.
+/// read and its expanded steps still match the length of the report.
 pub fn failed_step_line(file: &str, outcome: &Outcome) -> Option<usize> {
     use std::io::Read as _;
     let Outcome::Done(report) = outcome else {
@@ -211,13 +218,13 @@ pub fn failed_step_line(file: &str, outcome: &Outcome) -> Option<usize> {
     let mut text = String::new();
     std::fs::File::open(file)
         .ok()?
-        .take(MAX_SCAN_BYTES)
+        .take(MAX_SCAN_BYTES + 1)
         .read_to_string(&mut text)
         .ok()?;
-    let lines = step_header_lines(&text);
-    (lines.len() == report.steps.len())
-        .then(|| lines.get(index).copied())
-        .flatten()
+    if u64::try_from(text.len()).ok()? > MAX_SCAN_BYTES {
+        return None;
+    }
+    source::step_line(&text, index, report.steps.len())
 }
 
 impl Row {
@@ -740,6 +747,28 @@ mod tests {
         assert_eq!(step_header_lines(text), [3, 5]);
         let inline = step_header_lines("steps = [{action = \"plug\"}]\n");
         assert_eq!(inline, Vec::<usize>::new());
+    }
+
+    #[test]
+    fn annotations_do_not_trust_a_valid_prefix_of_an_oversized_file() {
+        use crate::scenario::StepReport;
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let path = file.path().to_str().unwrap();
+        let step = StepReport::new(
+            0,
+            "check".to_owned(),
+            StepStatus::Failed("failed".to_owned()),
+            1,
+        );
+        let report = Outcome::Done(ScenarioReport::new("x".into(), false, false, vec![step], 1));
+        let mut text = "[[steps]]\naction = 'heartbeat'\n#".to_owned();
+        let limit = usize::try_from(MAX_SCAN_BYTES).unwrap();
+        text.push_str(&" ".repeat(limit - text.len()));
+        std::fs::write(path, &text).unwrap();
+        assert_eq!(failed_step_line(path, &report), Some(1));
+        text.push('\n');
+        std::fs::write(path, text).unwrap();
+        assert_eq!(failed_step_line(path, &report), None);
     }
 
     #[test]

@@ -272,6 +272,7 @@ fn the_example_in_the_docs_parses() {
 fn every_wait_for_condition_parses() {
     for (condition, expected) in [
         ("{ kind = \"connected\" }", "Connected"),
+        ("{ kind = \"basic_auth\" }", "BasicAuth"),
         ("{ kind = \"disconnected\" }", "Disconnected"),
         (
             "{ kind = \"registration\", status = \"Pending\" }",
@@ -281,6 +282,14 @@ fn every_wait_for_condition_parses() {
         (
             "{ kind = \"charging_state\", evse = 1, state = \"Charging\" }",
             "ChargingState",
+        ),
+        (
+            r#"{ kind = "tx_cost", evse = 1, transaction_id = "T-1", total = 3.25 }"#,
+            "TxCost",
+        ),
+        (
+            r#"{ kind = "tx_cost", evse = 2, transaction_id = "T-2", total = 0, final_cost = true }"#,
+            "TxCost",
         ),
         ("{ kind = \"no_pending_messages\" }", "NoPendingMessages"),
     ] {
@@ -794,7 +803,7 @@ fn bad_values_and_shapes_have_their_own_messages() {
     );
     assert_eq!(
         step_err("action = \"wait_for\"\ncondition = { kind = \"tx_activ\", evse = 1 }"),
-        "step 1: action `wait_for`: unknown variant `tx_activ`, expected one of `connected`, `disconnected`, `registration`, `connector_status`, `tx_active`, `tx_idle`, `charging_state`, `no_pending_messages`, `certificate_installed`; did you mean `tx_active`? (line 3, column 1)"
+        "step 1: action `wait_for`: unknown variant `tx_activ`, expected one of `connected`, `basic_auth`, `client_certificate`, `disconnected`, `registration`, `connector_status`, `tx_active`, `tx_idle`, `tx_cost`, `charging_state`, `no_pending_messages`, `certificate_installed`; did you mean `tx_active`? (line 3, column 1)"
     );
     assert_eq!(
         step_err("action = \"meter\"\nevse = 1\ncapture = { a = \"/b\" }"),

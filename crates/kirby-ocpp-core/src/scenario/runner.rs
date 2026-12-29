@@ -13,6 +13,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::{broadcast, mpsc};
 
+use super::batch::{Batch, ManualBatch};
 use super::matcher::json_subset;
 use super::model::{Action, Expect, ReplyError, Step};
 use super::replies::Replies;
@@ -24,7 +25,7 @@ use crate::platform::time::{self, sleep, sleep_until, timeout};
 use crate::station::ResponseRule;
 use crate::station::response_rules::canonical_action;
 use crate::station::scripted_reply::{ScriptedAnswer, ScriptedReply};
-use crate::station::{Command, Event, FrameRecord, Outcome, StationHandle};
+use crate::station::{Command, Direction, Event, FrameRecord, Outcome, StationHandle};
 use crate::ticket::{CommandState, CommandTicket};
 
 /// How one step ended.
@@ -133,6 +134,9 @@ pub struct ScenarioReport {
     /// RFC 3339 UTC time the run started.
     pub started_at: String,
     pub scenario: String,
+    /// OCPP case and requirement IDs for a recognized conformance check.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub test_case: Option<Box<super::TestCase>>,
     pub status: RunStatus,
     /// Every step passed.
     pub passed: bool,
@@ -160,6 +164,7 @@ impl ScenarioReport {
             source: None,
             started_at: super::now_rfc3339(),
             scenario,
+            test_case: None,
             status: if passed {
                 RunStatus::Passed
             } else {
@@ -417,6 +422,7 @@ async fn run_inner<T: ScenarioTarget>(
         frames: VecDeque::new(),
         frame_bytes: 0,
         replies: Replies::new(scenario),
+        reply_boot: None,
         cancel,
         vars,
         index: 0,
@@ -488,6 +494,9 @@ async fn run_inner<T: ScenarioTarget>(
             report.detail.params = evidence.params.or_else(|| step_params(flat_step.step));
             report.detail.expected = evidence.expected;
             report.detail.actual = evidence.actual;
+            if let Some(expected) = &mut report.detail.expected {
+                hide_certificate_inputs(expected);
+            }
         }
         if let Some(tx) = progress {
             let _ = tx.send(ScenarioProgress::StepFinished(report.clone()));
@@ -509,7 +518,7 @@ async fn run_inner<T: ScenarioTarget>(
         millis(started.elapsed()),
     );
     report.started_at = started_at;
-    report.ocpp_version = String::from(handle.protocol().ocpp_version());
+    report.set_protocol(handle.protocol(), &scenario.tags);
     report.station = Some(handle.station_id());
     report.source.clone_from(&scenario.source);
     (report, command)
@@ -626,6 +635,27 @@ fn command_suffix(state: Option<CommandState>) -> &'static str {
     }
 }
 
+/// Keep the comparison in the report without embedding certificate material.
+fn hide_certificate_inputs(value: &mut Value) {
+    if let Some(condition) = value.get_mut("condition")
+        && matches!(
+            condition.get("kind").and_then(Value::as_str),
+            Some("client_certificate" | "certificate_installed")
+        )
+    {
+        for field in ["csr", "certificate_chain", "root_certificate"] {
+            if let Some(input) = condition.get_mut(field) {
+                *input = Value::String("***".to_owned());
+            }
+        }
+    }
+    if let Some(csr) = value.pointer_mut("/request/csr")
+        && csr.is_string()
+    {
+        *csr = Value::String("***".to_owned());
+    }
+}
+
 /// The step's parameters as JSON, without the `action` tag, secrets redacted.
 fn step_params(step: &Step) -> Option<Value> {
     let mut value = step.action.to_json().ok()?;
@@ -637,6 +667,7 @@ fn step_params(step: &Step) -> Option<Value> {
         fields.insert("expect".to_owned(), expect);
     }
     super::redact_params(&mut value);
+    hide_certificate_inputs(&mut value);
     Some(bound_params(value))
 }
 
@@ -713,9 +744,11 @@ struct Ctx<'a, T: ScenarioTarget = StationHandle> {
     wanted: HashMap<String, bool>,
     /// CALL frames that a later `expect_call` can still match: everything up to the last
     /// match is dropped. Frames of steps without a payload match keep no payload.
-    frames: VecDeque<(FrameRecord, usize)>,
+    frames: VecDeque<(FrameRecord, usize, u64)>,
     frame_bytes: usize,
     replies: Replies,
+    /// Only match replies from the boot selected by the latest authenticated wait.
+    reply_boot: Option<Arc<str>>,
     cancel: &'a CancelToken,
     vars: Vars,
     /// Index of the running step in the expanded scenario (tags scripted replies).
@@ -755,7 +788,8 @@ impl<T: ScenarioTarget> Ctx<'_, T> {
             128
         };
         self.frame_bytes += bytes;
-        self.frames.push_back((record, bytes));
+        self.frames
+            .push_back((record, bytes, self.replies.position));
         while self.frames.len() > 1
             && (self.frames.len() > FRAME_CAP || self.frame_bytes > FRAME_BYTES)
         {
@@ -769,7 +803,7 @@ impl<T: ScenarioTarget> Ctx<'_, T> {
     /// Removes the `n` oldest frames.
     fn drop_front(&mut self, n: usize) {
         for _ in 0..n {
-            let Some((_, size)) = self.frames.pop_front() else {
+            let Some((_, size, _)) = self.frames.pop_front() else {
                 break;
             };
             self.frame_bytes = self.frame_bytes.saturating_sub(size);
@@ -852,12 +886,52 @@ impl<T: ScenarioTarget> Ctx<'_, T> {
         }
     }
 
+    fn prompt_operator(
+        &self,
+        text: &str,
+        call: &str,
+        example: Option<&Value>,
+        timeout_ms: u64,
+    ) -> Result<(), String> {
+        let chars = text.chars().count();
+        if !(1..=super::MAX_MANUAL_TEXT_CHARS).contains(&chars) {
+            return Err(format!(
+                "manual_action: `text` must be 1 to {} characters, it has {chars} after substituting variables",
+                super::MAX_MANUAL_TEXT_CHARS
+            ));
+        }
+        if let Some(tx) = self.progress {
+            let _ = tx.send(ScenarioProgress::ManualAction {
+                index: usize::try_from(self.index).unwrap_or(usize::MAX),
+                name: self.step_name.clone(),
+                text: text.to_owned(),
+                call: call.to_owned(),
+                example: example.cloned(),
+                timeout_ms,
+            });
+        }
+        Ok(())
+    }
+
     async fn run_step(&mut self, step: &Step) -> Result<(), String> {
         self.pump();
         self.evidence.params = step_params(step);
-        let step = &substitute_step(step, &self.vars)?;
+        // The script and scenario runners resolve both fields of set_time identically.
+        if let Action::SetTime {
+            var,
+            offset_s,
+            base,
+        } = &step.action
+        {
+            return self.vars.set_time(var, offset_s, base.as_deref());
+        }
+        let step = &mut substitute_step(step, &self.vars)?;
         self.evidence.params = step_params(step);
         let handle = self.handle;
+        if matches!(step.action, Action::ManualAction { batch: Some(_), .. }) {
+            super::model::validate_manual_action(&mut step.action, handle.protocol(), true)
+                .map_err(|why| crate::text::escape_unsafe(&vars::clip_text(&why)))?;
+        }
         let answer = match &step.action {
             Action::Sleep { ms } => {
                 self.with_events(sleep(Duration::from_millis(*ms))).await;
@@ -867,6 +941,12 @@ impl<T: ScenarioTarget> Ctx<'_, T> {
                 if let Err(failure) = self.with_events(handle.wait_for(step)).await {
                     self.evidence.expected = failure.expected;
                     return Err(failure.reason);
+                }
+                if step.action.selects_current_boot() {
+                    let boot = handle
+                        .basic_auth_boot()
+                        .ok_or("the authenticated connection closed while waiting for its boot")?;
+                    self.reply_boot = Some(boot);
                 }
                 None
             }
@@ -887,35 +967,17 @@ impl<T: ScenarioTarget> Ctx<'_, T> {
                 text,
                 call,
                 matches,
+                batch,
                 example,
                 timeout_ms,
             } => {
-                let chars = text.chars().count();
-                if !(1..=super::MAX_MANUAL_TEXT_CHARS).contains(&chars) {
-                    return Err(format!(
-                        "manual_action: `text` must be 1 to {} characters, it has {chars} after substituting variables",
-                        super::MAX_MANUAL_TEXT_CHARS
-                    ));
-                }
-                if let Some(tx) = self.progress {
-                    let _ = tx.send(ScenarioProgress::ManualAction {
-                        index: usize::try_from(self.index).unwrap_or(usize::MAX),
-                        name: self.step_name.clone(),
-                        text: text.clone(),
-                        call: call.clone(),
-                        example: example.clone(),
-                        timeout_ms: *timeout_ms,
-                    });
-                }
-                Some(
-                    self.expect_call(
-                        call,
-                        Some(crate::station::Direction::In),
-                        matches.as_ref(),
-                        *timeout_ms,
-                    )
-                    .await?,
-                )
+                self.prompt_operator(text, call, example.as_ref(), *timeout_ms)?;
+                Some(if let (Some(batch), Some(pattern)) = (batch, matches) {
+                    self.expect_batch(call, batch, pattern, *timeout_ms).await?
+                } else {
+                    self.expect_call(call, Some(Direction::In), matches.as_ref(), *timeout_ms)
+                        .await?
+                })
             }
             _ => {
                 // The target maps the step to a command and checks its outcome. Evidence it
@@ -946,19 +1008,96 @@ impl<T: ScenarioTarget> Ctx<'_, T> {
         Ok(())
     }
 
+    async fn expect_batch(
+        &mut self,
+        call: &str,
+        spec: &ManualBatch,
+        pattern: &Value,
+        timeout_ms: u64,
+    ) -> Result<Value, String> {
+        let deadline = time::now() + Duration::from_millis(timeout_ms);
+        let mut batch = Batch::new(spec);
+        let result = async {
+            for index in 0..spec.sizes.len() {
+                let payload = self
+                    .next_call(call, Some(Direction::In), None, deadline, false)
+                    .await?
+                    .ok_or_else(|| {
+                        format!(
+                            "timed out after {timeout_ms} ms waiting for {call} CALL {} of {}",
+                            index + 1,
+                            spec.sizes.len()
+                        )
+                    })?;
+                batch.push(payload)?;
+            }
+            Ok(())
+        }
+        .await;
+        batch.finish(result, call, pattern, &mut self.evidence)
+    }
+
     async fn expect_call(
         &mut self,
         call: &str,
-        direction: Option<crate::station::Direction>,
+        direction: Option<Direction>,
         matches: Option<&Value>,
         timeout_ms: u64,
     ) -> Result<Value, String> {
         let deadline = time::now() + Duration::from_millis(timeout_ms);
+        if let Some(payload) = self
+            .next_call(call, direction, matches, deadline, true)
+            .await?
+        {
+            return Ok(payload);
+        }
+        let mut expected = serde_json::json!({"call": call});
+        if let Some(direction) = direction {
+            expected["direction"] = serde_json::to_value(direction).unwrap_or_default();
+        }
+        if let Some(matches) = matches {
+            expected["match"] = super::redacted(matches);
+        }
+        self.evidence.expected = Some(expected);
+        // The latest frame of that action that did not match, else the latest
+        // CALL of any kept action. A frame kept without its payload shows its
+        // action and direction instead.
+        let seen = self
+            .frames
+            .iter()
+            .rev()
+            .find(|(record, ..)| record.frame.get(2).and_then(Value::as_str) == Some(call))
+            .or_else(|| self.frames.back());
+        self.evidence.actual = seen.map(|(record, ..)| {
+            let same = record.frame.get(2).and_then(Value::as_str) == Some(call);
+            match record.frame.get(3) {
+                Some(payload) if same => vars::clip_json(&super::redacted(payload)),
+                _ => vars::clip_json(&serde_json::json!({
+                    "call": record.frame.get(2).and_then(Value::as_str),
+                    "direction": record.direction,
+                })),
+            }
+        });
+        Err(format!(
+            "timed out after {timeout_ms} ms waiting for a {call} CALL"
+        ))
+    }
+
+    /// Consume the next matching CALL. A timeout leaves the evidence to the caller.
+    async fn next_call(
+        &mut self,
+        call: &str,
+        direction: Option<Direction>,
+        matches: Option<&Value>,
+        deadline: time::Instant,
+        include_send: bool,
+    ) -> Result<Option<Value>, String> {
         loop {
             self.pump();
-            let found = self.frames.iter().position(|(record, _)| {
+            let found = self.frames.iter().position(|(record, ..)| {
                 record.frame.get(2).and_then(Value::as_str) == Some(call)
                     && direction.is_none_or(|d| d == record.direction)
+                    && (include_send || record.frame.get(0).and_then(Value::as_u64) == Some(2))
                     && matches
                         .is_none_or(|m| json_subset(m, record.frame.get(3).unwrap_or(&Value::Null)))
             });
@@ -966,15 +1105,16 @@ impl<T: ScenarioTarget> Ctx<'_, T> {
             // earlier matching frame may be gone.
             if let Some(index) = found
                 && self.loss_at.is_none_or(|at| index < at)
+                && let Some((record, _, position)) = self.frames.get_mut(index)
             {
-                let payload = self.frames[index]
-                    .0
+                self.replies.remember_call(*position, record);
+                let payload = record
                     .frame
-                    .get(3)
-                    .cloned()
-                    .unwrap_or(Value::Null);
+                    .get_mut(3)
+                    .map(std::mem::take)
+                    .unwrap_or_default();
                 self.drop_front(index + 1);
-                return Ok(payload);
+                return Ok(Some(payload));
             }
             if self.loss_at.is_some() {
                 let lost = std::mem::take(&mut self.lagged);
@@ -992,36 +1132,7 @@ impl<T: ScenarioTarget> Ctx<'_, T> {
                         return Err("station stopped".to_owned());
                     }
                 },
-                () = sleep_until(deadline) => {
-                    let mut expected = serde_json::json!({"call": call});
-                    if let Some(direction) = direction {
-                        expected["direction"] = serde_json::to_value(direction).unwrap_or_default();
-                    }
-                    if let Some(matches) = matches {
-                        expected["match"] = super::redacted(matches);
-                    }
-                    self.evidence.expected = Some(expected);
-                    // The latest frame of that action that did not match, else the latest
-                    // CALL of any kept action. A frame kept without its payload shows its
-                    // action and direction instead.
-                    let seen = self
-                        .frames
-                        .iter()
-                        .rev()
-                        .find(|(record, _)| record.frame.get(2).and_then(Value::as_str) == Some(call))
-                        .or_else(|| self.frames.back());
-                    self.evidence.actual = seen.map(|(record, _)| {
-                        let same = record.frame.get(2).and_then(Value::as_str) == Some(call);
-                        match record.frame.get(3) {
-                            Some(payload) if same => vars::clip_json(&super::redacted(payload)),
-                            _ => vars::clip_json(&serde_json::json!({
-                                "call": record.frame.get(2).and_then(Value::as_str),
-                                "direction": record.direction,
-                            })),
-                        }
-                    });
-                    return Err(format!("timed out after {timeout_ms} ms waiting for a {call} CALL"));
-                }
+                () = sleep_until(deadline) => return Ok(None),
                 () = self.cancel.cancelled() => return Err(self.cancel.failure()),
             }
         }
@@ -1031,10 +1142,21 @@ impl<T: ScenarioTarget> Ctx<'_, T> {
         let deadline = time::now() + Duration::from_millis(timeout_ms);
         loop {
             self.pump();
-            if let Some(verdict) =
-                self.replies
-                    .verdict(step, time::now() >= deadline, &mut self.evidence)
-            {
+            if self.reply_boot.is_some() && self.reply_boot != self.handle.basic_auth_boot() {
+                return Err(
+                    "the authenticated connection or boot changed before the reply".to_owned(),
+                );
+            }
+            if let Some(verdict) = self.replies.verdict(
+                step,
+                self.reply_boot.as_deref(),
+                time::now() >= deadline,
+                &mut self.evidence,
+            ) {
+                if let Some(through) = self.replies.matched_through.take() {
+                    let before = self.frames.partition_point(|(_, _, seq)| *seq <= through);
+                    self.drop_front(before);
+                }
                 return verdict;
             }
             tokio::select! {
@@ -1053,7 +1175,11 @@ impl<T: ScenarioTarget> Ctx<'_, T> {
 
 pub(super) mod sealed {
     /// Keeps [`ScenarioTarget`](super::ScenarioTarget) implementable inside this crate only.
-    pub trait Sealed {}
+    pub trait Sealed {
+        fn basic_auth_boot(&self) -> Option<std::sync::Arc<str>> {
+            None
+        }
+    }
 }
 
 /// Why a `wait_for` step failed.
@@ -1341,6 +1467,7 @@ fn to_command(action: &Action) -> Result<Command, String> {
             action: call.clone(),
         },
         Action::Sleep { .. }
+        | Action::SetTime { .. }
         | Action::WaitFor { .. }
         | Action::ExpectCall { .. }
         | Action::ExpectReply { .. }
@@ -1466,7 +1593,13 @@ fn substitute_step(step: &Step, vars: &Vars) -> Result<Step, String> {
             _ => &["payload", "match", "request", "result", "error", "example"],
         };
         for (key, value) in fields.iter_mut() {
-            if typed.contains(&key.as_str()) {
+            if typed.contains(&key.as_str())
+                || (key == "condition"
+                    && matches!(
+                        value.get("kind").and_then(Value::as_str),
+                        Some("client_certificate" | "certificate_installed")
+                    ))
+            {
                 *value = vars::substitute(value, vars).map_err(|e| format!("{key}: {e}"))?;
             } else if let Value::String(text) = value {
                 *text = vars::substitute_str(text, vars).map_err(|e| format!("{key}: {e}"))?;
@@ -1607,12 +1740,16 @@ match = { model = { "$in" = "${models}" }, vendor = { "$type" = "${kind}" } }
     }
 
     fn call_event(action: &str, id: &str) -> Event {
+        call_with_payload(action, id, json!({"pad": "x".repeat(1000)}))
+    }
+
+    fn call_with_payload(action: &str, id: &str, payload: Value) -> Event {
         Event::Frame(FrameRecord {
             ts: chrono::Utc::now(),
-            direction: crate::station::Direction::In,
+            direction: Direction::In,
             msg_id: Some(id.to_owned()),
             action: Some(action.to_owned()),
-            frame: json!([2, id, action, {"pad": "x".repeat(1000)}]),
+            frame: Value::Array(vec![2.into(), id.into(), action.into(), payload]),
         })
     }
 
@@ -1638,6 +1775,7 @@ match = { model = { "$in" = "${models}" }, vendor = { "$type" = "${kind}" } }
                 frames: VecDeque::new(),
                 frame_bytes: 0,
                 replies: Replies::default(),
+                reply_boot: None,
                 cancel: &cancel,
                 vars: Vars::new(),
                 index: 0,
@@ -1651,6 +1789,73 @@ match = { model = { "$in" = "${models}" }, vendor = { "$type" = "${kind}" } }
             let _ = join.await;
             out
         })
+    }
+
+    #[test]
+    fn set_time_in_scenarios_uses_typed_variables_in_all_protocols() {
+        for version in ["1.6", "2.0.1", "2.1"] {
+            let scenario = Scenario::from_toml(&format!(
+                r#"
+name = "clock"
+ocpp_version = "{version}"
+[[steps]]
+action = "set_time"
+var = "start"
+base = "2026-12-31T22:59:30-01:00"
+[[steps]]
+action = "set_time"
+base = "${{start}}"
+var = "expiry"
+offset_s = "${{seconds}}"
+"#
+            ))
+            .unwrap();
+            with_ctx(async |ctx| {
+                ctx.run_step(&scenario.steps[0]).await.unwrap();
+                assert_eq!(ctx.vars.get("start"), Some(&json!("2026-12-31T23:59:30Z")));
+                let second = &scenario.steps[1];
+                for bad in [
+                    None,
+                    Some(json!(1.2)),
+                    Some(json!(-315_360_001)),
+                    Some(json!(true)),
+                ] {
+                    if let Some(value) = bad {
+                        ctx.vars.insert("seconds", value).unwrap();
+                    }
+                    assert!(ctx.run_step(second).await.unwrap_err().contains("offset_s"));
+                    assert!(ctx.vars.get("expiry").is_none());
+                }
+                ctx.vars.insert("seconds", json!(31)).unwrap();
+                ctx.run_step(second).await.unwrap();
+                assert_eq!(ctx.vars.get("expiry"), Some(&json!("2027-01-01T00:00:01Z")));
+                ctx.vars.insert("seconds", json!("-30")).unwrap();
+                ctx.run_step(second).await.unwrap();
+                assert_eq!(ctx.vars.get("expiry"), Some(&json!("2026-12-31T23:59:00Z")));
+            });
+        }
+    }
+
+    #[test]
+    fn set_time_protects_the_loop_and_the_run_variables() {
+        let load = |tail: &str| {
+            Scenario::from_toml(&format!(
+                "name = 'clock'\n[[steps]]\naction = 'repeat'\nvar = 'n'\ncount = 1\n[[steps.steps]]\naction = 'set_time'\n{tail}\n"
+            ))
+        };
+        assert!(load("var = 'date'").is_ok());
+        for tail in [
+            "var = 'n'",
+            "var = 'n0'",
+            "var = 'index'",
+            "var = 'station_id'",
+            "var = '${name}'",
+            "var = 'date'\nexpect = { error = true }",
+            "var = 'date'\noffset_s = 315360001",
+            "var = 'date'\noffset_s = 'x${delay}'",
+        ] {
+            assert!(load(tail).is_err(), "{tail}");
+        }
     }
 
     #[test]
@@ -1701,6 +1906,67 @@ match = { model = { "$in" = "${models}" }, vendor = { "$type" = "${kind}" } }
     }
 
     #[test]
+    fn exact_replies_bind_the_call_direction_and_advance_the_call_cursor() {
+        use crate::station::Direction::{In, Out};
+
+        with_ctx(async |ctx| {
+            let scenario = Scenario::from_toml(
+                r#"
+name = "pair replies"
+[[steps]]
+action = "expect_call"
+call = "DataTransfer"
+direction = "in"
+[[steps]]
+action = "expect_reply"
+call = "DataTransfer"
+for_last_call = true
+match = { status = "Accepted" }
+[[steps]]
+action = "expect_reply"
+call = "DataTransfer"
+match = { status = "Rejected" }
+"#,
+            )
+            .unwrap();
+            ctx.wanted = wanted_calls(&scenario);
+            ctx.replies = Replies::new(&scenario);
+            let paired = &scenario.steps[1].action;
+            assert!(
+                ctx.expect_reply(paired, 100)
+                    .await
+                    .unwrap_err()
+                    .contains("no preceding CALL")
+            );
+            for (direction, id, frame) in [
+                (In, "a", json!([2, "a", "DataTransfer", {"vendorId":"X"}])),
+                (Out, "a", json!([2, "a", "DataTransfer", {"vendorId":"Y"}])),
+                (In, "a", json!([3, "a", {"status":"Rejected"}])),
+                (Out, "a", json!([3, "a", {"status":"Accepted"}])),
+                (In, "b", json!([2, "b", "DataTransfer", {"vendorId":"Z"}])),
+            ] {
+                ctx.record(Event::Frame(FrameRecord {
+                    ts: chrono::Utc::now(),
+                    direction,
+                    msg_id: Some(id.to_owned()),
+                    action: Some("DataTransfer".to_owned()),
+                    frame,
+                }));
+            }
+            ctx.expect_call("DataTransfer", Some(In), None, 100)
+                .await
+                .unwrap();
+            ctx.expect_reply(paired, 100).await.unwrap();
+            assert_eq!(ctx.frames.len(), 1);
+            assert_eq!(ctx.frames[0].0.msg_id.as_deref(), Some("b"));
+            ctx.expect_reply(&scenario.steps[2].action, 100)
+                .await
+                .unwrap();
+            assert!(ctx.expect_reply(paired, 100).await.is_err());
+        });
+    }
+
+    #[test]
     fn a_loss_only_fails_what_it_can_affect_and_is_reported_once() {
         with_ctx(async |ctx| {
             ctx.record(call_event("Heartbeat", "1"));
@@ -1721,6 +1987,186 @@ match = { model = { "$in" = "${models}" }, vendor = { "$type" = "${kind}" } }
             ctx.record(call_event("Heartbeat", "3"));
             ctx.expect_call("Heartbeat", None, None, 50).await.unwrap();
         });
+    }
+
+    fn batch_scenario() -> Scenario {
+        Scenario::from_toml(
+            r#"
+name = "split"
+[[steps]]
+action = "manual_action"
+text = "Read two keys."
+call = "GetConfiguration"
+batch = { field = "key", sizes = [1, 1] }
+match = { key = ["A", "B"] }
+timeout_ms = 100
+"#,
+        )
+        .unwrap()
+    }
+
+    fn batch_event(payload: Value) -> Event {
+        call_with_payload("GetConfiguration", "id", payload)
+    }
+
+    #[test]
+    fn manual_batch_reports_loss_between_calls_and_rejects_non_arrays() {
+        let scenario = batch_scenario();
+        let step = &scenario.steps[0];
+        with_ctx(async |ctx| {
+            ctx.wanted = wanted_calls(&scenario);
+            ctx.record(batch_event(json!({"key": ["A"]})));
+            ctx.note_lost(2);
+            ctx.record(batch_event(json!({"key": ["B"]})));
+            let reason = ctx.run_step(step).await.unwrap_err();
+            assert!(reason.contains("fell behind"), "{reason}");
+        });
+        for payload in [json!({"key":"A"}), json!({})] {
+            with_ctx(async |ctx| {
+                ctx.wanted = wanted_calls(&scenario);
+                ctx.record(batch_event(payload));
+                ctx.record(batch_event(json!({"key": ["A"]})));
+                ctx.record(batch_event(json!({"key": ["B"]})));
+                let reason = ctx.run_step(step).await.unwrap_err();
+                assert!(reason.contains("array"), "{reason}");
+            });
+        }
+    }
+
+    #[test]
+    fn manual_batch_skips_outbound_frames_and_sends_and_honors_cancellation() {
+        let scenario = batch_scenario();
+        let step = &scenario.steps[0];
+        with_ctx(async |ctx| {
+            ctx.wanted = wanted_calls(&scenario);
+            for (direction, kind) in [(Direction::Out, 2), (Direction::In, 6)] {
+                let mut event = batch_event(json!({"key": ["wrong"]}));
+                if let Event::Frame(record) = &mut event {
+                    record.direction = direction;
+                    record.frame[0] = json!(kind);
+                }
+                ctx.record(event);
+            }
+            for key in ["A", "B"] {
+                ctx.record(batch_event(json!({"key": [key], "other": true})));
+            }
+            ctx.run_step(step).await.unwrap();
+            assert_eq!(ctx.evidence.answer, Some(json!({"key": ["A", "B"]})));
+
+            ctx.record(batch_event(json!({"key": ["A"]})));
+            let cancel = ctx.cancel;
+            let ((result, _), ()) = tokio::join!(
+                biased;
+                ctx.run_bounded(step, None),
+                async { cancel.fail("the operator stopped") }
+            );
+            assert_eq!(result.unwrap_err(), "the operator stopped");
+            assert!(ctx.frames.is_empty());
+        });
+    }
+
+    #[test]
+    fn manual_batch_caps_combined_data_and_redacts_evidence() {
+        let scenario = batch_scenario();
+        with_ctx(async |ctx| {
+            ctx.wanted = wanted_calls(&scenario);
+            for _ in 0..2 {
+                ctx.record(batch_event(json!({"key": ["x".repeat(600_000)]})));
+            }
+            let reason = ctx.run_step(&scenario.steps[0]).await.unwrap_err();
+            assert!(reason.contains("bytes"), "{reason}");
+        });
+        with_ctx(async |ctx| {
+            ctx.wanted = wanted_calls(&scenario);
+            ctx.record(batch_event(json!({"key": ["A"], "other": 1})));
+            ctx.record(batch_event(json!({"key": [{
+                "key": "AuthorizationKey", "value": "hidden", "text": "a\u{202e}b"
+            }]})));
+            let reason = ctx.run_step(&scenario.steps[0]).await.unwrap_err();
+            let actual = ctx.evidence.actual.as_deref().unwrap();
+            assert!(
+                actual.starts_with(r#"{"key":["A","#) && actual.contains("***"),
+                "{actual}"
+            );
+            assert!(!actual.contains("other") && !actual.contains("hidden"));
+            assert!(!actual.chars().any(crate::text::is_unsafe_char));
+            assert!(!reason.contains("hidden"));
+        });
+    }
+
+    #[test]
+    fn manual_batch_redacts_before_dropping_sibling_fields() {
+        let scenario = Scenario::from_toml(
+            r#"
+name = "redaction"
+[[steps]]
+action = "manual_action"
+text = "Change the setting."
+call = "ChangeConfiguration"
+batch = { field = "value", sizes = [1, 1] }
+match = { value = ["A", "B"] }
+timeout_ms = 100
+"#,
+        )
+        .unwrap();
+        with_ctx(async |ctx| {
+            ctx.wanted = wanted_calls(&scenario);
+            for id in ["a", "b"] {
+                let payload = json!({"key": "AuthorizationKey", "value": ["hidden"]});
+                ctx.record(call_with_payload("ChangeConfiguration", id, payload));
+            }
+            ctx.run_step(&scenario.steps[0]).await.unwrap_err();
+            let actual = ctx.evidence.actual.as_deref().unwrap();
+            assert!(!actual.contains("hidden") && actual.contains("***"));
+        });
+    }
+
+    #[test]
+    fn manual_batch_validates_the_resolved_example_before_waiting() {
+        let scenario = Scenario::from_toml(
+            r#"
+name = "example"
+[[steps]]
+action = "manual_action"
+text = "Read the keys."
+call = "GetConfiguration"
+batch = { field = "key", sizes = [1, 1] }
+match = { key = ["A", "B"] }
+example = { key = "${keys}" }
+timeout_ms = 100
+"#,
+        )
+        .unwrap();
+        with_ctx(async |ctx| {
+            for invalid in [json!(["A"]), json!(["A", "C"]), json!([1, 2])] {
+                ctx.vars.insert("keys", invalid).unwrap();
+                let reason = ctx.run_step(&scenario.steps[0]).await.unwrap_err();
+                assert!(reason.contains("`example`"), "{reason}");
+            }
+        });
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn manual_batch_uses_one_deadline_for_all_calls() {
+        let scenario = batch_scenario();
+        let clock = crate::clock::ManualClock::new(chrono::Utc::now());
+        let config = crate::StationConfig::new("ws://localhost:9000/ocpp").without_persistence();
+        let (handle, join) = crate::Station::spawn(config, Arc::new(clock));
+        let (tx, rx) = broadcast::channel(2);
+        let cancel = CancelToken::new();
+        let run = run_scenario_with_events(&handle, &scenario, &cancel, None, rx);
+        let drive = async {
+            tokio::time::advance(Duration::from_millis(70)).await;
+            tx.send(batch_event(json!({"key": ["A"]}))).unwrap();
+        };
+        let started = time::now();
+        let (report, ()) = tokio::join!(biased; run, drive);
+        let step = &report.steps[0];
+        assert!(matches!(&step.status, StepStatus::Failed(s) if s.contains("100 ms")));
+        assert_eq!(step.detail.actual.as_deref(), Some(r#"{"key":["A"]}"#));
+        assert!(started.elapsed() < Duration::from_millis(150));
+        handle.send(Command::Shutdown).await.unwrap();
+        join.await.unwrap();
     }
 
     #[test]
@@ -1753,6 +2199,31 @@ match = { model = { "$in" = "${models}" }, vendor = { "$type" = "${kind}" } }
 
     // The OCPP 2.0.1 seam: a hand-built 2.0.1 step goes through variable substitution, label
     // and parameter rendering exactly like a 1.6 step.
+
+    #[test]
+    fn client_certificate_captures_are_required_and_omitted_from_failure_evidence() {
+        let step = v201_step(crate::scenario::Action2::WaitFor {
+            condition: crate::scenario::Condition2::ClientCertificate {
+                certificate_chain: Some("${chain}".to_owned()),
+                csr: Some("${csr}".to_owned()),
+                root_certificate: None,
+            },
+            timeout_ms: 100,
+        });
+        let mut vars = Vars::new();
+        assert!(substitute_step(&step, &vars).is_err());
+        vars.insert("chain", Value::String("certificate data".to_owned()))
+            .unwrap();
+        vars.insert("csr", Value::String("request data".to_owned()))
+            .unwrap();
+        let resolved = substitute_step(&step, &vars).unwrap();
+        let params = step_params(&resolved).unwrap();
+        assert_eq!(params["condition"]["certificate_chain"], "***");
+        assert_eq!(params["condition"]["csr"], "***");
+        let mut expected = serde_json::json!({"request":{"csr": "request data"}});
+        hide_certificate_inputs(&mut expected);
+        assert_eq!(expected["request"]["csr"], "***");
+    }
 
     fn v201_step(action: crate::scenario::Action2) -> Step {
         Step {

@@ -397,15 +397,27 @@ async fn step_catalog_shape_and_errors() {
     let (_child, addr) = start(&csms, &[]).await;
     for (protocol, count, unit) in [
         ("ocpp1.6", 23, "connector"),
-        ("ocpp2.0.1", 34, "evse"),
-        ("ocpp2.1", 44, "evse"),
+        ("ocpp2.0.1", 36, "evse"),
+        ("ocpp2.1", 49, "evse"),
     ] {
         let catalog = get(addr, &format!("/v1/steps?protocol={protocol}"), 200).await;
         assert_keys(&catalog, &["protocol", "steps"]);
         assert_eq!(catalog["protocol"], protocol);
         let steps = catalog["steps"].as_array().unwrap();
         assert_eq!(steps.len(), count);
-        for name in ["ev_ready", "plug_loose", "unplug_station"] {
+        for name in ["set_transaction_limit", "power_off", "power_on"] {
+            assert_eq!(
+                steps.iter().any(|step| step["name"] == name),
+                protocol == "ocpp2.1"
+            );
+        }
+        for name in [
+            "ev_ready",
+            "plug_loose",
+            "unplug_station",
+            "present_master_pass",
+            "select_master_pass",
+        ] {
             assert_eq!(
                 steps.iter().any(|step| step["name"] == name),
                 protocol != "ocpp1.6"

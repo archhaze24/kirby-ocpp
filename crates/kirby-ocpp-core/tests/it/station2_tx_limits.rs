@@ -705,6 +705,49 @@ async fn cost_updated_answers_with_an_empty_confirmation_on_201() {
 }
 
 #[tokio::test]
+async fn cost_from_the_ended_response_belongs_only_to_the_finished_transaction() {
+    for protocol in [Protocol::V201, Protocol::V21] {
+        let s = Session::new(protocol).await;
+        s.csms.respond("TransactionEvent", |event| {
+            Reply::Result(if event["eventType"] == "Ended" {
+                json!({"totalCost": 4.25})
+            } else {
+                json!({"totalCost": 2.5})
+            })
+        });
+        let started = s.start().await;
+        let id = &started["transactionInfo"]["transactionId"];
+        s.sample().await;
+        assert_eq!(s.station.snapshot().evse(1).unwrap().total_cost, Some(2.5));
+        s.send(Command2::StopTransaction {
+            evse: 1,
+            reason: StopReason::Local,
+        })
+        .await;
+        s.send(Command2::Unplug { evse: 1 }).await;
+        wait_snapshot(&s.station, "the final answer", |snap| {
+            snap.queued_events == 0 && snap.evse(1).is_some_and(|e| e.transaction.is_none())
+        })
+        .await;
+        s.call("CostUpdated", json!({"transactionId":id, "totalCost":99.9}))
+            .await;
+        let snapshot = s.station.snapshot();
+        let evse = snapshot.evse(1).unwrap();
+        assert_eq!(evse.total_cost, None);
+        assert_eq!(
+            json!(evse)["last_transaction"],
+            json!({
+                "transaction_id": id, "total_cost": 4.25, "cost_currency": null
+            })
+        );
+        s.start().await;
+        s.sample().await;
+        assert!(json!(s.station.snapshot().evse(1).unwrap())["last_transaction"].is_null());
+        s.stop().await;
+    }
+}
+
+#[tokio::test]
 async fn tx_limit_station_command_respects_the_last_csms_values() {
     let s = Session::new(Protocol::V21).await;
     let limit = TransactionLimit2 {

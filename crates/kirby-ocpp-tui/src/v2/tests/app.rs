@@ -46,6 +46,8 @@ fn connector(id: u32) -> ConnectorSnapshot2 {
 fn evse(id: u32) -> EvseSnapshot {
     EvseSnapshot {
         id,
+        last_transaction: None,
+        pending_authorization: None,
         operative: true,
         connectors: vec![connector(1)],
         transaction: None,
@@ -594,6 +596,84 @@ fn token_type_options_are_the_wire_names() {
 }
 
 #[test]
+fn the_master_pass_hint_names_the_device_model_tab_and_key() {
+    let mut app = app21();
+    with_transaction(&mut app, 1);
+    app.snapshot.variables = vec![variable(
+        "AuthCtrlr",
+        "MasterPassGroupId",
+        Some(""),
+        Mutability::ReadWrite,
+    )];
+    press(&mut app, "3M");
+    let text = notice(&app).0;
+    assert!(
+        text.contains("1 then K") && text.contains("MasterPassGroupId"),
+        "{text}"
+    );
+    press(&mut app, "1K/AuthCtrlr.MasterPassGroupId");
+    press_code(&mut app, KeyCode::Enter);
+    press_code(&mut app, KeyCode::Enter);
+    assert_eq!(form_of(&app).title, "Set AuthCtrlr.MasterPassGroupId");
+}
+
+#[test]
+fn the_master_pass_screen_offers_one_evse_all_and_cancel() {
+    let mut app = app();
+    with_transaction(&mut app, 1);
+    with_transaction(&mut app, 2);
+    press(&mut app, "3M");
+    assert_eq!(form_of(&app).title, "Present master pass");
+    press(&mut app, "CARD");
+    let fx = press_code(&mut app, KeyCode::Enter);
+    assert_eq!(
+        commands(&fx),
+        vec![Command2::PresentMasterPass {
+            id_token: "CARD".to_owned(),
+            token_type: IdTokenType::Iso14443,
+        }]
+    );
+
+    for (down, key, evse) in [
+        (0, KeyCode::Enter, Some(1)),
+        (1, KeyCode::Enter, Some(2)),
+        (2, KeyCode::Enter, Some(0)),
+        (0, KeyCode::Esc, None),
+    ] {
+        let mut screen = app.snapshot.clone();
+        screen.master_pass_evses = vec![1, 2];
+        update2(&mut app, Msg2::Snapshot(Box::new(screen)));
+        assert!(matches!(app.mode, Mode2::Choice(_)));
+        for _ in 0..down {
+            press_code(&mut app, KeyCode::Down);
+        }
+        let fx = press_code(&mut app, key);
+        assert_eq!(commands(&fx), vec![Command2::SelectMasterPass { evse }]);
+        let mut next = app.snapshot.clone();
+        next.master_pass_evses.clear();
+        update2(&mut app, Msg2::Snapshot(Box::new(next)));
+    }
+}
+
+#[test]
+fn expiry_closes_the_master_pass_screen_without_stopping_a_transaction() {
+    let mut app = app();
+    with_transaction(&mut app, 2);
+    let mut screen = app.snapshot.clone();
+    screen.master_pass_evses = vec![2];
+    update2(&mut app, Msg2::Snapshot(Box::new(screen)));
+    let Mode2::Choice(choice) = &app.mode else {
+        panic!("no transaction selection")
+    };
+    assert_eq!(choice.items, ["EVSE 2"]);
+    let mut next = app.snapshot.clone();
+    next.master_pass_evses.clear();
+    let fx = update2(&mut app, Msg2::Snapshot(Box::new(next)));
+    assert!(matches!(app.mode, Mode2::Normal));
+    assert!(fx.is_empty());
+}
+
+#[test]
 fn present_token_with_and_without_an_evse() {
     let mut app = app();
     plugged(&mut app, 1);
@@ -887,8 +967,12 @@ fn a_rejected_command_shows_its_reason() {
 }
 
 #[test]
-fn an_accepted_token_without_a_transaction_says_it_waits_for_the_plug() {
-    let mut app = app();
+fn a_token_accepted_with_a_failed_lock_does_not_prompt_for_an_ev() {
+    let mut app = app21();
+    plugged(&mut app, 1);
+    app.snapshot.evses[0].connectors[0].socket_cable =
+        Some(kirby_ocpp_core::station2::SocketCable::LockFailed);
+    press(&mut app, "3");
     update2(
         &mut app,
         Msg2::CommandDone {
@@ -900,13 +984,19 @@ fn an_accepted_token_without_a_transaction_says_it_waits_for_the_plug() {
             }),
         },
     );
-    assert_eq!(
-        notice(&app),
-        (
-            "Present token: Accepted; the transaction starts when the EV is plugged in".to_owned(),
-            NoticeLevel::Success
-        )
+    let text = notice(&app).0;
+    assert!(
+        text.contains("Accepted") && !text.contains("plugged in"),
+        "{text}"
     );
+    app.notice = None;
+    let screen = super::features::render(&app, 80, 24);
+    assert!(
+        screen.contains("lock failed") && screen.contains("2 then r"),
+        "{screen}"
+    );
+    let wide = super::features::render(&app, 140, 42);
+    assert!(!wide.contains("press r"), "{wide}");
 }
 
 #[test]

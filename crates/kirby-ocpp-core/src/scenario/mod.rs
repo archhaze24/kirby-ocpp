@@ -3,11 +3,13 @@
 //! UI-free: the TUI, the headless CLI and tests all use [`run_scenario`] /
 //! [`ScenarioRunner`]. Scenario files are TOML (see [`builtin`] for examples for the format).
 
+mod batch;
 pub mod builtin;
 mod junit;
 mod matcher;
 mod model;
 mod model2;
+mod references;
 mod replies;
 mod runner;
 mod target2;
@@ -19,6 +21,7 @@ use std::sync::Arc;
 use thiserror::Error;
 use tokio::sync::watch;
 
+pub use self::batch::ManualBatch;
 pub use self::junit::{
     JunitRetries, JunitRun, JunitSuite, junit_xml, junit_xml_retried, junit_xml_retried_for,
     junit_xml_runs, junit_xml_runs_for,
@@ -30,6 +33,7 @@ pub use self::model::{
     MAX_MANUAL_TEXT_CHARS, Scenario, Step, WaitBoot, read_scenario_file,
 };
 pub use self::model2::{Action2, ComponentRef, Condition2, VariableRef};
+pub use self::references::TestCase;
 pub use self::runner::{
     AttachedStep, RunStatus, ScenarioProgress, ScenarioReport, ScenarioRunner, ScenarioTarget,
     StepDetail, StepReport, StepStatus, run_attached_step, run_scenario, run_scenario_subscribed,
@@ -236,39 +240,34 @@ pub fn check_reserved_keys(table: &toml::Table) -> Result<(), String> {
     Ok(())
 }
 
-/// Replaces secret values in step parameters with the redaction marker: the `AuthorizationKey`
-/// value and the values of secret device-model variables (the same rule
-/// [`crate::ocpp::redact_secrets`] applies to frames). Works on the shape of every payload
-/// key (`payload`, `match`, `request`, `payload_contains`, `result`, `expect.payload`), whatever the
-/// call is named, and on the `value` of a 2.0.1 `set_variable` step.
+/// Masks credentials in failure evidence, including nested payloads, CALLERROR
+/// details and the emulator step in a script's `manual_action` example.
 pub fn redact_params(params: &mut serde_json::Value) {
+    redact_payload(params);
+    redact_step_value(params);
+    if let Some(example) = params.get_mut("example") {
+        redact_step_value(example);
+    }
+}
+
+// A `set_variable` step uses `value` where OCPP uses `attributeValue`. A script
+// example can still use the short string form of either name.
+fn redact_step_value(step: &mut serde_json::Value) {
+    use crate::ocpp::frame::{is_secret_variable, names_secret_variable};
     use serde_json::Value;
-    let Some(fields) = params.as_object_mut() else {
+
+    let Some(fields) = step.as_object_mut() else {
         return;
     };
-    if let Some(Value::Object(expect)) = fields.get_mut("expect")
-        && let Some(payload) = expect.get_mut("payload")
-    {
-        redact_payload(payload);
-    }
-    for key in [
-        "expect_payload",
-        "payload",
-        "match",
-        "request",
-        "payload_contains",
-        "result",
-        "example",
-    ] {
-        if let Some(payload) = fields.get_mut(key) {
-            redact_payload(payload);
-        }
-    }
-    // A `set_variable` step stores `component`, `variable` and `value` (the payload rule
-    // looks for `attributeValue`), so the value is hidden when the names say it is a secret.
-    if crate::ocpp::frame::names_secret_variable(fields)
-        && let Some(value) = fields.get_mut("value")
-    {
+    let name = |key: &str| {
+        let part = fields.get(key)?;
+        part.as_str().or_else(|| part.get("name")?.as_str())
+    };
+    let secret = name("variable").map_or_else(
+        || names_secret_variable(fields),
+        |variable| is_secret_variable(name("component").unwrap_or_default(), variable),
+    );
+    if secret && let Some(value) = fields.get_mut("value") {
         *value = Value::from(crate::ocpp::REDACTED);
     }
 }
@@ -496,6 +495,60 @@ mod tests {
             "component": {"name": "SecurityCtrlr"},
             "variable": {"name": "BasicAuthPassword"},
         }]})
+    }
+
+    #[test]
+    fn redact_params_covers_callerror_details() {
+        let mut params = json!({
+            "call": "Reset",
+            "error": {"code": "GenericError", "details": {
+                "key": "AuthorizationKey", "value": SENTINEL,
+                "request": password_payload()
+            }},
+            "must_fire": true
+        });
+        redact_params(&mut params);
+        assert_eq!(params["error"]["code"], "GenericError");
+        assert_eq!(params["error"]["details"]["value"], "***");
+        assert!(!params.to_string().contains(SENTINEL));
+    }
+
+    #[test]
+    fn redact_params_covers_structured_data_transfer_data() {
+        let mut params = json!({
+            "vendor_id": "test",
+            "data": [{"key": "AuthorizationKey", "value": SENTINEL}, {"value": "keep"}]
+        });
+        redact_params(&mut params);
+        assert_eq!(params["data"][0]["value"], "***");
+        assert_eq!(params["data"][1]["value"], "keep");
+    }
+
+    #[test]
+    fn redact_params_covers_set_variable_examples_in_scripts() {
+        for (component, variable, expected) in [
+            (json!("SecurityCtrlr"), json!("BasicAuthPassword"), "***"),
+            (
+                json!({"name": "NetworkConfiguration", "instance": "1"}),
+                json!({"name": "SimPin"}),
+                "***",
+            ),
+            (
+                json!({"name": "WebPaymentsCtrlr"}),
+                json!("SharedSecret"),
+                "***",
+            ),
+            (json!("OCPPCommCtrlr"), json!("HeartbeatInterval"), SENTINEL),
+        ] {
+            let mut params = json!({"example": {
+                "action": "set_variable", "component": component,
+                "variable": variable, "value": SENTINEL
+            }});
+            redact_params(&mut params);
+            assert_eq!(params["example"]["value"], expected);
+            assert_eq!(params["example"]["component"], component);
+            assert_eq!(params["example"]["variable"], variable);
+        }
     }
 
     #[test]

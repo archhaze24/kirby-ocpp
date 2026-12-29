@@ -33,6 +33,8 @@ use crate::v2::{App2, Effect2, Mode2, Msg2, Tab2, draw2, update2};
 pub(super) fn evse(id: u32) -> EvseSnapshot {
     EvseSnapshot {
         id,
+        last_transaction: None,
+        pending_authorization: None,
         operative: true,
         connectors: vec![ConnectorSnapshot2 {
             id: 1,
@@ -618,12 +620,31 @@ fn payment_terminal(a: &mut App2, enabled: &str) {
 }
 
 #[test]
+fn an_approved_card_payment_without_a_transaction_does_not_assume_an_unplugged_ev() {
+    let mut a = app21();
+    a.set_tab(Tab2::Transaction);
+    let connector = &mut a.snapshot.evses[0].connectors[0];
+    connector.ev_connected = true;
+    connector.socket_cable = Some(kirby_ocpp_core::station2::SocketCable::LockFailed);
+    press(&mut a, "y");
+    let (label, _, _) = sent(&press_code(&mut a, KeyCode::Enter));
+    done(
+        &mut a,
+        &label,
+        json!({"status": "Accepted", "transaction_id": null, "evse": 1, "psp_ref": "PSP-1"}),
+    );
+    let text = notice(&a).0;
+    assert!(text.contains("No transaction started"), "{text}");
+    assert!(!text.contains("plugged in"), "{text}");
+}
+
+#[test]
 fn pay_by_card_is_dimmed_while_the_payment_terminal_is_off_and_says_how_to_enable_it() {
     let mut a = app21();
     payment_terminal(&mut a, "false");
     let reason = a.reason_for2(ActionId2::PayByCard).expect("dimmed");
     assert!(reason.contains("PaymentCtrlr.Enabled"), "{reason}");
-    assert!(reason.contains('K'), "{reason}");
+    assert!(reason.contains("1 then K"), "{reason}");
     a.set_tab(Tab2::Transaction);
     assert!(press(&mut a, "y").is_empty());
     assert!(matches!(a.mode, Mode2::Normal), "no form opens");
@@ -666,60 +687,129 @@ fn a_concurrent_tx_answer_is_explained_in_words() {
 
 // ---- remote start waiting for the EV ---------------------------------------------------
 
-fn frame(
-    direction: kirby_ocpp_core::station::Direction,
-    action: &str,
-    frame: serde_json::Value,
-) -> Msg2 {
-    Msg2::Event(kirby_ocpp_core::station::Event::Frame(
-        kirby_ocpp_core::station::FrameRecord {
-            ts: Utc::now(),
-            direction,
-            msg_id: frame
-                .get(1)
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned),
-            action: Some(action.to_owned()),
-            frame,
-        },
-    ))
+#[test]
+fn narrow_headers_keep_the_active_tab_and_the_restart_key() {
+    let mut a = app21();
+    for tab in Tab2::ALL {
+        a.set_tab(tab);
+        let text = render(&a, 24, 8);
+        let status = text.lines().next().unwrap();
+        assert!(
+            status.contains("connected") && status.contains("Accepted"),
+            "{text}"
+        );
+        let label = format!("{} {}", tab.index() + 1, tab.title());
+        assert!(text.lines().nth(2).unwrap().contains(&label), "{text}");
+    }
+    a.snapshot.powered_off = true;
+    let text = render(&a, 24, 8);
+    let status = text.lines().next().unwrap();
+    assert!(
+        status.contains("Power off") && status.contains("1 P to restart"),
+        "{text}"
+    );
 }
 
-/// The CSMS asks for a remote start on EVSE 1 and the station accepts it without a cable.
+#[test]
+fn the_power_confirmation_fits_the_terminal() {
+    let mut a = app21();
+    press(&mut a, "1P");
+    for (w, h) in [(24, 8), (47, 16), (80, 24), (140, 42)] {
+        let text = render(&a, w, h);
+        assert!(
+            text.contains("Charging") && text.contains("stops."),
+            "{text}"
+        );
+        assert!(
+            text.contains("restart.") && text.contains("[y/N]"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn narrow_action_titles_keep_the_full_selection_count() {
+    let mut a = app21();
+    press(&mut a, "6");
+    for (key, selected) in [(KeyCode::Home, 1), (KeyCode::End, a.tab_actions().len())] {
+        press_code(&mut a, key);
+        let text = render(&a, 24, 8);
+        let count = format!("{selected}/{}", a.tab_actions().len());
+        assert!(text.lines().nth(3).unwrap().contains(&count), "{text}");
+    }
+}
+
+#[test]
+fn the_master_pass_choice_fits_the_smallest_terminal() {
+    let mut a = app21();
+    let mut snap = a.snapshot.clone();
+    snap.master_pass_evses = vec![1, 2];
+    update2(&mut a, Msg2::Snapshot(Box::new(snap)));
+    let text = render(&a, 24, 8);
+    assert!(text.contains("All transactions"), "{text}");
+    assert!(text.contains("Esc"), "{text}");
+    assert!(
+        text.lines().any(|l| l.starts_with("┌Master pass")),
+        "{text}"
+    );
+}
+
+#[test]
+fn station_power_requires_confirmation_and_has_a_restart_key() {
+    let mut app = app21();
+    assert!(press(&mut app, "1P").is_empty());
+    assert!(matches!(app.mode, Mode2::Confirm(_)));
+    assert!(press_code(&mut app, KeyCode::Esc).is_empty());
+    assert_eq!(sent(&press(&mut app, "Py")).1, [Command2::PowerOff]);
+    let mut snap = app.snapshot.clone();
+    snap.powered_off = true;
+    update2(&mut app, Msg2::Snapshot(Box::new(snap)));
+    assert!(render(&app, 120, 35).contains("Power off"));
+    assert!(press(&mut app, "b").is_empty());
+    assert_eq!(sent(&press(&mut app, "P")).1, [Command2::PowerOn]);
+}
+
 fn remote_start_accepted(a: &mut App2) {
-    use kirby_ocpp_core::station::Direction;
-    update2(
-        a,
-        frame(
-            Direction::In,
-            "RequestStartTransaction",
-            json!([2, "rs-1", "RequestStartTransaction", {
-                "idToken": {"idToken": "RTAG21", "type": "ISO14443"},
-                "remoteStartId": 7,
-                "evseId": 1
-            }]),
-        ),
+    let mut snap = a.snapshot.clone();
+    snap.evses[0].pending_authorization = Some(kirby_ocpp_core::station2::PendingAuthorization {
+        id_token: "RTAG21".to_owned(),
+        remote_start_id: Some(7),
+        expires_at: Some(Utc::now() + chrono::Duration::seconds(60)),
+    });
+    update2(a, Msg2::Snapshot(Box::new(snap)));
+}
+
+#[test]
+fn short_terminals_show_the_selected_evse_and_its_wait() {
+    let mut a = app21();
+    remote_start_accepted(&mut a);
+    press(&mut a, "3");
+    assert!(render(&a, 24, 8).contains("a Authorize token"));
+    press_code(&mut a, KeyCode::Left);
+    press_code(&mut a, KeyCode::Left);
+    for (w, h) in [(24, 8), (47, 16), (80, 16), (110, 16), (80, 17)] {
+        let text = render(&a, w, h);
+        assert!(text.contains("│1    Available"), "{text}");
+        assert!(text.contains("EV wait"), "{text}");
+    }
+}
+
+#[test]
+fn a_remote_start_on_another_evse_explains_how_to_select_it() {
+    let mut a = app21();
+    press(&mut a, "]");
+    remote_start_accepted(&mut a);
+    let text = notice(&a).0;
+    assert!(
+        text.contains("select EVSE 1") && text.contains("[ ]"),
+        "{text}"
     );
-    update2(
-        a,
-        frame(
-            Direction::Out,
-            "RequestStartTransaction",
-            json!([3, "rs-1", {"status": "Accepted"}]),
-        ),
-    );
+    assert_eq!(a.evse, 2);
 }
 
 #[test]
 fn an_accepted_remote_start_without_a_cable_shows_that_it_waits_for_the_ev() {
     let mut a = app21();
-    a.snapshot.variables = vec![kirby_ocpp_core::station2::VariableView {
-        component: "TxCtrlr".to_owned(),
-        instance: None,
-        variable: "EVConnectionTimeOut".to_owned(),
-        value: Some("60".to_owned()),
-        mutability: kirby_ocpp_core::ocpp::v2::messages::Mutability::ReadWrite,
-    }];
     remote_start_accepted(&mut a);
     let (text, _) = notice(&a);
     assert!(text.starts_with("Remote start #7 for RTAG21"), "{text}");
@@ -730,7 +820,7 @@ fn an_accepted_remote_start_without_a_cable_shows_that_it_waits_for_the_ev() {
     let screen = render(&a, 80, 24);
     assert!(screen.contains("waiting for the EV"), "{screen}");
     assert!(screen.contains("RTAG21"), "{screen}");
-    assert!(screen.contains("60 s left"), "{screen}");
+    assert!(screen.contains("s left"), "{screen}");
     assert!(screen.contains("EV wait"), "the EVSE list:\n{screen}");
     let wide = render(&a, 160, 48);
     assert!(wide.contains("EVSE 1 waits for the EV"), "{wide}");
@@ -742,8 +832,7 @@ fn an_accepted_remote_start_without_a_cable_shows_that_it_waits_for_the_ev() {
 }
 
 #[test]
-fn a_dropped_remote_authorization_ends_the_wait() {
-    use kirby_ocpp_core::station::Direction;
+fn only_the_snapshot_can_end_the_wait() {
     let mut a = app21();
     remote_start_accepted(&mut a);
     a.notice = None;
@@ -759,29 +848,27 @@ fn a_dropped_remote_authorization_ends_the_wait() {
             },
         )),
     );
+    assert!(render(&a, 80, 24).contains("waiting for the EV"));
+    let mut next = a.snapshot.clone();
+    next.evses[0].pending_authorization = None;
+    update2(&mut a, Msg2::Snapshot(Box::new(next)));
     assert!(!render(&a, 80, 24).contains("waiting for the EV"));
-    // A rejected remote start never waits.
-    update2(
-        &mut a,
-        frame(
-            Direction::In,
-            "RequestStartTransaction",
-            json!([2, "rs-2", "RequestStartTransaction", {
-                "idToken": {"idToken": "RTAG21", "type": "ISO14443"},
-                "remoteStartId": 8,
-                "evseId": 1
-            }]),
-        ),
-    );
-    update2(
-        &mut a,
-        frame(
-            Direction::Out,
-            "RequestStartTransaction",
-            json!([3, "rs-2", {"status": "Rejected"}]),
-        ),
-    );
-    assert!(!render(&a, 80, 24).contains("waiting for the EV"));
+}
+
+#[test]
+fn a_local_authorization_already_in_the_snapshot_survives_startup() {
+    let mut a = app21();
+    let mut initial = a.snapshot.clone();
+    initial.evses[0].pending_authorization =
+        Some(kirby_ocpp_core::station2::PendingAuthorization {
+            id_token: "LOCAL".to_owned(),
+            remote_start_id: None,
+            expires_at: None,
+        });
+    a = App2::new(initial, "ws://localhost", "vendor");
+    a.set_tab(Tab2::Transaction);
+    assert!(render(&a, 80, 24).contains("token LOCAL"));
+    assert_eq!(a.ev_waits.waits.len(), 1);
 }
 
 #[test]

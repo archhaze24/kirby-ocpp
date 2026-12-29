@@ -56,6 +56,8 @@ pub(super) struct Limits {
     pub max_stack: i32,
     pub max_periods: usize,
     pub max_entries: usize,
+    /// OCPP 2.1 `SmartChargingCtrlr.MaxExternalConstraintsId`, when set.
+    pub max_external_id: Option<i32>,
     /// `SmartChargingCtrlr.RateUnit`.
     pub units: Vec<ChargingRateUnit>,
     /// `SmartChargingCtrlr.SupportedAdditionalPurposes` (empty on 2.0.1).
@@ -66,6 +68,18 @@ pub(super) struct Limits {
     /// OCPP 2.1 V2X: the transaction on the EVSE negotiated bidirectional power transfer, or,
     /// without one, `V2XChargingCtrlr.Enabled` (K01.FR.116).
     pub bidirectional: bool,
+}
+
+/// K01.FR.80 to K01.FR.82 reserve the lower IDs for external constraints.
+/// The ceiling does not apply to local generation supplied by an EMS.
+pub(super) fn id_allowed(profile: &ChargingProfile, external: bool, maximum: i32) -> bool {
+    if external {
+        profile.charging_profile_purpose
+            != ChargingProfilePurpose::ChargingStationExternalConstraints
+            || profile.id <= maximum
+    } else {
+        profile.id > maximum
+    }
 }
 
 impl Limits {
@@ -431,7 +445,8 @@ fn prepare_profile(
 ///
 /// The rules, in the order they are checked (the first failure decides):
 ///
-/// 1. The profile parses; the EVSE exists (`UnknownEVSE`).
+/// 1. The profile parses, its ID respects `MaxExternalConstraintsId` when set
+///    (`InvalidProfileId`, K01.FR.81/82) and the EVSE exists (`UnknownEVSE`).
 /// 2. The purpose: `LocalGeneration` and `PriorityCharging` need
 ///    `SupportedAdditionalPurposes` (`UnsupportedPurpose`, K01.FR.120); the CSMS may not set
 ///    `ChargingStationExternalConstraints` (K01.FR.22); a remote start carries a `TxProfile`
@@ -472,6 +487,17 @@ pub(super) fn admit(
     let limits = ctx.limits;
     let mut typed: ChargingProfile = serde_json::from_value(raw.clone())
         .map_err(|error| reject("InvalidProfile", format!("the profile is invalid: {error}")))?;
+    if let Some(maximum) = limits.max_external_id
+        && !id_allowed(&typed, ctx.origin == Origin::External, maximum)
+    {
+        return Err(reject(
+            "InvalidProfileId",
+            format!(
+                "profile {} conflicts with MaxExternalConstraintsId {maximum}",
+                typed.id
+            ),
+        ));
+    }
     let evse = u32::try_from(evse)
         .ok()
         .filter(|evse| *evse <= limits.evse_count)

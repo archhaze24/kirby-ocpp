@@ -22,15 +22,33 @@ use crate::ocpp::v2::registry::actions_for;
 use crate::ocpp::v2::types::{Component, Evse};
 use crate::platform::time::timeout;
 use crate::station::Event;
-use crate::station2::{Command2, Outcome2, Snapshot2, Station2Handle};
-use crate::ws::ConnectionState;
+use crate::station2::{Command2, Outcome2, Snapshot2, Station2Handle, TransactionLimit2};
+use crate::ws::{ClientCertificate, ConnectionState};
 
 impl Condition2 {
     /// Does `snapshot` satisfy the condition?
-    pub(super) fn holds(&self, snapshot: &Snapshot2) -> bool {
+    fn holds(&self, snapshot: &Snapshot2, requested: Option<ClientCertificate>) -> bool {
         let transaction = |evse: u32| snapshot.evse(evse).map(|evse| evse.transaction.as_ref());
         match self {
             Self::Connected {} => snapshot.connection == ConnectionState::Connected,
+            Self::BasicAuth {
+                current_boot,
+                updated,
+            } => {
+                snapshot.connection == ConnectionState::Connected
+                    && snapshot.basic_auth
+                    && (updated.is_none() || snapshot.basic_auth_updated == *updated)
+                    && (!current_boot || snapshot.basic_auth_boot.0.is_some())
+            }
+            Self::ClientCertificate { .. } => {
+                snapshot.connection == ConnectionState::Connected
+                    && snapshot.security_profile == 3
+                    && snapshot.client_certificate.is_some()
+                    && requested.is_none_or(|leaf| {
+                        snapshot.installed_client_certificate == Some(leaf)
+                            && snapshot.client_certificate == Some(leaf)
+                    })
+            }
             Self::Disconnected {} => snapshot.connection == ConnectionState::Disconnected,
             Self::Registration { status } => snapshot.registration == Some(*status),
             Self::ConnectorStatus {
@@ -43,19 +61,53 @@ impl Condition2 {
                 .is_some_and(|c| c.status == *status),
             Self::TxActive { evse } => transaction(*evse).is_some_and(|tx| tx.is_some()),
             Self::TxIdle { evse } => transaction(*evse).is_some_and(|tx| tx.is_none()),
+            Self::TxCost {
+                evse,
+                transaction_id,
+                total,
+                final_cost,
+            } => snapshot.evse(*evse).is_some_and(|e| {
+                if *final_cost {
+                    e.transaction.is_none()
+                        && e.last_transaction.as_ref().is_some_and(|last| {
+                            last.transaction_id == *transaction_id
+                                && last.total_cost == Some(*total)
+                        })
+                } else {
+                    e.transaction
+                        .as_ref()
+                        .is_some_and(|tx| tx.transaction_id == *transaction_id)
+                        && e.total_cost == Some(*total)
+                }
+            }),
             Self::ChargingState { evse, state } => transaction(*evse)
                 .flatten()
                 .is_some_and(|tx| tx.charging_state == *state),
             Self::NoPendingMessages {} => snapshot.queued_events == 0,
-            Self::CertificateInstalled { certificate_type } => snapshot
-                .certificates
-                .iter()
-                .any(|certificate| certificate.kind == *certificate_type),
+            Self::CertificateInstalled {
+                certificate_type, ..
+            } => match requested {
+                Some(leaf) => match certificate_type.as_str() {
+                    "ChargingStationCertificate" => {
+                        snapshot.installed_client_certificate == Some(leaf)
+                    }
+                    "V2GCertificate" => snapshot.installed_v2g_certificate == Some(leaf),
+                    _ => false,
+                },
+                None => snapshot
+                    .certificates
+                    .iter()
+                    .any(|certificate| certificate.kind == *certificate_type),
+            },
         }
     }
 }
 
-impl sealed::Sealed for Station2Handle {}
+impl sealed::Sealed for Station2Handle {
+    fn basic_auth_boot(&self) -> Option<std::sync::Arc<str>> {
+        self.watch_snapshot().borrow().basic_auth_boot.0.clone()
+    }
+}
 
 impl ScenarioTarget for Station2Handle {
     fn protocol(&self) -> Protocol {
@@ -87,22 +139,83 @@ impl ScenarioTarget for Station2Handle {
                 expected: None,
             });
         };
-        let mut rx = self.watch_snapshot();
-        match timeout(
-            Duration::from_millis(*timeout_ms),
-            rx.wait_for(|s| condition.holds(s)),
-        )
-        .await
+        if matches!(
+            condition,
+            Condition2::BasicAuth { .. } | Condition2::ClientCertificate { .. }
+        ) && self.config().ws_subprotocol != self.config().protocol.token()
         {
-            Ok(Ok(snapshot)) => {
+            return Err(WaitFailure {
+                reason: "authentication checks require the WebSocket subprotocol of the selected OCPP version".to_owned(),
+                expected: serde_json::to_value(condition).ok(),
+            });
+        }
+        if matches!(
+            condition,
+            Condition2::BasicAuth {
+                updated: Some(_),
+                ..
+            }
+        ) && !self.config().bootstrap_basic_auth
+        {
+            return Err(WaitFailure {
+                reason: "checking a password update requires a fresh station with \
+                         --bootstrap-basic-auth and --no-persist"
+                    .to_owned(),
+                expected: serde_json::to_value(condition).ok(),
+            });
+        }
+        let requested = condition
+            .requested_leaf(true)
+            .map_err(|reason| WaitFailure {
+                reason,
+                expected: None,
+            })?;
+        let mut rx = self.watch_snapshot();
+        match (
+            timeout(
+                Duration::from_millis(*timeout_ms),
+                rx.wait_for(|s| condition.holds(s, requested)),
+            )
+            .await,
+            condition,
+        ) {
+            (Ok(Ok(snapshot)), _) => {
                 drop(snapshot);
                 Ok(())
             }
-            Ok(Err(_)) => Err(WaitFailure {
+            (Ok(Err(_)), _) => Err(WaitFailure {
                 reason: "station stopped".to_owned(),
                 expected: None,
             }),
-            Err(_) => Err(WaitFailure {
+            (Err(_), Condition2::ClientCertificate { .. }) => {
+                let expected = if requested.is_some() {
+                    "the installed client certificate issued for the CSR"
+                } else {
+                    "a client certificate"
+                };
+                Err(WaitFailure {
+                    reason: format!(
+                        "timed out after {timeout_ms} ms waiting for a verified profile 3 connection using {expected}"
+                    ),
+                    expected: Some(
+                        json!({"kind":"client_certificate", "require_installed": requested.is_some()}),
+                    ),
+                })
+            }
+            (
+                Err(_),
+                Condition2::CertificateInstalled {
+                    certificate_type, ..
+                },
+            ) if requested.is_some() => Err(WaitFailure {
+                reason: format!(
+                    "timed out after {timeout_ms} ms waiting for the {certificate_type} issued for the CSR"
+                ),
+                expected: Some(
+                    json!({"kind":"certificate_installed", "certificate_type":certificate_type, "require_issued":true}),
+                ),
+            }),
+            (Err(_), _) => Err(WaitFailure {
                 reason: format!("timed out after {timeout_ms} ms waiting for {condition:?}"),
                 expected: serde_json::to_value(condition).ok(),
             }),
@@ -244,6 +357,7 @@ fn to_commands(step: &Step, protocol: Protocol) -> Result<Vec<Command2>, String>
         }
         Action::V201(action) => return v201_commands(action),
         Action::Sleep { .. }
+        | Action::SetTime { .. }
         | Action::WaitFor { .. }
         | Action::ExpectCall { .. }
         | Action::ExpectReply { .. }
@@ -257,6 +371,9 @@ fn to_commands(step: &Step, protocol: Protocol) -> Result<Vec<Command2>, String>
 #[allow(clippy::too_many_lines, reason = "one arm per step")]
 fn v201_commands(action: &Action2) -> Result<Vec<Command2>, String> {
     Ok(match action.clone() {
+        Action2::CheckSubprotocol {} => vec![Command2::CheckSubprotocol],
+        Action2::PowerOff {} => vec![Command2::PowerOff],
+        Action2::PowerOn {} => vec![Command2::PowerOn],
         Action2::Plug { evse } => vec![Command2::PlugIn { evse }],
         Action2::Unplug { evse } => vec![Command2::Unplug { evse }],
         Action2::EvReady { evse, ready } => vec![Command2::SetEvReady { evse, ready }],
@@ -289,11 +406,34 @@ fn v201_commands(action: &Action2) -> Result<Vec<Command2>, String> {
             id_token,
             token_type,
         }],
+        Action2::PresentMasterPass {
+            id_token,
+            token_type,
+        } => {
+            vec![Command2::PresentMasterPass {
+                id_token,
+                token_type,
+            }]
+        }
+        Action2::SelectMasterPass { evse } => vec![Command2::SelectMasterPass { evse }],
         Action2::StopTx { evse, reason } => vec![Command2::StopTransaction { evse, reason }],
         Action2::Meter { evse, wh_delta } => vec![
             Command2::AdvanceMeter { evse, wh_delta },
             Command2::SampleMeter { evse },
         ],
+        Action2::SetTransactionLimit {
+            evse,
+            max_energy_wh,
+            max_time_s,
+            max_cost,
+        } => vec![Command2::SetTransactionLimit {
+            evse,
+            limit: TransactionLimit2 {
+                max_energy_wh,
+                max_time_s,
+                max_cost,
+            },
+        }],
         Action2::ChargingState { evse, state } => {
             vec![Command2::SetChargingState { evse, state }]
         }
@@ -507,7 +647,15 @@ fn der_stream_commands(action: Action2) -> Result<Vec<Command2>, String> {
 }
 
 /// The `status` an outcome carries, for `expect.status`.
-fn outcome_status(outcome: &Outcome2) -> Option<String> {
+fn outcome_status(action: &Action, outcome: &Outcome2) -> Option<String> {
+    if matches!(action, Action::V201(step) if matches!(**step, Action2::SetTransactionLimit { .. }))
+    {
+        return match outcome {
+            Outcome2::Done => Some("Accepted".to_owned()),
+            Outcome2::Rejected { .. } => Some("Rejected".to_owned()),
+            _ => None,
+        };
+    }
     match outcome {
         Outcome2::Authorized { status, .. } => Some(status.clone()),
         Outcome2::TransactionStarted { .. } => Some("Accepted".to_owned()),
@@ -577,6 +725,7 @@ fn check(
                 **action,
                 Action2::Authorize { .. }
                     | Action2::StartTx { .. }
+                    | Action2::SetTransactionLimit { .. }
                     | Action2::PayByCard { .. }
                     | Action2::BatterySwap { .. }
             ),
@@ -606,13 +755,17 @@ fn check(
         }
     }
     if let Some(wanted) = wanted {
-        match outcome_status(&outcome) {
+        match outcome_status(&step.action, &outcome) {
             Some(actual) if actual == wanted => {}
             Some(actual) => {
                 evidence.expected = Some(Value::String(wanted.to_owned()));
                 evidence.actual = Some(vars::clip_text(&actual));
+                let reason = match &outcome {
+                    Outcome2::Rejected { reason } => format!(" ({})", vars::clip_text(reason)),
+                    _ => String::new(),
+                };
                 return Err(format!(
-                    "{name}: expected status {wanted}, got {}",
+                    "{name}: expected status {wanted}, got {}{reason}",
                     vars::clip_text(&actual)
                 ));
             }
@@ -645,4 +798,154 @@ fn check(
         }
     }
     Ok(answer(&step.action, outcome))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod security_tests {
+    use super::*;
+    use crate::StationConfig;
+    use crate::scenario::parse_json_step;
+    use rcgen::{CertificateParams, KeyPair};
+
+    #[test]
+    fn basic_auth_update_needs_evidence_for_the_current_link_and_boot() {
+        let auth = |updated, current_boot| Condition2::BasicAuth {
+            current_boot,
+            updated,
+        };
+        let mut snapshot = Snapshot2::initial(&StationConfig::new("ws://127.0.0.1"));
+        snapshot.connection = ConnectionState::Connected;
+        snapshot.basic_auth = true;
+        let initial = auth(Some(false), false);
+        let updated = auth(Some(true), false);
+        let boot = auth(Some(true), true);
+        assert!(auth(None, false).holds(&snapshot, None));
+        assert!(!initial.holds(&snapshot, None));
+        assert!(!updated.holds(&snapshot, None));
+        snapshot.basic_auth_updated = Some(false);
+        assert!(initial.holds(&snapshot, None));
+        assert!(!updated.holds(&snapshot, None));
+        snapshot.basic_auth_updated = Some(true);
+        assert!(!initial.holds(&snapshot, None));
+        assert!(updated.holds(&snapshot, None));
+        assert!(!boot.holds(&snapshot, None));
+        snapshot.basic_auth_boot.0 = Some("boot".into());
+        assert!(boot.holds(&snapshot, None));
+        assert!(
+            serde_json::to_value(&snapshot)
+                .unwrap()
+                .get("basic_auth_updated")
+                .is_none()
+        );
+        snapshot.basic_auth = false;
+        assert!(!boot.holds(&snapshot, None));
+        snapshot.basic_auth = true;
+        snapshot.connection = ConnectionState::Disconnected;
+        assert!(!boot.holds(&snapshot, None));
+    }
+
+    #[test]
+    fn basic_auth_update_requires_a_boolean_when_present() {
+        for protocol in [Protocol::V201, Protocol::V21] {
+            for value in [json!(false), json!(true), json!(null), json!("false")] {
+                let step = json!({
+                    "action":"wait_for",
+                    "condition":{"kind":"basic_auth", "updated":value, "current_boot":true},
+                });
+                let parsed = parse_json_step(&step, protocol);
+                assert_eq!(parsed.is_ok(), value.is_boolean());
+                if let Ok(parsed) = parsed {
+                    assert!(parsed.action.selects_current_boot());
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn basic_auth_update_explains_the_bootstrap_requirement() {
+        let mut config = StationConfig::new("ws://127.0.0.1:1").without_persistence();
+        config.protocol = Protocol::V201;
+        config.ws_subprotocol = config.protocol.token().to_owned();
+        let (station, task) = crate::station2::Station2::spawn(
+            config,
+            std::sync::Arc::new(crate::clock::SystemClock),
+        );
+        let step = parse_json_step(
+            &json!({"action":"wait_for", "condition":{"kind":"basic_auth", "updated":false}}),
+            Protocol::V201,
+        )
+        .unwrap();
+        let error = station.wait_for(&step).await.unwrap_err();
+        assert!(error.reason.contains("--bootstrap-basic-auth"));
+        drop(station);
+        timeout(Duration::from_secs(5), task)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[test]
+    fn client_certificate_rejects_partial_and_invalid_inputs() {
+        for protocol in [Protocol::V201, Protocol::V21] {
+            for fields in [
+                json!({"csr":"${request}"}),
+                json!({"certificate_chain":"${chain}"}),
+                json!({"csr":null,"certificate_chain":null}),
+                json!({"csr":"","certificate_chain":"${chain}"}),
+                json!({"csr":"invalid","certificate_chain":"invalid"}),
+                json!({"csr":"a".repeat(5501),"certificate_chain":"${chain}"}),
+            ] {
+                let mut condition = fields;
+                condition["kind"] = json!("client_certificate");
+                let value = json!({"action":"wait_for", "condition":condition});
+                assert!(parse_json_step(&value, protocol).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn client_certificate_matches_the_active_installed_leaf_and_csr() {
+        let key = KeyPair::generate().unwrap();
+        let params = CertificateParams::default();
+        let csr = params.serialize_request(&key).unwrap().pem().unwrap();
+        let leaf = params.self_signed(&key).unwrap();
+        let expected = ClientCertificate::from_der(leaf.der());
+        let condition = Condition2::ClientCertificate {
+            csr: Some(csr),
+            certificate_chain: Some(leaf.pem()),
+            root_certificate: None,
+        };
+        let requested = condition.requested_leaf(true).unwrap();
+        assert_eq!(requested, Some(expected));
+        let mut snapshot = Snapshot2::initial(&StationConfig::new("wss://localhost"));
+        snapshot.security_profile = 3;
+        snapshot.connection = ConnectionState::Connected;
+        snapshot.installed_client_certificate = requested;
+        assert!(!condition.holds(&snapshot, requested));
+        // Even a certificate for the same key can be an older issuance.
+        let mut prior = CertificateParams::default();
+        prior.serial_number = Some(42_u64.into());
+        let prior = ClientCertificate::from_der(prior.self_signed(&key).unwrap().der());
+        snapshot.client_certificate = Some(prior);
+        assert!(!condition.holds(&snapshot, requested));
+        snapshot.client_certificate = requested;
+        assert!(condition.holds(&snapshot, requested));
+        snapshot.installed_client_certificate = Some(prior);
+        assert!(!condition.holds(&snapshot, requested));
+        snapshot.installed_client_certificate = requested;
+        snapshot.connection = ConnectionState::Disconnected;
+        assert!(!condition.holds(&snapshot, requested));
+        let wrong = Condition2::ClientCertificate {
+            csr: Some(
+                params
+                    .serialize_request(&KeyPair::generate().unwrap())
+                    .unwrap()
+                    .pem()
+                    .unwrap(),
+            ),
+            certificate_chain: Some(leaf.pem()),
+            root_certificate: None,
+        };
+        assert!(wrong.requested_leaf(true).is_err());
+    }
 }

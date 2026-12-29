@@ -43,6 +43,8 @@
 #[cfg(not(target_arch = "wasm32"))]
 mod handshake;
 #[cfg(not(target_arch = "wasm32"))]
+mod negotiation;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod probe;
 #[cfg(not(target_arch = "wasm32"))]
 mod server_tls;
@@ -50,6 +52,8 @@ mod server_tls;
 mod task;
 #[cfg(not(target_arch = "wasm32"))]
 mod tls;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use negotiation::check_subprotocol_negotiation;
 #[cfg(not(target_arch = "wasm32"))]
 pub use server_tls::{server_config_from_pem, server_config_with_client_ca};
 
@@ -309,6 +313,25 @@ pub enum SendError {
     Schema(#[from] SchemaViolation),
 }
 
+/// A leaf certificate identified by the SHA-256 digest of its DER encoding.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ClientCertificate([u8; 32]);
+
+impl std::fmt::Debug for ClientCertificate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClientCertificate").finish_non_exhaustive()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ClientCertificate {
+    pub(crate) fn from_der(der: &[u8]) -> Self {
+        let mut hash = [0; 32];
+        hash.copy_from_slice(ring::digest::digest(&ring::digest::SHA256, der).as_ref());
+        Self(hash)
+    }
+}
+
 /// Cloneable handle to an open connection.
 ///
 /// Dropping the last handle closes the connection gracefully.
@@ -317,6 +340,10 @@ pub enum SendError {
 pub struct Connection {
     commands: mpsc::UnboundedSender<task::Command>,
     open: Arc<Mutex<bool>>,
+    /// The transport profile of an upgrade that sent a matching A_01 Basic header.
+    pub(crate) basic_auth_profile: Option<u8>,
+    /// The leaf that signed this connection's verified TLS handshake.
+    pub(crate) client_certificate: Option<ClientCertificate>,
     default_timeout: Duration,
     schemas: SchemaSet,
     /// CALLs handed to the connection task so far (SENDs are not counted).
@@ -328,6 +355,8 @@ pub struct Connection {
 #[cfg(target_arch = "wasm32")]
 pub struct Connection {
     _private: (),
+    pub(crate) basic_auth_profile: Option<u8>,
+    pub(crate) client_certificate: Option<ClientCertificate>,
 }
 
 /// What a test connection got queued (see `Connection::test_queue_channel`).
@@ -397,6 +426,8 @@ impl Connection {
         let connection = Self {
             commands,
             open: Arc::new(Mutex::new(true)),
+            basic_auth_profile: None,
+            client_certificate: None,
             default_timeout: Duration::from_secs(10),
             schemas,
             enqueued: Arc::default(),
@@ -433,34 +464,40 @@ impl Connection {
         let default_timeout = options.call_timeout;
         let schemas = options.schemas.clone();
 
-        let (open, commands, events) = if url.scheme() == "wss" {
-            let config = tls::client_config(tls).await?;
-            let ws = timeout(attempt, async {
-                let tcp = tcp_connect(&url).await?;
-                let server_name = tls::server_name(&url, tls)?;
-                let stream = TlsConnector::from(config)
-                    .connect(server_name, tcp)
-                    .await
-                    .map_err(|e| ConnectError::Tls(format!("TLS handshake failed: {e}")))?;
+        let mut client_certificate = None;
+        let ((open, commands, events), basic_auth_profile) = if url.scheme() == "wss" {
+            let signed = Arc::new(std::sync::OnceLock::new());
+            let config = tls::connection_config(tls, Some(Arc::clone(&signed))).await?;
+            let (ws, basic_auth) = timeout(attempt, async {
+                let stream = tls_connect(&url, tls, config).await?;
                 handshake::upgrade(stream, &url, subprotocol).await
             })
             .await
             .map_err(|_| ConnectError::Timeout)??;
-            task::spawn(ws, &options, load)
+            client_certificate = signed.get().copied();
+            (
+                task::spawn(ws, &options, load),
+                basic_auth_profile(basic_auth, Some(tls)),
+            )
         } else {
-            let ws = timeout(attempt, async {
+            let (ws, basic_auth) = timeout(attempt, async {
                 let tcp = tcp_connect(&url).await?;
                 handshake::upgrade(tcp, &url, subprotocol).await
             })
             .await
             .map_err(|_| ConnectError::Timeout)??;
-            task::spawn(ws, &options, load)
+            (
+                task::spawn(ws, &options, load),
+                basic_auth_profile(basic_auth, None),
+            )
         };
 
         Ok((
             Self {
                 commands,
                 open,
+                basic_auth_profile,
+                client_certificate,
                 default_timeout,
                 schemas,
                 enqueued: Arc::default(),
@@ -727,6 +764,40 @@ impl Connection {
     }
 }
 
+/// A_01 counts TLS only when the server was verified and no client identity was configured.
+#[cfg(not(target_arch = "wasm32"))]
+fn basic_auth_profile(sent: bool, tls: Option<&TlsConfig>) -> Option<u8> {
+    if !sent {
+        return None;
+    }
+    let Some(tls) = tls else {
+        return Some(1);
+    };
+    (!tls.skip_verify && tls.cert_file.is_none() && tls.identity_pem.is_none()).then_some(2)
+}
+
+#[cfg(target_arch = "wasm32")]
+#[allow(clippy::unused_async, reason = "same signature as the native check")]
+pub(crate) async fn check_subprotocol_negotiation(
+    _config: &crate::config::StationConfig,
+) -> Result<u16, String> {
+    Err(crate::UNSUPPORTED_IN_BROWSER.to_owned())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn tls_connect(
+    url: &Url,
+    tls: &TlsConfig,
+    config: Arc<rustls::ClientConfig>,
+) -> Result<tokio_rustls::client::TlsStream<TcpStream>, ConnectError> {
+    let tcp = tcp_connect(url).await?;
+    let server_name = tls::server_name(url, tls)?;
+    TlsConnector::from(config)
+        .connect(server_name, tcp)
+        .await
+        .map_err(|e| ConnectError::Tls(format!("TLS handshake failed: {e}")))
+}
+
 /// Opens the TCP connection to the URL's host and port.
 #[cfg(not(target_arch = "wasm32"))]
 async fn tcp_connect(url: &Url) -> Result<TcpStream, ConnectError> {
@@ -736,7 +807,9 @@ async fn tcp_connect(url: &Url) -> Result<TcpStream, ConnectError> {
     let port = url
         .port_or_known_default()
         .ok_or_else(|| ConnectError::InvalidUrl(format!("{}: no port", redact(url))))?;
-    TcpStream::connect((host, port))
+    // IPv6 brackets belong in the Host header, not in the socket address.
+    let address = host.trim_start_matches('[').trim_end_matches(']');
+    TcpStream::connect((address, port))
         .await
         .map_err(|e| ConnectError::Network(format!("{host}:{port}: {e}")))
 }
@@ -809,8 +882,37 @@ fn redact_text(base: &str) -> String {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn ipv6_loopback_uses_an_unbracketed_address_for_tcp() {
+        let Ok(listener) = tokio::net::TcpListener::bind("[::1]:0").await else {
+            // Some test hosts have IPv6 disabled.
+            return;
+        };
+        let addr = listener.local_addr().unwrap();
+        let target = Url::parse(&format!("ws://{addr}/CP-1")).unwrap();
+        let socket = tokio::time::timeout(std::time::Duration::from_secs(3), tcp_connect(&target))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(socket.peer_addr().unwrap(), addr);
+    }
+
     fn url(base: &str, id: &str) -> String {
         charge_point_url(base, id).unwrap().to_string()
+    }
+
+    #[test]
+    fn basic_auth_needs_a_matching_header_and_verified_tls_on_profile_two() {
+        let mut tls = TlsConfig::default();
+        assert_eq!(basic_auth_profile(false, None), None);
+        assert_eq!(basic_auth_profile(true, None), Some(1));
+        assert_eq!(basic_auth_profile(false, Some(&tls)), None);
+        assert_eq!(basic_auth_profile(true, Some(&tls)), Some(2));
+        tls.skip_verify = true;
+        assert_eq!(basic_auth_profile(true, Some(&tls)), None);
+        tls.skip_verify = false;
+        tls.cert_file = Some(PathBuf::from("client.pem"));
+        assert_eq!(basic_auth_profile(true, Some(&tls)), None);
     }
 
     #[test]

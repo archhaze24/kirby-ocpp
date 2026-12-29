@@ -67,6 +67,7 @@ pub enum ActionId2 {
     Reconnect,
     Disconnect,
     Connect,
+    Power,
     /// The device-model browser.
     DeviceModel,
     SecurityEvent,
@@ -89,6 +90,8 @@ pub enum ActionId2 {
     Authorize,
     /// Present a token at an EVSE (the outcome depends on the transaction start point).
     PresentToken,
+    /// Present a master pass to choose which transactions to stop.
+    MasterPass,
     StopTransaction,
     Meter120,
     MeterCustom,
@@ -234,6 +237,13 @@ pub fn catalog2(scenarios: &[Scenario]) -> Vec<ActionDef2> {
             "Open the connection to the CSMS.",
         ),
         def(
+            A::Power,
+            T::Station,
+            'P',
+            "Station power...",
+            "Simulate a power loss or turn the station back on. The controller stays available.",
+        ),
+        def(
             A::DeviceModel,
             T::Station,
             'K',
@@ -332,6 +342,13 @@ pub fn catalog2(scenarios: &[Scenario]) -> Vec<ActionDef2> {
             't',
             "Present token...",
             "Present an idToken at an EVSE; whether a transaction starts depends on TxStartPoint.",
+        ),
+        def(
+            A::MasterPass,
+            T::Transaction,
+            'M',
+            "Master pass...",
+            "Choose a transaction or stop all displayed transactions. Set AuthCtrlr.MasterPassGroupId first.",
         ),
         def(
             A::StopTransaction,
@@ -585,7 +602,8 @@ pub fn is_v21_only(id: ActionId2) -> bool {
     use ActionId2 as A;
     matches!(
         id,
-        A::TransactionLimit
+        A::Power
+            | A::TransactionLimit
             | A::PriorityCharging
             | A::DerAlarm
             | A::UpdateExternalLimit
@@ -651,8 +669,7 @@ fn needs_reason(cx: &Context2<'_>) -> Option<String> {
 }
 
 /// Why pay by card is dimmed while the payment terminal is off.
-const PAYMENT_OFF: &str =
-    "the payment terminal is off: set PaymentCtrlr.Enabled to true (K, or SetVariables)";
+const PAYMENT_OFF: &str = "press 1 then K or use SetVariables to set PaymentCtrlr.Enabled to true";
 
 /// Why a card payment cannot run: `PaymentCtrlr.Enabled` is not `true`. A snapshot without
 /// the variable leaves the decision to the station.
@@ -695,10 +712,11 @@ pub(super) fn palette_rows(catalog: &[ActionDef2]) -> Vec<PaletteRow<'_>> {
 fn palette_group2(id: ActionId2) -> u8 {
     use ActionId2 as A;
     match id {
-        A::Connect | A::Disconnect | A::Reconnect => 0,
+        A::Connect | A::Disconnect | A::Reconnect | A::Power => 0,
         A::PlugToggle | A::EvReadyToggle | A::RemoveCable | A::PlugLoose | A::ParkToggle => 1,
         A::Authorize
         | A::PresentToken
+        | A::MasterPass
         | A::StopTransaction
         | A::Meter120
         | A::MeterCustom
@@ -727,6 +745,26 @@ pub(super) struct Context2<'a> {
 pub(super) fn disabled_reason2(id: ActionId2, cx: &Context2<'_>) -> Option<String> {
     use ActionId2 as A;
     let snap = cx.snapshot;
+    if snap.powered_off
+        && !matches!(
+            id,
+            A::Power
+                | A::PendingCalls
+                | A::LogCopySelected
+                | A::LogCopyVisible
+                | A::CancelScenario
+                | A::FleetLoad
+                | A::DeviceModel
+                | A::LogFilter
+                | A::LogSearch
+                | A::LogPause
+                | A::LogBottom
+                | A::LogExport
+                | A::LogClear
+        )
+    {
+        return Some("station power is off. Press P on the Station tab to restart".to_owned());
+    }
     let evse = snap.evse(cx.evse);
     let need_conn = || {
         (snap.connection != ConnectionState::Connected)
@@ -786,6 +824,19 @@ pub(super) fn disabled_reason2(id: ActionId2, cx: &Context2<'_>) -> Option<Strin
         | A::MeterCustom
         | A::PresentToken
         | A::WebPaymentUrl => need_evse(),
+        A::MasterPass if !snap.evses.iter().any(|e| e.transaction.is_some()) => {
+            Some("no running transaction to stop".to_owned())
+        }
+        A::MasterPass => snap
+            .variables
+            .iter()
+            .find(|row| row.component == "AuthCtrlr" && row.variable == "MasterPassGroupId")
+            .and_then(|row| {
+                row.value
+                    .as_deref()
+                    .is_none_or(str::is_empty)
+                    .then(|| "press 1 then K to set AuthCtrlr.MasterPassGroupId".to_owned())
+            }),
         A::PayByCard => need_evse().or_else(|| payment_reason(snap)),
         A::StopTransaction | A::ChargingState | A::PriorityCharging => need_evse().or_else(need_tx),
         A::BatteryIn | A::BatteryOut | A::BatterySwap => swap_reason(id, snap),

@@ -29,7 +29,7 @@ use kirby_ocpp_core::{AuthorizationKeyEncoding, StationConfig};
 ///
 /// Settings come from flags, then environment variables, then the --config file, then
 /// defaults.
-#[derive(Debug, Parser)]
+#[derive(Parser)]
 #[command(
     name = "kirby-ocpp",
     version,
@@ -64,6 +64,17 @@ pub struct Cli {
         hide_env_values = true
     )]
     pub url: Option<String>,
+
+    /// Use the URL password as the initial BasicAuthPassword for one local OCPP 2.x station
+    ///
+    /// Use a disposable password and a loopback IP address. The URL username must match --id.
+    /// Requires --no-persist unless running a scenario or a suite with one job. Cannot be
+    /// combined with --show-secrets. Later connections use the password set by the CSMS.
+    #[arg(help_heading = "Connection", global = true,
+        long, env = "OCPP_BOOTSTRAP_BASIC_AUTH", action = ArgAction::SetTrue,
+        value_parser = BoolishValueParser::new()
+    )]
+    pub bootstrap_basic_auth: bool,
 
     /// Station id
     ///
@@ -1135,7 +1146,17 @@ pub fn command() -> clap::Command {
         .collect();
     command = command.subcommand(hide_global_args(crate::ctl::command(), &ctl_hidden));
     for name in ["run", "replay", "suite", "check"] {
-        command = command.mut_subcommand(name, |sub| sub.after_help(STATION_FLAGS_NOTE));
+        command = command.mut_subcommand(name, |sub| {
+            let mut sub = sub.after_help(STATION_FLAGS_NOTE);
+            if matches!(name, "replay" | "check")
+                && let Some(arg) = globals
+                    .iter()
+                    .find(|arg| arg.get_id() == "bootstrap_basic_auth")
+            {
+                sub = sub.arg(arg.clone().hide(true));
+            }
+            sub
+        });
     }
     for (name, keep) in OFFLINE_SUBCOMMANDS {
         let hidden: Vec<clap::Arg> = globals
@@ -1222,6 +1243,9 @@ pub fn completion_command() -> clap::Command {
         command = command.mut_subcommand(name, |sub| {
             globals
                 .iter()
+                .filter(|arg| {
+                    arg.get_id() != "bootstrap_basic_auth" || matches!(name, "run" | "suite")
+                })
                 .fold(sub, |sub, arg| sub.arg(arg.clone().global(false)))
         });
     }
@@ -1239,6 +1263,16 @@ pub fn completion_command() -> clap::Command {
         command = command.mut_subcommand("version", |sub| sub.arg(json.clone().global(false)));
     }
     command.subcommand(crate::ctl::command())
+}
+
+impl std::fmt::Debug for Cli {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The URL and API settings can contain credentials.
+        f.debug_struct("Cli")
+            .field("protocol", &self.protocol)
+            .field("bootstrap_basic_auth", &self.bootstrap_basic_auth)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Cli {
@@ -1293,6 +1327,23 @@ impl Cli {
             || self.api_tls_cert.is_some()
             || self.api_tls_key.is_some()
             || self.api_tls_client_ca.is_some()
+    }
+
+    /// Only a single live station can take over the URL password.
+    pub fn validate_bootstrap_command(&self) -> Result<(), &'static str> {
+        if !self.bootstrap_basic_auth {
+            return Ok(());
+        }
+        if self.licenses || !matches!(self.command, None | Some(Cmd::Run(_) | Cmd::Suite(_))) {
+            return Err("--bootstrap-basic-auth is available only in station mode, run and suite");
+        }
+        if self.count > 1 {
+            return Err("--bootstrap-basic-auth requires --count 1");
+        }
+        if matches!(&self.command, Some(Cmd::Suite(args)) if args.jobs > 1) {
+            return Err("--bootstrap-basic-auth requires --jobs 1");
+        }
+        Ok(())
     }
 
     /// The address of the API listener: `--api-listen`, else [`DEFAULT_WEB_LISTEN`] with
@@ -1375,7 +1426,11 @@ impl Cli {
             vec!["Effective kirby-ocpp configuration; valid input for --config.".to_owned()];
         let mut values: Vec<(&str, Value)> = Vec::new();
         if let Some(url) = &self.url {
-            let shown = strip_url_password(url);
+            let shown = if self.bootstrap_basic_auth {
+                kirby_ocpp_core::config::redact_url_userinfo(url)
+            } else {
+                strip_url_password(url)
+            };
             if shown != *url {
                 comments.push(
                     "The URL password is not printed; pass the URL through --url or OCPP_URL."
@@ -1384,6 +1439,10 @@ impl Cli {
             }
             values.push(("url", Value::Text(shown)));
         }
+        values.push((
+            "bootstrap_basic_auth",
+            Value::Bool(self.bootstrap_basic_auth),
+        ));
         let protocol = self.protocol.protocol();
         values.push((
             "ws_subprotocol",
@@ -1440,7 +1499,10 @@ impl Cli {
         if let Some(soc) = self.ev_min_soc {
             values.push(("ev_min_soc", int(u64::from(soc))));
         }
-        values.push(("no_persist", Value::Bool(self.no_persist)));
+        values.push((
+            "no_persist",
+            Value::Bool(self.no_persist || self.bootstrap_basic_auth),
+        ));
         if let Some(dir) = &self.state_dir {
             values.push(("state_dir", path(dir)));
         }
@@ -1611,6 +1673,7 @@ impl Cli {
             .unwrap_or_else(|| protocol.token().to_owned());
         Ok(StationConfig {
             url,
+            bootstrap_basic_auth: self.bootstrap_basic_auth,
             charge_point_id: self.id,
             vendor: self.vendor,
             model: self.model,

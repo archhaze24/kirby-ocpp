@@ -1,5 +1,7 @@
 //! The read model of an OCPP 2.0.1 station: an immutable copy of its state for UIs.
 
+use std::sync::Arc;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -11,7 +13,7 @@ use crate::ocpp::Protocol;
 use crate::ocpp::v2::messages::{BootReason, ConnectorStatus, Mutability, RegistrationStatus};
 use crate::ocpp::v2::types::ChargingState;
 use crate::pki::x509::CertificateSummary;
-use crate::ws::ConnectionState;
+use crate::ws::{ClientCertificate, ConnectionState};
 
 /// The OCPP 2.x version a station built from `config` speaks: 2.1 when `config` asks for it,
 /// else 2.0.1. Schemas, the action catalog and the reported protocol follow it.
@@ -20,6 +22,16 @@ pub(super) fn wire_protocol(config: &StationConfig) -> Protocol {
         Protocol::V21
     } else {
         Protocol::V201
+    }
+}
+
+/// Correlates a local scenario with the boot on this connection.
+#[derive(Clone, Default, PartialEq)]
+pub struct BootCall(pub(crate) Option<Arc<str>>);
+
+impl std::fmt::Debug for BootCall {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BootCall").finish_non_exhaustive()
     }
 }
 
@@ -44,6 +56,12 @@ pub struct Snapshot2 {
     pub availability_operative: bool,
     /// EVSEs `1..=n`, ordered by id.
     pub evses: Vec<EvseSnapshot>,
+    /// EVSEs on the master pass selection screen. Empty when no selection is pending.
+    #[serde(default)]
+    pub master_pass_evses: Vec<u32>,
+    /// The simulated station is waiting for power to return.
+    #[serde(default)]
+    pub powered_off: bool,
     /// Transaction events waiting to be delivered.
     pub queued_events: u32,
     pub variables: Vec<VariableView>,
@@ -53,6 +71,25 @@ pub struct Snapshot2 {
     pub reconnect_stopped: Option<String>,
     /// `SecurityProfile` (0..=3).
     pub security_profile: u8,
+    /// The current connection sent Basic authentication matching A_01 for this station.
+    #[serde(skip)]
+    pub basic_auth: bool,
+    /// For an isolated bootstrap run, did this connection use the one password
+    /// replacement accepted through `SetVariables`? No value means no such evidence.
+    #[serde(skip)]
+    pub(crate) basic_auth_updated: Option<bool>,
+    /// The latest boot sent on this Basic authenticated connection.
+    #[serde(skip)]
+    pub basic_auth_boot: BootCall,
+    /// The client leaf used by the current verified profile 3 connection, excluding fallback.
+    #[serde(skip)]
+    pub(crate) client_certificate: Option<ClientCertificate>,
+    /// The current installed leaf can change before the old connection closes.
+    #[serde(skip)]
+    pub(crate) installed_client_certificate: Option<ClientCertificate>,
+    /// The V2G leaf, independent of the client certificate used for the CSMS.
+    #[serde(skip)]
+    pub(crate) installed_v2g_certificate: Option<ClientCertificate>,
     /// Version of the Local Authorization List; `0` while no list was ever sent.
     #[serde(default)]
     pub local_list_version: i32,
@@ -147,6 +184,24 @@ fn ev_ready_by_default() -> bool {
     true
 }
 
+/// A local or remote authorization waiting for a transaction start point.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingAuthorization {
+    pub id_token: String,
+    pub remote_start_id: Option<i32>,
+    /// EV connection deadline. Once the EV connects, the station can wait for power.
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+/// The latest transaction to end on this EVSE. A running estimate is never a final price.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LastTransaction {
+    pub transaction_id: String,
+    /// Local total including tax, otherwise the total in the reply to `Ended`.
+    pub total_cost: Option<f64>,
+    pub cost_currency: Option<String>,
+}
+
 /// State of one EVSE.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[allow(
@@ -158,6 +213,11 @@ pub struct EvseSnapshot {
     pub operative: bool,
     pub connectors: Vec<ConnectorSnapshot2>,
     pub transaction: Option<TransactionSnapshot>,
+    /// Kept in memory until the next transaction starts on this EVSE.
+    #[serde(default)]
+    pub last_transaction: Option<LastTransaction>,
+    #[serde(default)]
+    pub pending_authorization: Option<PendingAuthorization>,
     /// Simulated meter, Wh.
     pub meter_wh: u64,
     /// EV battery SoC in percent during an active modeled transaction.
@@ -284,10 +344,18 @@ impl Snapshot2 {
             last_heartbeat_at: None,
             availability_operative: true,
             evses: Vec::new(),
+            master_pass_evses: Vec::new(),
+            powered_off: false,
             queued_events: 0,
             variables: Vec::new(),
             reconnect_stopped: None,
             security_profile: 0,
+            basic_auth: false,
+            basic_auth_updated: None,
+            basic_auth_boot: BootCall::default(),
+            client_certificate: None,
+            installed_client_certificate: None,
+            installed_v2g_certificate: None,
             local_list_version: 0,
             local_list_entries: 0,
             charging_profiles: 0,

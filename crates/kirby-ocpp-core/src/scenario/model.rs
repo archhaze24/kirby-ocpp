@@ -6,9 +6,9 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::ScenarioError;
 use super::model2::Action2;
 use super::vars::{self, Vars};
+use super::{ManualBatch, ScenarioError};
 use crate::ids::{ConnectorId, IdTag};
 use crate::ocpp::Protocol;
 use crate::ocpp::types::{ChargePointErrorCode, ConnectorStatus, RegistrationStatus, StopReason};
@@ -227,6 +227,14 @@ pub enum Action {
     Sleep {
         ms: u64,
     },
+    /// Set a variable to an RFC 3339 timestamp relative to now or a supplied base.
+    SetTime {
+        var: String,
+        #[serde(default, deserialize_with = "vars::offset_s")]
+        offset_s: vars::StepInteger<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<String>,
+    },
     /// Wait until the station snapshot satisfies `condition`.
     WaitFor {
         condition: Condition,
@@ -256,16 +264,22 @@ pub enum Action {
         /// Subset the CALL payload must contain.
         #[serde(default, rename = "match", skip_serializing_if = "Option::is_none")]
         matches: Option<Value>,
-        /// The CALL a CSMS that follows `text` sends, for automation (not sent by the runner).
+        /// Combine one array across several consecutive CALLs of this action.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        batch: Option<ManualBatch>,
+        /// The request for automation, before the CSMS splits it into CALLs.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         example: Option<Value>,
         #[serde(default = "default_manual_timeout_ms")]
         timeout_ms: u64,
     },
-    /// Wait for the CSMS answer to a station CALL.
+    /// Wait for the answer to a CALL.
     ExpectReply {
         call: String,
-        /// Subset the outbound CALL payload must contain.
+        /// Match the exact CALL selected by the last expect_call or manual_action.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        for_last_call: bool,
+        /// Subset the CALL payload must contain.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<Value>,
         #[serde(default, rename = "match", skip_serializing_if = "Option::is_none")]
@@ -515,6 +529,7 @@ impl Action {
             Self::Fault { .. } => "fault",
             Self::ClearFault { .. } => "clear_fault",
             Self::Sleep { .. } => "sleep",
+            Self::SetTime { .. } => "set_time",
             Self::WaitFor { .. } => "wait_for",
             Self::ExpectCall { .. } => "expect_call",
             Self::ExpectReply { .. } => "expect_reply",
@@ -961,6 +976,19 @@ fn validate_steps(
             return bad(&format!("`capture` `{name}` is a loop counter name"));
         }
         match &step.action {
+            Action::SetTime { var, offset_s, .. } => {
+                if step.expect.is_some() {
+                    return bad("`expect` does not apply to set_time");
+                }
+                if vars::is_builtin(var) || reserved.contains(var) {
+                    return bad(&format!(
+                        "`var` cannot overwrite the built-in variable or loop counter `{var}`"
+                    ));
+                }
+                offset_s
+                    .check_time(var)
+                    .map_err(|e| format!("step {label}: {e}"))?;
+            }
             Action::Repeat { steps: inner, .. } => {
                 validate_steps(inner, path, reserved, protocol)?;
             }
@@ -1101,6 +1129,7 @@ fn validate_reply(
 fn validate_expect_reply(action: &Action, protocol: Protocol) -> Result<(), String> {
     let Action::ExpectReply {
         call,
+        for_last_call,
         matches,
         error,
         error_code,
@@ -1122,7 +1151,15 @@ fn validate_expect_reply(action: &Action, protocol: Protocol) -> Result<(), Stri
         _ => crate::ocpp::v2::registry::lookup_for(protocol, call)
             .is_some_and(|info| info.direction.station_may_send() && !info.send_only),
     };
-    if !station_call {
+    let csms_command = *for_last_call
+        && match protocol {
+            Protocol::V16 => {
+                crate::station::response_rules::INBOUND_ACTIONS.contains(&call.as_str())
+            }
+            _ => crate::ocpp::v2::registry::lookup_for(protocol, call)
+                .is_some_and(|info| info.direction.csms_may_send() && !info.send_only),
+        };
+    if !station_call && !csms_command {
         return Err(format!(
             "action `expect_reply`: `{call}` is not a message the station sends in OCPP {}",
             protocol.ocpp_version()
@@ -1152,11 +1189,16 @@ fn validate_expect_reply(action: &Action, protocol: Protocol) -> Result<(), Stri
 
 /// Checks a `manual_action` step and writes its `call` in the canonical spelling (the
 /// comparison with the CALL on the wire is exact).
-fn validate_manual_action(action: &mut Action, protocol: Protocol) -> Result<(), String> {
+pub(super) fn validate_manual_action(
+    action: &mut Action,
+    protocol: Protocol,
+    resolved: bool,
+) -> Result<(), String> {
     let Action::ManualAction {
         text,
         call,
         matches,
+        batch,
         example,
         timeout_ms,
     } = action
@@ -1164,7 +1206,12 @@ fn validate_manual_action(action: &mut Action, protocol: Protocol) -> Result<(),
         return Ok(());
     };
     let bad = |message: String| Err(format!("action `manual_action`: {message}"));
-    let canonical = match static_text(call) {
+    let command = if resolved {
+        Some(call.clone())
+    } else {
+        static_text(call)
+    };
+    let canonical = match command {
         None => None,
         Some(text) => match manual_call(protocol, &text) {
             Ok(name) => Some(name),
@@ -1190,6 +1237,11 @@ fn validate_manual_action(action: &mut Action, protocol: Protocol) -> Result<(),
         }
         _ => {}
     }
+    if let Some(batch) = batch
+        && let Err(message) = batch.validate(matches.as_ref(), example.as_ref(), resolved)
+    {
+        return bad(message);
+    }
     let Some(example) = example else {
         return Ok(());
     };
@@ -1198,7 +1250,7 @@ fn validate_manual_action(action: &mut Action, protocol: Protocol) -> Result<(),
     }
     // An example without placeholders is checked now: against the request schema, and against
     // `match`, so the CALL it describes is one the step accepts.
-    if example.to_string().contains("${") {
+    if !resolved && example.to_string().contains("${") {
         return Ok(());
     }
     if let Some(name) = &canonical {
@@ -1216,7 +1268,7 @@ fn validate_manual_action(action: &mut Action, protocol: Protocol) -> Result<(),
         }
     }
     if let Some(pattern) = matches
-        && !pattern.to_string().contains("${")
+        && (resolved || !pattern.to_string().contains("${"))
         && !super::matcher::json_subset(pattern, example)
     {
         return bad("`example` does not satisfy `match`".to_owned());
@@ -1742,7 +1794,7 @@ fn parse_step(mut table: toml::Table, open_loops: usize, mode: Protocol) -> Resu
     let mut action = parse_action_of(table, &tag, mode)
         .map_err(|message| out_of_type_message(&message, backup, &tag, mode).unwrap_or(message))?;
     validate_expect_reply(&action, mode)?;
-    validate_manual_action(&mut action, mode)?;
+    validate_manual_action(&mut action, mode, false)?;
     super::matcher::validate_patterns(&action, expect.as_ref(), true)?;
     if !capture.is_empty() && !action.accepts_capture() {
         let steps = match mode {

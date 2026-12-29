@@ -24,6 +24,24 @@ pub mod types;
 pub use raw::{NotAnObject, RawAction, RawValidationError};
 pub use registry::{ActionDirection, ActionInfo};
 
+/// A00.FR.205 and A00.FR.304 allow a station to set its upper limit from 40 to 64.
+pub(crate) const MIN_PASSWORD_CHARS: i32 = 16;
+pub(crate) const MAX_PASSWORD_CHARS: i32 = 64;
+
+pub(crate) fn basic_auth_password_length_ok(value: &str) -> bool {
+    let length = i32::try_from(value.chars().count()).unwrap_or(i32::MAX);
+    (MIN_PASSWORD_CHARS..=MAX_PASSWORD_CHARS).contains(&length)
+}
+
+/// Whether `value` uses the OCPP 2.x `passwordString` alphabet and has 16 to 64 characters.
+#[must_use]
+pub fn is_basic_auth_password(value: &str) -> bool {
+    basic_auth_password_length_ok(value)
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"*-_=:+|@.".contains(&b))
+}
+
 #[cfg(test)]
 pub(crate) mod test_support {
     //! Fixture checks shared by the payload tests.

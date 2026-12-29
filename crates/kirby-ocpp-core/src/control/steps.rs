@@ -1,7 +1,7 @@
 //! The steps a live station accepts one at a time, per protocol: name, title, group, summary,
 //! the keys of each step with their types, defaults and hints, and a minimal valid step. The
 //! catalog follows `docs/scenarios.md` (the 1.6 actions and the OCPP 2.x steps) and leaves out
-//! the steps that only make sense inside a scenario (`expect_call`, `expect_reply`, `manual_action`, `repeat`).
+//! the steps that only make sense inside a scenario (`expect_call`, `expect_reply`, `manual_action`, `set_time`, `check_subprotocol`, `repeat`).
 
 use serde_json::{Value, json};
 
@@ -623,6 +623,14 @@ const V16_STEPS: [StepSpec; 23] = [
 // ---- OCPP 2.x ---------------------------------------------------------------------------------
 
 const V2_EVSE: [StepField; 1] = [EVSE];
+const V2_SELECT_MASTER_PASS: [StepField; 1] = [number(
+    "evse",
+    "EVSE",
+    0,
+    "",
+    false,
+    "0 stops all displayed transactions. Leave blank to cancel.",
+)];
 const V2_EV_READY: [StepField; 2] = [
     EVSE,
     StepField {
@@ -818,20 +826,73 @@ const V2_EV_CHARGING_NEEDS: [StepField; 3] = [
         "1 to 100 percent; leave empty to keep the target",
     ),
 ];
-const V21_ONLY_STEPS: [StepSpec; 1] = [step(
-    "update_external_limit",
-    "Update external limit",
-    SMART_CHARGING,
-    "The external system updates a Dynamic limit, or sets a new one",
-    &V21_UPDATE_EXTERNAL_LIMIT,
-    r#"{"action":"update_external_limit","evse":1,"limit":3000}"#,
-)];
+const V21_TRANSACTION_LIMIT: [StepField; 4] = [
+    EVSE,
+    StepField {
+        name: "max_energy_wh",
+        label: "Maximum energy (Wh)",
+        kind: FieldType::Json,
+        required: false,
+        default: "",
+        hint: "Energy delivered since the transaction started",
+    },
+    number(
+        "max_time_s",
+        "Maximum time (s)",
+        0,
+        "",
+        false,
+        "Seconds since the transaction started",
+    ),
+    StepField {
+        name: "max_cost",
+        label: "Maximum cost",
+        kind: FieldType::Json,
+        required: false,
+        default: "",
+        hint: "Amount in the currency of the tariff",
+    },
+];
+const V21_ONLY_STEPS: [StepSpec; 4] = [
+    step(
+        "power_off",
+        "Cut station power",
+        CONNECTION,
+        "Simulate a power loss. Use Power on to restart the station.",
+        &[],
+        r#"{"action":"power_off"}"#,
+    ),
+    step(
+        "power_on",
+        "Power on",
+        CONNECTION,
+        "Restart the simulated station and reconnect after a power loss.",
+        &[],
+        r#"{"action":"power_on"}"#,
+    ),
+    step(
+        "set_transaction_limit",
+        "Set transaction limit",
+        UNITS,
+        "Set at least one driver limit on an active transaction. Omitted limits stay in effect.",
+        &V21_TRANSACTION_LIMIT,
+        r#"{"action":"set_transaction_limit","evse":1,"max_energy_wh":2000}"#,
+    ),
+    step(
+        "update_external_limit",
+        "Update external limit",
+        SMART_CHARGING,
+        "The external system updates a Dynamic limit, or sets a new one",
+        &V21_UPDATE_EXTERNAL_LIMIT,
+        r#"{"action":"update_external_limit","evse":1,"limit":3000}"#,
+    ),
+];
 
 #[allow(clippy::too_many_lines, reason = "a table")]
 const fn v2_steps(
     stop_fields: &'static [StepField],
     external_limit_fields: &'static [StepField],
-) -> [StepSpec; 34] {
+) -> [StepSpec; 36] {
     [
         SHARED_HEAD[0],
         SHARED_HEAD[1],
@@ -909,6 +970,22 @@ const fn v2_steps(
             "Present the token on the EVSE and start a transaction",
             &V2_START,
             r#"{"action":"start_tx","evse":1,"id_token":"TAG1","type":"ISO14443"}"#,
+        ),
+        step(
+            "present_master_pass",
+            "Present master pass",
+            UNITS,
+            "Authorize a master pass to choose which transactions to stop.",
+            &V2_AUTHORIZE,
+            r#"{"action":"present_master_pass","id_token":"PARENTAUTH","type":"ISO14443"}"#,
+        ),
+        step(
+            "select_master_pass",
+            "Choose transactions to stop",
+            UNITS,
+            "Stop a transaction with the master pass. The selection expires after 60 seconds.",
+            &V2_SELECT_MASTER_PASS,
+            r#"{"action":"select_master_pass","evse":1}"#,
         ),
         step(
             "present_token",
@@ -1363,15 +1440,14 @@ const V21_BATTERY_STEPS: [StepSpec; 3] = [
 /// The 2.x steps that close the menu: `sleep`, `wait_for` and `reply`.
 const V2_TAIL: usize = 3;
 
-/// The 2.x steps with the OCPP 2.1 steps (external limit update, payment, DER alarms, event
-/// streams, battery swap) before the waiting and scripted ones.
-const fn v21_steps() -> [StepSpec; 44] {
+/// Insert the OCPP 2.1 steps before the waiting and scripted steps.
+const fn v21_steps() -> [StepSpec; 49] {
     let base = v2_steps(&V21_STOP, &V21_EXTERNAL_LIMIT);
     let streams: [StepSpec; 6] = joined(V21_DER_STREAM_STEPS, V21_BATTERY_STEPS);
     let rest: [StepSpec; 9] = joined(V21_PAYMENT_STEPS, streams);
-    let extras: [StepSpec; 10] = joined(V21_ONLY_STEPS, rest);
+    let extras: [StepSpec; 13] = joined(V21_ONLY_STEPS, rest);
     let head = base.len() - V2_TAIL;
-    let mut out = [base[0]; 44];
+    let mut out = [base[0]; 49];
     let mut index = 0;
     while index < head {
         out[index] = base[index];
@@ -1389,8 +1465,8 @@ const fn v21_steps() -> [StepSpec; 44] {
     out
 }
 
-const V201_STEPS: [StepSpec; 34] = v2_steps(&V201_STOP, &V201_EXTERNAL_LIMIT);
-const V21_STEPS: [StepSpec; 44] = v21_steps();
+const V201_STEPS: [StepSpec; 36] = v2_steps(&V201_STOP, &V201_EXTERNAL_LIMIT);
+const V21_STEPS: [StepSpec; 49] = v21_steps();
 
 /// The steps of a protocol, in menu order.
 #[must_use]
@@ -1540,7 +1616,14 @@ mod tests {
     fn the_catalog_holds_every_parser_action_but_the_scenario_only_ones() {
         for protocol in PROTOCOLS {
             let mut expected = parser_actions(protocol);
-            for scenario_only in ["expect_call", "expect_reply", "manual_action", "repeat"] {
+            for scenario_only in [
+                "expect_call",
+                "expect_reply",
+                "manual_action",
+                "set_time",
+                "check_subprotocol",
+                "repeat",
+            ] {
                 expected.remove(scenario_only);
             }
             // Aliases of `start_tx` and `stop_tx`.

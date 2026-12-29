@@ -9,6 +9,8 @@
 //! Nothing in the loop blocks on the network or the disk: connecting runs as a spawned task,
 //! CALL futures only poll reply channels, and the only awaited work is the graceful shutdown.
 
+mod power;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
@@ -37,7 +39,7 @@ use crate::ocpp::Protocol;
 use crate::platform::time;
 use crate::recording::RecordSink;
 use crate::station::scripted_reply::ReplyList;
-use crate::station::{Event, FrameRecord, LogLevel, LogRecord};
+use crate::station::{Direction, Event, FrameRecord, LogLevel, LogRecord};
 use crate::store::StoreError;
 use crate::ticket::{Deferrals, SlotReady};
 use crate::timers::TimerWheel;
@@ -105,6 +107,8 @@ pub(crate) enum TimerKey2 {
     V2xMode,
     /// OCPP 2.1 battery swap: `Timeout[In]` or `Timeout[Out]` of the swap in progress ends.
     BatterySwap,
+    /// The master pass selection expired.
+    MasterPass,
 }
 
 /// Completions and log messages delivered to the actor loop.
@@ -199,16 +203,52 @@ impl Station2Actor {
 
     /// Builds the actor with its initial state.
     pub(crate) fn new(
-        config: StationConfig,
+        mut config: StationConfig,
         clock: Arc<dyn Clock>,
         commands: mpsc::Receiver<Envelope2>,
         events: broadcast::Sender<Event>,
         recording: Option<RecordSink>,
     ) -> (Self, watch::Receiver<Snapshot2>) {
+        let mut startup_logs = Vec::new();
+        if config.bootstrap_basic_auth
+            && let Err(error) = config.validate_basic_auth_bootstrap()
+        {
+            // Library callers can skip validation. Never open a store or connect in that case.
+            config.persist = false;
+            config.show_secrets = false;
+            config.url.clear();
+            startup_logs.push((LogLevel::Error, error.to_string()));
+        }
+        let persistence = Persistence2::open(&config, &mut startup_logs);
+        let (mut actor, snapshots) = Self::from_state(
+            config,
+            clock,
+            commands,
+            events,
+            recording.map(|sink| (sink, 0)),
+            persistence,
+            &[],
+        );
+        // A simulated power cycle calls from_state directly and keeps the current password.
+        if actor.config.bootstrap_basic_auth && !actor.config.url.is_empty() {
+            actor.network_bootstrap_basic_auth();
+            actor.note_basic_auth_bootstrap();
+        }
+        actor.startup_logs = startup_logs;
+        (actor, snapshots)
+    }
+
+    fn from_state(
+        config: StationConfig,
+        clock: Arc<dyn Clock>,
+        commands: mpsc::Receiver<Envelope2>,
+        events: broadcast::Sender<Event>,
+        recording: Option<(RecordSink, u64)>,
+        persistence: Persistence2,
+        previous_evses: &[Evse],
+    ) -> (Self, watch::Receiver<Snapshot2>) {
         let load = Arc::new(crate::stats::LoadStats::new());
         let (internal_tx, internal_rx) = mpsc::unbounded_channel();
-        let mut startup_logs = Vec::new();
-        let persistence = Persistence2::open(&config, &mut startup_logs);
         let state = Snapshot2::initial(&config);
         let (snapshot_tx, snapshot_rx) = watch::channel(state.clone());
         let link = Link2::new(wire_protocol(&config));
@@ -248,11 +288,12 @@ impl Station2Actor {
             evse_resets: BTreeMap::new(),
             persistence,
             scripted_replies: ReplyList::default(),
-            recording: recording.map(|sink| (sink, 0)),
-            startup_logs,
+            recording,
+            startup_logs: Vec::new(),
         };
         // The first snapshot is already the restored one.
         actor.init_evses();
+        actor.restore_sensors(previous_evses);
         actor.restore_persisted();
         actor.init_certificates();
         actor.state.heartbeat_interval_secs = actor.heartbeat_interval_secs();
@@ -301,6 +342,19 @@ impl Station2Actor {
                 self.settle_meters();
             }
             match wake {
+                Wake::Command(Some(envelope))
+                    if envelope.command == Command2::PowerOff
+                        && self.protocol() == Protocol::V21 =>
+                {
+                    if !self.start_power_command(&envelope) {
+                        continue;
+                    }
+                    let interrupted = self.clock.now_utc();
+                    let Some(reply) = self.wait_for_power_on(envelope.reply).await else {
+                        break;
+                    };
+                    self = self.power_on(reply, interrupted);
+                }
                 Wake::Command(Some(Envelope2 {
                     command: Command2::Shutdown,
                     reply,
@@ -355,8 +409,10 @@ impl Station2Actor {
     /// Graceful stop: tear the link down (closing the WebSocket and waiting briefly for the
     /// handshake), fail what is in flight, write the state file.
     async fn shutdown(&mut self) {
+        let interruption = self.state.powered_off.then(|| self.clock.now_utc());
         self.log(LogLevel::Info, "station shutting down".to_owned());
         self.link.wanted = false;
+        self.link.cancel_negotiation();
         self.timers.cancel_all();
         self.fail_pending_calls(|| CallError::Closed { code: None });
         if let Some(handle) = self.link.connecting.take() {
@@ -386,12 +442,20 @@ impl Station2Actor {
         }
         self.state.connection = ConnectionState::Disconnected;
         self.publish();
-        self.finish_persistence().await;
+        self.finish_persistence(interruption).await;
     }
 
     /// Publishes the live model as the snapshot if it changed.
     pub(super) fn publish(&mut self) {
         self.refresh_variables();
+        self.state.basic_auth = self.link.conn.as_ref().is_some_and(|connection| {
+            connection.basic_auth_profile == Some(self.state.security_profile)
+                && connection.is_open()
+        });
+        if !self.state.basic_auth {
+            self.state.basic_auth_boot.0 = None;
+            self.state.basic_auth_updated = None;
+        }
         let state = &self.state;
         let changed = self.snapshot_tx.send_if_modified(|published| {
             if published == state {
@@ -414,6 +478,12 @@ impl Station2Actor {
     /// Publishes a frame; the session recording (when on) gets it first, redacted and never
     /// through the lossy event channel.
     pub(super) fn emit_frame(&mut self, record: FrameRecord) {
+        if record.direction == Direction::Out
+            && record.action.as_deref() == Some("BootNotification")
+            && record.frame.get(0).and_then(Value::as_u64) == Some(2)
+        {
+            self.state.basic_auth_boot.0 = record.msg_id.as_deref().map(Arc::from);
+        }
         let failure = self.recording.as_ref().and_then(|(sink, session)| {
             sink.frame(*session, &record);
             sink.take_failure()
@@ -483,5 +553,103 @@ async fn next_link_event(events: &mut Option<mpsc::Receiver<ConnectionEvent>>) -
                 by_us: false,
             }),
         None => std::future::pending().await,
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    fn actor(config: StationConfig) -> Station2Actor {
+        let (_, commands) = mpsc::channel(1);
+        let (events, _) = broadcast::channel(16);
+        Station2Actor::new(config, Arc::new(crate::SystemClock), commands, events, None).0
+    }
+
+    #[tokio::test]
+    async fn bootstrap_basic_auth_uses_the_current_password_after_power_loss() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = uuid::Uuid::new_v4().simple().to_string();
+        let next = uuid::Uuid::new_v4().simple().to_string();
+        let mut config = StationConfig::new(format!("ws://CP%2D001:{first}%40@127.0.0.1/ocpp"))
+            .without_persistence()
+            .with_state_dir(dir.path());
+        config.protocol = Protocol::V21;
+        config.bootstrap_basic_auth = true;
+        let mut station = actor(config);
+        assert!(!station.config.url.contains(&first));
+        assert_eq!(station.config.url, "ws://127.0.0.1/ocpp");
+        assert_eq!(station.state.security_profile, 1);
+        assert!(
+            station
+                .basic_auth_password()
+                .is_some_and(|p| p == format!("{first}@"))
+        );
+        assert!(!format!("{:?}", station.dm).contains(&first));
+        assert!(
+            !serde_json::to_string(&station.state)
+                .unwrap()
+                .contains(&first)
+        );
+        station.dm.set_password(Some(next.clone()));
+        station.mark_secrets_dirty();
+        let at = station.clock.now_utc();
+        time::timeout(Duration::from_secs(5), station.finish_persistence(Some(at)))
+            .await
+            .unwrap();
+        let (mut resumed, _) = Station2Actor::from_state(
+            station.config,
+            station.clock,
+            station.commands,
+            station.events,
+            station.recording,
+            station.persistence,
+            &station.evses,
+        );
+        let mut attempt = resumed.config.clone();
+        assert!(
+            resumed
+                .network_prepare_connect(&mut attempt)
+                .is_some_and(|(user, p)| user == "CP-001" && p == next)
+        );
+        assert_eq!(attempt.url, "ws://127.0.0.1/ocpp");
+        assert!(dir.path().read_dir().unwrap().next().is_none());
+    }
+
+    #[tokio::test]
+    async fn bootstrap_basic_auth_is_opt_in_and_never_opens_a_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let value = uuid::Uuid::new_v4().simple().to_string();
+        let mut config = StationConfig::new(format!("ws://CP-001:{value}@127.0.0.1/ocpp"))
+            .with_state_dir(dir.path());
+        config.protocol = Protocol::V201;
+        config.bootstrap_basic_auth = true;
+        assert!(config.validate().is_err());
+        let refused = actor(config.clone());
+        assert!(url::Url::parse(&refused.config.url).is_err());
+        assert!(refused.basic_auth_password().is_none());
+        config.persist = false;
+        let (handle, task) = crate::Station2::spawn(config.clone(), Arc::new(crate::SystemClock));
+        assert!(
+            !serde_json::to_string(handle.config())
+                .unwrap()
+                .contains(&value)
+        );
+        drop(handle);
+        time::timeout(Duration::from_secs(5), task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(dir.path().read_dir().unwrap().next().is_none());
+
+        config.bootstrap_basic_auth = false;
+        let mut regular = actor(config);
+        assert!(regular.basic_auth_password().is_none());
+        regular
+            .dm
+            .set_password(Some(uuid::Uuid::new_v4().to_string()));
+        let mut attempt = regular.config.clone();
+        regular.network_prepare_connect(&mut attempt);
+        assert!(attempt.url.contains(&value));
     }
 }

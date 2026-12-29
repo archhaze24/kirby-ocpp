@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use super::actor::{Station2Actor, TimerKey2};
 use super::types::TxId2;
+use crate::error::StationError;
 use crate::ocpp::Protocol;
 use crate::ocpp::v2::messages::{BootReason, ResetKind, ResetStatus, TriggerReason};
 use crate::ocpp::v2::types::{ChargingState, StopReason};
@@ -174,12 +175,31 @@ impl Station2Actor {
                     }),
                 }
             }
-            self.cancel_remote_authorization(evse);
-            if self.drop_pending_authorization(evse) {
-                self.timers.cancel(&TimerKey2::EvConnectTimeout(evse));
-                self.reservation_release_claim(evse);
-            }
+            self.reset_evse_authorization(evse);
             self.log(LogLevel::Info, format!("EVSE {evse} reset finished"));
+        }
+    }
+
+    fn reset_evse_authorization(&mut self, evse: u32) {
+        self.cancel_remote_authorization(evse);
+        if self.drop_pending_authorization(evse) {
+            self.timers.cancel(&TimerKey2::EvConnectTimeout(evse));
+            self.reservation_release_claim(evse);
+        }
+    }
+
+    /// Only authorizations attached to running transactions can survive a restart.
+    pub(super) fn reset_station_authorizations(&mut self) {
+        self.cancel_master_pass();
+        for evse in 1..=self.config.connector_count {
+            self.reset_evse_authorization(evse);
+        }
+    }
+
+    /// A token queued before reboot must not run as an offline presentation afterward.
+    pub(super) fn reject_commands_from_previous_boot(&mut self) {
+        for deferred in self.deferrals.take_stale(self.link.generation) {
+            let _ = deferred.reply.send(Err(StationError::NotConnected));
         }
     }
 
@@ -377,7 +397,10 @@ impl Station2Actor {
         self.evse_resets.clear();
         self.set_reset_phase(ResetPhase::Rebooting);
         self.auth.reset_deadline = None;
-        self.auth.reset_prepared = false;
+        // Even an OnIdle reset must reject an unanswered Authorize as the link closes.
+        self.auth.reset_prepared = true;
+        self.reset_station_authorizations();
+        self.sc_reboot();
         self.log(LogLevel::Info, "rebooting".to_owned());
         if self
             .reset
@@ -387,6 +410,8 @@ impl Station2Actor {
             self.flush_now();
         }
         self.reconnect_for_reset();
+        self.reject_commands_from_previous_boot();
+        self.auth.reset_prepared = false;
         // With the old link gone, what this queues goes out after the new boot.
         self.battery_swap_after_reboot();
     }
@@ -439,6 +464,35 @@ mod tests {
             a.active_tx(evse).unwrap().charging_state,
             ChargingState::Charging
         );
+    }
+
+    #[tokio::test]
+    async fn station_reset_discards_a_token_waiting_for_a_call_slot() {
+        let mut a = actor(Protocol::V21, false);
+        let (connection, mut queued) = crate::ws::Connection::test_queue_channel();
+        a.link.conn = Some(connection);
+        let (reply, mut answer) = oneshot::channel();
+        a.dispatch(
+            crate::Command2::PresentToken {
+                evse: Some(1),
+                id_token: "PENDING".to_owned(),
+                token_type: IdTokenType::Central,
+            },
+            reply,
+            Some(crate::CommandTicket::new()),
+        );
+        assert!(matches!(queued(), Some(crate::ws::TestQueued::Slot(_))));
+        assert_eq!(
+            a.start_reset(ResetKind::OnIdle, None),
+            ResetStatus::Accepted
+        );
+        a.on_reset_timer();
+        a.redispatch_stale();
+        assert!(a.authorized_token(1).is_none());
+        assert!(matches!(
+            answer.try_recv(),
+            Ok(Err(StationError::NotConnected))
+        ));
     }
 
     #[tokio::test]

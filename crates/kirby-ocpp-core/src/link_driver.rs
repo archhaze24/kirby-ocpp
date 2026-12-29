@@ -40,8 +40,20 @@ pub(crate) enum ReconnectPlan {
 
 /// Applies `policy` after `failed_attempts` attempts since the last reset.
 pub(crate) fn plan_reconnect(policy: &ReconnectConfig, failed_attempts: u32) -> ReconnectPlan {
-    let attempt = failed_attempts + 1;
-    if !policy.allows_attempt(attempt) {
+    plan_reconnect_with(policy, failed_attempts, |attempt| {
+        policy.delay_for_attempt(attempt)
+    })
+}
+
+/// Check the retry budget before advancing a protocol's backoff timer.
+pub(crate) fn plan_reconnect_with(
+    policy: &ReconnectConfig,
+    failed_attempts: u32,
+    delay_for: impl FnOnce(u32) -> Duration,
+) -> ReconnectPlan {
+    let attempt = failed_attempts.saturating_add(1);
+    // At u32::MAX only an unlimited policy can reuse the same attempt number.
+    if !policy.allows_attempt(attempt) || (attempt == failed_attempts && policy.max_attempts != 0) {
         let reason = if policy.enabled {
             format!("after {failed_attempts} failed attempt(s)")
         } else {
@@ -49,7 +61,7 @@ pub(crate) fn plan_reconnect(policy: &ReconnectConfig, failed_attempts: u32) -> 
         };
         return ReconnectPlan::Stop { reason };
     }
-    let delay = policy.delay_for_attempt(attempt);
+    let delay = delay_for(attempt);
     let limit = if policy.max_attempts > 0 {
         format!("/{}", policy.max_attempts)
     } else {
@@ -239,6 +251,23 @@ mod tests {
                 reason: "automatic reconnect is disabled".to_owned()
             }
         );
+    }
+
+    #[test]
+    fn reconnect_attempt_counter_never_wraps() {
+        let mut policy = ReconnectConfig::default();
+        assert!(matches!(
+            plan_reconnect(&policy, u32::MAX),
+            ReconnectPlan::Retry {
+                attempt: u32::MAX,
+                ..
+            }
+        ));
+        policy.max_attempts = u32::MAX;
+        assert!(matches!(
+            plan_reconnect(&policy, u32::MAX),
+            ReconnectPlan::Stop { .. }
+        ));
     }
 
     #[test]

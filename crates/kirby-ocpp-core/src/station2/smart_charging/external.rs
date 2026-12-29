@@ -310,7 +310,7 @@ impl Station2Actor {
         };
         object.insert("chargingProfilePurpose".to_owned(), json!(purpose.as_str()));
         if let serde_json::map::Entry::Vacant(id) = object.entry("id") {
-            id.insert(json!(self.next_external_id()?));
+            id.insert(json!(self.next_external_id(purpose)?));
         }
         object.entry("stackLevel").or_insert_with(|| json!(0));
         object
@@ -340,8 +340,13 @@ impl Station2Actor {
         Ok(profile)
     }
 
-    /// A negative profile id that no installed or pending profile uses.
-    fn next_external_id(&self) -> Result<i32, StationError> {
+    /// A negative ID in range that no installed or pending profile uses (K11.FR.06).
+    fn next_external_id(&self, purpose: ChargingProfilePurpose) -> Result<i32, StationError> {
+        let end = if purpose == ChargingProfilePurpose::ChargingStationExternalConstraints {
+            self.smart_max_external_id().unwrap_or(-1).min(-1) + 1
+        } else {
+            0
+        };
         let entries = &self.charging.entries;
         let pending = &self.charging.pending;
         let used = |id| {
@@ -353,11 +358,11 @@ impl Station2Actor {
             .filter(|entry| entry.by_external_system())
             .map(Entry::id)
             .min()
-            .unwrap_or(0)
-            .min(0);
+            .unwrap_or(end)
+            .min(end);
         (i32::MIN..lowest)
             .rev()
-            .chain((lowest..0).rev())
+            .chain((lowest..end).rev())
             .find(|id| !used(*id))
             .ok_or_else(|| {
                 StationError::InvalidArgument("no external profile id is available".to_owned())

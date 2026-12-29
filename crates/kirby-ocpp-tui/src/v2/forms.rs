@@ -21,6 +21,8 @@ use crate::text::sanitize;
 /// Names of the generic forms (the `kind` of [`Submitted::Generic`]).
 const AUTHORIZE: &str = "authorize";
 const PRESENT_TOKEN: &str = "present_token";
+const MASTER_PASS: &str = "present_master_pass";
+const ALL_TRANSACTIONS: &str = "All transactions";
 const METER_CUSTOM: &str = "meter_custom";
 const DATA_TRANSFER: &str = "data_transfer";
 const RAW_CALL: &str = "raw_call";
@@ -117,6 +119,27 @@ pub(super) fn authorize_form(protocol: Protocol, last: &str) -> Form {
         1,
     )
     .prefilled(0, last)
+}
+
+pub(super) fn master_pass_form(protocol: Protocol) -> Form {
+    Form::generic(
+        MASTER_PASS,
+        "Present master pass",
+        vec![id_token_field(protocol), token_type_field()],
+        1,
+    )
+}
+
+pub(super) fn master_pass_choice(evses: &[u32]) -> Choice {
+    let mut items: Vec<_> = evses.iter().map(|evse| format!("EVSE {evse}")).collect();
+    if evses.len() > 1 {
+        items.push(ALL_TRANSACTIONS.to_owned());
+    }
+    Choice::generic(MASTER_PASS, "Master pass", items, 0, "")
+}
+
+pub(super) fn is_master_choice(choice: &Choice) -> bool {
+    matches!(choice.kind, ChoiceKind::Generic(MASTER_PASS))
 }
 
 /// Present a token: at the selected EVSE, or at the one the station picks (the first with an
@@ -354,6 +377,13 @@ pub(super) fn choice_effect(c: &Choice) -> Option<Effect2> {
     };
     let item = c.items.get(c.selected)?;
     let command = match name {
+        MASTER_PASS => Command2::SelectMasterPass {
+            evse: Some(if item == ALL_TRANSACTIONS {
+                0
+            } else {
+                item.strip_prefix("EVSE ")?.parse().ok()?
+            }),
+        },
         STOP_REASON => Command2::StopTransaction {
             evse: c.target,
             reason: *StopReason::ALL.iter().find(|r| r.as_str() == item)?,
@@ -475,6 +505,17 @@ fn plan(
             Ok(Planned::one(
                 "authorize",
                 Command2::Authorize {
+                    id_token,
+                    token_type,
+                },
+                false,
+            ))
+        }
+        MASTER_PASS => {
+            let (id_token, token_type) = token_command(values, 0)?;
+            Ok(Planned::one(
+                "present master pass",
+                Command2::PresentMasterPass {
                     id_token,
                     token_type,
                 },

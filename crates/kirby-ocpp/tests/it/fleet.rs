@@ -551,6 +551,30 @@ async fn fleet_json_reports_the_2_1_version_when_all_stations_fail_to_boot() {
     csms.shutdown().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fleet_keeps_the_security_references_of_each_completed_check() {
+    let csms = MockCsms::start(CsmsOptions::default()).await.unwrap();
+    let scenario = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../conformance/csms/v16/security-event.toml"
+    );
+    let output = run(fleet_args(
+        &csms,
+        "2",
+        &["run", "--scenario", scenario, "--json"],
+    ))
+    .await;
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let lines = jsonl(&output);
+    let stations = lines.last().unwrap()["stations"].as_array().unwrap();
+    assert_eq!(stations.len(), 2);
+    for entry in stations {
+        assert_eq!(entry["test_case"]["id"], "csms-security-event");
+        assert_eq!(entry["test_case"]["requirements"][0], "A04.FR.03");
+    }
+    csms.shutdown().await;
+}
+
 /// Top-level keys and JSON types of the fleet report are a public contract.
 #[tokio::test(flavor = "multi_thread")]
 async fn fleet_report_has_the_contract_shape() {

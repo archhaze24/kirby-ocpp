@@ -41,6 +41,7 @@ use super::actor::Station2Actor;
 use crate::config::StationConfig;
 use crate::link_driver::redact_url;
 use crate::ocpp::Protocol;
+use crate::ocpp::v2::MAX_PASSWORD_CHARS;
 use crate::ocpp::v2::types::{Component, Variable};
 use crate::station::LogLevel;
 
@@ -50,8 +51,6 @@ pub(crate) const SLOTS: u8 = 3;
 pub(crate) const PRIORITY_VALUES: &str = "0,1,2";
 const OCPP_COMM: &str = "OCPPCommCtrlr";
 const PRIORITY: &str = "NetworkConfigurationPriority";
-/// Longest accepted Basic Auth password of a slot (the schema limit).
-const MAX_PASSWORD_CHARS: usize = 64;
 /// Longest accepted identity (the schema limit).
 const MAX_IDENTITY_CHARS: usize = 48;
 
@@ -190,12 +189,6 @@ fn identity_problem(identity: &str) -> Option<&'static str> {
     None
 }
 
-/// Why a Basic Auth password of a slot cannot be used.
-fn password_problem(password: &str) -> Option<&'static str> {
-    let length = password.chars().count();
-    (length == 0 || length > MAX_PASSWORD_CHARS).then_some("the password needs 1 to 64 characters")
-}
-
 /// Whether a CSMS URL carries credentials. Besides the parsed userinfo, an `@` in the
 /// authority part of the text (before the first `/`, `?` or `#` after the scheme) counts,
 /// so text that does not parse as a URL with a host cannot smuggle a password into the
@@ -274,6 +267,14 @@ impl Station2Actor {
         (slot, password)
     }
 
+    /// Move the initial URL password to the write-only device variable. Leaving userinfo in
+    /// the URL would override a later SetVariables update on every connection attempt.
+    pub(super) fn network_bootstrap_basic_auth(&mut self) {
+        let (slot, password) = self.command_line_slot();
+        self.config.url = slot.url;
+        self.dm.set_password(password);
+    }
+
     /// The station-level Basic Auth password (B09.FR.16): `SecurityCtrlr.BasicAuthPassword`,
     /// else the password of `--url`.
     fn network_station_password(&self) -> Option<String> {
@@ -345,10 +346,25 @@ impl Station2Actor {
 
     /// Whether a client certificate is at hand for security profile 3.
     fn network_has_client_certificate(&self) -> bool {
-        self.config.tls.cert_file.is_some() || self.has_stored_identity()
+        super::link::has_client_identity(&self.config) || self.has_stored_identity()
     }
 
-    /// Why a written slot cannot be used to connect (B09.FR.02, A05.FR.03).
+    /// A spare profile may be staged before its certificates arrive. An active
+    /// or newly prioritized profile has to be usable (A05.FR.02 and A05.FR.03).
+    fn network_certificate_problem(&self, profile: u8) -> Option<String> {
+        if profile >= 2 && profile > self.state.security_profile && !self.has_upgrade_root() {
+            return Some(format!(
+                "security profile {profile} needs a valid CSMS root certificate"
+            ));
+        }
+        if profile == 3 && (!self.network_has_client_certificate() || !self.has_upgrade_identity())
+        {
+            return Some("security profile 3 needs a valid client certificate".to_owned());
+        }
+        None
+    }
+
+    /// Why a written slot is malformed (B09.FR.02).
     fn network_slot_problem(&self, slot: &NetworkSlot) -> Option<String> {
         let id = slot
             .identity
@@ -361,6 +377,11 @@ impl Station2Actor {
         if !url.username().is_empty() || url.password().is_some() {
             return Some(
                 "ocppCsmsUrl: credentials go into identity and basicAuthPassword".to_owned(),
+            );
+        }
+        if self.config.bootstrap_basic_auth && !crate::config::is_loopback_ip(&url) {
+            return Some(
+                "ocppCsmsUrl must use a loopback IP address during Basic Auth tests".to_owned(),
             );
         }
         let wanted = if slot.security_profile >= 2 {
@@ -379,9 +400,6 @@ impl Station2Actor {
                 "security profile {} needs a {wanted} URL",
                 slot.security_profile
             ));
-        }
-        if slot.security_profile == 3 && !self.network_has_client_certificate() {
-            return Some("security profile 3 needs a client certificate".to_owned());
         }
         if slot.ocpp_transport != "JSON" {
             return Some("only the JSON transport is supported".to_owned());
@@ -490,6 +508,14 @@ impl Station2Actor {
             let password = self.basic_auth_password()?.to_owned();
             return Some((config.charge_point_id.clone(), password));
         };
+        // Check the actual target too. Incomplete slots can be staged before they enter
+        // the priority list.
+        if self.config.bootstrap_basic_auth
+            && !url::Url::parse(&written.url).is_ok_and(|url| crate::config::is_loopback_ip(&url))
+        {
+            config.url.clear();
+            return None;
+        }
         config.url.clone_from(&written.url);
         if let Some(identity) = &written.identity {
             config.charge_point_id.clone_from(identity);
@@ -671,7 +697,9 @@ impl Station2Actor {
     /// Restores the passwords read from the secrets file.
     pub(super) fn network_restore_passwords(&mut self, passwords: BTreeMap<u8, String>) {
         for (slot, password) in passwords {
-            if password_problem(&password).is_none()
+            // Earlier versions stored passwords with 1 to 64 characters of any kind.
+            let length = i32::try_from(password.chars().count()).unwrap_or(i32::MAX);
+            if (1..=MAX_PASSWORD_CHARS).contains(&length)
                 && let Some(entry) = self.network.passwords.get_mut(usize::from(slot))
             {
                 *entry = Some(password);
@@ -713,6 +741,8 @@ impl Station2Actor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ocpp::v2::messages::{InstallCertificateUse, SetVariableStatus};
+    use crate::pki::root_store::StoredRoot;
 
     #[test]
     fn priority_lists_keep_known_slots_once() {
@@ -763,6 +793,132 @@ mod tests {
             identity: identity.map(str::to_owned),
             ..NetworkSlot::default()
         }
+    }
+
+    fn set_priority(actor: &mut Station2Actor, value: &str) -> SetVariableStatus {
+        let data = serde_json::from_value(serde_json::json!({
+            "component": {"name": OCPP_COMM},
+            "variable": {"name": PRIORITY},
+            "attributeValue": value,
+        }))
+        .unwrap();
+        actor.network_set_variable(&data).unwrap().attribute_status
+    }
+
+    #[tokio::test]
+    async fn adding_slots_keeps_the_existing_priority_order_on_2_1() {
+        let mut station = actor("ws://cli.example/ocpp");
+        station.network_store(1, written("ws://one.example/ocpp", 0, None));
+        station.network_store(2, written("ws://two.example/ocpp", 0, None));
+        for (next, expected) in [
+            ("0,2", SetVariableStatus::Accepted),
+            ("0,1,2", SetVariableStatus::Accepted),
+            ("0,2", SetVariableStatus::Accepted),
+            ("2,1,0", SetVariableStatus::RebootRequired),
+            ("1,2,0", SetVariableStatus::RebootRequired),
+            ("1,0", SetVariableStatus::Accepted),
+            ("1,2", SetVariableStatus::RebootRequired),
+        ] {
+            assert_eq!(set_priority(&mut station, next), expected, "{next}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_command_line_upgrade_needs_a_root_but_native_trust_still_works_on_profile_two() {
+        let mut station = actor("wss://cli.example/ocpp");
+        station.dm.set_password(Some("a".repeat(16)));
+        station.network_store(1, written("ws://other.example/ocpp", 1, None));
+        station.network_set_priority(&[1]);
+        station.state.security_profile = 1;
+        station.network.active = Some(1);
+        assert_eq!(
+            set_priority(&mut station, "0,1"),
+            SetVariableStatus::Rejected
+        );
+        assert_eq!(station.network_priority(), [1]);
+
+        // A station already on profile 2 can keep using the system trust store.
+        station.state.security_profile = 2;
+        station.network.active = Some(0);
+        assert_eq!(
+            set_priority(&mut station, "0"),
+            SetVariableStatus::RebootRequired
+        );
+    }
+
+    #[tokio::test]
+    async fn a_command_line_upgrade_checks_the_client_certificate_lifetime() {
+        let mut station = actor("wss://cli.example/ocpp");
+        station.network_store(1, written("ws://other.example/ocpp", 1, None));
+        station.network_set_priority(&[1]);
+        station.state.security_profile = 1;
+        station.network.active = Some(1);
+        station.dm.set_password(Some("a".repeat(16)));
+        let root_key = rcgen::KeyPair::generate().unwrap();
+        let mut root = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        root.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        station.certs.store.roots.roots.push(StoredRoot {
+            kind: InstallCertificateUse::CsmsRootCertificate,
+            pem: root.self_signed(&root_key).unwrap().pem(),
+            fallback: false,
+        });
+        let key = rcgen::KeyPair::generate().unwrap();
+        let mut client = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        let now = time::OffsetDateTime::now_utc();
+        client.not_before = now - time::Duration::days(2);
+        for days in [-1, 1] {
+            client.not_after = now + time::Duration::days(days);
+            station.config.tls.identity_pem = Some(crate::config::IdentityPem {
+                chain_pem: client.self_signed(&key).unwrap().pem(),
+                key_pem: key.serialize_pem(),
+            });
+            station.init_certificates();
+            let result = set_priority(&mut station, "0,1");
+            if days < 0 {
+                assert_eq!(result, SetVariableStatus::Rejected);
+                assert_eq!(station.network_priority(), [1]);
+            } else {
+                assert_eq!(result, SetVariableStatus::Accepted);
+                assert_eq!(station.network_priority(), [0, 1]);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn legacy_slot_passwords_survive_restore() {
+        let mut station = actor("ws://cli.example/ocpp");
+        station.network_store(1, written("ws://other.example/ocpp", 1, None));
+        let legacy = "!".repeat(8);
+        station.network_restore_passwords([(1, legacy.clone())].into());
+        assert_eq!(
+            set_priority(&mut station, "1"),
+            SetVariableStatus::RebootRequired
+        );
+        let mut config = station.config.clone();
+        let credentials = station.network_prepare_connect(&mut config);
+        assert!(credentials.is_some_and(|(_, password)| password == legacy));
+    }
+
+    #[tokio::test]
+    async fn an_in_memory_identity_enables_profile_three_on_wss() {
+        let mut station = actor("wss://cli.example/ocpp");
+        assert!(!station.network_has_client_certificate());
+        assert_eq!(station.command_line_security_profile(), 0);
+
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = rcgen::CertificateParams::new(Vec::<String>::new())
+            .unwrap()
+            .self_signed(&key)
+            .unwrap();
+        station.config.tls.identity_pem = Some(crate::config::IdentityPem {
+            chain_pem: cert.pem(),
+            key_pem: key.serialize_pem(),
+        });
+        assert!(station.network_has_client_certificate());
+        assert_eq!(station.command_line_security_profile(), 3);
+
+        "ws://cli.example/ocpp".clone_into(&mut station.config.url);
+        assert_eq!(station.command_line_security_profile(), 0);
     }
 
     /// B09.FR.16/18: the identity and password of the slot, else the device-model password;
@@ -846,6 +1002,25 @@ mod tests {
             actor.network_passwords().get(&0).map(String::as_str),
             Some("url-password-12345")
         );
+    }
+
+    #[tokio::test]
+    async fn bootstrap_basic_auth_restricts_network_profiles_to_loopback() {
+        let mut station = actor("ws://127.0.0.1/ocpp");
+        station.config.bootstrap_basic_auth = true;
+        station
+            .dm
+            .set_password(Some(uuid::Uuid::new_v4().to_string()));
+        let local = written("ws://[::1]/ocpp", 1, None);
+        assert!(station.network_slot_problem(&local).is_none());
+        let remote = written("ws://192.0.2.1/ocpp", 1, None);
+        assert!(station.network_slot_problem(&remote).is_some());
+        station.network_store(1, remote);
+        assert_eq!(set_priority(&mut station, "1"), SetVariableStatus::Rejected);
+        station.network_set_priority(&[1]);
+        let mut attempt = station.config.clone();
+        assert!(station.network_prepare_connect(&mut attempt).is_none());
+        assert!(url::Url::parse(&attempt.url).is_err());
     }
 
     /// B09.FR.16: a profile 1 slot without a password of its own sends the station-level

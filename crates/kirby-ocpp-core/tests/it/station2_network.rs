@@ -130,6 +130,23 @@ async fn set_priority(csms: &MockCsms, value: &str) -> Value {
     .await
 }
 
+async fn assert_priority_on_slot_zero(csms: &MockCsms, expected: &str) {
+    let answer = call(
+        csms,
+        "GetVariables",
+        json!({"getVariableData": [
+            {"component": {"name": "OCPPCommCtrlr"}, "variable": {"name": "NetworkConfigurationPriority"}},
+            {"component": {"name": "OCPPCommCtrlr"}, "variable": {"name": "ActiveNetworkProfile"}},
+        ]}),
+    )
+    .await;
+    assert_eq!(answer["getVariableResult"][0]["attributeValue"], expected);
+    assert_eq!(
+        answer["getVariableResult"][1]["attributeValue"], "0",
+        "the open link is still the one of slot 0"
+    );
+}
+
 async fn reset(csms: &MockCsms) {
     let answer = call(csms, "Reset", json!({"type": "Immediate"})).await;
     assert_eq!(answer["status"], "Accepted");
@@ -155,7 +172,8 @@ async fn set_network_profile_checks_the_profile_before_storing_it() {
         (1, connection(&url, 2), "InvalidNetworkConf"),
         // Security profile 1 without any password the station could send (B09.FR.16).
         (1, connection(&url, 1), "InvalidNetworkConf"),
-        (1, connection(&wss, 3), "InvalidNetworkConf"),
+        // An active slot cannot be replaced with an unusable TLS profile.
+        (0, connection(&wss, 3), "InvalidNetworkConf"),
         (1, connection("not a url", 0), "InvalidNetworkConf"),
         (1, connection("http://host/ocpp", 0), "InvalidNetworkConf"),
         (
@@ -257,23 +275,10 @@ async fn the_priority_list_accepts_configured_slots_only() {
     assert_eq!(answer["status"], "Accepted");
     let result = set_priority(&csms, "1,0").await;
     assert_eq!(result["attributeStatus"], "RebootRequired");
-    // Only removing an entry needs no reboot (B09.FR.20).
+    // On 2.0.1 only removals need no reboot.
     let result = set_priority(&csms, "1").await;
     assert_eq!(result["attributeStatus"], "Accepted");
-    let answer = call(
-        &csms,
-        "GetVariables",
-        json!({"getVariableData": [
-            {"component": {"name": "OCPPCommCtrlr"}, "variable": {"name": "NetworkConfigurationPriority"}},
-            {"component": {"name": "OCPPCommCtrlr"}, "variable": {"name": "ActiveNetworkProfile"}},
-        ]}),
-    )
-    .await;
-    assert_eq!(answer["getVariableResult"][0]["attributeValue"], "1");
-    assert_eq!(
-        answer["getVariableResult"][1]["attributeValue"], "0",
-        "the open link is still the one of slot 0"
-    );
+    assert_priority_on_slot_zero(&csms, "1").await;
     // The 2.0.1 station has no NetworkConfiguration component.
     let result = set_variable(
         &csms,
@@ -283,6 +288,47 @@ async fn the_priority_list_accepts_configured_slots_only() {
     )
     .await;
     assert_eq!(result["attributeStatus"], "UnknownComponent");
+    stop(station, task).await;
+}
+
+/// B09.FR.20, FR.33 and FR.34. An added slot can take over on link loss without a reset.
+#[tokio::test]
+async fn a_valid_standby_slot_needs_no_reset_on_2_1() {
+    let protocol = Protocol::V21;
+    let primary = csms(protocol).await;
+    let standby = csms(protocol).await;
+    let (station, task) = booted(&primary, protocol).await;
+    let slot = json!({"name": "NetworkConfiguration", "instance": "1"});
+
+    // A profile 0 slot needs a plain WebSocket URL.
+    let invalid = standby.url().replacen("ws://", "wss://", 1);
+    let write = set_variable(&primary, slot.clone(), "OcppCsmsUrl", &invalid).await;
+    assert_eq!(write["attributeStatus"], "Accepted");
+    let refused = set_priority(&primary, "0,1").await;
+    assert_eq!(refused["attributeStatus"], "Rejected");
+    assert_eq!(
+        refused["attributeStatusInfo"]["reasonCode"],
+        "InvalidNetworkConf"
+    );
+    assert_priority_on_slot_zero(&primary, "0").await;
+
+    let write = set_variable(&primary, slot, "OcppCsmsUrl", standby.url()).await;
+    assert_eq!(write["attributeStatus"], "Accepted");
+    for value in ["0,1", "0", "0,1"] {
+        let result = set_priority(&primary, value).await;
+        assert_eq!(result["attributeStatus"], "Accepted", "{value}");
+        assert_priority_on_slot_zero(&primary, value).await;
+    }
+    assert_eq!(primary.connections(), 1);
+    assert_eq!(standby.connections(), 0);
+    let mark = standby.mark();
+    timeout(STEP, primary.shutdown()).await.unwrap();
+    let boot = wait_boot(&standby, mark).await;
+    assert_eq!(boot["reason"], "PowerUp");
+    wait_snapshot(&station, "booted on the standby slot", |s| {
+        s.booted() && s.network.active_slot == 1
+    })
+    .await;
     stop(station, task).await;
 }
 
@@ -299,7 +345,11 @@ async fn migrates_after_a_reset(protocol: Protocol) {
     assert_eq!(set_profile(&old, 1, data).await["status"], "Accepted");
     assert_eq!(
         set_priority(&old, "1,0").await["attributeStatus"],
-        "RebootRequired"
+        if protocol == Protocol::V21 {
+            "Accepted"
+        } else {
+            "RebootRequired"
+        }
     );
     let mark = new.mark();
     reset(&old).await;
@@ -506,11 +556,13 @@ async fn network_configuration_slots_are_device_model_variables_on_2_1() {
         .expect("the password row");
     assert_eq!(password["variableAttribute"][0]["mutability"], "WriteOnly");
     assert_eq!(password["variableAttribute"][0].get("value"), None);
+    assert_eq!(password["variableCharacteristics"]["minLimit"], 16.0);
+    assert_eq!(password["variableCharacteristics"]["maxLimit"], 64.0);
     // The new slot enters the priority list and a reset moves the station there, with the
     // identity as the last path segment.
     assert_eq!(
         set_priority(&old, "2,0").await["attributeStatus"],
-        "RebootRequired"
+        "Accepted"
     );
     let mark = new.mark();
     reset(&old).await;
@@ -565,6 +617,57 @@ async fn a_slot_url_with_credentials_is_refused() {
     .await;
     assert_eq!(answer["getVariableResult"][0]["attributeValue"], "");
     assert!(!format!("{:?}", station.snapshot()).contains(SECRET));
+    stop(station, task).await;
+}
+
+#[tokio::test]
+async fn invalid_network_password_writes_keep_the_previous_credential() {
+    use crate::ws_support::{Negotiate, RawServer};
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+
+    let protocol = Protocol::V21;
+    let old = csms(protocol).await;
+    let mut new = RawServer::start(Negotiate::Select(protocol.token().to_owned())).await;
+    let (station, task) = booted(&old, protocol).await;
+    let mut data = connection(&new.url("/ocpp"), 1);
+    let original = "aB7.".repeat(4);
+    data["basicAuthPassword"] = json!(original);
+    assert_eq!(
+        set_profile(&old, 1, data.clone()).await["status"],
+        "Accepted"
+    );
+    let slot = json!({"name": "NetworkConfiguration", "instance": "1"});
+    let current = "aZ9*-_=:+|@.1234".repeat(4);
+    let result = set_variable(&old, slot.clone(), "BasicAuthPassword", &current).await;
+    assert_eq!(result["attributeStatus"], "Accepted");
+    for (password, reason) in [
+        ("s".repeat(15), "ValueOutOfRange"),
+        (format!("{}!", "p".repeat(15)), "InvalidValue"),
+        ("é".repeat(16), "InvalidValue"),
+    ] {
+        data["basicAuthPassword"] = json!(password);
+        let response = set_profile(&old, 1, data.clone()).await;
+        assert_eq!(response["status"], "Rejected");
+        assert_eq!(response["statusInfo"]["reasonCode"], "InvalidNetworkConf");
+        let result = set_variable(&old, slot.clone(), "BasicAuthPassword", &password).await;
+        assert_eq!(result["attributeStatus"], "Rejected");
+        assert_eq!(result["attributeStatusInfo"]["reasonCode"], reason);
+        for reply in [response, result] {
+            let text = reply.to_string();
+            assert!(!text.contains(&password));
+            assert!(!text.contains(&current));
+        }
+    }
+
+    assert_eq!(
+        set_priority(&old, "1").await["attributeStatus"],
+        "RebootRequired"
+    );
+    reset(&old).await;
+    let peer = new.next_peer().await;
+    let expected = format!("Basic {}", STANDARD.encode(format!("CP-001:{current}")));
+    assert!(peer.authorization.is_some_and(|header| header == expected));
     stop(station, task).await;
 }
 

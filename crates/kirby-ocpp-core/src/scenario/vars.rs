@@ -10,6 +10,10 @@
 //! * `$${` is a literal `${`.
 //! * An unknown variable or a malformed `${` is an error that names the variable.
 
+mod time;
+
+pub use time::{StepInteger, offset_s, step_integer};
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};

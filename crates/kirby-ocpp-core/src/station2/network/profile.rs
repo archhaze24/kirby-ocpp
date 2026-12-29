@@ -7,8 +7,8 @@
 //!   (FR.04; `AllowSecurityProfileDowngrade` is not implemented);
 //! * APN or VPN data, a transport other than JSON, a 2.0.1 `ocppVersion` other than
 //!   `OCPP20`, a `messageTimeout` below 1, a URL that does not parse, carries credentials or
-//!   has the wrong scheme for the profile (`ws` for 0 and 1, `wss` for 2 and 3), profile 3
-//!   without a client certificate, an identity or password the station cannot send, or
+//!   has the wrong scheme for the profile (`ws` for 0 and 1, `wss` for 2 and 3), a missing
+//!   certificate for a slot in the priority list, an unusable identity or password, or
 //!   profile 1 or 2 without `basicAuthPassword` while the station has no password of its
 //!   own either is `Rejected` with `InvalidNetworkConf` and the reason in `additionalInfo`
 //!   (FR.02);
@@ -16,7 +16,7 @@
 //!   next connect. A profile without `basicAuthPassword` falls back to
 //!   `SecurityCtrlr.BasicAuthPassword`, else the `--url` password (FR.16).
 
-use super::{NetworkSlot, SLOTS, password_problem};
+use super::{NetworkSlot, SLOTS};
 use crate::ocpp::Protocol;
 use crate::ocpp::responder::Responder;
 use crate::ocpp::v2::messages::{
@@ -25,6 +25,7 @@ use crate::ocpp::v2::messages::{
 use crate::ocpp::v2::types::StatusInfo;
 use crate::station::LogLevel;
 use crate::station2::actor::Station2Actor;
+use crate::station2::device_model::check_basic_auth_password;
 use crate::station2::link::sanitize;
 
 /// A refusal: the reason code and the additional information.
@@ -126,12 +127,9 @@ impl Station2Actor {
         if data.message_timeout < 1 {
             return Err(invalid("messageTimeout must be at least 1"));
         }
-        if let Some(problem) = data
-            .basic_auth_password
-            .as_deref()
-            .and_then(password_problem)
-        {
-            return Err(invalid(format!("basicAuthPassword: {problem}")));
+        if let Some(password) = &data.basic_auth_password {
+            check_basic_auth_password(password)
+                .map_err(|(_, problem)| invalid(format!("basicAuthPassword: {problem}")))?;
         }
         let stored = NetworkSlot {
             url: data.ocpp_csms_url.clone(),
@@ -148,6 +146,11 @@ impl Station2Actor {
         }
         if let Some(problem) =
             self.network_password_problem(profile, data.basic_auth_password.is_some())
+        {
+            return Err(invalid(problem));
+        }
+        if self.network_priority().contains(&slot)
+            && let Some(problem) = self.network_certificate_problem(profile)
         {
             return Err(invalid(problem));
         }

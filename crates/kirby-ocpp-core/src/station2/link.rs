@@ -5,8 +5,8 @@
 //! * `Connect` opens the connection in a spawned task (`Connection::connect` can take up to
 //!   the call timeout); the result comes back as `Internal2::Connected`.
 //! * Anything that ends the link unexpectedly (a failed attempt, a `Closed` event) schedules
-//!   a reconnect after `min(initial * 2^(n-1), max)` while `wanted` and attempts are left
-//!   (`max_attempts == 0` is unlimited). A failed attempt counts like a lost connection. The
+//!   a reconnect while `wanted` and attempts are left (`max_attempts == 0` is unlimited).
+//!   The Part 4 delay in `backoff` resets on every successful WebSocket upgrade. The
 //!   attempt counter resets when the link is registered and on a manual `Connect` /
 //!   `Reconnect`. When the attempts end, `reconnect_stopped` says why; the next `Connect`
 //!   clears it.
@@ -28,6 +28,7 @@
 //!   the registration, so the next connect boots.
 //! * A new `BasicAuthPassword` (URL without a password) closes the link once the answer is
 //!   queued and reconnects with it right away, on the same path: no boot, queue kept (A01).
+//!   A bootstrap run waits for the recorded answer before it reconnects.
 //! * A reconnect with a `Pending`, `Rejected` or missing registration boots again.
 //! * The reason of a boot is the reason of the reset in progress, else the reason of the last
 //!   boot that was not accepted (the retries repeat it), else `PowerUp`. `Command2::Boot`
@@ -42,6 +43,8 @@
 //!   unless the CSMS triggers it (B02.FR.04). The channel stays open (B02.FR.06). While
 //!   `Rejected` every CALL of the CSMS is answered with `SecurityError` (B03.FR.08).
 //! * A failed `BootNotification` CALL (timeout, CALLERROR) is repeated after the same period.
+
+mod backoff;
 
 use std::time::Duration;
 
@@ -58,10 +61,10 @@ use crate::config::StationConfig;
 use crate::error::CallError;
 use crate::link_driver::{
     Drained, MIN_PERIOD, ReconnectPlan, close_in_background, describe_close, drain_buffered,
-    open_connection, period_of_secs, plan_reconnect, redact_url, wait_for_close,
+    open_connection, period_of_secs, redact_url, wait_for_close,
 };
 use crate::ocpp::Protocol;
-use crate::ocpp::frame::ErrorCode;
+use crate::ocpp::frame::{Direction, ErrorCode, FrameRecord};
 use crate::ocpp::responder::ReplyHandle;
 use crate::ocpp::v2::messages::{
     BootNotification, BootNotificationRequest, BootNotificationResponse, BootReason, Heartbeat,
@@ -74,18 +77,30 @@ use crate::ws::{
     ConnectError, ConnectOptions, Connection, ConnectionEvent, ConnectionState, SchemaSet,
 };
 
+/// One password change in a fresh bootstrap run. Only the CALL ID crosses
+/// the interval between accepting the update and sending the reply.
+enum PasswordUpdate {
+    Initial,
+    Pending(String),
+    Accepted,
+    Unavailable,
+}
+
 /// The connection to the CSMS and everything about keeping it.
 pub(crate) struct Link2 {
     pub(super) conn: Option<Connection>,
     pub(super) events: Option<mpsc::Receiver<ConnectionEvent>>,
     /// Bumped whenever the link is replaced or torn down; stale task results carry an old value.
     pub(super) generation: u64,
+    password_update: PasswordUpdate,
     /// The task opening the connection, while one is being opened.
     pub(super) connecting: Option<JoinHandle<()>>,
+    negotiation: Option<JoinHandle<()>>,
     /// `false` after `Disconnect` and before the first `Connect`: no automatic reconnects.
     pub(super) wanted: bool,
     /// Reconnect attempts made since the last reset (registered link, manual `Connect`).
     attempts: u32,
+    backoff: backoff::Backoff,
     /// A `BootNotification` CALL is in flight.
     boot_in_flight: bool,
     /// A station-originated `Heartbeat` CALL is in flight; the timer skips its period.
@@ -106,15 +121,24 @@ pub(crate) struct Link2 {
 }
 
 impl Link2 {
+    pub(super) fn cancel_negotiation(&mut self) {
+        if let Some(task) = self.negotiation.take() {
+            task.abort();
+        }
+    }
+
     /// A link that is not wanted yet, with the schema set of `protocol` (2.0.1 or 2.1).
     pub(super) fn new(protocol: Protocol) -> Self {
         Self {
             conn: None,
             events: None,
             generation: 0,
+            password_update: PasswordUpdate::Unavailable,
             connecting: None,
+            negotiation: None,
             wanted: false,
             attempts: 0,
+            backoff: backoff::Backoff::default(),
             boot_in_flight: false,
             heartbeat_in_flight: false,
             answers_ahead: 0,
@@ -127,6 +151,10 @@ impl Link2 {
     }
 }
 
+pub(super) fn has_client_identity(config: &StationConfig) -> bool {
+    config.tls.cert_file.is_some() || config.tls.identity_pem.is_some()
+}
+
 /// `SecurityProfile` of a station started with `config`: 3 with a client certificate on
 /// `wss`, 2 with a password on `wss`, 1 with a password on `ws`, else 0.
 pub(super) fn security_profile_of(config: &StationConfig, device_model_password: bool) -> u8 {
@@ -136,7 +164,7 @@ pub(super) fn security_profile_of(config: &StationConfig, device_model_password:
     let secure = url.scheme() == "wss";
     let has_password = url.password().is_some() || device_model_password;
     match (secure, has_password) {
-        (true, _) if config.tls.cert_file.is_some() => 3,
+        (true, _) if has_client_identity(config) => 3,
         (true, true) => 2,
         (false, true) => 1,
         _ => 0,
@@ -257,6 +285,7 @@ impl Station2Actor {
 
     /// Closes the connection and stops all automatic behavior; the next connect boots.
     fn disconnect(&mut self) {
+        self.link.cancel_negotiation();
         self.link.wanted = false;
         self.link.attempts = 0;
         self.state.reconnect_stopped = None;
@@ -312,6 +341,54 @@ impl Station2Actor {
         self.start_connect(events);
     }
 
+    /// Only a new station gets a baseline. A simulated restart can restore
+    /// the current password but cannot establish its origin.
+    pub(super) fn note_basic_auth_bootstrap(&mut self) {
+        if self.basic_auth_password().is_some() {
+            self.link.password_update = PasswordUpdate::Initial;
+        }
+    }
+
+    /// A local edit or an ambiguous update breaks the link between the initial
+    /// password, the CSMS request and the credentials used for later connections.
+    pub(super) fn invalidate_password_update(&mut self) {
+        self.state.basic_auth_updated = None;
+        self.link.password_update = PasswordUpdate::Unavailable;
+    }
+
+    pub(super) fn accept_password_update(&mut self, id: &str, changed: bool) {
+        let initial = self.state.basic_auth
+            && self.state.basic_auth_updated == Some(false)
+            && self.state.basic_auth_boot.0.is_some()
+            && self.registration_accepted();
+        self.invalidate_password_update();
+        if initial && changed {
+            self.link.password_update = PasswordUpdate::Pending(id.to_owned());
+        }
+    }
+
+    /// Wait for the matching wire reply. Closing on the next timer tick can
+    /// discard its frame while the connection task is still writing it.
+    fn observe_password_reply(&mut self, record: &FrameRecord) {
+        if let PasswordUpdate::Pending(id) = &self.link.password_update
+            && record.direction == Direction::Out
+            && record.action.as_deref() == Some("SetVariables")
+            && record.msg_id.as_deref() == Some(id)
+        {
+            self.link.password_update = if record.frame.get(0).is_some_and(|kind| kind == 3)
+                && record
+                    .frame
+                    .pointer("/2/setVariableResult/0/attributeStatus")
+                    .is_some_and(|status| status == "Accepted")
+            {
+                PasswordUpdate::Accepted
+            } else {
+                PasswordUpdate::Unavailable
+            };
+            self.schedule_password_reconnect();
+        }
+    }
+
     /// `BasicAuthPassword` changed while the link is up and the URL carries no password (the
     /// URL wins): the answer to the CSMS is queued, so the next step is to drop the link and
     /// open it again with the new password. The registration stays, so there is no boot.
@@ -324,7 +401,13 @@ impl Station2Actor {
         // The reconnect timer is otherwise armed only while no link is up, so a timer that
         // fires with a link up is this one. It fires after the current handler returned, so
         // the answer is queued before the close.
-        self.timers.set(TimerKey2::Reconnect, Duration::ZERO);
+        let delay = if matches!(self.link.password_update, PasswordUpdate::Pending(_)) {
+            // Bound the wait even if the reply never reaches the wire.
+            self.config.call_timeout()
+        } else {
+            Duration::ZERO
+        };
+        self.timers.set(TimerKey2::Reconnect, delay);
     }
 
     /// A new client certificate was stored while the link is up (A02.FR.08): once the answer
@@ -349,35 +432,115 @@ impl Station2Actor {
         self.drain_buffered_events(events.as_mut());
         self.finish_answered_calls();
         self.link_down(&CallError::Closed { code: None });
-        close_in_background(connection, events);
         self.link.attempts = 0;
+        let closing = if self.config.bootstrap_basic_auth {
+            // Let the CSMS process the update before the next login.
+            if let Some(connection) = connection {
+                connection.close();
+            }
+            events
+        } else {
+            close_in_background(connection, events);
+            None
+        };
         if self.link.wanted && self.link.connecting.is_none() {
-            self.start_connect(None);
+            self.start_connect(closing);
         }
     }
 
-    fn start_connect(&mut self, closing: Option<mpsc::Receiver<ConnectionEvent>>) {
-        self.state.reconnect_stopped = None;
-        self.link.generation += 1;
-        let generation = self.link.generation;
-        self.state.connection = ConnectionState::Connecting;
+    /// Only a password inserted here for the original loopback endpoint can
+    /// establish which device model value went into this upgrade.
+    fn apply_basic_credentials(&mut self, config: &mut StationConfig, user: &str, password: &str) {
+        let Some(url) = with_basic_credentials(&config.url, user, password) else {
+            self.invalidate_password_update();
+            return;
+        };
+        if !config.bootstrap_basic_auth
+            || config.persist
+            || config.show_secrets
+            || config.url != self.config.url
+            || self.network_target_security_profile().is_some()
+            || user != self.config.charge_point_id
+            || self.basic_auth_password() != Some(password)
+            || !url::Url::parse(&config.url)
+                .is_ok_and(|url| url.username().is_empty() && crate::config::is_loopback_ip(&url))
+        {
+            self.invalidate_password_update();
+        }
+        config.url = url;
+    }
+
+    /// A temporary connection for TC_B_58_CSMS never handles OCPP traffic.
+    pub(super) fn cmd_check_subprotocol(&mut self, mut reply: Reply2) {
+        let invalid = |reason| crate::error::StationError::InvalidState {
+            connector: None,
+            reason,
+        };
+        if self.link.wanted
+            || self.link.conn.is_some()
+            || self.link.connecting.is_some()
+            || self.reset.is_some()
+            || self.state.connection != ConnectionState::Disconnected
+        {
+            let _ = reply.send(Err(invalid(
+                "disconnect the station before checking the subprotocol".to_owned(),
+            )));
+            return;
+        }
+        if self
+            .link
+            .negotiation
+            .as_ref()
+            .is_some_and(|task| !task.is_finished())
+        {
+            let _ = reply.send(Err(invalid(
+                "a subprotocol check is already running".to_owned(),
+            )));
+            return;
+        }
+        self.network_restart();
+        let config = self.connection_config();
+        self.link.negotiation = Some(task::spawn(async move {
+            let result = tokio::select! {
+                biased;
+                () = reply.closed() => return,
+                result = crate::ws::check_subprotocol_negotiation(&config) => result,
+            };
+            let _ = reply.send(result.map(|status| Outcome2::Response {
+                payload: serde_json::json!({"refused":status, "selected":config.protocol.token()}),
+            }).map_err(invalid));
+        }));
+    }
+
+    /// The same endpoint, authentication and TLS settings for the next upgrade or check.
+    fn connection_config(&mut self) -> StationConfig {
         let mut config = self.config.clone();
         // B10: the network profile of the attempt (slot 0 is the command line) and the
         // credentials it sends.
         let credentials = self.network_prepare_connect(&mut config);
+        // The URL wins; else the password of the profile or of the device model, applied at
+        // the next connect.
+        if let Some((user, password)) = &credentials {
+            self.apply_basic_credentials(&mut config, user, password);
+        } else {
+            self.invalidate_password_update();
+        }
+        // The stored client certificate and the installed CSMS roots (A02, M05).
+        self.apply_certificate_transport(&mut config);
+        config
+    }
+
+    fn start_connect(&mut self, closing: Option<mpsc::Receiver<ConnectionEvent>>) {
+        self.link.cancel_negotiation();
+        self.state.reconnect_stopped = None;
+        self.link.generation += 1;
+        let generation = self.link.generation;
+        self.state.connection = ConnectionState::Connecting;
+        let config = self.connection_config();
         self.log(
             LogLevel::Info,
             format!("connecting to {}", redact_url(&config.url)),
         );
-        // The URL wins; else the password of the profile or of the device model, applied at
-        // the next connect.
-        if let Some((user, password)) = &credentials
-            && let Some(url) = with_basic_credentials(&config.url, user, password)
-        {
-            config.url = url;
-        }
-        // The stored client certificate and the installed CSMS roots (A02, M05).
-        self.apply_certificate_transport(&mut config);
         self.state.security_profile = self.effective_security_profile();
         self.dm.security_profile = self.state.security_profile;
         let internal = self.internal_tx.clone();
@@ -405,6 +568,12 @@ impl Station2Actor {
         match result {
             Ok((connection, events)) => {
                 self.load.connected();
+                self.link.backoff = backoff::Backoff::default();
+                self.state.basic_auth_updated = match self.link.password_update {
+                    PasswordUpdate::Initial => Some(false),
+                    PasswordUpdate::Accepted => Some(true),
+                    PasswordUpdate::Pending(_) | PasswordUpdate::Unavailable => None,
+                };
                 self.link.conn = Some(connection);
                 self.link.events = Some(events);
                 self.recording_new_session();
@@ -453,6 +622,15 @@ impl Station2Actor {
         self.send_boot(reason, None);
     }
 
+    /// E17: send the startup, interruption and recovery before TxResumed,
+    /// including retries when the connection closed during one of those calls.
+    fn flush_power_events(&mut self) {
+        if self.power_events_pending() {
+            self.flush_security_events();
+            self.flush_problems();
+        }
+    }
+
     /// B04: statuses (all after a long outage, else the changed ones), the transaction
     /// queue, then the heartbeat.
     fn resume_after_reconnect(&mut self) {
@@ -462,6 +640,7 @@ impl Station2Actor {
             self.clock.now_utc() - *start <= threshold
         });
         self.send_all_statuses(since);
+        self.flush_power_events();
         self.flush_queue();
         self.flush_problems();
         self.flush_priority_notifications();
@@ -484,6 +663,7 @@ impl Station2Actor {
                 if crate::ocpp::frame::is_answer_from_csms(&record) {
                     self.link.answers_ahead += 1;
                 }
+                self.observe_password_reply(&record);
                 self.emit_frame(record);
             }
             ConnectionEvent::Call(call) => {
@@ -539,6 +719,10 @@ impl Station2Actor {
             self.link.offline_since = Some(self.clock.now_utc());
         }
         self.link.generation += 1;
+        self.state.basic_auth_updated = None;
+        if matches!(self.link.password_update, PasswordUpdate::Pending(_)) {
+            self.invalidate_password_update();
+        }
         if self.link.conn.take().is_some() {
             self.load.disconnected();
         }
@@ -565,7 +749,11 @@ impl Station2Actor {
         if !self.link.wanted {
             return;
         }
-        match plan_reconnect(&self.config.reconnect, self.link.attempts) {
+        let plan = self
+            .link
+            .backoff
+            .plan(&self.config.reconnect, self.link.attempts, &self.dm);
+        match plan {
             ReconnectPlan::Stop { reason } => {
                 self.log(LogLevel::Error, format!("reconnect stopped: {reason}"));
                 self.state.connection = ConnectionState::Disconnected;
@@ -712,6 +900,7 @@ impl Station2Actor {
         // B01.FR.05: the statuses first, then the queued transaction events, then the
         // heartbeat timer.
         self.send_all_statuses(None);
+        self.flush_power_events();
         self.finish_reset_resume();
         self.flush_queue();
         self.flush_problems();
@@ -858,8 +1047,169 @@ mod tests {
 
     use super::*;
     use crate::link_driver::DRAIN_LIMIT;
-    use crate::ocpp::frame::{Direction, FrameRecord};
     use crate::station::Event;
+
+    /// Exercise the credential selection and the generation check without a socket.
+    fn finish_login(actor: &mut Station2Actor, profile: Option<u8>) {
+        let mut config = actor.config.clone();
+        let (user, password) = actor.network_prepare_connect(&mut config).unwrap();
+        actor.apply_basic_credentials(&mut config, &user, &password);
+        actor.state.security_profile = actor.effective_security_profile();
+        actor.link.generation += 1;
+        let (mut link, _calls) = Connection::test_reply_channel_with(actor.link.schemas.clone());
+        link.basic_auth_profile = profile;
+        actor.on_connect_result(actor.link.generation, Ok((link, mpsc::channel(8).1)));
+        actor.publish();
+    }
+
+    fn bootstrap_station() -> Station2Actor {
+        let mut config =
+            StationConfig::new(format!("ws://CP:{}@127.0.0.1:1/ocpp", uuid::Uuid::new_v4()))
+                .with_charge_point_id("CP")
+                .without_persistence();
+        config.protocol = Protocol::V201;
+        config.bootstrap_basic_auth = true;
+        let mut actor = Station2Actor::new(
+            config,
+            Arc::new(crate::clock::SystemClock),
+            mpsc::channel(1).1,
+            broadcast::channel(32).0,
+            None,
+        )
+        .0;
+        finish_login(&mut actor, Some(1));
+        assert_eq!(actor.state.basic_auth_updated, Some(false));
+        actor.state.registration = Some(RegistrationStatus::Accepted);
+        actor.state.basic_auth_boot.0 = Some(Arc::from("first-boot"));
+        actor
+    }
+
+    fn change_password(actor: &mut Station2Actor, passwords: &[&str]) -> FrameRecord {
+        let items: Vec<_> = passwords
+            .iter()
+            .map(|value| {
+                serde_json::json!({
+                    "component":{"name":"SecurityCtrlr"},
+                    "variable":{"name":"BasicAuthPassword"},
+                    "attributeValue":value,
+                })
+            })
+            .collect();
+        let (sink, mut replies) = mpsc::unbounded_channel();
+        actor.dispatch_incoming(crate::ws::IncomingCall {
+            id: "update".to_owned(),
+            action: "SetVariables".to_owned(),
+            payload: serde_json::json!({"setVariableData": items}),
+            reply: ReplyHandle::new("update", sink),
+        });
+        FrameRecord {
+            ts: Utc::now(),
+            direction: Direction::Out,
+            msg_id: Some("update".to_owned()),
+            action: Some("SetVariables".to_owned()),
+            frame: replies.try_recv().unwrap().to_value(),
+        }
+    }
+
+    #[tokio::test]
+    async fn basic_auth_update_requires_the_matching_reply_and_a_fresh_login() {
+        let mut actor = bootstrap_station();
+        let old = actor.basic_auth_password().unwrap().to_owned();
+        let new = uuid::Uuid::new_v4().to_string();
+        let reply = change_password(&mut actor, &[&new]);
+        assert!(actor.timers.is_armed(&TimerKey2::Reconnect));
+        assert_eq!(actor.state.basic_auth_updated, None);
+        let mut other = reply.clone();
+        other.msg_id = Some("unrelated".to_owned());
+        actor.on_connection_event(ConnectionEvent::Frame(other));
+        assert!(matches!(
+            actor.link.password_update,
+            PasswordUpdate::Pending(_)
+        ));
+        actor.on_connection_event(ConnectionEvent::Frame(reply));
+        assert_eq!(actor.state.basic_auth_updated, None);
+        let stale = actor.link.generation;
+        actor.link_down(&CallError::Closed { code: None });
+        actor.publish();
+        actor.on_connect_result(
+            stale,
+            Ok((Connection::test_reply_channel().0, mpsc::channel(1).1)),
+        );
+        assert!(actor.link.conn.is_none());
+        finish_login(&mut actor, Some(1));
+        assert_eq!(actor.state.basic_auth_updated, Some(true));
+        assert!(actor.state.basic_auth_boot.0.is_none());
+        assert!(actor.basic_auth_password().is_some_and(|p| p == new));
+        let view = serde_json::to_string(&actor.state).unwrap();
+        assert!(!view.contains(&old) && !view.contains(&new));
+
+        let overwritten = change_password(&mut actor, &[&old]);
+        actor.on_connection_event(ConnectionEvent::Frame(overwritten));
+        actor.link_down(&CallError::Closed { code: None });
+        finish_login(&mut actor, Some(1));
+        assert_eq!(actor.state.basic_auth_updated, None);
+    }
+
+    #[tokio::test]
+    async fn basic_auth_update_excludes_unchanged_batched_and_unanswered_writes() {
+        let new = uuid::Uuid::new_v4().to_string();
+        for case in ["unchanged", "batch", "unanswered", "unauthenticated"] {
+            let mut actor = bootstrap_station();
+            let old = actor.basic_auth_password().unwrap().to_owned();
+            let reply = match case {
+                "unchanged" => change_password(&mut actor, &[&old]),
+                "batch" => change_password(&mut actor, &[&old, &new]),
+                _ => change_password(&mut actor, &[&new]),
+            };
+            if case != "unanswered" {
+                actor.on_connection_event(ConnectionEvent::Frame(reply));
+            }
+            actor.link_down(&CallError::Closed { code: None });
+            finish_login(&mut actor, (case != "unauthenticated").then_some(1));
+            assert_eq!(actor.state.basic_auth_updated, None, "{case}");
+        }
+    }
+
+    #[tokio::test]
+    async fn basic_auth_update_excludes_overrides_and_local_edits() {
+        use crate::station2::network::{NetworkPersist, NetworkSlot};
+        let new = uuid::Uuid::new_v4().to_string();
+        for case in ["url", "slot", "local"] {
+            let mut actor = bootstrap_station();
+            let reply = change_password(&mut actor, &[&new]);
+            actor.on_connection_event(ConnectionEvent::Frame(reply));
+            actor.link_down(&CallError::Closed { code: None });
+            let other = uuid::Uuid::new_v4().to_string();
+            match case {
+                "url" => {
+                    actor.config.url =
+                        with_basic_credentials(&actor.config.url, "CP", &other).unwrap();
+                }
+                "slot" => {
+                    let slot = NetworkSlot {
+                        url: actor.config.url.clone(),
+                        security_profile: 1,
+                        ..NetworkSlot::default()
+                    };
+                    actor.network_restore(NetworkPersist {
+                        slots: [(0, slot)].into(),
+                        ..NetworkPersist::default()
+                    });
+                }
+                _ => {
+                    let name = |name| serde_json::json!({"name": name});
+                    actor.cmd_set_variable(
+                        serde_json::from_value(name("SecurityCtrlr")).unwrap(),
+                        serde_json::from_value(name("BasicAuthPassword")).unwrap(),
+                        other,
+                        tokio::sync::oneshot::channel().0,
+                    );
+                }
+            }
+            finish_login(&mut actor, Some(1));
+            assert_eq!(actor.state.basic_auth_updated, None, "{case}");
+        }
+    }
 
     /// An actor whose link holds `frames` buffered inbound frames (and a warning among them);
     /// `observed` sees what the actor publishes.

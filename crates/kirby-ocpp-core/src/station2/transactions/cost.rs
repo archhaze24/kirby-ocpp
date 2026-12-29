@@ -381,6 +381,44 @@ impl ActiveTx {
 }
 
 impl Station2Actor {
+    /// Keep the amount sent in the final event, including any billing limits
+    /// and rounding. An earlier running estimate does not close the transaction.
+    pub(super) fn record_ended_cost(
+        &mut self,
+        evse: u32,
+        tx: &ActiveTx,
+        event: Option<&super::QueuedEvent>,
+    ) {
+        if let Some(entry) = self.state.evses.iter_mut().find(|e| e.id == evse) {
+            let total_cost = event
+                .and_then(|event| {
+                    event
+                        .payload
+                        .pointer("/costDetails/totalCost/total/inclTax")
+                })
+                .and_then(Value::as_f64);
+            entry.last_transaction = Some(crate::station2::LastTransaction {
+                transaction_id: tx.id.0.clone(),
+                total_cost,
+                cost_currency: tx.tariff.as_ref().map(|t| t.current().currency.clone()),
+            });
+        }
+    }
+
+    pub(in crate::station2) fn on_ended_cost(&mut self, evse: u32, id: &str, total: f64) {
+        if let Some(last) = self
+            .state
+            .evses
+            .iter_mut()
+            .find(|e| e.id == evse)
+            .and_then(|e| e.last_transaction.as_mut())
+            && last.transaction_id == id
+        {
+            // The local total takes precedence over a CSMS price.
+            last.total_cost.get_or_insert(total);
+        }
+    }
+
     pub(super) fn associate_tariff(&mut self, evse: u32, offered: AuthorizationTariff) {
         let Some(tx) = self.active_tx(evse).filter(|tx| tx.tariff.is_none()) else {
             return;

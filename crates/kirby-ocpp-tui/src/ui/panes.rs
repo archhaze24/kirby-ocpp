@@ -61,8 +61,7 @@ pub fn connectors(f: &mut Frame<'_>, app: &App, area: Rect) {
         .connectors
         .iter()
         .position(|c| c.id == app.connector);
-    // Borders and the header row take three rows; the rest is the window over the list.
-    let room = usize::from(area.height.saturating_sub(3));
+    let (room, header) = super::table_space(area.height);
     let start = window_start(selected.unwrap_or(0), room, total);
     let rows: Vec<Row<'_>> = app
         .snapshot
@@ -92,8 +91,7 @@ pub fn connectors(f: &mut Frame<'_>, app: &App, area: Rect) {
         .iter()
         .take(n)
         .map(|&(_, w)| Constraint::Length(w));
-    let table = Table::new(rows, widths)
-        .header(Row::new(CONNECTOR_COLS.iter().take(n).map(|c| c.0)).style(dim()))
+    let mut table = Table::new(rows, widths)
         .row_highlight_style(SELECTED)
         .block(with_markers(
             block(
@@ -103,6 +101,9 @@ pub fn connectors(f: &mut Frame<'_>, app: &App, area: Rect) {
             start,
             total.saturating_sub(start + room),
         ));
+    if header {
+        table = table.header(Row::new(CONNECTOR_COLS.iter().take(n).map(|c| c.0)).style(dim()));
+    }
     let mut state = TableState::default().with_selected(selected.map(|s| s - start));
     f.render_stateful_widget(table, area, &mut state);
 }
@@ -401,10 +402,11 @@ pub fn actions(f: &mut Frame<'_>, app: &App, area: Rect) {
         .highlight_style(SELECTED)
         .block(with_markers(
             block(
-                format!(
-                    "Actions: {}{}",
+                super::actions_title(
                     app.tab.title(),
-                    count_of(selected, room, idx.len())
+                    &count_of(selected, room, idx.len()),
+                    start,
+                    area.width,
                 ),
                 app.focus == Focus::Actions,
             ),

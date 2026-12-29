@@ -358,6 +358,9 @@ impl Station2Actor {
                     self.on_id_token_info(done.evse, &done.transaction_id, token, info);
                 }
                 if done.kind == TransactionEventKind::Ended {
+                    if let Some(cost) = answer.get("totalCost").and_then(Value::as_f64) {
+                        self.on_ended_cost(done.evse, &done.transaction_id, cost);
+                    }
                     // C20, C21, C22: a card payment is settled once its transaction ended.
                     self.payment_on_ended(&done.transaction_id, &done.payload, &answer);
                 }
