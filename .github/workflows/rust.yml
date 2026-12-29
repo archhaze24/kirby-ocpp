@@ -68,6 +68,10 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo test --workspace --tests
 
+      - name: Run both OCPP check suites on loopback
+        if: runner.os == 'Linux'
+        run: PATH="$PWD/target/debug:$PATH" sh conformance/smoke.sh target/ci-smoke
+
   # The `rust-version` declared in Cargo.toml must keep building with the locked dependencies.
   msrv:
     name: rust-version 1.88

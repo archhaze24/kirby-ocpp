@@ -119,6 +119,9 @@ jobs:
         working-directory: crates/kirby-ocpp-web
         run: trunk build --release --locked
 
+      - name: Check both packaged web UIs
+        run: bash .github/scripts/check-web.sh --packages
+
       # Both directories in one artifact, kept under their paths relative to `crates/`. The name
       # has no dash on purpose: the `publish` job takes every artifact with a dash as a target.
       - uses: actions/upload-artifact@v7
@@ -176,6 +179,10 @@ jobs:
         with:
           name: webdist
           path: crates
+
+      - name: Check downloaded web UIs
+        shell: bash
+        run: bash .github/scripts/check-web.sh
 
       - name: Build
         shell: bash
