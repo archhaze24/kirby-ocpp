@@ -34,7 +34,7 @@ With a token, add `-H "Authorization: Bearer $TOKEN"` to every request. The same
 
 ## Contract
 
-The machine-readable [OpenAPI document](kirby-csms-openapi.json) lists the routes, parameters, request bodies and response formats. It ships as `kirby-csms-openapi.json` in every release archive and as a separate release asset. A test checks its paths and methods against the server's route table. Protocol-defined payloads and station state remain protocol-dependent. The document describes explicit routes; `HEAD` for `GET` routes and `OPTIONS` follow the common behavior below.
+The machine-readable [OpenAPI document](kirby-csms-openapi.json) lists the routes, parameters, request bodies and response formats. It ships as `kirby-csms-openapi.json` in every release archive and as a separate release asset. Protocol-defined payloads and station state remain protocol-dependent. The document describes explicit routes; `HEAD` for `GET` routes and `OPTIONS` follow the common behavior below.
 
 The shapes in this page are a public contract, versioned by the path prefix and by `api_version` (`GET /v1` and `GET /v1/health` return it; now `1`).
 
@@ -56,7 +56,7 @@ The shapes in this page are a public contract, versioned by the path prefix and 
 | History | `station`, `frames`, `next_cursor`, `gap`; each frame the keys of an event frame plus `cursor` |
 | Transaction list | `transactions`, `truncated`; each transaction `station`, `id`, `connector`, `id_tag`, `id_tag_status`, `meter_start`, `started_at`, `status`, `meter_stop`, `stopped_at`, `stop_reason`, `energy_wh`, `power_w`, `last_meter_at`, `evse`, `tariff_id`, `transaction_limit`, `cost`, `priority_charging`, `inferred_stop` |
 | Frames and events | As in [Event stream](#event-stream) |
-| Action table | `protocol`, `actions`; each action `name`, `title`, `summary`, `group`, `input`, `fields`, `template`; each field `name`, `label`, `type`, `choices`, `default`, `required`, `hint`, `when` |
+| Action table | `protocol`, `actions`; each action `name`, `title`, `summary`, `group`, `input`, `fields`, `template`; each field `name`, `label`, `type`, `min`, `choices`, `default`, `required`, `hint`, `when` |
 | Faults list | `remaining`, `faults`; each fault `id`, `scope`, `station`, `protocol`, `action`, `kind`, `remaining` |
 | Station rules list | `station`, `rules` (each `action`, `protocol`, `payload`) |
 | One station rule | `station`, `action`, `protocol`, `payload` |
@@ -206,7 +206,7 @@ JSON in and out, `Content-Type: application/json`. Errors have the body `{"error
 
 ### Station state
 
-The content of `state` (boot info, connectors, transactions, ...) depends on `protocol`: interpret it by the station's `protocol` and do not rely on its keys across protocols; the other fields of the station object are protocol-neutral. For OCPP 1.6 the keys are those of the 1.6 state (the same as in `kirby-ocpp state show --json`). For an OCPP 2.0.1 or 2.1 station `state` keeps the shared fields (boot info, last heartbeat, security events) and fills `state.v2`: `protocol`, EVSEs and their connectors, `transactions`, latest meter readings, counters, `ev_charging_needs` and `v21`.
+The CSMS builds `state` from the messages it exchanges with the station. Its keys depend on `protocol`. For OCPP 2.0.1 and 2.1, `state` keeps the shared fields such as boot information, the last heartbeat and security events. The `state.v2` object holds `protocol`, EVSEs and their connectors, `transactions`, the latest meter readings, counters, the [device report](#device-report) in `last_report`, `ev_charging_needs` and `v21`.
 
 `state.v2` is always present: `null` for an OCPP 1.6 station and for a 2.x station that has not yet sent a `BootNotification`, `StatusNotification` or other message the state reads.
 
@@ -232,6 +232,25 @@ The content of `state` (boot info, connectors, transactions, ...) depends on `pr
 | `event_streams` | Streams opened with an accepted `OpenPeriodicEventStream` and not closed: `id`, `variable_monitoring_id`, `interval`, `values` (as adjusted by an accepted `AdjustPeriodicEventStream`), `opened_at` |
 | `battery_swaps` | The last 16 `BatterySwap` events of a battery swap station: `event_type`, `request_id`, `id_token`, `token_type`, `batteries` (the `evse`, `serial`, `soc` and `soh` of at most 16 batteries), `at` |
 
+#### Device report
+
+For OCPP 2.0.1 and 2.1, read `state.v2.last_report` in `GET /v1/stations/{id}`. It is `null` until the station sends a `NotifyReport`. A `GetBaseReport` or `GetReport` answer gives the request status. The report itself arrives separately, sometimes in several parts.
+
+| Key | Value |
+| --- | --- |
+| `request_id`, `seq_no` | Numeric request ID and sequence number of the latest part. The first part is number 0. |
+| `at` | Time the CSMS received the latest part |
+| `tbc` | `true` when the station says more parts will follow |
+| `incomplete` | `true` when the retained sequence starts after part 0, including after a gap |
+| `truncated` | `true` when the CSMS dropped rows or shortened a field to fit a limit |
+| `rows` | One row per retained variable attribute in arrival order, or `[]` if none remain |
+
+The CSMS keeps one report per station. It appends a part only if the previous part had `"tbc": true`, the request ID matches and the sequence number increases by one. Otherwise the new part replaces the previous rows. If the station accepts a new report request with the same ID, the old report remains visible until the next part arrives. That part starts a separate report. Check both `incomplete` and `truncated` even after `tbc` becomes `false`.
+
+Each row has `component`, `component_instance`, `evse`, `connector`, `variable`, `variable_instance`, `attribute`, `value`, `mutability`, `data_type` and `unit`. The EVSE and connector IDs are numbers. Other values are strings. Missing optional fields are `null`. The attribute defaults to `Actual`.
+
+The limit is 2,000 rows per station, 256 UTF-8 bytes for `value` and 64 UTF-8 bytes for each other string in a row. The CSMS omits credential variables, including `AuthorizationKey`, and returns `null` for the value of a `WriteOnly` attribute. Both protections apply even with `--show-secrets`.
+
 ### Ids
 
 Protocol ids are strings in the API, so OCPP 2.x transaction ids (strings) fit the same shape as OCPP 1.6 ones (integers). `id` of `active_transactions[]`, of `state.transactions[]` and of `state.v2.transactions[]` is a string such as `"123"`, in station objects and in `state` events. Frames, call payloads and results are passed through as the protocol defines them (a 1.6 `transactionId` stays a number there). The stdin answers and the `--json` lines of `kirby-csms` keep 1.6 transaction ids as numbers: only the API converts.
@@ -241,7 +260,7 @@ Protocol ids are strings in the API, so OCPP 2.x transaction ids (strings) fit t
 `GET /v1/actions?protocol=P` returns the action table of one protocol: what the server can send to a station (the data behind the forms of the terminal UI and the web UI), in table order. `protocol` is required and takes `ocpp1.6`, `ocpp2.0.1` or `ocpp2.1`; it must be given once, no other parameter is accepted, and a missing, repeated or unknown value is `400` `bad_request`. The endpoint is always available, with or without `--web`.
 
 ```json
-{"protocol":"ocpp2.1","actions":[{"name":"Reset","title":"Reset","summary":"...","group":"provisioning","input":"form","fields":[{"name":"type","label":"type","type":"choice","choices":["Immediate","OnIdle","ImmediateAndResume"],"default":"OnIdle","required":true,"hint":"","when":null}],"template":null}]}
+{"protocol":"ocpp2.1","actions":[{"name":"Reset","title":"Reset","summary":"...","group":"provisioning","input":"form","fields":[{"name":"type","label":"type","type":"choice","min":null,"choices":["Immediate","OnIdle","ImmediateAndResume"],"default":"OnIdle","required":true,"hint":"","when":null}],"template":null}]}
 ```
 
 | Action key | Value |
@@ -258,6 +277,7 @@ Protocol ids are strings in the API, so OCPP 2.x transaction ids (strings) fit t
 | `name` | The JSON key in the payload; a dotted name (`log.remoteLocation`) is a key of a nested object |
 | `label`, `hint` | The form label and a short note (`""` when none) |
 | `type` | `text`, `integer`, `choice`, `json`, `pem`, `timestamp`, `boolean`, or `transaction`: a choice among the running transactions of the station, which the client fills in |
+| `min` | Inclusive lower bound for `integer` fields, otherwise `null`. The forms accept integers up to `2147483647`. The minimum is `0` except for the `signal` field of OCPP 2.1 `AFRRSignal`, which accepts signed integers down to `-2147483648`. |
 | `choices` | The allowed values of a `choice` field in menu order, `[]` otherwise |
 | `default` | The initial value in the JSON type of the payload: a number for an `integer`, `true` or `false` for a `boolean`, the JSON value of a `json` field (the `SetChargingProfile` template is an object), a string otherwise; `null` when there is none |
 | `required` | Whether the request is invalid without a value; for a field with a `when`, while it applies (a station may need a value that the schema leaves optional) |
@@ -308,7 +328,7 @@ data: {"action":"Heartbeat","direction":"in","id":"...","kind":"call","payload":
 
 - **Messages.** Each SSE message has an `id:` line, an `event: <type>` line and one `data:` line. The `id:` is the number of the event in one log that every stream reads from: an event has the same `id:` on every stream, ids grow by one per event, and they start from the start time of the server in microseconds, so an id from an earlier run of the server is smaller than every id of the current one. Treat ids as opaque numbers that only compare equal or ascending. A stream with `station=` skips the ids of other stations' events.
 - **Events.** The `data:` line holds the same JSON object that `--json` prints for that event ([Output](csms.md#output)). Event types are `connected`, `disconnected`, `frame`, `state`, `malformed`, `forgotten`, `auth_failed`, with `--upstream` `upstream_failed`, and with a signing CA `signing_refused` (`{"type":"signing_refused","ts":..,"station":..,"reason":..}`: a `SignCertificate` was answered `Accepted` but its CSR was not signed, see [Signing CA](csms.md#signing-ca)).
-- **Redaction.** Text is escaped the same way as in `--json`, and `AuthorizationKey` values are redacted unless `--show-secrets` is set. Malformed frames containing valid JSON receive recursive masking; invalid JSON is replaced by `<redacted: invalid JSON>`.
+- **Redaction.** The event stream escapes text like `--json` and masks credentials such as `AuthorizationKey` unless `--show-secrets` is set. By default, malformed frames containing valid JSON receive recursive masking and invalid JSON becomes `<redacted: invalid JSON>`. The [device report](#device-report) always excludes credential variables and hides write-only values.
 - **Large frames.** A `frame` event whose frame is larger than 64 KiB as JSON carries the payload marker `{"truncated":true,"originalBytes":N}` instead of the payload, like the frame history does above its own 8 MiB cap; `GET .../history` still returns the frame in full while it fits that cap.
 - **Parameters.** The optional `station=ID` (percent-encoded, at most once) shows only that station's events (and the notes below); an id that does not exist is fine and matches nothing. The only other parameter is `last_event_id`; a repeated or any other parameter is `400`. A new stream without a resume point replays nothing: use `/history` for the past.
 - **Keep-alive.** A `: keep-alive` comment is sent every 15 s.
@@ -364,11 +384,11 @@ $ curl -s 'http://127.0.0.1:9100/v1/stations/CP-1/history?since=c0&limit=2&kind=
 
 - **Paging.** Walk a long history with `since` and `limit`: start with `since=c0`, then repeat with `next_cursor` until `frames` is empty. Poll for new traffic the same way.
 - **`cursor`.** Each frame has a `cursor` besides the keys of an event frame. A cursor is an opaque string that stays valid while the server runs: it names a position, not a count, so it survives the eviction of older frames. Cursors increase with recording order across all stations, and a cursor from an earlier run of the server is older than every frame of this run. Do not parse it.
-- **`next_cursor`** is where to continue: pass it as `since` to get the frames after this answer, never one twice. It is the cursor of the last frame returned when `limit` cut the answer short, otherwise the cursor of the newest frame held (every frame up to it was looked at, whether it passed the filters or not), otherwise the `since` of the request. It is `null` only when the station holds no frames and no `since` was sent. An empty answer keeps `since` as `next_cursor`, so a polling client always keeps a valid position.
+- **`next_cursor`** is the value to pass as `since` on the next request. If `limit` cuts a page short, it points to the last frame returned. With `limit=0` and a matching frame after `since`, it stays at `since`. Otherwise it advances to the newest frame scanned, even when filters leave `frames` empty. If there are no newer frames, it stays at `since`. It is `null` only if no frames remain and you omitted `since`.
 - **`gap`** is `true` when `since` was sent and frames after it were already evicted from the station's history (or were too big to be kept): the answer then starts with the oldest frame still held. Without `since` it is `false`.
-- **`action` filter.** It matches the action of the CALL or SEND: a `result` or `error` frame has no action of its own, so it is matched with the CALL of the same message id that went the other way. A reply whose CALL was already evicted is not matched. A `result_error` frame is never matched.
+- **`action` filter.** It matches CALLs, SENDs and the first `result` or `error` for each CALL. The reply must travel in the opposite direction with the same message ID. If a sender reuses an ID, follow recording order. The new CALL takes that ID for subsequent replies. The CALL can be on a previous page. If it has left the history, the filter skips its reply. The filter also skips `result_error`.
 - **OCPP 2.1 kinds**, in the history, the CSV and the event stream: `send` carries `id`, `action` and `payload` (the CSV fills `action` and `payload`); `result_error` carries `id`, `code`, `description` and `details` (the CSV fills `code`, `description` and `details`).
-- **Formats.** `format=ndjson` is one frame object per line (the same objects, escaped like every JSON body, `Content-Type: application/x-ndjson`). `format=csv` is a [CSV](#csv) document with the columns `cursor`, `ts`, `station`, `direction`, `kind`, `id`, `action`, `payload`, `code`, `description`, `details` (`payload` and `details` as compact JSON text; a column that does not apply to a frame is empty). Neither format has an envelope: to continue, use the `cursor` of the last row as `since`.
+- **Formats.** `format=ndjson` is one frame object per line (the same objects, escaped like every JSON body, `Content-Type: application/x-ndjson`). `format=csv` is a [CSV](#csv) document with the columns `cursor`, `ts`, `station`, `direction`, `kind`, `id`, `action`, `payload`, `code`, `description`, `details` (`payload` and `details` as compact JSON text; a column that does not apply to a frame is empty). Use the last row's `cursor` as `since`. If there are no rows, keep the old `since`. For filtered polling, use `format=json` to get `next_cursor` even when no frames match.
 - **Size.** An answer is bounded by the history itself (at most `--history-cap` frames and 8 MiB of frames), so there is no separate cap.
 
 ```text
@@ -521,7 +541,7 @@ $ curl -s -X DELETE http://127.0.0.1:9100/v1/faults/f2
 **Faults.**
 
 - `POST /v1/faults` body: `{"action","kind","payload"?,"times"?,"station"?,"protocol"?}`. Unknown fields are `400`.
-  - `kind` is one of `call_error`, `silence`, `close`, `invalid_payload` (needs `payload`, sent as the CALLRESULT as given) and `result` (the same, as a regular answer such as a boot answered `Pending` once; listed with kind `result`).
+  - `kind` is one of `call_error`, `silence`, `close`, `invalid_payload` or `result`. The last two require a non-null JSON `payload`. The HTTP endpoint sends it as the CALLRESULT without checking its response schema. Use `result` for a temporary regular answer such as one `Pending` boot reply. The faults list preserves the chosen kind.
   - `action` is 1 to 128 bytes without control characters (`400` otherwise); any other name is accepted, so faults can target actions the server does not know.
   - `times` defaults to 1 and must be 1 to 1000000 (`400` otherwise).
   - `station` is an exact station id, 1 to 128 bytes without control characters; `protocol` a protocol with an action table.
@@ -592,7 +612,7 @@ So a script can tell a refused request from a failed call from a missing server.
 
 ### MCP server
 
-`kirby-csms ctl mcp` lets an LLM agent drive a running `kirby-csms`: it serves the API as [Model Context Protocol](https://modelcontextprotocol.io) tools over stdin/stdout (JSON-RPC, protocol versions `2025-06-18` and `2024-11-05`; batches are not accepted). It takes the connection options of `ctl` (`--url`, the token variables or `--token-file`, `--ca-file`, the client certificate, `--timeout`). Register it as a stdio server, for example:
+`kirby-csms ctl mcp` exposes the API as [Model Context Protocol](https://modelcontextprotocol.io) tools over stdin/stdout. It accepts individual JSON-RPC requests for protocol versions `2025-06-18` and `2024-11-05`. Use the connection options of `ctl` (`--url`, the token variables or `--token-file`, `--ca-file`, the client certificate, `--timeout`). A stdio server configuration looks like this.
 
 ```json
 {"mcpServers": {"csms": {"command": "kirby-csms", "args": ["ctl", "mcp", "--url", "http://127.0.0.1:9100"]}}}
@@ -614,7 +634,7 @@ So a script can tell a refused request from a failed call from a missing server.
 - **Output.** stdout carries only protocol messages; the token never appears in any output except in request ids, which are echoed unchanged.
 - **End of input** ends pending waits; the server answers the running and queued calls and exits with code 0.
 
-The emulator has the same pair for its own API: `kirby-ocpp ctl` and `kirby-ocpp ctl mcp`, with tools that run scenario steps on emulated charge points, see [emulator-api.md](emulator-api.md#mcp-server).
+Use [`kirby-ocpp ctl` or `kirby-ocpp ctl mcp`](emulator-api.md#mcp-server) for the emulator's live snapshot and station steps. On OCPP 2.x, the snapshot includes each EVSE's `pending_authorization` and the station's `master_pass_evses` for `present_master_pass` and `select_master_pass`. OCPP 2.1 also supports `power_off` and `power_on`, with `powered_off` in the snapshot.
 
 ## Errors and limits
 

@@ -76,7 +76,7 @@ The musl builds are fully static (Alpine, minimal containers). Each archive hold
 - both binaries;
 - `LICENSE`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_NOTICES-kirby-csms.md` and the project `README.md`;
 - `kirby-csms-openapi.json` and `kirby-ocpp-openapi.json`, the machine-readable contracts of the two HTTP control APIs (also standalone release assets);
-- the manual pages in `man/man1/`: `kirby-ocpp.1`, `kirby-csms.1` and one page per `kirby-ocpp` subcommand, such as `kirby-ocpp-run.1` (the Windows zip carries them too). They are generated from the same definitions as `--help`. Read one in place with `man -l man/man1/kirby-ocpp.1`, or install them with `cp man/man1/*.1 /usr/local/share/man/man1/`.
+- manual pages under `man/man1/` for both binaries and their visible subcommands, including `kirby-ocpp-run.1` and `kirby-csms-ctl-call.1`. The Windows archive includes the same pages. Open one with `man -l man/man1/kirby-ocpp.1` or install them with `cp man/man1/*.1 /usr/local/share/man/man1/`.
 
 Every archive has a build provenance attestation signed by the release workflow. Verify it with:
 
@@ -99,30 +99,40 @@ Image: `ghcr.io/archhaze24/kirby-ocpp`, multi-arch (`linux/amd64`, `linux/arm64`
 | Port | 9000 exposed |
 | TLS roots | System CA roots for `wss://` |
 
+For a local test, start the CSMS in one terminal and wait for `listening on`. It uses [loopback only](https://docs.docker.com/engine/network/drivers/none/). Stop it with Ctrl+C when finished.
+
 ```bash
-# Central system on host port 9000 (profile 0, no TLS)
-docker run --rm -p 9000:9000 ghcr.io/archhaze24/kirby-ocpp kirby-csms --listen 0.0.0.0:9000
+docker run --rm --name ocpp-test-csms --network none ghcr.io/archhaze24/kirby-ocpp \
+  kirby-csms --listen 127.0.0.1:9000 --no-tui
+```
 
-# Emulator against it, state kept in a named volume
-docker run --rm -v kirby-ocpp-state:/data ghcr.io/archhaze24/kirby-ocpp \
-  --url ws://host.docker.internal:9000/ocpp --id CP-001 --no-tui
+In a second terminal, run one of these commands. The emulator [shares the CSMS container's network](https://docs.docker.com/engine/network/#container-networks), so both use the same loopback address. Neither container exposes a host port.
 
-# The terminal UI needs -it
-docker run --rm -it -v kirby-ocpp-state:/data ghcr.io/archhaze24/kirby-ocpp \
-  --url ws://host.docker.internal:9000/ocpp --id CP-001
+```bash
+# Run a scenario. Exit code 0 means it passed.
+docker run --rm --network container:ocpp-test-csms ghcr.io/archhaze24/kirby-ocpp \
+  --url ws://127.0.0.1:9000/ocpp run --scenario charge-session
 
-# Scenario run, exit code 0 on pass
-docker run --rm ghcr.io/archhaze24/kirby-ocpp --url ws://host.docker.internal:9000/ocpp run --scenario charge-session
+# Start a headless station and keep its state in a named volume.
+docker run --rm --network container:ocpp-test-csms -v kirby-ocpp-state:/data \
+  ghcr.io/archhaze24/kirby-ocpp --url ws://127.0.0.1:9000/ocpp --id CP-001 --no-tui
 
-# Your own files, read-only (TLS material, scenarios, scripts)
-docker run --rm -v "$PWD/certs:/certs:ro" -p 9000:9000 ghcr.io/archhaze24/kirby-ocpp \
+# Use the terminal UI.
+docker run --rm -it --network container:ocpp-test-csms -v kirby-ocpp-state:/data \
+  ghcr.io/archhaze24/kirby-ocpp --url ws://127.0.0.1:9000/ocpp --id CP-001
+```
+
+For a station running directly on the host, publish the port on host loopback. This example mounts a test certificate and key read-only.
+
+```bash
+docker run --rm -v "$PWD/certs:/certs:ro" -p 127.0.0.1:9000:9000 ghcr.io/archhaze24/kirby-ocpp \
   kirby-csms --listen 0.0.0.0:9000 --tls-cert /certs/server.pem --tls-key /certs/server.key
 ```
 
-- **Listening.** Inside a container `kirby-csms` must listen on `0.0.0.0` (its default); publish the port with `-p HOST:9000`. Bind the host side to `127.0.0.1` (`-p 127.0.0.1:9000:9000`) unless other machines should reach it: at security profile 0 any peer can connect.
-- **Reaching the host.** On Linux `host.docker.internal` needs `--add-host host.docker.internal:host-gateway`, or run the emulator with `--network host`.
+- **Listening.** When publishing a port, listen on `0.0.0.0` inside the container. Publish on an external host interface only if remote stations should have access. At security profile 0 any peer can connect.
+- **Reaching a service on the host.** On Linux, add `--add-host host.docker.internal:host-gateway` before the image name. The host service must accept connections on that interface.
 - **HTTP control API.** A non-loopback `--api-listen` address, which includes `0.0.0.0` inside a container, needs a token and TLS. Mount the files (`-v "$PWD/certs:/certs:ro"`), pass `--api-listen 0.0.0.0:8080 --api-token-file /certs/api.token --api-tls-cert /certs/server.pem --api-tls-key /certs/server.key` and publish the port on loopback with `-p 127.0.0.1:8080:8080`. See [api.md](api.md#tls).
-- **CI.** A GitHub `services:` container cannot take command arguments, so start the central system with `docker run -d --name csms -p 127.0.0.1:9000:9000 ghcr.io/archhaze24/kirby-ocpp kirby-csms --listen 0.0.0.0:9000`, wait for `listening on` in `docker logs csms`, and stop it with `docker rm -f csms`. The emulator can run from the same image when the container has a route to the CSMS (see above). Full workflows: [ci.md](ci.md).
+- **CI.** Use the [loopback smoke test](ci.md#four-checks-on-loopback) for a single container or see the [GitHub Actions examples](ci.md#github-actions) for a separate CSMS.
 - **State volume.** A named volume starts owned by `kirby-ocpp`. For a bind mount (`-v "$PWD/state:/data"`) the host directory must be writable by uid 10001. `--state-dir` and `--no-persist` behave as described in [configuration.md](configuration.md#state-directory-and-files).
 
 ## Build from source

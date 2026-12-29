@@ -59,7 +59,7 @@ Dev-only crate (`publish = false`). `MockCsms::start(CsmsOptions)` runs a WebSoc
 
 * Each group runs its checks in file order and in reverse order against one station in one `kirby-csms` process. Every check must pass both times. This catches dependencies on earlier checks and changes left behind on the station. A new server would miss the original BootNotification when a station reconnects.
 * A `manual_action` prompt (the JSON line of `--json`) is acted on by running its `example` on the station, so the checks in `manual/` run unattended too. Blocks C and E run their checks without an operator in one test and their `manual/` checks in a few more tests at the same time, every second or third file each, so that no test comes close to the time limit (see The `ci` nextest profile).
-* The groups follow Part 6 blocks or [station prerequisites](scenarios.md#check-prerequisites). Each variant gets its own station. Offline checks use a 200 ms reconnect delay. The expiry and time-limit checks use shorter intervals, and the payment tests use a higher price per minute to reach the same cost limits sooner.
+* The groups follow Part 6 blocks or [station prerequisites](scenarios.md#check-prerequisites). Each variant gets its own station. Offline checks use a 200 ms reconnect delay. The tests shorten the waits for expiry, power loss, time limits and EMS updates. They raise the test tariff for cost limits. The distributed checks keep their full intervals and prices.
 * The station has a MessageTimeout of 5 s and the run sets `retry_window_ms` to 8000, so `TC_E_41_CS` and `TC_E_42_CS` wait seconds for the retries instead of a minute.
 * Negative runs show that a check can fail: an attached cable fails `TC_E_24_CS`, a working lock fails `TC_G_20_CS`, a station that reports another value fails `TC_B_06_CS`, an answer or a CALL that breaks the schema fails under `check_schemas`, and a CALL that an `expect_no_call` forbids fails it.
 * The lint checks names, tags and step structure without a network. The 1.6J checks use `station-<topic>` names. For OCPP 2.x, `name` and file name are a Part 6 id of `conformance/station/test-cases.toml` for that edition, `description` is its title, the tags hold `station-check` and `ocpp<version>` (and `manual` in `manual/`), `check_schemas = true`, the first step is `wait_station` with `booted = true`, a main step checks the station, every station-wide `Reset` the station is expected to accept is followed by a `wait_call` BootNotification with `after` naming it, and a 2.1 file is its 2.0.1 twin with the version swapped. A check of a block without a test fails the lint until the block gets one.
@@ -111,6 +111,7 @@ RUSTFLAGS='-D warnings' cargo clippy --workspace --all-targets -- -D warnings
 6. `cargo nextest run --workspace --profile ci`
 7. `cargo test --workspace --doc`
 8. On Linux only: `cargo test --workspace --tests`, one run in the shared-process mode of `cargo test` (see [Nextest vs cargo test](#nextest-vs-cargo-test)).
+9. On Linux, run [four checks on loopback](ci.md#four-checks-on-loopback) with the built binaries.
 
 A second job, `rust-version 1.88`, runs `cargo +1.88 check --workspace --locked` so the declared `rust-version` keeps building.
 
@@ -126,7 +127,7 @@ Defined in `.config/nextest.toml`:
 * `retries = 0`: a flaky test fails the build instead of passing on a retry.
 * `slow-timeout = { period = "20s", terminate-after = 3 }`: a test that runs for 60 s is treated as hung and terminated, so a hang fails the job in a minute instead of at the job timeout.
 * Two tests of `kirby-csms::api` wait for the 10 s HTTP head timeout on purpose (`slow_clients_and_connection_flood_are_cut`, `head_timer_only_stops_for_a_real_request`); they get `period = "45s", terminate-after = 2`.
-* The station check block runs of `kirby-csms::station_checks` (`the_b_checks_pass_in_both_orders`, ...) run a group of checks twice on one station, and a base report check watches the report for 5 s; they get `period = "60s", terminate-after = 3` and start first. A block that would come close to that limit runs its `manual/` checks in parts (`the_first_c_operator_checks_pass_in_both_orders`, ...).
+* The station check block runs of `kirby-csms::station_checks` (`the_b_checks_pass_in_both_orders`, ...) run a group of checks twice on one station. They get `period = "60s", terminate-after = 3` and start first. A block that would come close to that limit runs its `manual/` checks in parts (`the_first_c_operator_checks_pass_in_both_orders`, ...).
 
 Run it locally the way CI does:
 

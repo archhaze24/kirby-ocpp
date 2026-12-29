@@ -130,6 +130,8 @@ Start with an idle test station. Choose a free connector with `--var connector=1
 
 Run `conformance/station/v16/manual/` separately for authorization and transaction checks. Use dedicated test tags and keep other connectors idle. A script can assign a transaction ID in a one-shot `StartTransaction` answer. The offline check requires automatic reconnection and local authorization while disconnected. A [manual action hook](scenarios.md#manual-actions) can operate the emulator instead of a person.
 
+The [security checks](security.md#ocpp-16j-checks) cover certificate rejection, offline delivery of a security event and log status. Run the simulated transfers only in the separate simulator directories.
+
 ## Security Whitepaper behavior (certificates, logs, extended trigger)
 
 - **Certificate store**: Central System and Manufacturer root certificates (PEM, one per `InstallCertificate`, at most 5500 characters, at most `CertificateStoreMaxLength` = 8 in total).

@@ -43,6 +43,7 @@ Flags marked **1.6 only** (`--rule`, `--authorization-key-encoding`, `--security
 | Flag | Env | Default | Meaning |
 | --- | --- | --- | --- |
 | `-u, --url <URL>` | `OCPP_URL` | none (required) | CSMS WebSocket URL, `ws://` or `wss://`, such as `ws://localhost:9000/ocpp`. The station id is appended as the last path segment unless the URL already ends with it |
+| `--bootstrap-basic-auth` | `OCPP_BOOTSTRAP_BASIC_AUTH` | off | Use the URL password as the initial password for a [disposable OCPP 2.x station](security.md#changing-a-test-password). Requires a loopback IP, the station ID as username and persistence off. Use `--no-persist` in station mode, `run` without `--persist` or `suite --jobs 1`. Excludes fleets and `--show-secrets` |
 | `--protocol <PROTOCOL>` | `OCPP_PROTOCOL` | `ocpp1.6` | OCPP version the station speaks: `ocpp1.6`, `ocpp2.0.1` or `ocpp2.1`; the spellings of a scenario's `ocpp_version` (`1.6`, `2.0.1`, `2.1`) work too. It sets the default of `--ws-subprotocol`, the limits on this page and which flags apply ([Emulator](emulator.md#ocpp-201)). `ocpp2.1` runs the 2.0.1 station on OCPP 2.1 with the same limits, flags and state files ([Emulator](emulator.md#ocpp-21)). When neither the flag, the variable nor the configuration file sets it, `run` with a scenario file that declares `ocpp_version` speaks that version |
 | `--ws-subprotocol <PROTOCOL>` | `OCPP_WS_SUBPROTOCOL` | the token of `--protocol` | WebSocket subprotocol to offer (RFC 6455 token characters only). Another value is offered as given and prints `note: offering NAME while behaving as PROTOCOL` on stderr; the messages still follow `--protocol` |
 | `--ws-ping <SECONDS>` | `OCPP_WS_PING_INTERVAL` | `30` | WebSocket ping interval; `0` disables pings |
@@ -64,7 +65,7 @@ Flags marked **1.6 only** (`--rule`, `--authorization-key-encoding`, `--security
 | --- | --- | --- | --- |
 | `-c, --connector <ID>` | | `1` | Initial connector id, at least 1 |
 | `--connectors <COUNT>` | | `1` | Number of connectors, at least 1; raised to `--connector` if smaller. With `ocpp2.0.1` and `ocpp2.1` it is the number of EVSEs, each with one connector, at most 64 |
-| `--station-profile <PROFILE>` | `OCPP_STATION_PROFILE` | `full` | OCPP 2.x. Use `basic` to test a station that accepts charging limits in amperes only and requires an EVSE for each reservation. It omits SummaryInventory, the Problem report criterion, the SignCombinedCertificate trigger and the extra 2.1 profile purposes. |
+| `--station-profile <PROFILE>` | `OCPP_STATION_PROFILE` | `full` | OCPP 2.x. Use `basic` to test a station that accepts charging limits in amperes only and requires an EVSE for each reservation. Each `GetVariables` request can read up to four items. This profile omits SummaryInventory, the Problem report criterion, the SignCombinedCertificate trigger and, on 2.1, the extra profile purposes and transaction resumption settings. |
 | `--detachable-cable` | `OCPP_DETACHABLE_CABLE` | off | OCPP 2.x only. Give each EVSE a Type 2 socket (`sType2`) with a plug lock. The default is an attached cable (`cType2`). Use `unplug` at the EV and `unplug_station` at the socket. |
 | `--evse-reset` | `OCPP_EVSE_RESET` | off | OCPP 2.x only. Set `EVSE.AllowReset` to true so a CSMS can reset one EVSE while the station stays online. |
 | `--heartbeat <SECONDS>` | | `30` | Fallback heartbeat interval, at least 1; the interval of the BootNotification answer wins |
@@ -108,6 +109,8 @@ Every flag here except `--ev-battery-wh` needs `--ev-battery-wh`. Model: [EV bat
 | `--reconnect-initial-ms <MILLISECONDS>` | `OCPP_RECONNECT_INITIAL_MS` | `1000` | Initial backoff. Exit 2 when reconnect is on, attempts are unlimited and the smaller of this and `--reconnect-max-ms` is `0` |
 | `--reconnect-max-ms <MILLISECONDS>` | `OCPP_RECONNECT_MAX_MS` | `30000` | Maximum backoff (the `0` rule of `--reconnect-initial-ms` applies) |
 | `--reconnect-max-attempts <ATTEMPTS>` | `OCPP_RECONNECT_MAX_ATTEMPTS` | `0` | Maximum attempts; `0` is unlimited |
+
+On OCPP 2.x, `OCPPCommCtrlr.RetryBackOffWaitMinimum` sets the initial delay in seconds. The reported default rounds the CLI delay up to a whole second, with a minimum of one. The station uses the original millisecond delay until the first write. `RetryBackOffRandomRange` adds up to that many seconds of jitter (default 0). `RetryBackOffRepeatTimes` limits the number of doublings (default 5 with the standard delays). The last delay repeats until the next successful connection. `--reconnect-max-ms` still caps the total delay.
 
 ### TLS
 
@@ -424,7 +427,7 @@ For every setting: command-line flag, then environment variable, then the select
 
 | Table | Keys |
 | --- | --- |
-| `[connection]` | `url`, `ws_subprotocol`, `ws_ping`, `call_timeout_ms` |
+| `[connection]` | `url`, `bootstrap_basic_auth`, `ws_subprotocol`, `ws_ping`, `call_timeout_ms` |
 | `[identity]` | `id`, `vendor`, `model`, `serial`, `firmware_version` |
 | `[station]` | `connector`, `connectors`, `station_profile`, `detachable_cable`, `evse_reset`, `heartbeat`, `nominal_power_w`, `voltage_v`, `phases`, `no_persist`, `state_dir` |
 | `[ev]` | `ev_battery_wh`, `ev_soc`, `ev_target_soc`, `ev_max_power_w`, `ev_iso15118` (a string: `"none"`, `"2"` or `"20"`), `ev_control_mode`, `ev_departure_s`, `ev_max_discharge_w`, `ev_min_soc` |
@@ -559,6 +562,7 @@ The local HTTP control API and web UI: [api.md](api.md), [TLS](api.md#tls), [web
 | `--auth-keys-file <FILE>` | `KIRBY_CSMS_AUTH_KEYS_FILE` | none | Lines `ID=KEY`; blank lines and `#` comments are skipped. A leading UTF-8 BOM is ignored, leading spaces and the line end are dropped, trailing spaces belong to the key. At most 1 MiB. A startup warning is printed when the file is readable by group or others (unix) |
 | `--default-auth-key <KEY>` | `KIRBY_CSMS_DEFAULT_AUTH_KEY` | none | Key for stations without an `ID=KEY` entry; excludes `--default-auth-key-file` |
 | `--default-auth-key-file <FILE>` | `KIRBY_CSMS_DEFAULT_AUTH_KEY_FILE` | none | File holding the default key: read once, trailing line end dropped, not empty, at most 64 KiB; a warning on unix when group or world readable. Excludes `--default-auth-key` |
+| Environment only | `KIRBY_CSMS_NEXT_AUTH_KEY` (`ID=KEY`) | none | One replacement password for the [`rotate_basic_password` script step](security.md#changing-a-test-password). Applies only to that station on a disposable loopback listener |
 | `--signing-ca-cert <FILE>` | `KIRBY_CSMS_SIGNING_CA_CERT` | none | CA certificate (PEM) that signs station CSRs: every `SignCertificate` answered `Accepted` gets a `CertificateSigned` with the leaf and this certificate (further certificates of the file follow it). Needs `--signing-ca-key`. The first certificate must be a CA and match the key, or the start exits 2. See [Signing CA](csms.md#signing-ca) |
 | `--signing-ca-key <FILE>` | `KIRBY_CSMS_SIGNING_CA_KEY` | none | Private key of `--signing-ca-cert`, unencrypted PKCS#8 PEM (`BEGIN PRIVATE KEY`; convert an `EC PRIVATE KEY` or `RSA PRIVATE KEY` with `openssl pkcs8 -topk8 -nocrypt`). Read once, at most 64 KiB; a warning on unix when group or world readable. Needs `--signing-ca-cert` |
 | `--show-secrets` | `KIRBY_CSMS_SHOW_SECRETS` | off | Keep `AuthorizationKey` values in frame logs and history; by default they are replaced by `***` |
@@ -614,7 +618,7 @@ None of these flags is a configuration file key.
 | `--junit <PATH>` | | none | Script report as JUnit XML; a suite writes one test suite per script that ran; needs `--script` |
 | `--var <NAME=VALUE>` | | none | Set a script variable, repeatable: `${NAME}` in the script becomes VALUE. Overrides `[vars]`; `true`/`false`/numbers keep their type, except for a variable whose `[vars]` default is a string, which stays text as written; needs `--script`. A suite sets it in every script and prints a `warning:` line for each script that does not use it |
 | `--timeout <SECONDS>` | | `60` | Fail the script or the replay after this long, 1 to 86400; needs `--script` or `--replay`. Per script in a suite. Paused while a `manual_action` step waits for a person (not with `--on-manual-action`). The `[[cleanup]]` steps of a script still run afterwards, for at least 10 s. A recording whose CALLs span more recorded time than this is refused (exit 2) |
-| `--on-manual-action <COMMAND>` | | none | Run this shell command (`sh -c`, on Windows `cmd /C`) for every `manual_action` step instead of waiting for a person. It gets the prompt as one JSON line on stdin and in `KIRBY_CSMS_ACTION_*` variables; a non-zero exit fails the step. Exit 0 confirms a step with `confirm = true`. Needs `--script`. See [Manual actions](scenarios.md#manual-actions) |
+| `--on-manual-action <COMMAND>` | | none | Run this shell command (`sh -c`, on Windows `cmd /C`) for every `manual_action` step instead of waiting for a person. It gets the prompt as one JSON line on stdin and in `KIRBY_CSMS_ACTION_*` variables. A nonzero exit fails the step. An empty `KIRBY_CSMS_ACTION_CALL` signals a confirmation step. Exit 0 confirms it. Needs `--script`. See [Manual actions](scenarios.md#manual-actions) |
 | `--fail-fast` | | off | Stop a suite after the first failed script; the rest are reported as SKIP. Needs `--script` |
 | `--filter <GLOB>` | | none | Run only scripts whose `name` matches the glob (`*` any run of characters, `?` one character); repeatable, any match selects. Needs `--script` |
 | `--skip <GLOB>` | | none | Leave out scripts whose `name` matches the glob, repeatable; applied after `--filter`. Needs `--script` |
@@ -833,7 +837,7 @@ The token:
 | `forget <ID>` | | `DELETE /v1/stations/{id}` |
 | `call <ID> <ACTION>` | `--payload <JSON>` or `--payload-file <FILE>` (`-` is stdin); `--timeout-ms <MS>` (1 to 86400000) | `POST /v1/stations/{id}/calls` |
 | `bulk <PATTERN> <ACTION>` | `--payload`, `--payload-file`, `--timeout-ms` as for `call`; `--only-protocol <NAME>` | `POST /v1/calls` |
-| `history <ID>` | `--limit <COUNT>`, `--since <CURSOR>`, `--action <ACTION>`, `--kind <call\|result\|error>`, `--direction <in\|out>` | `GET /v1/stations/{id}/history` |
+| `history <ID>` | `--limit <COUNT>`, `--since <CURSOR>`, `--action <ACTION>`, `--kind <call\|result\|error\|send\|result_error>`, `--direction <in\|out>` | `GET /v1/stations/{id}/history` |
 | `transactions` | `--station <ID>`, `--state <active\|stopped>`, `--since <TIME>` (RFC 3339), `--limit <COUNT>` (0 to 10000) | `GET /v1/transactions` |
 | `rules list` | `--station <ID>` | `GET /v1/rules`, `GET /v1/stations/{id}/rules` |
 | `rules show <ACTION>` | `--station <ID>` (required) | `GET /v1/stations/{id}/rules/{action}` |

@@ -2,7 +2,7 @@
 
 Use `kirby-ocpp` and `kirby-csms` as test runners in a pipeline: the exit code gates the job, JUnit XML feeds the test report, and the JSON report keeps the evidence. This page has ready workflows for GitHub Actions and GitLab CI, the exit-code and timeout rules, and a guide to reading failures.
 
-Contents: [Overview](#overview) · [GitHub Actions](#github-actions) · [Check your own central system](#check-your-own-central-system) · [Station checks](#station-checks) · [Conformance job](#conformance-job) · [GitLab CI](#gitlab-ci) · [Exit codes and timeouts](#exit-codes-and-timeouts) · [Reports](#reports) · [Read a failure](#read-a-failure) · [Avoid flaky runs](#avoid-flaky-runs) · [Related pages](#related-pages)
+Contents: [Overview](#overview) · [Four checks on loopback](#four-checks-on-loopback) · [GitHub Actions](#github-actions) · [Check your own central system](#check-your-own-central-system) · [Station checks](#station-checks) · [Conformance job](#conformance-job) · [GitLab CI](#gitlab-ci) · [Exit codes and timeouts](#exit-codes-and-timeouts) · [Reports](#reports) · [Read a failure](#read-a-failure) · [Avoid flaky runs](#avoid-flaky-runs) · [Related pages](#related-pages)
 
 ## Overview
 
@@ -11,9 +11,61 @@ Contents: [Overview](#overview) · [GitHub Actions](#github-actions) · [Check y
 | A central system (CSMS) | `kirby-ocpp suite` (or `run`) against it | [GitHub Actions](#github-actions), [Check your own central system](#check-your-own-central-system) |
 | Charge point firmware | `kirby-csms --script` and let the firmware connect | [Script the central system](cookbook.md#script-the-central-system), [Station checks](#station-checks) |
 
-The workflows below use `kirby-csms` as the system under test, so they run as they are. To test your own CSMS, replace the "Start the central system" step with the start of yours and point `--url` at it. A CSMS on a network host needs no start step: put its URL in `--url` and add `--id`, the `--tls-*` flags or Basic Auth credentials in the URL as needed ([Security](security.md)).
+The examples run both tools locally. To test your own central system, start it first and point `--url` at it. Set `--id` and the [connection options](security.md) it requires.
 
 Install with `npm install -g kirby-ocpp kirby-csms`, `cargo install kirby-ocpp kirby-csms` or a release archive ([all channels](distribution.md)).
+
+## Four checks on loopback
+
+Use a checkout with both tools and its matching [checks](../conformance/). The [smoke test](../conformance/smoke.sh) starts both processes on local ports, runs four OCPP 2.0.1 cases and stops them. It needs no credentials or charging hardware. Run it from the repository root with Rust and a POSIX shell.
+
+```bash
+cargo build --locked -p kirby-ocpp -p kirby-csms
+PATH="$PWD/target/debug:$PATH" sh conformance/smoke.sh target/ci-smoke
+```
+
+Look for `2/2 scenarios passed` and `2/2 scripts passed`. The first pair checks boot and a refused token on the central system. The second pair reads and writes station variables. A failure on either side exits nonzero. The directory you pass to the script receives `csms.json`, `station.json`, a JUnit `.xml` file and a Markdown `.md` summary for each side, plus the process logs.
+
+### Docker
+
+On Linux, build the binaries above on Ubuntu 24.04 or a compatible system. This command runs them in a container with only loopback networking. The binaries and checks are read-only. The results belong to the user who runs Docker.
+
+```bash
+mkdir -p target/ci-smoke
+docker run --rm --network none --user "$(id -u):$(id -g)" \
+  -v "$PWD/target/debug/kirby-csms:/usr/local/bin/kirby-csms:ro" \
+  -v "$PWD/target/debug/kirby-ocpp:/usr/local/bin/kirby-ocpp:ro" \
+  -v "$PWD/conformance:/checks:ro" -v "$PWD/target/ci-smoke:/reports" \
+  --entrypoint /bin/sh ubuntu:24.04 /checks/smoke.sh /reports
+```
+
+With a matching [image built from source](distribution.md#build-the-image-from-source), omit the two binary mounts and replace `ubuntu:24.04` with `kirby-ocpp:dev`.
+
+### GitHub Actions smoke test
+
+This workflow runs from a checkout of this repository. Save it as `.github/workflows/ocpp-smoke.yml` in a fork or add the job to a workflow that builds both tools. The Linux job of [the Rust workflow](../.github/workflows/rust.yml) already runs the same command after the tests.
+
+```yaml
+name: OCPP smoke test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo build --locked -p kirby-ocpp -p kirby-csms
+      - run: PATH="$PWD/target/debug:$PATH" sh conformance/smoke.sh target/ci-smoke
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ocpp-checks
+          path: target/ci-smoke/
+```
+
+For a failure, open the annotation on the step or download `ocpp-checks` and [read the JSON](#read-a-failure). Passing these cases checks the setup. It does not certify a product.
 
 ## GitHub Actions
 
@@ -122,17 +174,17 @@ The [CSMS checks](scenarios.md#csms-checks) test the answers of your central sys
 
 ```bash
 kirby-ocpp --url "$CSMS_URL" --id CP-CHECK --protocol ocpp2.0.1 --no-tui \
-  suite conformance/csms/v201 --skip-tag variant --var valid_token="$VALID_TOKEN" --var blocked_token="$BLOCKED_TOKEN" \
+  suite conformance/csms/v201 --skip-tag variant --skip-tag configured --var valid_token="$VALID_TOKEN" --var blocked_token="$BLOCKED_TOKEN" \
   --var expired_token="$EXPIRED_TOKEN" --var invalid_token="$INVALID_TOKEN" \
   --junit csms-checks.xml --github-annotations
 ```
 
-- The command runs only the files directly in `conformance/csms/v201`. Use `v21` for an OCPP 2.1 station and `v16` for OCPP 1.6; the variables of each set are in [CSMS checks](scenarios.md#csms-checks).
+- The command runs only the files directly in `conformance/csms/v201`. Use `v21` for an OCPP 2.1 station and `v16` for OCPP 1.6; the variables of each set are in [CSMS checks](scenarios.md#csms-checks). Use `--skip-tag configured` to omit checks that require [specific CSMS responses](scenarios.md#csms-checks). On 2.1 add `--timeout 180` for `TC_E_107_CSMS` and `manual/TC_E_108_CSMS`. Both run a two-minute transaction.
 - `manual/` waits for an operator at the central system. In CI, pass `--on-manual-action` with a command that makes the central system send each call through its API (it gets the call and an example payload); see [Unattended manual actions](scenarios.md#unattended-manual-actions):
 
 ```bash
 kirby-ocpp --url "$CSMS_URL" --id CP-CHECK --protocol ocpp2.0.1 --no-tui \
-  suite conformance/csms/v201/manual --skip-tag variant --var valid_token="$VALID_TOKEN" \
+  suite conformance/csms/v201/manual --skip-tag variant --skip-tag configured --var valid_token="$VALID_TOKEN" \
   --on-manual-action ./ci/send-to-csms.sh --junit csms-manual.xml --github-annotations
 ```
 - `registration/` needs a central system set up to answer the first boot of the station `Pending`; run it in its own step with its own `--id`.
@@ -145,21 +197,15 @@ The [station checks](scenarios.md#station-checks) test a charging station agains
   station-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      KIRBY_VERSION: 0.10.0       # the release whose checks and binaries run
     steps:
       - uses: actions/checkout@v7
         with:
           repository: archhaze24/kirby-ocpp
-          ref: v${{ env.KIRBY_VERSION }}
-          sparse-checkout: conformance/station
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-
-      - name: Install kirby-ocpp and kirby-csms
-        run: npm install -g kirby-ocpp@$KIRBY_VERSION kirby-csms@$KIRBY_VERSION
+          ref: dev-0.10
+      - name: Build the tools for these checks
+        run: |
+          cargo build --locked -p kirby-ocpp -p kirby-csms
+          echo "$PWD/target/debug" >> "$GITHUB_PATH"
 
       - name: Run the station checks
         run: |
@@ -199,7 +245,7 @@ The [station checks](scenarios.md#station-checks) test a charging station agains
             station.log
 ```
 
-- Check out the tag of the release you install: the checks and the script engine that runs them change together.
+- This job builds the development branch. For repeatable runs, pin `ref` to a commit that includes the checks. If you install released binaries, use the matching tag for the checkout.
 - A real station has to reach the runner: use a self-hosted runner on the station's network and `--listen 0.0.0.0:9000`. Start or restart the station right after the `listening on` line: the first check needs a BootNotification that this `kirby-csms` received and waits 30 s for it. For a slower boot, [increase the first step's timeout](scenarios.md#run-the-station-checks) as well as `--timeout`.
 - `--skip-tag variant` leaves out checks that need a [different station setup](scenarios.md#check-prerequisites). Run each group separately with its station options.
 - `--timeout 300` leaves room for the checks that reset the station. Pick checks for the station with `--filter` and `--skip` ([Select checks](scenarios.md#select-checks)) and set the variables it needs with `--var` ([Run the station checks](scenarios.md#run-the-station-checks)).
@@ -385,12 +431,13 @@ A fleet run with `--report out.json` writes one file per station (`out.CP-1.json
 
 ## Read a failure
 
-1. **Console.** A failed scenario prints `FAIL name: step N step-name: reason` (N counts the steps from 1); the suite summary then names every failed scenario.
-2. **JSON report.** The evidence. The fields to read (full list: [report fields](scenarios.md#json---report)):
+1. The console and GitHub annotation name the failed step, counted from 1. When the check compares a reply, the message includes the expected value and what arrived. Part 6 checks include the requirements for the case or its use case if no requirement is listed.
+2. Read the [JSON report](scenarios.md#json---report). A suite puts each completed run in `scenarios[].report`.
 
    | Field | Meaning |
    | --- | --- |
    | `status` | Of the run, a scenario or a step: `passed`, `failed`, `error` (the station never booted, or the run was cut short; the entry has an `error` text instead of `report`) or `skipped` |
+   | `test_case.id`, `test_case.requirements`, `test_case.use_cases` | Part 6 case ID and the requirement and use case IDs the index lists for it. They apply to the case as a whole. |
    | `steps[].reason` | The failure message, for example `authorize: expected status Blocked, got Accepted` |
    | `steps[].label`, `action`, `index` | Which step; the label is stable across runs |
    | `steps[].params` | The step's resolved parameters, secrets redacted |
@@ -402,8 +449,9 @@ Print every failed step of a suite report:
 
 ```bash
 jq -r '.scenarios[] | select(.status != "passed") | .name as $n
-  | (.report.steps // [])[] | select(.status == "failed")
-  | "\($n): step \(.index) \(.label): \(.reason)"' suite.json
+  | .report as $r | ($r.steps // [])[] | select(.status == "failed")
+  | [$n, ($r.test_case.requirements // [] | join(", ")), (.index + 1), .label,
+     .reason, (.expected | tojson), .actual] | @tsv' suite.json
 ```
 
 For a scenario with `status` `error`, print its `error` text instead:
@@ -412,7 +460,7 @@ For a scenario with `status` `error`, print its `error` text instead:
 jq -r '.scenarios[] | select(.status=="error") | "\(.name): \(.error)"' suite.json
 ```
 
-The JUnit file holds the same data: a failed case has a `<failure>` with the reason and `action:`, `params:`, `expected:` and `actual:` lines, and a station that never booted is one errored `setup` case.
+In JUnit, look for the suite properties `test_case`, `use_cases` and `requirements`. The `<failure>` text includes the case reference and the available evidence. A station that never booted produces a `setup` error.
 
 ### Look at a run in the browser
 

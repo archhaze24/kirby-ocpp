@@ -53,9 +53,11 @@ With `--json` the second line is the event `{"type":"web_ui","url":"http://127.0
 | Station header | Connection and registration, the CSMS URL, and one-click actions: Connect or Disconnect (one button that follows the connection), Reconnect, Boot and Heartbeat |
 | Connector or EVSE cards | See below |
 | Station details | Under the cards of a 2.x station, only for what it reports: the network profiles once the CSMS wrote one (slot in use, priority, URL, security profile and identity of each slot; never a password), the installed certificates with the pending certificate requests and the security events waiting for the CSMS, the DER controls with the alarm in force, the open event streams, the payments (open card payments, web payments, settlements waiting, the last receipt URL) and the battery swap state (batteries in the slots, the swap in progress). A 1.6 station, and a 2.x station without any of these, shows no such section |
-| Step runner | Every step of the station's protocol ([1.6](scenarios.md#actions), [2.x](scenarios.md#ocpp-201-scenarios)) from a form or as raw JSON. The search box filters the list; the arrow keys pick a step and Enter moves to its form (on narrow screens one select replaces the list). A new form starts on the first free connector or EVSE. The report of each step (status, message, duration, failure evidence, what a passed step answered, such as the URL of `web_payment_url`) shows beside the form, newest first; `Details` shows the step as sent and the whole API answer. `expect_call`, `expect_reply`, `manual_action` and `repeat` are not offered: they need a scenario |
-| Log | Frames and log lines live, with `In`/`Out` direction tags, a CALL beside its answer, filters (text, kind, direction), pause and a copy button; log lines and notes share one quiet style. The page resumes from the last event id when the stream drops and reads the log again after a `resync` |
+| Step runner | Every step of the station's protocol ([1.6](scenarios.md#actions), [2.x](scenarios.md#ocpp-201-scenarios)) from a form or as raw JSON. The search box filters the list; the arrow keys pick a step and Enter moves to its form (on narrow screens one select replaces the list). A new form selects an EVSE that fits the action. For example, a transaction limit needs an active transaction. Live updates preserve your edits. The report of each step (status, message, duration, failure evidence, what a passed step answered, such as the URL of `web_payment_url`) shows beside the form, newest first; `Details` shows the step as sent and the whole API answer. `expect_call`, `expect_reply`, `manual_action`, `set_time` and `repeat` are not offered: they need a scenario |
+| Log | See frames received from the CSMS (`In`) or sent to it (`Out`), log lines and notes. Filter by text, kind or direction. Pause the list, open a CALL beside its answer or copy the payload. On OCPP 2.1, SEND has no answer. CALLRESULTERROR links to the rejected result. The page resumes at the last event ID after a disconnect. If events are missing, it reloads the [log](#log-and-events). |
 | State | The `state` object as a folding tree, with a copy button |
+
+The same frame is `Out` in the sender's log and `In` in the receiver's log. If a result is missing, check the [recording](emulator.md#recording-and-replay) saved with `--record FILE` or the file you chose with `--log-file` for an earlier result with the same message ID in the other direction. Once an event leaves the log, you can only recover it from a saved copy.
 
 Connector or EVSE cards:
 
@@ -64,7 +66,9 @@ Connector or EVSE cards:
 - **Power:** a 2.x transaction shows its power while it draws or gives back energy (a 2.1 transaction always, with its operation mode); negative, with `Discharging to the grid`, while a V2X EV gives energy back.
 - **Quick actions,** grouped by task: Plug in or Unplug (one button that follows the cable), a token with Present token, Stop transaction, Meter sample with the energy to add, and under "Status and faults" a status, a fault and Clear fault.
 - On OCPP 2.x, **Refuse power** and **Accept power** change the EV's readiness. With `--detachable-cable`, the card shows the socket state and offers **Insert loose plug** or **Remove cable** as appropriate.
-- Every action is one scenario step. A button that cannot work now is off, and its tooltip says why. The result of each action shows in a dismissible toast unless the Results list is on screen; a passed one goes away by itself.
+- On 2.x, the card shows the token waiting for an EV, the connection deadline if set and the remote start ID if the CSMS started the session. With `AuthCtrlr.MasterPassGroupId` configured and a transaction running, choose how to present the token. **Present token** stops all transactions if the CSMS recognizes a master pass. **Use as master pass** gives you 60 seconds to select one transaction, **Stop all** or **Cancel**.
+- On 2.1, **Power on** restarts the simulated station after a `power_off` step. A disconnected station that still has power can reconnect without a restart. The EVSE card shows the limits in force, the limit reached, cost and tariff when available.
+- Each action runs a scenario step. While it runs, the other actions on that station are disabled. Hover over a disabled button to see why. The result of each action shows in a dismissible toast unless the Results list is on screen; a passed one goes away by itself.
 
 Light and dark theme, and a layout down to phone width.
 
@@ -179,6 +183,8 @@ A station object has these keys:
 
 On OCPP 2.x each EVSE has an `ev_ready` boolean. Its connector reports `ev_connected` for the EV end and `socket_cable` for the station end. The latter is `null` for an attached cable or one of `empty`, `unlocked`, `locked`, `loose` and `lock_failed` for a socket. A plug in the socket can keep the connector occupied after the EV disconnects.
 
+`pending_authorization` is `null` or an object with `id_token`, nullable `remote_start_id` and nullable `expires_at`. The deadline applies while the station waits for the EV to connect. `last_transaction` is `null` or an object with `transaction_id`, nullable `total_cost` and nullable `cost_currency`. The station keeps this result in memory until the next transaction on that EVSE. A running estimate never counts as a final price.
+
 ## Steps
 
 `POST /v1/stations/{id}/steps` takes one scenario step ([1.6 actions](scenarios.md#actions), [2.x actions](scenarios.md#ocpp-201-scenarios)) as a JSON object. The keys are those of a TOML step in the station's protocol, and the same parser checks it:
@@ -210,7 +216,7 @@ A client that closes its connection before the answer ends the step the same way
 **Rules.**
 
 - One step runs at a time per station; a second request meanwhile gets `409` `station_busy`. Different stations of a fleet run steps in parallel.
-- Steps that only make sense inside a scenario get `400` `unsupported_step`: `expect_call`, `expect_reply`, `manual_action` and `repeat`.
+- Steps that only make sense inside a scenario get `400` `unsupported_step`: `expect_call`, `expect_reply`, `manual_action`, `set_time`, `check_subprotocol` and `repeat`.
 - `reply` passes as soon as the reply is armed, and the reply stays armed until it has answered `times` CSMS CALLs. A scenario with `reply` steps that ends in the terminal UI disarms it too. `must_fire` needs a scenario (`400`).
 - `${...}` variables are not available (`400`); put the value into the step.
 
@@ -266,7 +272,7 @@ Every event of every station goes into one memory ring (1024 events, 8 MiB of te
 | Status | `code` | When |
 | --- | --- | --- |
 | 400 | `bad_request` | Body that is not a JSON object, an invalid step (the scenario parser's message), JSON `null` in a step, `${...}`, `must_fire` on `reply`, a bad `timeout_ms`, `limit` or `since`, a missing or unknown `protocol` of `/v1/steps`, an unknown or repeated query parameter |
-| 400 | `unsupported_step` | `expect_call`, `expect_reply`, `manual_action`, `repeat` |
+| 400 | `unsupported_step` | `expect_call`, `expect_reply`, `manual_action`, `set_time`, `check_subprotocol`, `repeat` |
 | 401 | `unauthorized` | Token set and missing or wrong |
 | 403 | `forbidden` | Browser request or non-loopback `Host` without a token |
 | 404 | `unknown_station` | No station with this id |

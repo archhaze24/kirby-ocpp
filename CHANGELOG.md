@@ -28,9 +28,25 @@ tag as the GitHub release notes.
 - CSMS scripts: `after` naming a `wait_call` or `manual_action` step counts from when the CALL it took arrived, not from when that step started, so a check of what follows a BootNotification works even when the station reboots in a few milliseconds.
 - CSMS scripts: the new step `set_time` sets a variable to a date-time, the central system's clock or a given time (such as one captured from the station) plus `offset_s` seconds, for fields like `expiryDateTime`, `startSchedule` and `validTo`.
 - `kirby-csms --on-manual-action COMMAND` carries out `manual_action` steps without a person: the command gets the prompt as a JSON line on stdin and in `KIRBY_CSMS_ACTION_*` variables, and a non-zero exit fails the step. Against `kirby-ocpp`, `kirby-ocpp ctl step` runs the step's `example`.
-- [Station checks](docs/scenarios.md#station-checks) run `kirby-csms` scripts against a charging station. The [coverage table](docs/station-coverage.md) maps the OCPP 2.0.1 and 2.1 Part 6 cases to scripts. The 1.6J scripts use `station-<topic>` names. The checks include offline transactions, reservations, signed readings and 22 OCPP 2.1 payment cases.
+- [Station checks](docs/scenarios.md#station-checks) run `kirby-csms` scripts against a charging station. The [coverage table](docs/station-coverage.md) maps the OCPP 2.0.1 and 2.1 Part 6 cases to scripts. The 1.6J scripts use `station-<topic>` names. The checks include offline transactions, reservations, signed readings and 24 OCPP 2.1 payment cases.
 - CSMS scripts can hold one station offline with `disconnect`. Use `reconnect` to release it or `call` with `on_reconnect = true` to send a command before queued events arrive. A `manual_action` with `confirm = true` waits for Enter or a successful hook when the station sends no immediate message.
 - The OCPP 2.x emulator can simulate a Type 2 socket and a lock failure (`--detachable-cable`), reset an individual EVSE (`--evse-reset`), refuse power at the EV (`ev_ready`) and sign meter readings. Use `--station-profile basic` to check stations with fewer reporting, reservation and charging options.
+- OCPP 2.x can stop a selected transaction or all running transactions with a master pass. The terminal and web UIs show which EVSE is waiting for an EV after authorization.
+- OCPP 2.1 adds `power_off`, `power_on` and `set_transaction_limit` to scenarios and the control API. The emulator supports `SmartChargingCtrlr.MaxExternalConstraintsId`. Station checks cover interruptions, driver limits and external charging limits.
+- Scenario and script comparisons accept RFC 3339 timestamps. The CSMS checks cover running costs, final costs and driver tariffs when the server has [pricing configured](docs/scenarios.md#csms-checks).
+- The OCPP 2.x emulator shows the final cost on the idle EVSE. Use `wait_for` with `tx_cost` to check a running or final amount by transaction ID. OCPP 2.1 checks also cover payments through a stand-alone kiosk simulator.
+- The [certificate checks](docs/security.md) verify root replacement, V2G chain listings and protection of a new station certificate. OCPP 2.1 can also test installation of an OEM root.
+- [Cold start checks](docs/scenarios.md#run-a-cold-start-check) test `Pending` and `Rejected` boot responses. The station checks also cover reservations, occupied connectors and status changes during short and long outages.
+- A scenario can use `expect_reply` with `for_last_call = true` to check the reply to a particular CALL in either direction. CSMS scripts can use `mark_reply = true` to require subsequent messages on the same connection after that response.
+- [Security checks](docs/security.md#security-checks) for both sides of OCPP 1.6J, 2.0.1 and 2.1. Scripts can require an authenticated boot on the current connection, verify a certificate request and check which certificate the station presents after renewal. OCPP 2.1 CSMS checks also cover prepaid balances and transaction limits.
+- The new `--bootstrap-basic-auth` option lets an OCPP 2.x station accept a password change on loopback without storing credentials on disk. The CSMS script step `rotate_basic_password` checks that the station reconnects with its new password.
+- A [CI smoke test](docs/ci.md#four-checks-on-loopback) runs both binaries. JSON, JUnit and GitHub annotations include case and requirement IDs for recognized checks. Failures show the expected and actual values when available.
+- On OCPP 2.x, the station exposes the three `RetryBackOff` settings. `TC_B_57_CS` checks reconnect timing after both a successful connection and a temporary refusal. The [network profile checks](docs/scenarios.md#checking-a-network-profile-change) verify the connection path and active slot after a reset.
+- Check WebSocket version negotiation with `TC_B_58_CSMS` on OCPP 2.x. The new `check_inventory` script step follows every report part, compares custom reports with the full inventory, checks required Core and Security variables and verifies saved network profiles on 2.1. The `$integer` matcher compares integer values sent as text.
+- The `basic` profile limits `GetVariables` to four items. Use `batch` on a scenario `manual_action` to check how the CSMS splits a larger request.
+- `set_time` works in scenarios and scripts. The new CSMS checks cover reservation expiry on OCPP 2.x and transaction resumption and profile restoration after a simulated power loss or `ImmediateAndResume` on 2.1.
+- The emulator terminal UI keeps the focused pane visible in short windows. Search the device model by `Component.Variable` and check for a cable lock failure after authorization or payment.
+- Browse the latest OCPP 2.x device report in the CSMS terminal UI with `v`, in the web UI or through [the API](docs/api.md#device-report). Both UIs identify inferred stops and let you send a replacement result for a CALL. Focus Details and press `o` to scroll through every connector, even after the station disconnects.
 - `kirby-ocpp-core`: `scenario::match_json` and `scenario::validate_match` expose the match engine of scenarios, and `suite_report` holds the suite report, selection and CI summary helpers of `kirby-ocpp suite`.
 - CSMS checks for clock-aligned meter values in the 2.0.1 and 2.1 sets: `TC_J_01_CSMS` (without a transaction), `TC_J_02_CSMS` (during a transaction) and `TC_J_03_CSMS` (clock-aligned samples in the `Ended` event).
 - Operator CSMS checks `TC_E_29_CSMS`, `TC_E_31_CSMS` and `TC_E_33_CSMS` (GetTransactionStatus after the station was offline, with messages in the queue) in the 2.0.1 and 2.1 sets.
@@ -43,15 +59,19 @@ tag as the GitHub release notes.
 
 ### Changed
 
+- The emulator rejects new OCPP 2.x Basic passwords outside the allowed character set or length. It keeps existing saved passwords. A TLS upgrade now requires a valid CSMS root when the profile enters the priority list.
 - The 2.x station checks for invalid, expired or blocked tokens now send the rejection for the card ID you specify. For example, use `--var blocked_id_token=04AB09CD` to test a physical card.
+- The emulator can open a WebSocket connection to a literal IPv6 address. Script and scenario matchers accept equivalent JSON numbers, including `10` and `10.0` in charging profiles.
 - CSMS scripts: an object in `payload_contains` or `expect_payload` whose keys all start with `$` is now a set of match operators, and an unknown `$` operator is a load error. A script that compared payload keys starting with `$` literally needs the keys changed.
 - `kirby-csms --var` keeps a variable text when its `[vars]` default is a string (`--var interval=1` gives `"1"`), so a number can set an OCPP string field such as `attributeValue`. Before, the number replaced the string and broke the schema. A `manual_action` prompt follows `--json` and reaches the log file.
 - The `unknown_station` error of the `kirby-csms` HTTP API names the station (`unknown station CP-9`).
+- The CSMS action catalog includes the minimum value for integer fields. Both forms accept negative `AFRRSignal` values.
 - `kirby-csms --listen` and `--api-listen` answer a port alone (`--listen 9000`) or a host name (`localhost:9000`) with an example address instead of "invalid socket address syntax".
 - `kirby-ocpp-core`: `config_file::render_blocks_with_protocol` and `render_json_with_protocol` take `Option<&str>`; `None` leaves the top-level `protocol` out (`null` in JSON).
 
 ### Fixed
 
+- Both web logs and the CSMS history filter now match replies to the correct CALL when a station and the CSMS use the same message ID or a station reuses an ID after reconnecting. On OCPP 2.1, the logs link CALLRESULTERROR to the rejected result and no longer expect a reply to SEND. `kirby-csms ctl history` and `ctl export history` accept `--kind send` and `--kind result_error`.
 - A CSMS script redacts sensitive fields in the failure message and report when a CALLRESULT lacks the expected status.
 - OCPP 2.x preserves intermediate meter readings in the final transaction event after a power loss. Changing the list of measurands during a transaction starts or stops sampling even if the interval stays the same.
 - OCPP 2.1 confirms the transaction limit from a web payment even when the CSMS returns the same limit.
