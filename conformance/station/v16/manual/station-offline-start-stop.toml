@@ -1,0 +1,182 @@
+name = "station-offline-start-stop"
+ocpp_version = "1.6"
+description = "The station replays a transaction started and stopped while offline"
+tags = ["station-check", "ocpp1.6", "manual", "offline"]
+check_schemas = true
+
+# Use an available connector and a dedicated idTag outside the local list.
+# Keep other connectors idle so the one StartTransaction reply goes to this session.
+# Use a station that reconnects automatically. Leave the EV connected until replay finishes.
+[vars]
+station = "CP-1"
+connector = 1
+id_tag = "CP16A010"
+transaction_id = 161610
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "read LocalPreAuthorize"
+action = "call"
+station = "${station}"
+call = "GetConfiguration"
+payload = { key = ["LocalPreAuthorize"] }
+expect_payload = { configurationKey = [{ key = "LocalPreAuthorize", readonly = false, value = { "$type" = "string" } }] }
+capture = { pre_authorize = "/configurationKey/0/value" }
+
+[[steps]]
+name = "set LocalPreAuthorize to false"
+action = "call"
+station = "${station}"
+call = "ChangeConfiguration"
+payload = { key = "LocalPreAuthorize", value = "false" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "read LocalAuthorizeOffline"
+action = "call"
+station = "${station}"
+call = "GetConfiguration"
+payload = { key = ["LocalAuthorizeOffline"] }
+expect_payload = { configurationKey = [{ key = "LocalAuthorizeOffline", readonly = false, value = { "$type" = "string" } }] }
+capture = { authorize_offline = "/configurationKey/0/value" }
+
+[[steps]]
+name = "set LocalAuthorizeOffline to true"
+action = "call"
+station = "${station}"
+call = "ChangeConfiguration"
+payload = { key = "LocalAuthorizeOffline", value = "true" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "read AllowOfflineTxForUnknownId"
+action = "call"
+station = "${station}"
+call = "GetConfiguration"
+payload = { key = ["AllowOfflineTxForUnknownId"] }
+expect_payload = { configurationKey = [{ key = "AllowOfflineTxForUnknownId", readonly = false, value = { "$type" = "string" } }] }
+capture = { allow_unknown = "/configurationKey/0/value" }
+
+[[steps]]
+name = "set AllowOfflineTxForUnknownId to true"
+action = "call"
+station = "${station}"
+call = "ChangeConfiguration"
+payload = { key = "AllowOfflineTxForUnknownId", value = "true" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "connect the EV"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to connector ${connector}."
+call = "StatusNotification"
+payload_contains = { connectorId = "${connector}", status = "Preparing", errorCode = "NoError" }
+example = { action = "plug", connector = "${connector}" }
+
+[[steps]]
+name = "hold the station offline"
+action = "disconnect"
+station = "${station}"
+
+[[steps]]
+name = "start charging offline"
+action = "manual_action"
+station = "${station}"
+text = "Once the station is offline, present idTag ${id_tag} on connector ${connector}. Wait for charging to start."
+confirm = true
+example = { action = "start_tx", connector = "${connector}", id_tag = "${id_tag}" }
+
+[[steps]]
+name = "stop charging offline"
+action = "manual_action"
+station = "${station}"
+text = "Present idTag ${id_tag} again. Wait for charging to stop and leave the EV connected."
+confirm = true
+example = { action = "stop_tx", connector = "${connector}", id_tag = "${id_tag}", reason = "Local" }
+
+[[steps]]
+name = "assign the transaction ID"
+action = "inject_fault"
+station = "${station}"
+call = "StartTransaction"
+kind = "result"
+payload = { transactionId = "${transaction_id}", idTagInfo = { status = "Accepted" } }
+times = 1
+
+[[steps]]
+name = "allow the station to reconnect"
+action = "reconnect"
+station = "${station}"
+timeout_ms = 60000
+
+[[steps]]
+name = "the station replays the start"
+action = "wait_call"
+station = "${station}"
+call = "StartTransaction"
+after = "allow the station to reconnect"
+payload_contains = { connectorId = "${connector}", idTag = "${id_tag}", meterStart = { "$type" = "integer" }, timestamp = { "$datetime" = true } }
+capture = { meter_start = "/meterStart" }
+timeout_ms = 30000
+
+[[steps]]
+name = "the queued stop uses the assigned ID"
+action = "wait_call"
+station = "${station}"
+call = "StopTransaction"
+after = "the station replays the start"
+payload_contains = { transactionId = "${transaction_id}", reason = { "$or" = ["Local", { "$exists" = false }] }, meterStop = { "$gte" = "${meter_start}" }, timestamp = { "$datetime" = true } }
+timeout_ms = 30000
+
+[[cleanup]]
+name = "station available for cleanup"
+action = "wait_station"
+station = "${station}"
+booted = true
+timeout_ms = 60000
+
+[[cleanup]]
+name = "stop the test transaction if still active"
+action = "call"
+station = "${station}"
+call = "RemoteStopTransaction"
+payload = { transactionId = "${transaction_id}" }
+
+[[cleanup]]
+name = "restore LocalPreAuthorize"
+action = "call"
+station = "${station}"
+call = "ChangeConfiguration"
+payload = { key = "LocalPreAuthorize", value = "${pre_authorize}" }
+expect_status = "Accepted"
+
+[[cleanup]]
+name = "restore LocalAuthorizeOffline"
+action = "call"
+station = "${station}"
+call = "ChangeConfiguration"
+payload = { key = "LocalAuthorizeOffline", value = "${authorize_offline}" }
+expect_status = "Accepted"
+
+[[cleanup]]
+name = "restore AllowOfflineTxForUnknownId"
+action = "call"
+station = "${station}"
+call = "ChangeConfiguration"
+payload = { key = "AllowOfflineTxForUnknownId", value = "${allow_unknown}" }
+expect_status = "Accepted"
+
+[[cleanup]]
+name = "disconnect the EV"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from connector ${connector}."
+call = "StatusNotification"
+payload_contains = { connectorId = "${connector}", status = "Available", errorCode = "NoError" }
+example = { action = "unplug", connector = "${connector}" }

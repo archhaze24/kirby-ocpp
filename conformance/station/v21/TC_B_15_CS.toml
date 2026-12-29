@@ -1,0 +1,34 @@
+name = "TC_B_15_CS"
+ocpp_version = "2.1"
+description = "Get Base Report - Not Supported base report"
+tags = ["station-check", "ocpp2.1", "basic", "variant"]
+check_schemas = true
+
+# Use a station without the optional SummaryInventory report. Check for a matching
+# NotifyReport for 5 seconds after the request (B07.FR.02, B07.FR.05).
+[vars]
+station = "CP-1"
+request_id = 1501
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "summary inventory unsupported"
+action = "call"
+station = "${station}"
+call = "GetBaseReport"
+payload = { requestId = "${request_id}", reportBase = "SummaryInventory" }
+expect_payload = { status = "NotSupported", statusInfo = { "$or" = [{ "$exists" = false }, { reasonCode = "UnsupportedParam" }] } }
+
+[[steps]]
+name = "no summary report sent"
+action = "expect_no_call"
+station = "${station}"
+call = "NotifyReport"
+after = "summary inventory unsupported"
+payload_contains = { requestId = "${request_id}" }
+within_ms = 5000

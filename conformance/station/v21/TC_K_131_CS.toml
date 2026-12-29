@@ -1,0 +1,52 @@
+name = "TC_K_131_CS"
+ocpp_version = "2.1"
+description = "Set Charging Profile - LocalGeneration unsupported"
+tags = ["station-check", "ocpp2.1", "basic", "variant"]
+check_schemas = true
+
+# Use an unused profile_id on a station without LocalGeneration (K01.FR.120).
+# Read the station time for the startSchedule required by an Absolute profile (K01.FR.40).
+# The cleanup clears the profile if the station took it.
+[vars]
+station = "CP-1"
+profile_id = 1
+limit_6 = 6.0
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "LocalGeneration absent from supported purposes"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "SmartChargingCtrlr" }, variable = { name = "SupportedAdditionalPurposes" } }] }
+expect_payload = { getVariableResult = [{ "$or" = [{ attributeStatus = "UnknownVariable" }, { attributeStatus = "Accepted", attributeValue = { "$in" = ["", "PriorityCharging"] } }] }] }
+
+[[steps]]
+name = "station time read from a schedule in amperes"
+action = "call"
+station = "${station}"
+call = "GetCompositeSchedule"
+payload = { evseId = 0, duration = 60, chargingRateUnit = "A" }
+expect_payload = { status = "Accepted", schedule = { chargingRateUnit = "A", scheduleStart = { "$datetime" = true } } }
+capture = { now = "/schedule/scheduleStart" }
+
+[[steps]]
+name = "LocalGeneration profile rejected"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = 0, chargingProfile = { id = "${profile_id}", stackLevel = 0, chargingProfilePurpose = "LocalGeneration", chargingProfileKind = "Absolute", chargingSchedule = [{ id = 1, startSchedule = "${now}", chargingRateUnit = "A", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}" }] }] } }
+expect_payload = { status = "Rejected", statusInfo = { "$or" = [{ "$exists" = false }, { reasonCode = "UnsupportedPurpose" }] } }
+
+[[cleanup]]
+name = "profile cleared if it exists"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }

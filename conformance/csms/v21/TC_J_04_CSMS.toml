@@ -1,0 +1,105 @@
+name = "TC_J_04_CSMS"
+ocpp_version = "2.1"
+description = "Clock-aligned Meter Values - Signed"
+tags = ["csms-check", "ocpp2.1"]
+
+# Use an ISO14443 token the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+[[steps]]
+name = "sign the transaction boundary readings"
+action = "set_variable"
+component = "SampledDataCtrlr"
+variable = "SignReadings"
+value = "true"
+
+[[steps]]
+name = "sign clock samples"
+action = "set_variable"
+component = "AlignedDataCtrlr"
+variable = "SignReadings"
+value = "true"
+
+[[steps]]
+name = "include the energy register in the final event"
+action = "set_variable"
+component = "AlignedDataCtrlr"
+variable = "TxEndedMeasurands"
+value = "Energy.Active.Import.Register"
+
+[[steps]]
+name = "collect a reading every second for the final event"
+action = "set_variable"
+component = "AlignedDataCtrlr"
+variable = "TxEndedInterval"
+value = "1"
+
+[[steps]]
+name = "plug in the cable"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "present the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "the CSMS accepts the token in AuthorizeResponse"
+action = "expect_reply"
+call = "Authorize"
+request = { idToken = { idToken = "${valid_token}", type = "ISO14443" } }
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "the CSMS answers the update when charging starts"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Updated", triggerReason = "ChargingStateChanged", transactionInfo = { chargingState = "Charging" } }
+
+[[steps]]
+name = "charge for three sampling intervals"
+action = "sleep"
+ms = 3000
+
+[[steps]]
+name = "unplug the cable"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "the CSMS answers the Ended event with signed Sample.Clock and Transaction.End readings"
+action = "expect_reply"
+call = "TransactionEvent"
+
+[steps.request]
+eventType = "Ended"
+transactionInfo = { stoppedReason = "EVDisconnected" }
+meterValue."$contains" = [
+  { sampledValue = [{ context = "Sample.Clock" }] },
+  { sampledValue = [{ context = "Sample.Clock" }] },
+  { sampledValue = [{ context = "Transaction.End" }] },
+]
+
+[steps.request.meterValue."$every"]
+timestamp = { "$datetime" = true }
+sampledValue."$size" = 1
+
+[steps.request.meterValue."$every".sampledValue."$every"]
+measurand = "Energy.Active.Import.Register"
+signedMeterValue.signedMeterData = { "$type" = "string", "$ne" = "" }
+signedMeterValue.encodingMethod = "SignedMeterJSON-v1"
+signedMeterValue.signingMethod = "ECDSA-secp256r1-SHA256"
+signedMeterValue.publicKey = { "$type" = "string", "$ne" = "" }
+
+[[steps]]
+name = "the transaction ended"
+action = "wait_for"
+condition = { kind = "tx_idle", evse = 1 }
+
+[[steps]]
+name = "no messages remain pending"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

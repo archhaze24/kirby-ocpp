@@ -1,0 +1,60 @@
+name = "station-reserve-cancel"
+ocpp_version = "1.6"
+description = "ReserveNow and CancelReservation change the connector status"
+tags = ["station-check", "ocpp1.6"]
+check_schemas = true
+
+# Use an idle, available connector with no reservation.
+# Use a fresh reservation ID on a station with reservation support and a synchronized clock.
+[vars]
+station = "CP-1"
+connector = 1
+id_tag = "RES16A001"
+reservation_id = 161601
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "set the reservation expiry ten minutes ahead"
+action = "set_time"
+var = "expires"
+offset_s = 600
+
+[[steps]]
+name = "reserve the connector"
+action = "call"
+station = "${station}"
+call = "ReserveNow"
+payload = { connectorId = "${connector}", idTag = "${id_tag}", reservationId = "${reservation_id}", expiryDate = "${expires}" }
+expect_status = "Accepted"
+capture = { reserved = "/status" }
+
+[[steps]]
+name = "the connector is reserved"
+action = "wait_call"
+station = "${station}"
+call = "StatusNotification"
+after = "reserve the connector"
+payload_contains = { connectorId = "${connector}", status = "Reserved", errorCode = "NoError" }
+timeout_ms = 15000
+
+[[cleanup]]
+name = "cancel the accepted reservation"
+action = "call"
+station = "${station}"
+call = "CancelReservation"
+payload = { reservationId = "${reservation_id}" }
+expect_status = "${reserved}"
+
+[[cleanup]]
+name = "the connector is available again"
+action = "wait_call"
+station = "${station}"
+call = "StatusNotification"
+after = "cancel the accepted reservation"
+payload_contains = { connectorId = "${connector}", status = "Available", errorCode = "NoError" }
+timeout_ms = 15000

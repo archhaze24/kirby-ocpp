@@ -1,0 +1,91 @@
+name = "TC_B_26_CSMS"
+ocpp_version = "2.1"
+description = "Reset EVSE - With Ongoing Transaction - OnIdle"
+tags = ["csms-check", "ocpp2.1", "manual", "evse-reset", "variant"]
+
+# Start the station with --evse-reset so EVSE.AllowReset is true on EVSE 1.
+# Set valid_token to an ISO14443 token the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+[[steps]]
+name = "keep the transaction open until the EV disconnects"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxStopPoint"
+value = "EVConnected"
+
+[[steps]]
+name = "connect the EV"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "the CSMS acknowledges the connection"
+action = "expect_reply"
+call = "StatusNotification"
+request = { evseId = 1, connectorId = 1, connectorStatus = "Occupied" }
+
+[[steps]]
+name = "present the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "the CSMS accepts the token"
+action = "expect_reply"
+call = "Authorize"
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "record the transaction on EVSE 1"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Started", evse = { id = 1 } }
+capture = { transaction_id = "/transactionInfo/transactionId" }
+
+[[steps]]
+name = "the CSMS acknowledges the start of charging"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Updated", triggerReason = "ChargingStateChanged", transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging" } }
+
+[[steps]]
+name = "the CSMS requests OnIdle for EVSE 1"
+action = "manual_action"
+text = "At the CSMS, request a reset of EVSE 1 at station ${station_id} with type OnIdle."
+call = "Reset"
+match = { type = "OnIdle", evseId = 1 }
+example = { type = "OnIdle", evseId = 1 }
+
+[[steps]]
+name = "stop charging with the same token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "the CSMS acknowledges the stop while the EV is still connected"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Updated", triggerReason = "StopAuthorized", transactionInfo = { transactionId = "${transaction_id}", chargingState = "EVConnected" }, idToken = { idToken = "${valid_token}", type = "ISO14443" } }
+timeout_ms = 10000
+
+[[steps]]
+name = "disconnect the EV"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "the CSMS acknowledges the end of the transaction on disconnect"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Ended", triggerReason = "EVCommunicationLost", transactionInfo = { transactionId = "${transaction_id}", chargingState = "Idle", stoppedReason = "EVDisconnected" } }
+timeout_ms = 10000
+
+[[steps]]
+name = "the CSMS has taken all transaction events"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

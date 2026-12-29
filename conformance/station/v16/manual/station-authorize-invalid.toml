@@ -1,0 +1,113 @@
+name = "station-authorize-invalid"
+ocpp_version = "1.6"
+description = "Invalid authorization prevents a transaction start"
+tags = ["station-check", "ocpp1.6", "manual"]
+check_schemas = true
+
+# Use an idle connector and a dedicated idTag outside the local list.
+# The station must ask the CSMS before starting a transaction. Keep other tags idle.
+[vars]
+station = "CP-1"
+connector = 1
+id_tag = "CP16A009"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "read LocalPreAuthorize"
+action = "call"
+station = "${station}"
+call = "GetConfiguration"
+payload = { key = ["LocalPreAuthorize"] }
+expect_payload = { configurationKey = [{ key = "LocalPreAuthorize", readonly = false, value = { "$type" = "string" } }] }
+capture = { pre_authorize = "/configurationKey/0/value" }
+
+[[steps]]
+name = "set LocalPreAuthorize to false"
+action = "call"
+station = "${station}"
+call = "ChangeConfiguration"
+payload = { key = "LocalPreAuthorize", value = "false" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "read AuthorizationCacheEnabled"
+action = "call"
+station = "${station}"
+call = "GetConfiguration"
+payload = { key = ["AuthorizationCacheEnabled"] }
+expect_payload = { configurationKey = [{ key = "AuthorizationCacheEnabled", readonly = false, value = { "$type" = "string" } }] }
+capture = { cache_enabled = "/configurationKey/0/value" }
+
+[[steps]]
+name = "set AuthorizationCacheEnabled to false"
+action = "call"
+station = "${station}"
+call = "ChangeConfiguration"
+payload = { key = "AuthorizationCacheEnabled", value = "false" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "connect the EV"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to connector ${connector}."
+call = "StatusNotification"
+payload_contains = { connectorId = "${connector}", status = "Preparing", errorCode = "NoError" }
+example = { action = "plug", connector = "${connector}" }
+
+[[steps]]
+name = "return Invalid for the next authorization"
+action = "inject_fault"
+station = "${station}"
+call = "Authorize"
+kind = "result"
+payload = { idTagInfo = { status = "Invalid" } }
+times = 1
+
+[[steps]]
+name = "present the tag for authorization"
+action = "manual_action"
+station = "${station}"
+text = "Present idTag ${id_tag} to start charging on connector ${connector}. Leave the EV connected."
+call = "Authorize"
+payload_contains = { idTag = "${id_tag}" }
+example = { action = "authorize", id_tag = "${id_tag}", expect = { status = "Invalid" } }
+
+[[steps]]
+name = "the refused tag does not start a transaction"
+action = "expect_no_call"
+station = "${station}"
+call = "StartTransaction"
+after = "present the tag for authorization"
+payload_contains = { connectorId = "${connector}", idTag = "${id_tag}" }
+within_ms = 3000
+
+[[cleanup]]
+name = "restore LocalPreAuthorize"
+action = "call"
+station = "${station}"
+call = "ChangeConfiguration"
+payload = { key = "LocalPreAuthorize", value = "${pre_authorize}" }
+expect_status = "Accepted"
+
+[[cleanup]]
+name = "restore AuthorizationCacheEnabled"
+action = "call"
+station = "${station}"
+call = "ChangeConfiguration"
+payload = { key = "AuthorizationCacheEnabled", value = "${cache_enabled}" }
+expect_status = "Accepted"
+
+[[cleanup]]
+name = "disconnect the EV"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from connector ${connector}."
+call = "StatusNotification"
+payload_contains = { connectorId = "${connector}", status = "Available", errorCode = "NoError" }
+example = { action = "unplug", connector = "${connector}" }

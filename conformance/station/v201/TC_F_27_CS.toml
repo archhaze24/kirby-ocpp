@@ -1,0 +1,23 @@
+name = "TC_F_27_CS"
+ocpp_version = "2.0.1"
+description = "Trigger message - NotImplemented"
+tags = ["station-check", "ocpp2.0.1", "basic", "variant"]
+check_schemas = true
+
+# Use a station that cannot trigger a signing request for a combined certificate (F06.FR.08).
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "combined certificate trigger unsupported"
+action = "call"
+station = "${station}"
+call = "TriggerMessage"
+payload = { requestedMessage = "SignCombinedCertificate" }
+expect_payload = { status = "NotImplemented" }

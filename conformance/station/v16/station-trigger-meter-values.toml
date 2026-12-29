@@ -1,0 +1,33 @@
+name = "station-trigger-meter-values"
+ocpp_version = "1.6"
+description = "TriggerMessage requests a meter reading for one connector"
+tags = ["station-check", "ocpp1.6"]
+check_schemas = true
+
+# Use an idle connector with a meter and at least one sampled measurand.
+[vars]
+station = "CP-1"
+connector = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "request a meter reading"
+action = "call"
+station = "${station}"
+call = "TriggerMessage"
+payload = { requestedMessage = "MeterValues", connectorId = "${connector}" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "the reading identifies the connector and trigger"
+action = "wait_call"
+station = "${station}"
+call = "MeterValues"
+after = "request a meter reading"
+payload_contains = { connectorId = "${connector}", transactionId = { "$exists" = false }, meterValue = { "$contains" = [{ sampledValue = { "$contains" = [{ context = "Trigger", value = { "$type" = "string" } }] } }] } }
+timeout_ms = 15000

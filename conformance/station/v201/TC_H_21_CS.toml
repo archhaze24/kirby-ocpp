@@ -95,7 +95,7 @@ payload_contains = { "$or" = [
 timeout_ms = 30000
 
 [[cleanup]]
-name = "reservation cancelled if it still exists"
+name = "reservation canceled if it still exists"
 action = "call"
 station = "${station}"
 call = "CancelReservation"

@@ -52,7 +52,7 @@ payload = { id = "${reservation_id}", expiryDateTime = "${reservation_expiry}", 
 expect_payload = { status = "Unavailable" }
 
 [[cleanup]]
-name = "reservation cancelled if it exists"
+name = "reservation canceled if it exists"
 action = "call"
 station = "${station}"
 call = "CancelReservation"

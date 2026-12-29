@@ -258,6 +258,12 @@ pub fn coverage_page(
                 (None, Some(reason)) => format!("Not checked: {reason}."),
                 (None, None) => "Not checked yet".to_owned(),
             };
+            // C_127 appears in both indexes, but its prerequisites exist only in 2.1.
+            let check = if case.id == "TC_C_127_CS" && !is_checked(case, "2.0.1") {
+                format!("{check}. OCPP 2.0.1 lacks SetDefaultTariff and NotifyWebPaymentStarted.")
+            } else {
+                check
+            };
             let only = if in_edition(case, "2.0.1") {
                 ""
             } else {

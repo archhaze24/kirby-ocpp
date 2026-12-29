@@ -1,0 +1,79 @@
+name = "TC_B_104_CS"
+ocpp_version = "2.1"
+description = "Reset ImmediateAndResume - Without ongoing transaction"
+tags = ["station-check", "ocpp2.1"]
+check_schemas = true
+
+# Use an idle station that supports transaction resumption (B13.FR.02). The check
+# restores TxResumptionTimeout and verifies one connector's status after the reboot.
+[vars]
+station = "CP-1"
+resumption_timeout = "999"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "read the transaction resumption timeout"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "TxCtrlr" }, variable = { name = "TxResumptionTimeout" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { previous_timeout = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "enable transaction resumption"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "TxCtrlr" }, variable = { name = "TxResumptionTimeout" }, attributeValue = "${resumption_timeout}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }
+
+[[steps]]
+name = "reset the idle station with resumption"
+action = "call"
+station = "${station}"
+call = "Reset"
+payload = { type = "ImmediateAndResume" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "station booted again"
+action = "wait_call"
+station = "${station}"
+call = "BootNotification"
+after = "reset the idle station with resumption"
+timeout_ms = 300000
+
+[[steps]]
+name = "connector reported available after reboot"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "station booted again"
+payload_contains = { "$or" = [
+  { connectorStatus = "Available", evseId = { "$gt" = 0 }, connectorId = { "$gt" = 0 } },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector" }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 60000
+
+[[steps]]
+name = "station reported the reboot security event"
+action = "wait_call"
+station = "${station}"
+call = "SecurityEventNotification"
+after = "station booted again"
+payload_contains = { type = { "$in" = ["StartupOfTheDevice", "ResetOrReboot"] } }
+timeout_ms = 60000
+
+[[cleanup]]
+name = "restore the transaction resumption timeout"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [{ component = { name = "TxCtrlr" }, variable = { name = "TxResumptionTimeout" }, attributeValue = "${previous_timeout}" }] }
+expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }

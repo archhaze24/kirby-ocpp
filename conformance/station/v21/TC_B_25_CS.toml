@@ -1,0 +1,42 @@
+name = "TC_B_25_CS"
+ocpp_version = "2.1"
+description = "Reset EVSE - Without ongoing transaction"
+tags = ["station-check", "ocpp2.1", "evse-reset", "variant"]
+check_schemas = true
+
+# Choose an idle EVSE that supports individual reset. The CSMS checks acceptance,
+# watches for a station reboot for 5 s and reads AllowReset where implemented.
+# It cannot observe the EVSE restart itself.
+[vars]
+station = "CP-1"
+evse_id = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "EVSE reset OnIdle"
+action = "call"
+station = "${station}"
+call = "Reset"
+payload = { type = "OnIdle", evseId = "${evse_id}" }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "no station boot during the EVSE reset"
+action = "expect_no_call"
+station = "${station}"
+call = "BootNotification"
+after = "EVSE reset OnIdle"
+within_ms = 5000
+
+[[steps]]
+name = "station reachable and individual reset enabled where reported"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "EVSE", evse = { id = "${evse_id}" } }, variable = { name = "AllowReset" } }] }
+expect_payload = { getVariableResult = [{ "$or" = [{ attributeStatus = "Accepted", attributeValue = "true" }, { attributeStatus = { "$in" = ["UnknownVariable", "UnknownComponent"] } }] }] }

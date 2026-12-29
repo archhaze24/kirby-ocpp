@@ -1,0 +1,46 @@
+name = "TC_K_12_CS"
+ocpp_version = "2.0.1"
+description = "Set Charging Profile - ChargerRateUnit Rejected"
+tags = ["station-check", "ocpp2.0.1", "basic", "variant"]
+check_schemas = true
+
+# Use an unused profile_id and a station that supports one rate unit (K01.FR.26).
+# For a station that supports only W, set unsupported_rate_unit to A and limit to 6.
+# The cleanup clears the profile if the station took it.
+[vars]
+station = "CP-1"
+evse_id = 1
+profile_id = 1201
+unsupported_rate_unit = "W"
+duration = 3600
+limit = 4140.0
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "station supports only the other rate unit"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "SmartChargingCtrlr" }, variable = { name = "RateUnit" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted", attributeValue = { "$in" = ["A", "W"], "$ne" = "${unsupported_rate_unit}" } }] }
+
+[[steps]]
+name = "profile in an unsupported rate unit rejected"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = "${evse_id}", chargingProfile = { id = "${profile_id}", stackLevel = 0, chargingProfilePurpose = "TxDefaultProfile", chargingProfileKind = "Relative", chargingSchedule = [{ id = 1, duration = "${duration}", chargingRateUnit = "${unsupported_rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit}" }] }] } }
+expect_payload = { status = "Rejected" }
+
+[[cleanup]]
+name = "profile cleared if it exists"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }

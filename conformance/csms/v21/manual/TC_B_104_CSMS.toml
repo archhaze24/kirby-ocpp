@@ -1,0 +1,42 @@
+name = "TC_B_104_CSMS"
+ocpp_version = "2.1"
+description = "Reset ImmediateAndResume - Without ongoing transaction"
+tags = ["csms-check", "ocpp2.1", "manual"]
+
+# The station reports the connector with StatusNotification. Consume the initial reply
+# so the last step checks the one after the reboot.
+[[steps]]
+name = "enable transaction resumption"
+action = "set_variable"
+component = "TxCtrlr"
+variable = "TxResumptionTimeout"
+value = "999"
+
+[[steps]]
+name = "the CSMS acknowledges the idle connector"
+action = "expect_reply"
+call = "StatusNotification"
+request = { evseId = 1, connectorId = 1, connectorStatus = "Available" }
+
+[[steps]]
+name = "the CSMS requests ImmediateAndResume for the whole station"
+action = "manual_action"
+text = "At the CSMS, request a reset of the entire station ${station_id} with type ImmediateAndResume."
+call = "Reset"
+match = { type = "ImmediateAndResume", evseId = { "$exists" = false } }
+example = { type = "ImmediateAndResume" }
+
+[[steps]]
+name = "the CSMS accepts the new boot"
+action = "expect_reply"
+call = "BootNotification"
+request = { reason = "RemoteReset" }
+match = { status = "Accepted" }
+timeout_ms = 15000
+
+[[steps]]
+name = "the CSMS acknowledges the available connector after the reboot"
+action = "expect_reply"
+call = "StatusNotification"
+request = { evseId = 1, connectorId = 1, connectorStatus = "Available" }
+timeout_ms = 10000

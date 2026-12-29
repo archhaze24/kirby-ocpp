@@ -1,0 +1,40 @@
+name = "station-configuration-errors"
+ocpp_version = "1.6"
+description = "ChangeConfiguration refuses a read-only key and an unknown key"
+tags = ["station-check", "ocpp1.6"]
+check_schemas = true
+
+# NumberOfConnectors must be read-only and Unknown16Key must be undefined.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "read the connector count"
+action = "call"
+station = "${station}"
+call = "GetConfiguration"
+payload = { key = ["NumberOfConnectors"] }
+expect_payload = { configurationKey = [{ key = "NumberOfConnectors", readonly = true, value = { "$type" = "string" } }] }
+capture = { connector_count = "/configurationKey/0/value" }
+
+[[steps]]
+name = "refuse a write to the connector count"
+action = "call"
+station = "${station}"
+call = "ChangeConfiguration"
+payload = { key = "NumberOfConnectors", value = "${connector_count}" }
+expect_status = "Rejected"
+
+[[steps]]
+name = "report an unsupported setting"
+action = "call"
+station = "${station}"
+call = "ChangeConfiguration"
+payload = { key = "Unknown16Key", value = "1" }
+expect_status = "NotSupported"

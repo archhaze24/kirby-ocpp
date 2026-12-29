@@ -1,0 +1,151 @@
+name = "station-meter-values"
+ocpp_version = "1.6"
+description = "Periodic energy readings identify the active transaction"
+tags = ["station-check", "ocpp1.6", "manual"]
+check_schemas = true
+
+# Use an available connector and a dedicated idTag outside the local list.
+# Keep other connectors idle so the one StartTransaction reply goes to this session.
+# Use a station with a meter that supports a two second sampling interval.
+[vars]
+station = "CP-1"
+connector = 1
+id_tag = "CP16A006"
+transaction_id = 161606
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "read MeterValuesSampledData"
+action = "call"
+station = "${station}"
+call = "GetConfiguration"
+payload = { key = ["MeterValuesSampledData"] }
+expect_payload = { configurationKey = [{ key = "MeterValuesSampledData", readonly = false, value = { "$type" = "string" } }] }
+capture = { sampled_data = "/configurationKey/0/value" }
+
+[[steps]]
+name = "set MeterValuesSampledData to Energy.Active.Import.Register"
+action = "call"
+station = "${station}"
+call = "ChangeConfiguration"
+payload = { key = "MeterValuesSampledData", value = "Energy.Active.Import.Register" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "read MeterValueSampleInterval"
+action = "call"
+station = "${station}"
+call = "GetConfiguration"
+payload = { key = ["MeterValueSampleInterval"] }
+expect_payload = { configurationKey = [{ key = "MeterValueSampleInterval", readonly = false, value = { "$type" = "string" } }] }
+capture = { sample_interval = "/configurationKey/0/value" }
+
+[[steps]]
+name = "set MeterValueSampleInterval to 2"
+action = "call"
+station = "${station}"
+call = "ChangeConfiguration"
+payload = { key = "MeterValueSampleInterval", value = "2" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "assign the transaction ID"
+action = "inject_fault"
+station = "${station}"
+call = "StartTransaction"
+kind = "result"
+payload = { transactionId = "${transaction_id}", idTagInfo = { status = "Accepted" } }
+times = 1
+
+[[steps]]
+name = "connect the EV"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to connector ${connector}."
+call = "StatusNotification"
+payload_contains = { connectorId = "${connector}", status = "Preparing", errorCode = "NoError" }
+example = { action = "plug", connector = "${connector}" }
+
+[[steps]]
+name = "station requests a transaction"
+action = "manual_action"
+station = "${station}"
+text = "Present idTag ${id_tag} to start charging on connector ${connector}."
+call = "StartTransaction"
+payload_contains = { connectorId = "${connector}", idTag = "${id_tag}", meterStart = { "$type" = "integer" }, timestamp = { "$datetime" = true } }
+capture = { meter_start = "/meterStart" }
+example = { action = "start_tx", connector = "${connector}", id_tag = "${id_tag}" }
+
+[[steps]]
+name = "the connector is charging"
+action = "wait_call"
+station = "${station}"
+call = "StatusNotification"
+after = "station requests a transaction"
+payload_contains = { connectorId = "${connector}", status = "Charging", errorCode = "NoError" }
+timeout_ms = 15000
+
+[[steps]]
+name = "periodic energy reading for this transaction"
+action = "wait_call"
+station = "${station}"
+call = "MeterValues"
+after = "the connector is charging"
+payload_contains = { connectorId = "${connector}", transactionId = "${transaction_id}", meterValue = { "$contains" = [
+  { timestamp = { "$datetime" = true }, sampledValue = { "$contains" = [{ value = { "$type" = "string" }, context = { "$or" = ["Sample.Periodic", { "$exists" = false }] }, measurand = { "$or" = ["Energy.Active.Import.Register", { "$exists" = false }] } }] } },
+] } }
+timeout_ms = 15000
+
+[[steps]]
+name = "stop charging remotely"
+action = "call"
+station = "${station}"
+call = "RemoteStopTransaction"
+payload = { transactionId = "${transaction_id}" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "station reports a remote stop"
+action = "wait_call"
+station = "${station}"
+call = "StopTransaction"
+after = "stop charging remotely"
+payload_contains = { transactionId = "${transaction_id}", reason = "Remote", meterStop = { "$gte" = "${meter_start}" }, timestamp = { "$datetime" = true } }
+timeout_ms = 15000
+
+[[cleanup]]
+name = "stop the test transaction if still active"
+action = "call"
+station = "${station}"
+call = "RemoteStopTransaction"
+payload = { transactionId = "${transaction_id}" }
+
+[[cleanup]]
+name = "restore MeterValuesSampledData"
+action = "call"
+station = "${station}"
+call = "ChangeConfiguration"
+payload = { key = "MeterValuesSampledData", value = "${sampled_data}" }
+expect_status = "Accepted"
+
+[[cleanup]]
+name = "restore MeterValueSampleInterval"
+action = "call"
+station = "${station}"
+call = "ChangeConfiguration"
+payload = { key = "MeterValueSampleInterval", value = "${sample_interval}" }
+expect_status = "Accepted"
+
+[[cleanup]]
+name = "disconnect the EV"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from connector ${connector}."
+call = "StatusNotification"
+payload_contains = { connectorId = "${connector}", status = "Available", errorCode = "NoError" }
+example = { action = "unplug", connector = "${connector}" }

@@ -4,12 +4,10 @@ description = "Local start transaction - Authorization Invalid/Unknown"
 tags = ["station-check", "ocpp2.0.1", "manual"]
 check_schemas = true
 
-# Needs a station without a cable lock and an idle EVSE evse_id. Configuration State:
-# AuthCtrlr.Enabled true and DisableRemoteAuthorization false are checked where implemented,
-# not set. TxCtrlr.TxStartPoint is set to PowerPathClosed (read and restored), so connecting
-# the EV starts no transaction. invalid_id_token must be a token the central system answers
-# Invalid; the default is the test token that kirby-csms answers so. The check waits 5 s for
-# a TransactionEvent that must not come, then the EV is disconnected again.
+# Use an idle EVSE without a cable lock. The check sets TxStartPoint to PowerPathClosed
+# and restores it afterward. The station must use online authorization.
+# Set invalid_id_token to the test card ID. The server answers Invalid on the next
+# Authorize request. No transaction may start during the 5 s observation window.
 [vars]
 station = "CP-1"
 evse_id = 1
@@ -62,6 +60,15 @@ payload_contains = { "$or" = [
   { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Occupied", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
 ] }
 example = { action = "plug", evse = "${evse_id}" }
+
+[[steps]]
+name = "authorization answered Invalid"
+action = "inject_fault"
+station = "${station}"
+call = "Authorize"
+kind = "result"
+payload = { idTokenInfo = { status = "Invalid" } }
+times = 1
 
 [[steps]]
 name = "invalid idToken presented"

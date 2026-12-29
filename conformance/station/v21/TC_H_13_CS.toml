@@ -1,0 +1,57 @@
+name = "TC_H_13_CS"
+ocpp_version = "2.1"
+description = "Reserve an unspecified EVSE - Rejected"
+tags = ["station-check", "ocpp2.1", "basic", "variant"]
+check_schemas = true
+
+# Use an unused reservation_id. The station must support reservations and require an
+# EVSE id (H01.FR.19). The cleanup cancels the reservation if the station took it.
+[vars]
+station = "CP-1"
+reservation_id = 1301
+id_token = "A0130001"
+id_token_type = "ISO14443"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "reservations enabled only for specific EVSEs"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [
+  { component = { name = "ReservationCtrlr" }, variable = { name = "Available" } },
+  { component = { name = "ReservationCtrlr" }, variable = { name = "Enabled" } },
+  { component = { name = "ReservationCtrlr" }, variable = { name = "NonEvseSpecific" } },
+] }
+expect_payload = { getVariableResult = { "$contains" = [
+  { variable = { name = "Available" }, attributeStatus = "Accepted", attributeValue = "true" },
+  { "$or" = [{ variable = { name = "Enabled" }, attributeStatus = "Accepted", attributeValue = "true" }, { variable = { name = "Enabled" }, attributeStatus = "UnknownVariable" }] },
+  { "$or" = [{ variable = { name = "NonEvseSpecific" }, attributeStatus = "Accepted", attributeValue = "false" }, { variable = { name = "NonEvseSpecific" }, attributeStatus = "UnknownVariable" }] },
+] } }
+
+[[steps]]
+name = "reservation expiry in one hour"
+action = "set_time"
+var = "reservation_expiry"
+offset_s = 3600
+
+[[steps]]
+name = "reservation without an EVSE rejected"
+action = "call"
+station = "${station}"
+call = "ReserveNow"
+payload = { id = "${reservation_id}", expiryDateTime = "${reservation_expiry}", idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+expect_payload = { status = "Rejected" }
+
+[[cleanup]]
+name = "reservation canceled if it exists"
+action = "call"
+station = "${station}"
+call = "CancelReservation"
+payload = { reservationId = "${reservation_id}" }
+expect_payload = { status = { "$in" = ["Accepted", "Rejected"] } }

@@ -1,0 +1,113 @@
+name = "TC_H_14_CS"
+ocpp_version = "2.1"
+description = "Reserve an unspecified EVSE - Amount of EVSEs available equals the amount of reservations"
+tags = ["station-check", "ocpp2.1", "variant", "multi-evse"]
+check_schemas = true
+
+# Use a station with two available EVSEs and one connector each. Enable
+# reservations without an EVSE ID and use two distinct tokens.
+# The second reservation must mark both connectors Reserved.
+# Use a station that reports each connector in a separate message.
+[vars]
+station = "CP-1"
+evse_id = 1
+evse_id2 = 2
+connector_id = 1
+connector_id2 = 1
+reservation_id = 1401
+reservation_id2 = 1402
+id_token = "A14A0001"
+id_token2 = "A14A0002"
+id_token_type = "ISO14443"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "reservation expiry set"
+action = "set_time"
+var = "reservation_expiry"
+offset_s = 600
+
+[[steps]]
+name = "first reservation accepted"
+action = "call"
+station = "${station}"
+call = "ReserveNow"
+payload = { id = "${reservation_id}", expiryDateTime = "${reservation_expiry}", idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "second reservation accepted"
+action = "call"
+station = "${station}"
+call = "ReserveNow"
+payload = { id = "${reservation_id2}", expiryDateTime = "${reservation_expiry}", idToken = { idToken = "${id_token2}", type = "${id_token_type}" } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "first connector reported reserved"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "second reservation accepted"
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Reserved" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Reserved", component = { name = "Connector", evse = { id = "${evse_id}", connectorId = "${connector_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000
+
+[[steps]]
+name = "second connector reported reserved"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "second reservation accepted"
+payload_contains = { "$or" = [
+  { evseId = "${evse_id2}", connectorId = "${connector_id2}", connectorStatus = "Reserved" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Reserved", component = { name = "Connector", evse = { id = "${evse_id2}", connectorId = "${connector_id2}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000
+
+[[cleanup]]
+name = "first reservation canceled"
+action = "call"
+station = "${station}"
+call = "CancelReservation"
+payload = { reservationId = "${reservation_id}" }
+expect_payload = { status = "Accepted" }
+
+[[cleanup]]
+name = "second reservation canceled"
+action = "call"
+station = "${station}"
+call = "CancelReservation"
+payload = { reservationId = "${reservation_id2}" }
+expect_payload = { status = "Accepted" }
+
+[[cleanup]]
+name = "first connector available again"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "first reservation canceled"
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}", connectorId = "${connector_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000
+
+[[cleanup]]
+name = "second connector available again"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "first reservation canceled"
+payload_contains = { "$or" = [
+  { evseId = "${evse_id2}", connectorId = "${connector_id2}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id2}", connectorId = "${connector_id2}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 30000

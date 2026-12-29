@@ -46,7 +46,7 @@ payload_contains = { "$or" = [
 timeout_ms = 30000
 
 [[cleanup]]
-name = "reservation cancelled"
+name = "reservation canceled"
 action = "call"
 station = "${station}"
 call = "CancelReservation"
@@ -58,7 +58,7 @@ name = "connector reported available"
 action = "wait_call"
 station = "${station}"
 call = ["StatusNotification", "NotifyEvent"]
-after = "reservation cancelled"
+after = "reservation canceled"
 payload_contains = { "$or" = [
   { evseId = "${evse_id}", connectorStatus = "Available" },
   { eventData = { "$contains" = [{ actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },

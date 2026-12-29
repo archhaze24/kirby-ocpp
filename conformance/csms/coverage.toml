@@ -11,20 +11,12 @@ reason = "The station holds `DeviceDataCtrlr.ItemsPerMessage` read-only at 100, 
 cases = ["TC_B_08_CSMS"]
 
 [[not_checked]]
-reason = "The station rejects a Reset of a single EVSE"
-cases = ["TC_B_25_CSMS", "TC_B_26_CSMS", "TC_B_27_CSMS"]
-
-[[not_checked]]
 reason = "The station has no user interface to choose the transactions a master pass ends; `TC_C_49_CSMS` checks the same answers"
 cases = ["TC_C_47_CSMS", "TC_C_48_CSMS"]
 
 [[not_checked]]
 reason = "The station cannot change its security profile (A05)"
 cases = ["TC_A_19_CSMS"]
-
-[[not_checked]]
-reason = "The station does not sign meter values"
-cases = ["TC_E_11_CSMS", "TC_J_04_CSMS", "TC_J_11_CSMS"]
 
 [[not_checked]]
 reason = "The station does not implement firmware management (UpdateFirmware, PublishFirmware, UnpublishFirmware)"

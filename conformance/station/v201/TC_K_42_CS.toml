@@ -1,0 +1,33 @@
+name = "TC_K_42_CS"
+ocpp_version = "2.0.1"
+description = "Get Composite Schedule - chargingRateUnit not supported"
+tags = ["station-check", "ocpp2.0.1", "basic", "variant"]
+check_schemas = true
+
+# Use a station that supports one rate unit. For a station that supports only W,
+# set unsupported_rate_unit to A (K08.FR.07).
+[vars]
+station = "CP-1"
+unsupported_rate_unit = "W"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "station supports only the other rate unit"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "SmartChargingCtrlr" }, variable = { name = "RateUnit" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted", attributeValue = { "$in" = ["A", "W"], "$ne" = "${unsupported_rate_unit}" } }] }
+
+[[steps]]
+name = "composite schedule in an unsupported rate unit rejected"
+action = "call"
+station = "${station}"
+call = "GetCompositeSchedule"
+payload = { evseId = 0, duration = 300, chargingRateUnit = "${unsupported_rate_unit}" }
+expect_payload = { status = "Rejected", schedule = { "$exists" = false } }

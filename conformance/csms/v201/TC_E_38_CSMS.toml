@@ -33,7 +33,12 @@ action = "expect_reply"
 call = "TransactionEvent"
 request = { eventType = "Started", triggerReason = "Authorized" }
 
-# Main: reusable state EVConnectedPreSession, then the EV does not take energy.
+[[steps]]
+name = "the EV is not ready to charge"
+action = "ev_ready"
+evse = 1
+ready = false
+
 [[steps]]
 name = "plug in the cable"
 action = "plug"
@@ -44,17 +49,6 @@ name = "the CSMS answers TransactionEvent CablePluggedIn"
 action = "expect_reply"
 call = "TransactionEvent"
 request = { triggerReason = "CablePluggedIn" }
-
-[[steps]]
-name = "the station offers energy"
-action = "wait_for"
-condition = { kind = "charging_state", evse = 1, state = "Charging" }
-
-[[steps]]
-name = "the EV is not ready"
-action = "charging_state"
-evse = 1
-state = "SuspendedEV"
 
 [[steps]]
 name = "TransactionEvent Updated (ChargingStateChanged, SuspendedEV) was sent"

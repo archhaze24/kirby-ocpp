@@ -1,0 +1,43 @@
+name = "station-reset-soft"
+ocpp_version = "1.6"
+description = "Soft reset causes a new boot and a connector status report"
+tags = ["station-check", "ocpp1.6"]
+check_schemas = true
+
+# This resets the station. Use an idle test station without reservations.
+# Leave the selected connector available and allow the station to reconnect.
+[vars]
+station = "CP-1"
+connector = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "request a soft reset"
+action = "call"
+station = "${station}"
+call = "Reset"
+payload = { type = "Soft" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "receive the boot after the reset"
+action = "wait_call"
+station = "${station}"
+call = "BootNotification"
+after = "request a soft reset"
+payload_contains = { chargePointVendor = { "$type" = "string" }, chargePointModel = { "$type" = "string" } }
+timeout_ms = 90000
+
+[[steps]]
+name = "the connector is available after boot"
+action = "wait_call"
+station = "${station}"
+call = "StatusNotification"
+after = "receive the boot after the reset"
+payload_contains = { connectorId = "${connector}", status = "Available", errorCode = "NoError" }
+timeout_ms = 30000

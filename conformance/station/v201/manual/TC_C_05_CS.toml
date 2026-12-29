@@ -4,12 +4,10 @@ description = "Local start transaction - Authorization invalid - Cable lock"
 tags = ["station-check", "ocpp2.0.1", "manual"]
 check_schemas = true
 
-# For a station whose cable lock keeps the EV from being connected before an authorization;
-# the check presents the token with no EV connected and holds the same on a station without
-# one. Needs an idle EVSE evse_id. Configuration State: AuthCtrlr.Enabled true and
-# DisableRemoteAuthorization false are checked where implemented, not set. invalid_id_token
-# must be a token the central system answers Invalid; the default is the test token that
-# kirby-csms answers so. The check waits 5 s for a TransactionEvent that must not come.
+# Present the token before connecting the EV. This also covers a station that keeps
+# the connector locked until authorization. The station must use online authorization.
+# Set invalid_id_token to the test card ID. The server answers Invalid on the next
+# Authorize request. No transaction may start during the 5 s observation window.
 [vars]
 station = "CP-1"
 evse_id = 1
@@ -32,6 +30,15 @@ expect_payload = { getVariableResult = { "$contains" = [
   { "$or" = [{ variable = { name = "Enabled" }, attributeStatus = "Accepted", attributeValue = "true" }, { variable = { name = "Enabled" }, attributeStatus = { "$in" = ["UnknownVariable", "UnknownComponent"] } }] },
   { "$or" = [{ variable = { name = "DisableRemoteAuthorization" }, attributeStatus = "Accepted", attributeValue = "false" }, { variable = { name = "DisableRemoteAuthorization" }, attributeStatus = { "$in" = ["UnknownVariable", "UnknownComponent"] } }] },
 ] } }
+
+[[steps]]
+name = "authorization answered Invalid"
+action = "inject_fault"
+station = "${station}"
+call = "Authorize"
+kind = "result"
+payload = { idTokenInfo = { status = "Invalid" } }
+times = 1
 
 [[steps]]
 name = "invalid idToken presented"

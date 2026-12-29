@@ -1,6 +1,6 @@
 //! The station checks end to end. A station check in `conformance/station/` is a `kirby-csms`
-//! script that tests a charging station against a Part 6 charging-station test case; here the
-//! real `kirby-csms` binary runs the checks against an in-process OCPP 2.0.1 or 2.1 station.
+//! script for OCPP 1.6J or an OCPP 2.x Part 6 test case. The real `kirby-csms`
+//! binary runs the checks against an in-process station.
 //!
 //! - One test per Part 6 block: the block's checks run in file order and then in reverse order
 //!   on one long-lived station, in one `kirby-csms` process (a 2.x station that reconnects to
@@ -14,18 +14,22 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use kirby_ocpp_core::link_view::LinkSnapshot;
+use kirby_ocpp_core::link_view::{LinkSnapshot, StationLike};
 use kirby_ocpp_core::ocpp::Protocol;
-use kirby_ocpp_core::scenario::{CancelToken, StepStatus, parse_json_step, run_attached_step};
+use kirby_ocpp_core::scenario::{
+    CancelToken, ScenarioTarget, StepStatus, parse_json_step, run_attached_step,
+};
 use kirby_ocpp_core::station::scripted_reply::{ScriptedAnswer, ScriptedReply};
-use kirby_ocpp_core::{Command2, Station2, Station2Handle, StationConfig, SystemClock};
+use kirby_ocpp_core::{
+    Command2, Station, Station2, Station2Handle, StationConfig, StationHandle, SystemClock,
+};
 use serde_json::{Value, json};
 
 #[path = "common/coverage.rs"]
@@ -78,7 +82,7 @@ const CHECK_WAIT: Duration = Duration::from_secs(120);
 /// Longest a station step (an armed reply, a manual action) may take.
 const STEP_WAIT: Duration = Duration::from_secs(30);
 /// `--timeout` for every check, in seconds.
-const CHECK_TIMEOUT: &str = "120";
+const CHECK_TIMEOUT: &str = "180";
 /// The station's MessageTimeout, in milliseconds.
 const CALL_TIMEOUT_MS: u64 = 5_000;
 /// `retry_window_ms` of the retry checks: the MessageTimeout plus the attempt interval of 1 s,
@@ -171,7 +175,7 @@ impl Csms {
         command
             .args(["--listen", "127.0.0.1:0", "--json", "--no-tui"])
             .args(args)
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = command.spawn().expect("kirby-csms starts");
@@ -235,7 +239,7 @@ fn config(addr: &str, protocol: Protocol, id: &str) -> StationConfig {
 
 /// Runs one emulator step (JSON, as a `manual_action` example or a `reply`) on the station.
 async fn station_step(
-    handle: &Station2Handle,
+    handle: &impl CheckStation,
     protocol: Protocol,
     step: &Value,
     cancel: &CancelToken,
@@ -262,8 +266,29 @@ enum Prep {
     Booted(Value),
 }
 
+/// Negative tests can inject malformed answers that the step parser would reject.
+trait CheckStation: ScenarioTarget + StationLike {
+    async fn arm_reply(&self, reply: ScriptedReply) -> Result<(), kirby_ocpp_core::StationError>;
+}
+
+impl CheckStation for StationHandle {
+    async fn arm_reply(&self, reply: ScriptedReply) -> Result<(), kirby_ocpp_core::StationError> {
+        self.send(kirby_ocpp_core::station::Command::ArmScriptedReply { reply })
+            .await
+            .map(drop)
+    }
+}
+
+impl CheckStation for Station2Handle {
+    async fn arm_reply(&self, reply: ScriptedReply) -> Result<(), kirby_ocpp_core::StationError> {
+        self.send(Command2::ArmScriptedReply { reply })
+            .await
+            .map(drop)
+    }
+}
+
 async fn prepare(
-    handle: &Station2Handle,
+    handle: &impl CheckStation,
     protocol: Protocol,
     prep: &Prep,
     cancel: &CancelToken,
@@ -281,23 +306,22 @@ async fn prepare(
                 delay_ms: 0,
             };
             handle
-                .send(Command2::ArmScriptedReply { reply })
+                .arm_reply(reply)
                 .await
-                .map(drop)
                 .map_err(|error| format!("arming a {call} answer: {error}"))
         }
     }
 }
 
 /// The `example` of a `manual_action` prompt line of `kirby-csms --json` for station `id`.
-fn manual_example(line: &str, id: &str) -> Option<Value> {
+fn manual_example(line: &str, id: &str) -> Option<(Value, bool)> {
     let v: Value = serde_json::from_str(line).ok()?;
     if v["type"] != "manual_action" || !(v["station"].is_null() || v["station"] == id) {
         return None;
     }
     v.get("example")
         .filter(|example| example.is_object())
-        .cloned()
+        .map(|example| (example.clone(), v["call"] == ""))
 }
 
 /// What one `kirby-csms` run left behind.
@@ -378,6 +402,40 @@ fn collect_station_log(
     (lines, task)
 }
 
+async fn act_on_prompt(
+    csms: &mut Csms,
+    handle: &impl CheckStation,
+    protocol: Protocol,
+    example: &Value,
+    cancel: &CancelToken,
+    confirm: bool,
+    setup: Setup,
+) {
+    if confirm && setup == Setup::Offline {
+        tokio::time::timeout(
+            STEP_WAIT,
+            handle.watch_snapshot().wait_for(|snap| {
+                matches!(
+                    snap.connection(),
+                    kirby_ocpp_core::ws::ConnectionState::Backoff { .. }
+                )
+            }),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("the station stayed online\n{}", csms.dump()))
+        .expect("the station runs");
+    }
+    if let Err(error) = station_step(handle, protocol, example, cancel).await {
+        eprintln!("manual action failed: {error}");
+        if confirm {
+            // EOF must fail the action, never acknowledge a step that did not run.
+            csms.child.stdin.take();
+        }
+    } else if confirm {
+        writeln!(csms.child.stdin.as_mut().expect("stdin")).expect("confirmation");
+    }
+}
+
 /// Starts `kirby-csms` with `args` (and `--var station=<id> --report <report>`), prepares a
 /// fresh station of `protocol` with `before`, connects it, acts on every `manual_action`
 /// prompt and waits until `kirby-csms` exits.
@@ -388,6 +446,7 @@ async fn run_checks(
     args: &[OsString],
     before: &[Prep],
     limit: Duration,
+    setup: Setup,
 ) -> Run {
     let mut all: Vec<OsString> = vec![
         "--var".into(),
@@ -398,9 +457,30 @@ async fn run_checks(
         report.as_os_str().to_owned(),
     ];
     all.extend(args.iter().cloned());
-    let (mut csms, addr) = Csms::start(&all).await;
-    let (handle, join) = Station2::spawn(config(&addr, protocol, id), Arc::new(SystemClock));
-    let (station_lines, station_task) = collect_station_log(handle.subscribe());
+    let (csms, addr) = Csms::start(&all).await;
+    let mut station = config(&addr, protocol, id);
+    setup.configure(&mut station);
+    if protocol == Protocol::V16 {
+        let (handle, join) = Station::spawn(station, Arc::new(SystemClock));
+        run_on(csms, handle, join, report, before, limit, setup).await
+    } else {
+        let (handle, join) = Station2::spawn(station, Arc::new(SystemClock));
+        run_on(csms, handle, join, report, before, limit, setup).await
+    }
+}
+
+async fn run_on(
+    mut csms: Csms,
+    handle: impl CheckStation,
+    join: tokio::task::JoinHandle<()>,
+    report: &Path,
+    before: &[Prep],
+    limit: Duration,
+    setup: Setup,
+) -> Run {
+    let protocol = handle.protocol();
+    let id = &handle.config().charge_point_id;
+    let (station_lines, station_task) = collect_station_log(StationLike::subscribe(&handle));
     let cancel = CancelToken::new();
     let (booted, early): (Vec<&Prep>, Vec<&Prep>) = before
         .iter()
@@ -430,10 +510,11 @@ async fn run_checks(
     let status = loop {
         let lines = csms.lines(seen);
         seen += lines.len();
-        for example in lines.iter().filter_map(|line| manual_example(line, id)) {
-            if let Err(error) = station_step(&handle, protocol, &example, &cancel).await {
-                eprintln!("manual action failed: {error}");
-            }
+        for (example, confirm) in lines.iter().filter_map(|line| manual_example(line, id)) {
+            act_on_prompt(
+                &mut csms, &handle, protocol, &example, &cancel, confirm, setup,
+            )
+            .await;
         }
         if let Some(status) = csms.child.try_wait().expect("try_wait") {
             break status;
@@ -517,6 +598,70 @@ fn failures(report: &Value) -> String {
     }
 }
 
+/// Run each check on a station with the capabilities its tags require.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Setup {
+    Standard,
+    Socket,
+    EvseReset,
+    Basic,
+    Offline,
+    Payment,
+    Iso15118,
+    TimeLimit,
+    MultiEvse,
+    ReservationExpiry,
+}
+
+impl Setup {
+    fn for_check(path: &Path) -> Self {
+        let table = read_table(path);
+        let mut setups = table["tags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(toml::Value::as_str)
+            .filter_map(|tag| match tag {
+                "detachable-cable" => Some(Self::Socket),
+                "evse-reset" => Some(Self::EvseReset),
+                "basic" => Some(Self::Basic),
+                "offline" => Some(Self::Offline),
+                "payment" => Some(Self::Payment),
+                "iso15118" => Some(Self::Iso15118),
+                "time-limit" => Some(Self::TimeLimit),
+                "multi-evse" => Some(Self::MultiEvse),
+                "reservation-expiry" => Some(Self::ReservationExpiry),
+                _ => None,
+            });
+        let setup = setups.next().unwrap_or(Self::Standard);
+        assert!(
+            setups.next().is_none(),
+            "{} needs two station setups",
+            path.display()
+        );
+        setup
+    }
+
+    fn configure(self, station: &mut StationConfig) {
+        match self {
+            Self::Standard | Self::Payment | Self::TimeLimit | Self::ReservationExpiry => {}
+            Self::MultiEvse => station.connector_count = 2,
+            Self::Iso15118 => {
+                let mut ev = kirby_ocpp_core::EvConfig::new(60_000);
+                ev.iso15118 = kirby_ocpp_core::config::EvIso15118::Iso2;
+                station.ev = Some(ev);
+            }
+            Self::Socket => station.hardware.detachable_cable = true,
+            Self::EvseReset => station.hardware.evse_reset = true,
+            Self::Basic => station.hardware.basic_profile = true,
+            Self::Offline => {
+                station.reconnect.initial_delay_ms = 200;
+                station.reconnect.max_delay_ms = 200;
+            }
+        }
+    }
+}
+
 /// Which checks of a block one test runs.
 #[derive(Clone, Copy, Debug)]
 enum Part {
@@ -526,20 +671,39 @@ enum Part {
     Unattended,
     /// Every `of`-th check of the set's `manual/` directory, from the `nth` (0-based): a block
     /// whose operator checks wait long runs them in several tests at the same time.
-    Manual { nth: usize, of: usize },
+    Manual {
+        nth: usize,
+        of: usize,
+    },
+    Variant(Setup),
+    Payment {
+        nth: usize,
+    },
 }
 
 impl Part {
+    fn setup(self) -> Setup {
+        match self {
+            Self::Variant(setup) => setup,
+            Self::Payment { .. } => Setup::Payment,
+            _ => Setup::Standard,
+        }
+    }
+
     /// The checks of `block` in `set` that this part runs, in file order.
     fn files(self, set: &str, block: char) -> Vec<PathBuf> {
-        let manual = || block_files(&format!("{set}/manual"), block);
-        match self {
-            Self::All => block_files(set, block)
+        let include = |path: &PathBuf| Setup::for_check(path) == self.setup();
+        let manual = || {
+            block_files(&format!("{set}/manual"), block)
                 .into_iter()
-                .chain(manual())
-                .collect(),
-            Self::Unattended => block_files(set, block),
-            Self::Manual { nth, of } => manual().into_iter().skip(nth).step_by(of).collect(),
+                .filter(include)
+        };
+        let unattended = || block_files(set, block).into_iter().filter(include);
+        match self {
+            Self::All | Self::Variant(_) => unattended().chain(manual()).collect(),
+            Self::Unattended => unattended().collect(),
+            Self::Payment { nth } => manual().skip(nth).step_by(4).collect(),
+            Self::Manual { nth, of } => manual().skip(nth).step_by(of).collect(),
         }
     }
 
@@ -549,6 +713,8 @@ impl Part {
             Self::All => "all".to_owned(),
             Self::Unattended => "unattended".to_owned(),
             Self::Manual { nth, of } => format!("manual{}of{of}", nth + 1),
+            Self::Variant(setup) => format!("{setup:?}"),
+            Self::Payment { nth } => format!("payment{}", nth + 1),
         }
     }
 }
@@ -563,6 +729,16 @@ async fn block_run(
     part: Part,
 ) -> Result<Duration, String> {
     let forward = part.files(set, block);
+    let id = format!("CP-{block}-{}-{}", set.replace('v', ""), part.label());
+    run_group(&id, protocol, &forward, part.setup()).await
+}
+
+async fn run_group(
+    id: &str,
+    protocol: Protocol,
+    forward: &[PathBuf],
+    setup: Setup,
+) -> Result<Duration, String> {
     if forward.is_empty() {
         return Ok(Duration::ZERO);
     }
@@ -571,11 +747,38 @@ async fn block_run(
     let reverse_dir = dir.path().join("reverse");
     std::fs::create_dir(&reverse_dir).unwrap();
     let mut args: Vec<OsString> = Vec::new();
-    for path in &forward {
+    for path in forward {
         args.extend(["--script".into(), path.clone().into_os_string()]);
+    }
+    // Real RFID cards cannot present the server's built-in rejection tokens.
+    for (variable, id) in [
+        ("invalid_id_token", "040216AE"),
+        ("blocked_id_token", "04065B78"),
+        ("expired_id_token", "0407FC12"),
+    ] {
+        if forward.iter().any(|path| {
+            read_table(path)
+                .get("vars")
+                .is_some_and(|vars| vars.get(variable).is_some())
+        }) {
+            args.extend(["--var".into(), format!("{variable}={id}").into()]);
+        }
     }
     // A string default stays a string: SetVariables gets "1", and TC_J_01 runs in seconds.
     args.extend(["--var".into(), "aligned_interval=1".into()]);
+    if setup == Setup::ReservationExpiry {
+        args.extend(["--var".into(), "reserve_s=4".into()]);
+        args.extend(["--var".into(), "early_ms=2000".into()]);
+    }
+    if setup == Setup::TimeLimit {
+        args.extend(["--var".into(), "limit_s=8".into()]);
+        args.extend(["--var".into(), "early_ms=6000".into()]);
+    }
+    if setup == Setup::Payment {
+        // Reach the same preauthorization thresholds sooner on the simulated meter.
+        args.extend(["--var".into(), "price_minute=40.0".into()]);
+        args.extend(["--var".into(), "cost_window_ms=15000".into()]);
+    }
     // TC_J_06 waits the interval plus 2 s for clock-aligned values that must not come.
     args.extend(["--var".into(), "aligned_window_ms=3000".into()]);
     args.extend([
@@ -592,9 +795,8 @@ async fn block_run(
         .map(|path| stem(path))
         .chain(forward.iter().rev().map(|path| stem(path)))
         .collect();
-    let id = format!("CP-{block}-{}-{}", set.replace('v', ""), part.label());
     let report = dir.path().join("report.json");
-    let run = run_checks(protocol, &id, &report, &args, &[], BLOCK_WAIT).await;
+    let run = run_checks(protocol, id, &report, &args, &[], BLOCK_WAIT, setup).await;
     let rows: Vec<(String, String)> = run.report["scenarios"]
         .as_array()
         .into_iter()
@@ -619,7 +821,7 @@ async fn block_run(
         Ok(run.elapsed)
     } else {
         Err(format!(
-            "{set} block {block} ({part:?}): expected {expected:?} to pass, ran {names:?}\n{}",
+            "{id} ({setup:?}): expected {expected:?} to pass, ran {names:?}\n{}",
             run.describe()
         ))
     }
@@ -638,6 +840,88 @@ async fn block_part_test(block: char, part: Part) {
     );
     eprintln!("block {block} ({part:?}): 2.0.1 {older:?}, 2.1 {newer:?}");
     assert!(older.is_ok() && newer.is_ok(), "{older:?}\n{newer:?}");
+}
+
+/// A newly tagged check must run even when its block has no other checks of this kind.
+async fn variant_test(setup: Setup) {
+    for block in BLOCK_TESTS {
+        block_part_test(block, Part::Variant(setup)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_1_6_station_checks_pass_in_both_orders() {
+    for setup in [Setup::Standard, Setup::Offline] {
+        let forward: Vec<_> = files("v16")
+            .into_iter()
+            .chain(files("v16/manual"))
+            .filter(|p| Setup::for_check(p) == setup)
+            .collect();
+        assert!(!forward.is_empty(), "no 1.6 checks for {setup:?}");
+        run_group("CP-16", Protocol::V16, &forward, setup)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_basic_checks_pass_in_both_orders() {
+    variant_test(Setup::Basic).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_multi_evse_checks_pass_in_both_orders() {
+    variant_test(Setup::MultiEvse).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_iso15118_checks_pass_in_both_orders() {
+    variant_test(Setup::Iso15118).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_time_limit_checks_pass_in_both_orders() {
+    variant_test(Setup::TimeLimit).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_reservation_expiry_checks_pass_in_both_orders() {
+    variant_test(Setup::ReservationExpiry).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_first_payment_checks_pass_in_both_orders() {
+    block_part_test('C', Part::Payment { nth: 0 }).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_second_payment_checks_pass_in_both_orders() {
+    block_part_test('C', Part::Payment { nth: 1 }).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_third_payment_checks_pass_in_both_orders() {
+    block_part_test('C', Part::Payment { nth: 2 }).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_fourth_payment_checks_pass_in_both_orders() {
+    block_part_test('C', Part::Payment { nth: 3 }).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_offline_checks_pass_in_both_orders() {
+    variant_test(Setup::Offline).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_evse_reset_checks_pass_in_both_orders() {
+    variant_test(Setup::EvseReset).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_socket_checks_pass_in_both_orders() {
+    variant_test(Setup::Socket).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -725,7 +1009,16 @@ async fn single_run(script: &Path, id: &str, before: &[Prep]) -> Run {
     let dir = tempfile::tempdir().unwrap();
     let report = dir.path().join("report.json");
     let args: Vec<OsString> = vec!["--script".into(), script.as_os_str().to_owned()];
-    run_checks(Protocol::V201, id, &report, &args, before, CHECK_WAIT).await
+    run_checks(
+        Protocol::V201,
+        id,
+        &report,
+        &args,
+        before,
+        CHECK_WAIT,
+        Setup::Standard,
+    )
+    .await
 }
 
 /// The first step of a script report that did not pass: (name, reason).
@@ -751,6 +1044,53 @@ fn offline_threshold_answer(value: &Value) -> Value {
         "component": {"name": "OCPPCommCtrlr"},
         "variable": {"name": "OfflineThreshold"},
     }]})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_fixed_cable_does_not_pass_tc_e_24() {
+    let script = checks_dir("v201").join("manual/TC_E_24_CS.toml");
+    let run = single_run(&script, "CP-FIXED-CABLE", &[]).await;
+    assert_eq!(run.status.code(), Some(1), "{}", run.describe());
+    assert_eq!(
+        first_failure(&run.report).0,
+        "station has a removable cable",
+        "{}",
+        run.describe()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_working_lock_does_not_pass_tc_g_20() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("TC_G_20_CS.toml");
+    let source =
+        std::fs::read_to_string(checks_dir("v201").join("manual/TC_G_20_CS.toml")).unwrap();
+    std::fs::write(
+        &script,
+        source
+            .replace("plug_loose", "plug")
+            .replace("timeout_ms = 30000\n", "timeout_ms = 500\n"),
+    )
+    .unwrap();
+    let report = dir.path().join("report.json");
+    let args = ["--script".into(), script.into_os_string()];
+    let run = run_checks(
+        Protocol::V201,
+        "CP-GOOD-LOCK",
+        &report,
+        &args,
+        &[],
+        CHECK_WAIT,
+        Setup::Socket,
+    )
+    .await;
+    assert_eq!(run.status.code(), Some(1), "{}", run.describe());
+    assert_eq!(
+        first_failure(&run.report).0,
+        "plug lock failure reported",
+        "{}",
+        run.describe()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -971,7 +1311,8 @@ fn asserts(step: &toml::Table) -> bool {
         Some("call") => ["expect_payload", "expect_status", "expect_error"]
             .iter()
             .any(|key| step.contains_key(*key)),
-        Some("wait_call" | "expect_no_call" | "manual_action") => true,
+        Some("manual_action") => step.contains_key("call"),
+        Some("wait_call" | "expect_no_call") => true,
         _ => false,
     }
 }
@@ -991,6 +1332,21 @@ fn lint(
         wrong.push(format!("`name` is {name:?}, the file is {file_stem}"));
     }
     match cases.get(name) {
+        _ if version == "1.6" => {
+            if !name.strip_prefix("station-").is_some_and(|topic| {
+                topic.split('-').all(|word| {
+                    !word.is_empty()
+                        && word
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                })
+            }) {
+                wrong.push(format!("{name} needs a station-<topic> name"));
+            }
+            if str_of(&table, "description").is_none_or(str::is_empty) {
+                wrong.push("missing description".to_owned());
+            }
+        }
         None => wrong.push(format!("{name} is not a Part 6 charging-station test case")),
         Some(case) => {
             if !case.editions.iter().any(|e| e == version) {
@@ -1024,7 +1380,10 @@ fn lint(
         wrong.push("`check_schemas` is not true".to_owned());
     }
     let block = file_stem.chars().nth(3).unwrap_or('?');
-    if !BLOCK_TESTS.contains(&block) {
+    if tags.contains("payment") && (!manual || block != 'C') {
+        wrong.push("payment checks must run with the manual C checks".to_owned());
+    }
+    if version != "1.6" && !BLOCK_TESTS.contains(&block) {
         wrong.push(format!(
             "block {block} has no test that runs it: add it to BLOCK_TESTS and a test like the_b_checks_pass_in_both_orders"
         ));
@@ -1079,32 +1438,53 @@ fn reset_barriers(all: &[&toml::Table]) -> Vec<String> {
             .and_then(|payload| payload.get("status"))
             .and_then(|status| status.as_str())
             .is_some_and(|status| status != "Accepted" && status != "Scheduled");
-        if refused {
+        // Resetting one EVSE leaves the station registered.
+        if refused || step.get("payload").and_then(|p| p.get("evseId")).is_some() {
             continue;
         }
         let reset = str_of(step, "name").unwrap_or_default();
-        let barrier = all.iter().skip(at + 1).any(|later| {
-            str_of(later, "action") == Some("wait_call")
-                && calls_of(later).contains(&"BootNotification")
-                && !reset.is_empty()
-                && str_of(later, "after") == Some(reset)
-        });
+        let mut marks = vec![reset];
+        let barrier = all
+            .iter()
+            .skip(at + 1)
+            .take_while(|later| calls_of(later) != ["Reset"])
+            .any(|later| {
+                if !matches!(str_of(later, "action"), Some("wait_call" | "manual_action")) {
+                    return false;
+                }
+                if calls_of(later) == ["TransactionEvent"]
+                    && later
+                        .get("payload_contains")
+                        .and_then(|p| p.get("eventType"))
+                        .and_then(toml::Value::as_str)
+                        == Some("Ended")
+                    && let Some(name) = str_of(later, "name")
+                {
+                    marks.push(name);
+                }
+                str_of(later, "action") == Some("wait_call")
+                    && calls_of(later).contains(&"BootNotification")
+                    && !reset.is_empty()
+                    && str_of(later, "after").is_some_and(|mark| marks.contains(&mark))
+            });
         if !barrier {
             wrong.push(format!(
-                "the Reset step {reset:?} has no later `wait_call` BootNotification with `after = {reset:?}`"
+                "the Reset step {reset:?} needs a BootNotification after that step or the last Ended event"
             ));
         }
     }
     wrong
 }
 
-/// Every check is named after its Part 6 test case, carries its title and tags, and has the
-/// shape the self-test relies on.
+/// Check names, descriptions, tags and the shape the self-test relies on.
 #[test]
 fn every_check_is_named_tagged_and_shaped() {
     let cases = cases_by_id();
     let mut problems = Vec::new();
-    for (set, _, version, manual) in SETS {
+    for (set, _, version, manual) in SETS.into_iter().chain([
+        ("v16", Protocol::V16, "1.6", false),
+        ("v16/manual", Protocol::V16, "1.6", true),
+    ]) {
         for path in files(set) {
             for problem in lint(&path, version, manual, &cases) {
                 problems.push(format!("{set}/{}: {problem}", file_name(&path)));
@@ -1121,7 +1501,8 @@ fn every_check_is_named_tagged_and_shaped() {
 fn the_2_1_set_mirrors_the_2_0_1_set() {
     let only_2_1: BTreeSet<String> = coverage::test_cases(&STATION)
         .into_iter()
-        .filter(|case| case.editions == ["2.1"])
+        // Part 6 also lists C_127 in 2.0.1, but its QR payment messages require 2.1.
+        .filter(|case| case.editions == ["2.1"] || case.id == "TC_C_127_CS")
         .map(|case| format!("{}.toml", case.id))
         .collect();
     for (v201, v21) in [("v201", "v21"), ("v201/manual", "v21/manual")] {

@@ -45,7 +45,7 @@ payload_contains = { "$or" = [
 timeout_ms = 30000
 
 [[steps]]
-name = "reservation cancelled"
+name = "reservation canceled"
 action = "call"
 station = "${station}"
 call = "CancelReservation"
@@ -57,7 +57,7 @@ name = "connector reported available"
 action = "wait_call"
 station = "${station}"
 call = ["StatusNotification", "NotifyEvent"]
-after = "reservation cancelled"
+after = "reservation canceled"
 payload_contains = { "$or" = [
   { evseId = "${evse_id}", connectorId = { "$ne" = 0 }, connectorStatus = "Available" },
   { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
@@ -65,7 +65,7 @@ payload_contains = { "$or" = [
 timeout_ms = 30000
 
 [[cleanup]]
-name = "reservation cancelled if it still exists"
+name = "reservation canceled if it still exists"
 action = "call"
 station = "${station}"
 call = "CancelReservation"

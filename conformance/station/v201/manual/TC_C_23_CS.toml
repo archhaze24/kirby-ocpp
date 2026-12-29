@@ -1,0 +1,184 @@
+name = "TC_C_23_CS"
+ocpp_version = "2.0.1"
+description = "Offline authorization through local authorization list - Blocked"
+tags = ["station-check", "ocpp2.0.1", "manual", "offline"]
+check_schemas = true
+
+# Use an empty parking bay with a detector. Keep other EVSEs idle.
+# The parking event identifies the transaction before the station refuses the token.
+# Start with an empty local list. Cleanup removes the test entry and leaves version 8.
+[vars]
+station = "CP-1"
+evse_id = 1
+connector_id = 1
+id_token = "C23A0001"
+id_token_type = "ISO14443"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "read the transaction settings"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" } },
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStopPoint" } },
+] }
+expect_payload = { getVariableResult = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeStatus = "Accepted" },
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStopPoint" }, attributeStatus = "Accepted" },
+] }
+capture = { tx_start_point = "/getVariableResult/0/attributeValue", tx_stop_point = "/getVariableResult/1/attributeValue" }
+
+[[steps]]
+name = "read the authorization settings"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" } },
+  { component = { name = "LocalAuthListCtrlr" }, variable = { name = "Enabled" } },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalAuthorizeOffline" } },
+  { component = { name = "AuthCtrlr" }, variable = { name = "OfflineTxForUnknownIdEnabled" } },
+] }
+expect_payload = { getVariableResult = [
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeStatus = "Accepted" },
+  { component = { name = "LocalAuthListCtrlr" }, variable = { name = "Enabled" }, attributeStatus = "Accepted" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalAuthorizeOffline" }, attributeStatus = "Accepted" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "OfflineTxForUnknownIdEnabled" }, attributeStatus = "Accepted" },
+] }
+capture = { local_pre_authorize = "/getVariableResult/0/attributeValue", list_enabled = "/getVariableResult/1/attributeValue", authorize_offline = "/getVariableResult/2/attributeValue", allow_unknown = "/getVariableResult/3/attributeValue" }
+
+[[steps]]
+name = "start and stop transactions on parking bay occupancy"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "ParkingBayOccupancy" },
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStopPoint" }, attributeValue = "ParkingBayOccupancy" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "true" },
+  { component = { name = "LocalAuthListCtrlr" }, variable = { name = "Enabled" }, attributeValue = "true" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalAuthorizeOffline" }, attributeValue = "true" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "OfflineTxForUnknownIdEnabled" }, attributeValue = "false" },
+] }
+expect_payload = { setVariableResult = { "$size" = 6, "$every" = { attributeStatus = "Accepted" } } }
+
+[[steps]]
+name = "check that the local list is empty"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "LocalAuthListCtrlr" }, variable = { name = "Entries" } }] }
+expect_payload = { getVariableResult = [
+  { component = { name = "LocalAuthListCtrlr" }, variable = { name = "Entries" }, attributeStatus = "Accepted", attributeValue = "0" },
+] }
+
+[[steps]]
+name = "add the Blocked token to the empty list"
+action = "call"
+station = "${station}"
+call = "SendLocalList"
+payload = { versionNumber = 7, updateType = "Full", localAuthorizationList = [
+  { idToken = { idToken = "${id_token}", type = "${id_token_type}" }, idTokenInfo = { status = "Blocked" } },
+] }
+expect_payload = { status = "Accepted" }
+capture = { list_installed = "/status" }
+
+[[steps]]
+name = "station held offline"
+action = "disconnect"
+station = "${station}"
+
+[[steps]]
+name = "occupy the parking bay while offline"
+action = "manual_action"
+station = "${station}"
+text = "Once the station is offline, drive into the parking bay of EVSE ${evse_id}. Leave the EV disconnected."
+confirm = true
+example = { action = "park", evse = "${evse_id}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "present the token while offline"
+action = "manual_action"
+station = "${station}"
+text = "Once the station is offline, present idToken ${id_token} (${id_token_type}) at EVSE ${evse_id}. Verify that the station refuses the Blocked token."
+confirm = true
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "allow the station to reconnect"
+action = "reconnect"
+station = "${station}"
+timeout_ms = 60000
+
+[[steps]]
+name = "the station recorded the parking event"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "allow the station to reconnect"
+payload_contains = { eventType = "Started", triggerReason = "EVDetected", offline = true, idToken = { "$exists" = false }, evse = { "$or" = [{ "$exists" = false }, { id = "${evse_id}" }] } }
+capture = { transaction_id = "/transactionInfo/transactionId" }
+timeout_ms = 30000
+
+[[steps]]
+name = "the token did not authorize charging"
+action = "expect_no_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "the station recorded the parking event"
+payload_contains = { "$or" = [
+  { idToken = { idToken = "${id_token}", type = "${id_token_type}" } },
+  { triggerReason = "Authorized", transactionInfo = { transactionId = "${transaction_id}" } },
+  { transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging" } },
+] }
+within_ms = 2000
+
+[[cleanup]]
+name = "station available for cleanup"
+action = "wait_station"
+station = "${station}"
+timeout_ms = 60000
+
+[[cleanup]]
+name = "leave the parking bay"
+action = "manual_action"
+station = "${station}"
+text = "Drive out of the parking bay of EVSE ${evse_id}."
+call = "TransactionEvent"
+payload_contains = { eventType = "Ended", triggerReason = "EVDeparted", transactionInfo = { transactionId = "${transaction_id}" } }
+example = { action = "unpark", evse = "${evse_id}" }
+timeout_ms = 300000
+
+[[cleanup]]
+name = "remove the test token from the local list"
+action = "call"
+station = "${station}"
+call = "SendLocalList"
+payload = { versionNumber = 8, updateType = "Differential", localAuthorizationList = [
+  { idToken = { idToken = "${id_token}", type = "${id_token_type}" } },
+] }
+expect_payload = { status = "${list_installed}" }
+
+[[cleanup]]
+name = "restore the original settings"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "${tx_start_point}" },
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStopPoint" }, attributeValue = "${tx_stop_point}" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "${local_pre_authorize}" },
+  { component = { name = "LocalAuthListCtrlr" }, variable = { name = "Enabled" }, attributeValue = "${list_enabled}" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalAuthorizeOffline" }, attributeValue = "${authorize_offline}" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "OfflineTxForUnknownIdEnabled" }, attributeValue = "${allow_unknown}" },
+] }
+expect_payload = { setVariableResult = { "$size" = 6, "$every" = { attributeStatus = "Accepted" } } }

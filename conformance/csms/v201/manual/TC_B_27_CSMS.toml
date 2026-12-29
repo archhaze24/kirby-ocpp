@@ -1,0 +1,71 @@
+name = "TC_B_27_CSMS"
+ocpp_version = "2.0.1"
+description = "Reset EVSE - With Ongoing Transaction - Immediate"
+tags = ["csms-check", "ocpp2.0.1", "manual", "evse-reset", "variant"]
+
+# Start the station with --evse-reset so EVSE.AllowReset is true on EVSE 1.
+# Set valid_token to an ISO14443 token the CSMS accepts.
+[vars]
+valid_token = "KIRBY-OCPP-TAG"
+
+[[steps]]
+name = "connect the EV"
+action = "plug"
+evse = 1
+
+[[steps]]
+name = "the CSMS acknowledges the connection"
+action = "expect_reply"
+call = "StatusNotification"
+request = { evseId = 1, connectorId = 1, connectorStatus = "Occupied" }
+
+[[steps]]
+name = "present the token"
+action = "present_token"
+evse = 1
+id_token = "${valid_token}"
+
+[[steps]]
+name = "the CSMS accepts the token"
+action = "expect_reply"
+call = "Authorize"
+match = { idTokenInfo = { status = "Accepted" } }
+
+[[steps]]
+name = "record the transaction on EVSE 1"
+action = "expect_call"
+call = "TransactionEvent"
+direction = "out"
+match = { eventType = "Started", evse = { id = 1 } }
+capture = { transaction_id = "/transactionInfo/transactionId" }
+
+[[steps]]
+name = "the CSMS acknowledges the start of charging"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Updated", triggerReason = "ChargingStateChanged", transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging" } }
+
+[[steps]]
+name = "the CSMS requests Immediate for EVSE 1"
+action = "manual_action"
+text = "At the CSMS, request a reset of EVSE 1 at station ${station_id} with type Immediate."
+call = "Reset"
+match = { type = "Immediate", evseId = 1 }
+example = { type = "Immediate", evseId = 1 }
+
+[[steps]]
+name = "the CSMS acknowledges the transaction ended by the reset"
+action = "expect_reply"
+call = "TransactionEvent"
+request = { eventType = "Ended", triggerReason = "ResetCommand", transactionInfo = { transactionId = "${transaction_id}", chargingState = "EVConnected", stoppedReason = "ImmediateReset" } }
+timeout_ms = 10000
+
+[[steps]]
+name = "disconnect the EV"
+action = "unplug"
+evse = 1
+
+[[steps]]
+name = "the CSMS has taken all transaction events"
+action = "wait_for"
+condition = { kind = "no_pending_messages" }

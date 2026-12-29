@@ -1,0 +1,32 @@
+name = "station-trigger-boot-notification"
+ocpp_version = "1.6"
+description = "TriggerMessage requests a fresh BootNotification"
+tags = ["station-check", "ocpp1.6"]
+check_schemas = true
+
+# Use a registered station with remote trigger support.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "request a boot notification"
+action = "call"
+station = "${station}"
+call = "TriggerMessage"
+payload = { requestedMessage = "BootNotification" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "receive a new boot notification"
+action = "wait_call"
+station = "${station}"
+call = "BootNotification"
+after = "request a boot notification"
+payload_contains = { chargePointVendor = { "$type" = "string" }, chargePointModel = { "$type" = "string" } }
+timeout_ms = 30000

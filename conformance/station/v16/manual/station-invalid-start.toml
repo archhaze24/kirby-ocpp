@@ -1,0 +1,148 @@
+name = "station-invalid-start"
+ocpp_version = "1.6"
+description = "An Invalid StartTransaction answer ends the transaction with DeAuthorized"
+tags = ["station-check", "ocpp1.6", "manual"]
+check_schemas = true
+
+# Use an available connector and a dedicated idTag outside the local list.
+# Keep other connectors idle so the one StartTransaction reply goes to this session.
+# The check disables local preauthorization and caching for this attempt.
+[vars]
+station = "CP-1"
+connector = 1
+id_tag = "CP16A007"
+transaction_id = 161607
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "read LocalPreAuthorize"
+action = "call"
+station = "${station}"
+call = "GetConfiguration"
+payload = { key = ["LocalPreAuthorize"] }
+expect_payload = { configurationKey = [{ key = "LocalPreAuthorize", readonly = false, value = { "$type" = "string" } }] }
+capture = { pre_authorize = "/configurationKey/0/value" }
+
+[[steps]]
+name = "set LocalPreAuthorize to false"
+action = "call"
+station = "${station}"
+call = "ChangeConfiguration"
+payload = { key = "LocalPreAuthorize", value = "false" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "read AuthorizationCacheEnabled"
+action = "call"
+station = "${station}"
+call = "GetConfiguration"
+payload = { key = ["AuthorizationCacheEnabled"] }
+expect_payload = { configurationKey = [{ key = "AuthorizationCacheEnabled", readonly = false, value = { "$type" = "string" } }] }
+capture = { cache_enabled = "/configurationKey/0/value" }
+
+[[steps]]
+name = "set AuthorizationCacheEnabled to false"
+action = "call"
+station = "${station}"
+call = "ChangeConfiguration"
+payload = { key = "AuthorizationCacheEnabled", value = "false" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "read StopTransactionOnInvalidId"
+action = "call"
+station = "${station}"
+call = "GetConfiguration"
+payload = { key = ["StopTransactionOnInvalidId"] }
+expect_payload = { configurationKey = [{ key = "StopTransactionOnInvalidId", readonly = false, value = { "$type" = "string" } }] }
+capture = { stop_on_invalid = "/configurationKey/0/value" }
+
+[[steps]]
+name = "set StopTransactionOnInvalidId to true"
+action = "call"
+station = "${station}"
+call = "ChangeConfiguration"
+payload = { key = "StopTransactionOnInvalidId", value = "true" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "assign the transaction ID"
+action = "inject_fault"
+station = "${station}"
+call = "StartTransaction"
+kind = "result"
+payload = { transactionId = "${transaction_id}", idTagInfo = { status = "Invalid" } }
+times = 1
+
+[[steps]]
+name = "connect the EV"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to connector ${connector}."
+call = "StatusNotification"
+payload_contains = { connectorId = "${connector}", status = "Preparing", errorCode = "NoError" }
+example = { action = "plug", connector = "${connector}" }
+
+[[steps]]
+name = "station requests a transaction"
+action = "manual_action"
+station = "${station}"
+text = "Present idTag ${id_tag} to start charging on connector ${connector}."
+call = "StartTransaction"
+payload_contains = { connectorId = "${connector}", idTag = "${id_tag}", meterStart = { "$type" = "integer" }, timestamp = { "$datetime" = true } }
+capture = { meter_start = "/meterStart" }
+example = { action = "start_tx", connector = "${connector}", id_tag = "${id_tag}", expect = { status = "Invalid" } }
+
+[[steps]]
+name = "the station stops the refused transaction"
+action = "wait_call"
+station = "${station}"
+call = "StopTransaction"
+after = "station requests a transaction"
+payload_contains = { transactionId = "${transaction_id}", reason = "DeAuthorized", meterStop = { "$gte" = "${meter_start}" }, timestamp = { "$datetime" = true } }
+timeout_ms = 15000
+
+[[cleanup]]
+name = "stop the test transaction if still active"
+action = "call"
+station = "${station}"
+call = "RemoteStopTransaction"
+payload = { transactionId = "${transaction_id}" }
+
+[[cleanup]]
+name = "restore LocalPreAuthorize"
+action = "call"
+station = "${station}"
+call = "ChangeConfiguration"
+payload = { key = "LocalPreAuthorize", value = "${pre_authorize}" }
+expect_status = "Accepted"
+
+[[cleanup]]
+name = "restore AuthorizationCacheEnabled"
+action = "call"
+station = "${station}"
+call = "ChangeConfiguration"
+payload = { key = "AuthorizationCacheEnabled", value = "${cache_enabled}" }
+expect_status = "Accepted"
+
+[[cleanup]]
+name = "restore StopTransactionOnInvalidId"
+action = "call"
+station = "${station}"
+call = "ChangeConfiguration"
+payload = { key = "StopTransactionOnInvalidId", value = "${stop_on_invalid}" }
+expect_status = "Accepted"
+
+[[cleanup]]
+name = "disconnect the EV"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from connector ${connector}."
+call = "StatusNotification"
+payload_contains = { connectorId = "${connector}", status = "Available", errorCode = "NoError" }
+example = { action = "unplug", connector = "${connector}" }

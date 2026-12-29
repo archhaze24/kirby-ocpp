@@ -208,7 +208,7 @@ timeout_ms = 5000
 # Any EVSE: the single EVSE is held, and a connector type finds it taken
 
 [[steps]]
-name = "tell the CSMS reservation 6 is cancelled"
+name = "tell the CSMS reservation 6 is canceled"
 action = "data_transfer"
 vendor_id = "kirby-ocpp.conformance"
 message_id = "ready:reservation-cancelled-6"
@@ -259,7 +259,7 @@ timeout_ms = 5000
 # A connector type
 
 [[steps]]
-name = "tell the CSMS reservation 7 is cancelled"
+name = "tell the CSMS reservation 7 is canceled"
 action = "data_transfer"
 vendor_id = "kirby-ocpp.conformance"
 message_id = "ready:reservation-cancelled-7"
@@ -303,7 +303,7 @@ timeout_ms = 5000
 # A reservation for a group: another token of the group uses it
 
 [[steps]]
-name = "tell the CSMS reservation 9 is cancelled"
+name = "tell the CSMS reservation 9 is canceled"
 action = "data_transfer"
 vendor_id = "kirby-ocpp.conformance"
 message_id = "ready:reservation-cancelled-9"

@@ -57,7 +57,7 @@ payload = { setVariableData = [{ component = { name = "ReservationCtrlr" }, vari
 expect_payload = { setVariableResult = [{ attributeStatus = "Accepted" }] }
 
 [[cleanup]]
-name = "reservation cancelled if it exists"
+name = "reservation canceled if it exists"
 action = "call"
 station = "${station}"
 call = "CancelReservation"

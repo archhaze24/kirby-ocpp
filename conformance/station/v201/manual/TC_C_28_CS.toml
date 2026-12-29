@@ -4,14 +4,11 @@ description = "Online authorization through local authorization list - Invalid &
 tags = ["station-check", "ocpp2.0.1", "manual"]
 check_schemas = true
 
-# Needs a station with a Local Authorization List and an idle EVSE evse_id. Configuration
-# State: LocalAuthListCtrlr.Enabled true and AuthCtrlr.LocalPreAuthorize true (read, set and
-# restored); LocalAuthListCtrlr.DisablePostAuthorize false is checked where implemented, not
-# set. Memory State: a full list of version list_version holds invalid_id_token as Invalid;
-# the cleanup leaves an empty list of that version, as TC_D_01_CS does. invalid_id_token must
-# be a token the central system answers Invalid; the default is the test token that
-# kirby-csms answers so. The listed token must be sent in an Authorize (C14.FR.03), and no
-# transaction may start (the check waits 5 s).
+# Use an idle EVSE and a disposable Local Authorization List. The check enables local
+# preauthorization and replaces the list with one Invalid entry. Cleanup leaves an empty
+# list of version list_version. The station must allow post-authorization (C14.FR.03).
+# Set invalid_id_token to the test card ID. The server answers Invalid on the next
+# Authorize request. No transaction may start during the 5 s observation window.
 [vars]
 station = "CP-1"
 evse_id = 1
@@ -69,6 +66,15 @@ station = "${station}"
 call = "SendLocalList"
 payload = { versionNumber = "${list_version}", updateType = "Full", localAuthorizationList = [{ idToken = { idToken = "${invalid_id_token}", type = "${id_token_type}" }, idTokenInfo = { status = "Invalid" } }] }
 expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "authorization answered Invalid"
+action = "inject_fault"
+station = "${station}"
+call = "Authorize"
+kind = "result"
+payload = { idTokenInfo = { status = "Invalid" } }
+times = 1
 
 [[steps]]
 name = "listed invalid idToken presented"

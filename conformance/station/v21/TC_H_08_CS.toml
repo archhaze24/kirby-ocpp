@@ -31,7 +31,7 @@ payload = { id = "${reservation_id}", expiryDateTime = "${reservation_expiry}", 
 expect_payload = { status = "Accepted" }
 
 [[cleanup]]
-name = "reservation cancelled"
+name = "reservation canceled"
 action = "call"
 station = "${station}"
 call = "CancelReservation"

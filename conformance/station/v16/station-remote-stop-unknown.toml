@@ -1,0 +1,24 @@
+name = "station-remote-stop-unknown"
+ocpp_version = "1.6"
+description = "RemoteStopTransaction refuses an unknown transaction"
+tags = ["station-check", "ocpp1.6"]
+check_schemas = true
+
+# Use an idle station and a transaction ID the station does not know.
+[vars]
+station = "CP-1"
+unknown_transaction_id = 161699
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "reject the unknown transaction"
+action = "call"
+station = "${station}"
+call = "RemoteStopTransaction"
+payload = { transactionId = "${unknown_transaction_id}" }
+expect_status = "Rejected"

@@ -1,0 +1,119 @@
+name = "TC_G_20_CS"
+ocpp_version = "2.0.1"
+description = "Connector status Notification - Lock Failure"
+tags = ["station-check", "ocpp2.0.1", "manual", "detachable-cable", "variant"]
+check_schemas = true
+
+# Use an idle socket that reports lock failures. The station must detect the
+# EV, but the plug must not latch. The check clears the authorization cache.
+[vars]
+station = "CP-1"
+evse_id = 1
+connector_id = 1
+id_token = "G20A0001"
+id_token_type = "ISO14443"
+observation_ms = 5000
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "read the start point and local authorization setting"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" } },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" } },
+] }
+expect_payload = { getVariableResult = [
+  { variable = { name = "TxStartPoint" }, attributeStatus = "Accepted" },
+  { variable = { name = "LocalPreAuthorize" }, attributeStatus = "Accepted" },
+] }
+capture = { tx_start_point = "/getVariableResult/0/attributeValue", local_pre_authorize = "/getVariableResult/1/attributeValue" }
+
+[[steps]]
+name = "require the power path and online authorization"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "PowerPathClosed" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "false" },
+] }
+expect_payload = { setVariableResult = { "$size" = 2, "$every" = { attributeStatus = "Accepted" } } }
+
+[[steps]]
+name = "authorization cache cleared"
+action = "call"
+station = "${station}"
+call = "ClearCache"
+expect_payload = { status = { "$in" = ["Accepted", "Rejected"] } }
+
+[[steps]]
+name = "EV connected"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to EVSE ${evse_id}, connector ${connector_id}. Leave the plug too loose to lock."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Occupied" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Occupied", component = { name = "Connector", evse = { id = "${evse_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "plug_loose", evse = "${evse_id}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "idToken presented"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token} (${id_token_type}) at EVSE ${evse_id}."
+call = "Authorize"
+payload_contains = { idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "plug lock failure reported"
+action = "wait_call"
+station = "${station}"
+call = "NotifyEvent"
+after = "EV connected"
+payload_contains = { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "true", component = { name = "ConnectorPlugRetentionLock", evse = { id = "${evse_id}", connectorId = "${connector_id}" } }, variable = { name = "Problem" } }] } }
+timeout_ms = 30000
+
+[[steps]]
+name = "no charging with an unlocked plug"
+action = "expect_no_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "idToken presented"
+payload_contains = { transactionInfo = { chargingState = "Charging" } }
+within_ms = "${observation_ms}"
+
+[[steps]]
+name = "remove the loose plug"
+action = "manual_action"
+station = "${station}"
+text = "Remove the loose cable from EVSE ${evse_id}, connector ${connector_id}."
+example = { action = "unplug_station", evse = "${evse_id}" }
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}", connectorId = "${connector_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 300000
+
+[[cleanup]]
+name = "configuration restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "${tx_start_point}" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "${local_pre_authorize}" },
+] }
+expect_payload = { setVariableResult = { "$size" = 2, "$every" = { attributeStatus = "Accepted" } } }

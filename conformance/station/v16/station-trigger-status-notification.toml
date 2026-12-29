@@ -1,0 +1,51 @@
+name = "station-trigger-status-notification"
+ocpp_version = "1.6"
+description = "TriggerMessage repeats the status of an available connector"
+tags = ["station-check", "ocpp1.6"]
+check_schemas = true
+
+# Use an idle, available connector with no reservation.
+# A second request checks that an unchanged status is sent again.
+[vars]
+station = "CP-1"
+connector = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "request the connector status"
+action = "call"
+station = "${station}"
+call = "TriggerMessage"
+payload = { requestedMessage = "StatusNotification", connectorId = "${connector}" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "the connector is available"
+action = "wait_call"
+station = "${station}"
+call = "StatusNotification"
+after = "request the connector status"
+payload_contains = { connectorId = "${connector}", status = "Available", errorCode = "NoError" }
+timeout_ms = 15000
+
+[[steps]]
+name = "request the same status again"
+action = "call"
+station = "${station}"
+call = "TriggerMessage"
+payload = { requestedMessage = "StatusNotification", connectorId = "${connector}" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "the station repeats the unchanged status"
+action = "wait_call"
+station = "${station}"
+call = "StatusNotification"
+after = "request the same status again"
+payload_contains = { connectorId = "${connector}", status = "Available", errorCode = "NoError" }
+timeout_ms = 15000

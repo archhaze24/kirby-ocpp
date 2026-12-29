@@ -4,13 +4,11 @@ description = "Authorization through authorization cache - Blocked"
 tags = ["station-check", "ocpp2.1", "manual"]
 check_schemas = true
 
-# Needs a station with an authorization cache and an idle EVSE evse_id. Configuration State:
-# AuthCacheCtrlr.Enabled true and AuthCtrlr.LocalPreAuthorize true (read, set and restored);
-# AuthCacheCtrlr.DisablePostAuthorize false is checked where implemented, not set. Memory
-# State IdTokenCached for the blocked token: it is presented once and the central system
-# answers Blocked, which ends that state. blocked_id_token must be a token the central system
-# answers Blocked; the default is the test token that kirby-csms answers so. Presented again,
-# the token must be sent in an Authorize, and no transaction may start (the check waits 5 s).
+# Use an idle EVSE with an authorization cache. The check enables local preauthorization
+# and restores the original settings. The station must allow post-authorization.
+# Present the token twice. The second presentation must still cause an Authorize.
+# Set blocked_id_token to the test card ID. The server answers Blocked on the next
+# two Authorize requests. No transaction may start during the 5 s observation window.
 [vars]
 station = "CP-1"
 evse_id = 1
@@ -59,6 +57,15 @@ payload = { setVariableData = [
   { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "true" },
 ] }
 expect_payload = { setVariableResult = { "$size" = 2, "$every" = { attributeStatus = "Accepted" } } }
+
+[[steps]]
+name = "both authorizations answered Blocked"
+action = "inject_fault"
+station = "${station}"
+call = "Authorize"
+kind = "result"
+payload = { idTokenInfo = { status = "Blocked" } }
+times = 2
 
 [[steps]]
 name = "blocked idToken presented to be cached"

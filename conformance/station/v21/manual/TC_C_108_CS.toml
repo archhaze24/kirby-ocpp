@@ -1,0 +1,78 @@
+name = "TC_C_108_CS"
+ocpp_version = "2.1"
+description = "Integrated Payment Terminal - VAT number validation"
+tags = ["station-check", "ocpp2.1", "manual", "payment"]
+check_schemas = true
+
+# Use an integrated terminal in test mode. Enter test data only.
+# The station can retain an accepted VAT number for the next receipt.
+[vars]
+station = "CP-1"
+evse_id = 1
+invalid_vat = "NL000000000B00"
+valid_vat = "NL123456789B01"
+
+[[steps]]
+name = "station booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+timeout_ms = 30000
+
+[[steps]]
+name = "PaymentCtrlr.Enabled read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "PaymentCtrlr" }, variable = { name = "Enabled" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { payment_enabled = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "payment terminal set"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "PaymentCtrlr" }, variable = { name = "Enabled" }, attributeValue = "true" },
+] }
+expect_payload = { setVariableResult = { "$size" = 1, "$every" = { attributeStatus = "Accepted" } } }
+
+[[steps]]
+name = "reject the first VAT number"
+action = "inject_fault"
+station = "${station}"
+call = "VatNumberValidation"
+kind = "result"
+payload = { status = "Rejected", vatNumber = "${invalid_vat}", evseId = "${evse_id}" }
+times = 1
+
+[[steps]]
+name = "first VAT number submitted"
+action = "manual_action"
+station = "${station}"
+text = "Enter the first test VAT number ${invalid_vat} for EVSE ${evse_id}."
+call = "VatNumberValidation"
+payload_contains = { vatNumber = "${invalid_vat}", evseId = { "$or" = [{ "$exists" = false }, "${evse_id}"] } }
+example = { action = "validate_vat_number", vat_number = "${invalid_vat}", evse = "${evse_id}", expect = { status = "Rejected" } }
+timeout_ms = 300000
+
+[[steps]]
+name = "second VAT number submitted"
+action = "manual_action"
+station = "${station}"
+text = "Enter the second test VAT number ${valid_vat} for EVSE ${evse_id}."
+call = "VatNumberValidation"
+payload_contains = { vatNumber = "${valid_vat}", evseId = { "$or" = [{ "$exists" = false }, "${evse_id}"] } }
+example = { action = "validate_vat_number", vat_number = "${valid_vat}", evse = "${evse_id}", expect = { status = "Accepted" } }
+timeout_ms = 300000
+
+[[cleanup]]
+name = "payment terminal restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "PaymentCtrlr" }, variable = { name = "Enabled" }, attributeValue = "${payment_enabled}" },
+] }
+expect_payload = { setVariableResult = { "$size" = 1, "$every" = { attributeStatus = "Accepted" } } }

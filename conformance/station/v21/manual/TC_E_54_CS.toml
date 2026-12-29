@@ -1,18 +1,11 @@
 name = "TC_E_54_CS"
 ocpp_version = "2.1"
 description = "Stop transaction options - EVDisconnected - EV side (not able to charge IEC 61851-1 EV)"
-tags = ["station-check", "ocpp2.1", "manual"]
+tags = ["station-check", "ocpp2.1", "manual", "iso15118", "variant"]
 check_schemas = true
 
-# Needs a station with a local authorization method that supports TxStopPoint EVConnected, and an
-# EV that charges with high-level communication and can suspend the energy transfer, without a
-# transaction; the check cannot see how the EV communicates. The stoppedReason may be StoppedByEV
-# or EVDisconnected. Configuration State:
-# TxStopPoint EVConnected, TxCtrlr.StopTxOnEVSideDisconnect false. Reusable State
-# EnergyTransferStarted is reached by connecting the EV and presenting the idToken, with
-# TxStartPoint pinned to PowerPathClosed and AuthCtrlr.LocalPreAuthorize to false. The check
-# clears the authorization cache first, so that the station asks for the idToken with an
-# Authorize. Each pinned variable is read, set and restored.
+# Use a fixed cable and an ISO 15118 EV. With kirby-ocpp, set --ev-battery-wh 60000
+# and --ev-iso15118 2. The check clears the authorization cache.
 [vars]
 station = "CP-1"
 evse_id = 1
@@ -63,6 +56,15 @@ expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
 capture = { stop_tx_on_ev_side_disconnect = "/getVariableResult/0/attributeValue" }
 
 [[steps]]
+name = "read the ISO 15118 setting"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "ISO15118Ctrlr" }, variable = { name = "Enabled" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { iso_enabled = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
 name = "configuration set"
 action = "call"
 station = "${station}"
@@ -72,8 +74,9 @@ payload = { setVariableData = [
   { component = { name = "TxCtrlr" }, variable = { name = "TxStopPoint" }, attributeValue = "EVConnected" },
   { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "false" },
   { component = { name = "TxCtrlr" }, variable = { name = "StopTxOnEVSideDisconnect" }, attributeValue = "false" },
+  { component = { name = "ISO15118Ctrlr" }, variable = { name = "Enabled" }, attributeValue = "true" },
 ] }
-expect_payload = { setVariableResult = { "$size" = 4, "$every" = { attributeStatus = "Accepted" } } }
+expect_payload = { setVariableResult = { "$size" = 5, "$every" = { attributeStatus = "Accepted" } } }
 
 [[steps]]
 name = "authorization cache cleared"
@@ -138,7 +141,7 @@ timeout_ms = 300000
 name = "cable disconnected on the EV side"
 action = "manual_action"
 station = "${station}"
-text = "Disconnect the cable from the EV (EV side) on EVSE ${evse_id}."
+text = "Disconnect the cable from the EV (EV side) on EVSE ${evse_id}, and leave it disconnected."
 call = "TransactionEvent"
 payload_contains = { eventType = "Ended", triggerReason = "EVCommunicationLost", transactionInfo = { transactionId = "${transaction_id}", chargingState = "Idle", stoppedReason = { "$in" = ["StoppedByEV", "EVDisconnected"] } } }
 example = { action = "unplug", evse = "${evse_id}" }
@@ -173,5 +176,6 @@ payload = { setVariableData = [
   { component = { name = "TxCtrlr" }, variable = { name = "TxStopPoint" }, attributeValue = "${tx_stop_point}" },
   { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "${local_pre_authorize}" },
   { component = { name = "TxCtrlr" }, variable = { name = "StopTxOnEVSideDisconnect" }, attributeValue = "${stop_tx_on_ev_side_disconnect}" },
+  { component = { name = "ISO15118Ctrlr" }, variable = { name = "Enabled" }, attributeValue = "${iso_enabled}" },
 ] }
-expect_payload = { setVariableResult = { "$size" = 4, "$every" = { attributeStatus = "Accepted" } } }
+expect_payload = { setVariableResult = { "$size" = 5, "$every" = { attributeStatus = "Accepted" } } }

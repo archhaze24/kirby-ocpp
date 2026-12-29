@@ -1,0 +1,81 @@
+name = "station-local-start-stop"
+ocpp_version = "1.6"
+description = "Start and stop a transaction locally with one idTag"
+tags = ["station-check", "ocpp1.6", "manual"]
+check_schemas = true
+
+# Use an available connector and a dedicated idTag outside the local list.
+# Keep other connectors idle so the one StartTransaction reply goes to this session.
+[vars]
+station = "CP-1"
+connector = 1
+id_tag = "CP16A001"
+transaction_id = 161601
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "assign the transaction ID"
+action = "inject_fault"
+station = "${station}"
+call = "StartTransaction"
+kind = "result"
+payload = { transactionId = "${transaction_id}", idTagInfo = { status = "Accepted" } }
+times = 1
+
+[[steps]]
+name = "connect the EV"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to connector ${connector}."
+call = "StatusNotification"
+payload_contains = { connectorId = "${connector}", status = "Preparing", errorCode = "NoError" }
+example = { action = "plug", connector = "${connector}" }
+
+[[steps]]
+name = "station requests a transaction"
+action = "manual_action"
+station = "${station}"
+text = "Present idTag ${id_tag} to start charging on connector ${connector}."
+call = "StartTransaction"
+payload_contains = { connectorId = "${connector}", idTag = "${id_tag}", meterStart = { "$type" = "integer" }, timestamp = { "$datetime" = true } }
+capture = { meter_start = "/meterStart" }
+example = { action = "start_tx", connector = "${connector}", id_tag = "${id_tag}" }
+
+[[steps]]
+name = "the connector is charging"
+action = "wait_call"
+station = "${station}"
+call = "StatusNotification"
+after = "station requests a transaction"
+payload_contains = { connectorId = "${connector}", status = "Charging", errorCode = "NoError" }
+timeout_ms = 15000
+
+[[steps]]
+name = "stop charging with the same tag"
+action = "manual_action"
+station = "${station}"
+text = "Present idTag ${id_tag} again at connector ${connector}. Leave the EV connected."
+call = "StopTransaction"
+payload_contains = { transactionId = "${transaction_id}", reason = { "$or" = ["Local", { "$exists" = false }] }, meterStop = { "$gte" = "${meter_start}" }, timestamp = { "$datetime" = true } }
+example = { action = "stop_tx", connector = "${connector}", id_tag = "${id_tag}", reason = "Local" }
+
+[[cleanup]]
+name = "stop the test transaction if still active"
+action = "call"
+station = "${station}"
+call = "RemoteStopTransaction"
+payload = { transactionId = "${transaction_id}" }
+
+[[cleanup]]
+name = "disconnect the EV"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from connector ${connector}."
+call = "StatusNotification"
+payload_contains = { connectorId = "${connector}", status = "Available", errorCode = "NoError" }
+example = { action = "unplug", connector = "${connector}" }

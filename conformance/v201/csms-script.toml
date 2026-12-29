@@ -1526,7 +1526,7 @@ payload_contains = { vendorId = "${vendor}", messageId = "ready:reservation-free
 timeout_ms = 30000
 
 [[steps]]
-name = "reservation: an unknown reservation cannot be cancelled"
+name = "reservation: an unknown reservation cannot be canceled"
 action = "call"
 station = "${station}"
 call = "CancelReservation"
@@ -1550,7 +1550,7 @@ payload_contains = { vendorId = "${vendor}", messageId = "ready:reservation-rese
 timeout_ms = 30000
 
 [[steps]]
-name = "reservation: the reservation is cancelled"
+name = "reservation: the reservation is canceled"
 action = "call"
 station = "${station}"
 call = "CancelReservation"
@@ -1558,7 +1558,7 @@ payload = { reservationId = 6 }
 expect_status = "Accepted"
 
 [[steps]]
-name = "reservation: reservation 6 is cancelled"
+name = "reservation: reservation 6 is canceled"
 action = "wait_call"
 call = "DataTransfer"
 station = "${station}"
@@ -1590,7 +1590,7 @@ payload = { id = 8, expiryDateTime = "2099-01-01T00:00:00Z", connectorType = "cT
 expect_status = "Occupied"
 
 [[steps]]
-name = "reservation: the reservation of any EVSE is cancelled"
+name = "reservation: the reservation of any EVSE is canceled"
 action = "call"
 station = "${station}"
 call = "CancelReservation"
@@ -1598,7 +1598,7 @@ payload = { reservationId = 7 }
 expect_status = "Accepted"
 
 [[steps]]
-name = "reservation: reservation 7 is cancelled"
+name = "reservation: reservation 7 is canceled"
 action = "wait_call"
 call = "DataTransfer"
 station = "${station}"
@@ -1622,7 +1622,7 @@ payload_contains = { vendorId = "${vendor}", messageId = "ready:reservation-rese
 timeout_ms = 30000
 
 [[steps]]
-name = "reservation: the reservation of the connector type is cancelled"
+name = "reservation: the reservation of the connector type is canceled"
 action = "call"
 station = "${station}"
 call = "CancelReservation"
@@ -1630,7 +1630,7 @@ payload = { reservationId = 9 }
 expect_status = "Accepted"
 
 [[steps]]
-name = "reservation: reservation 9 is cancelled"
+name = "reservation: reservation 9 is canceled"
 action = "wait_call"
 call = "DataTransfer"
 station = "${station}"

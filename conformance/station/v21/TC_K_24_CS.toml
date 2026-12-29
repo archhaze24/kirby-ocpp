@@ -1,0 +1,101 @@
+name = "TC_K_24_CS"
+ocpp_version = "2.1"
+description = "Clear Charging Profile - With stackLevel/purpose combination for multiple profiles"
+tags = ["station-check", "ocpp2.1", "variant", "multi-evse"]
+check_schemas = true
+
+# Use two idle EVSEs on a station with no charging profiles. The clear request
+# removes all TxDefaultProfile entries at stack_level across the station.
+# Check both profiles before clearing them. Set limit_6 in rate_unit.
+[vars]
+station = "CP-1"
+evse_id = 1
+evse_id2 = 2
+profile_id = 2401
+profile_id2 = 2402
+stack_level = 0
+request_id = 12401
+request_id2 = 12402
+rate_unit = "A"
+limit_6 = 6.0
+number_phases = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "profile set on the first EVSE"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = "${evse_id}", chargingProfile = { id = "${profile_id}", chargingProfilePurpose = "TxDefaultProfile", stackLevel = "${stack_level}", chargingProfileKind = "Relative", chargingSchedule = [{ id = 1, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}", numberPhases = "${number_phases}" }] }] } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "profile set on the second EVSE"
+action = "call"
+station = "${station}"
+call = "SetChargingProfile"
+payload = { evseId = "${evse_id2}", chargingProfile = { id = "${profile_id2}", chargingProfilePurpose = "TxDefaultProfile", stackLevel = "${stack_level}", chargingProfileKind = "Relative", chargingSchedule = [{ id = 2, chargingRateUnit = "${rate_unit}", chargingSchedulePeriod = [{ startPeriod = 0, limit = "${limit_6}", numberPhases = "${number_phases}" }] }] } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "matching profiles requested"
+action = "call"
+station = "${station}"
+call = "GetChargingProfiles"
+payload = { requestId = "${request_id}", chargingProfile = { chargingProfilePurpose = "TxDefaultProfile", stackLevel = "${stack_level}" } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "profile reported for the first EVSE"
+action = "wait_call"
+station = "${station}"
+call = "ReportChargingProfiles"
+after = "matching profiles requested"
+payload_contains = { requestId = "${request_id}", evseId = "${evse_id}", chargingProfile = { "$contains" = [{ id = "${profile_id}", chargingProfilePurpose = "TxDefaultProfile", stackLevel = "${stack_level}" }] } }
+timeout_ms = 30000
+
+[[steps]]
+name = "profile reported for the second EVSE"
+action = "wait_call"
+station = "${station}"
+call = "ReportChargingProfiles"
+after = "matching profiles requested"
+payload_contains = { requestId = "${request_id}", evseId = "${evse_id2}", chargingProfile = { "$contains" = [{ id = "${profile_id2}", chargingProfilePurpose = "TxDefaultProfile", stackLevel = "${stack_level}" }] } }
+timeout_ms = 30000
+
+[[steps]]
+name = "matching profiles cleared across all EVSEs"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileCriteria = { chargingProfilePurpose = "TxDefaultProfile", stackLevel = "${stack_level}" } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "no profile matches the same criteria"
+action = "call"
+station = "${station}"
+call = "GetChargingProfiles"
+payload = { requestId = "${request_id2}", chargingProfile = { chargingProfilePurpose = "TxDefaultProfile", stackLevel = "${stack_level}" } }
+expect_payload = { status = "NoProfiles" }
+
+[[cleanup]]
+name = "first profile cleared if still present"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }
+
+[[cleanup]]
+name = "second profile cleared if still present"
+action = "call"
+station = "${station}"
+call = "ClearChargingProfile"
+payload = { chargingProfileId = "${profile_id2}" }
+expect_payload = { status = { "$in" = ["Accepted", "Unknown"] } }

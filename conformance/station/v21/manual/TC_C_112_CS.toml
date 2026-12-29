@@ -1,0 +1,207 @@
+name = "TC_C_112_CS"
+ocpp_version = "2.1"
+description = "Integrated Payment Terminal - Cancelation prior to transaction - Payment Terminal and CSMS authorised - EVConnectionTimeout"
+tags = ["station-check", "ocpp2.1", "manual", "payment"]
+check_schemas = true
+
+# Use an integrated terminal in test mode and a test card. Start with no EV connected.
+# Use a test station without tariffs. The check installs and clears a test tariff.
+[vars]
+station = "CP-1"
+evse_id = 1
+payment_window_ms = 5000
+
+[[steps]]
+name = "station booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+timeout_ms = 30000
+
+[[steps]]
+name = "TxCtrlr.TxStartPoint read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { tx_start_point = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "TxCtrlr.EVConnectionTimeOut read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "TxCtrlr" }, variable = { name = "EVConnectionTimeOut" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { connection_timeout = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "transaction settings set"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "PowerPathClosed" },
+  { component = { name = "TxCtrlr" }, variable = { name = "EVConnectionTimeOut" }, attributeValue = "5" },
+] }
+expect_payload = { setVariableResult = { "$size" = 2, "$every" = { attributeStatus = "Accepted" } } }
+
+[[steps]]
+name = "PaymentCtrlr.Enabled read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "PaymentCtrlr" }, variable = { name = "Enabled" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { payment_enabled = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "PaymentCtrlr.AuthorizationAmount read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "PaymentCtrlr" }, variable = { name = "AuthorizationAmount" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { authorization_amount = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "PaymentCtrlr.AuthorizeDirectPayment read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "PaymentCtrlr" }, variable = { name = "AuthorizeDirectPayment" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { authorize_direct = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "terminal settings set"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "PaymentCtrlr" }, variable = { name = "Enabled" }, attributeValue = "true" },
+  { component = { name = "PaymentCtrlr" }, variable = { name = "AuthorizationAmount" }, attributeValue = "50" },
+  { component = { name = "PaymentCtrlr" }, variable = { name = "AuthorizeDirectPayment" }, attributeValue = "true" },
+] }
+expect_payload = { setVariableResult = { "$size" = 3, "$every" = { attributeStatus = "Accepted" } } }
+
+[[steps]]
+name = "TariffCostCtrlr.Enabled[Tariff] read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "TariffCostCtrlr" }, variable = { name = "Enabled", instance = "Tariff" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { tariff_enabled = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "TariffCostCtrlr.Enabled[Cost] read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "TariffCostCtrlr" }, variable = { name = "Enabled", instance = "Cost" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { cost_enabled = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "local tariff and cost calculation set"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TariffCostCtrlr" }, variable = { name = "Enabled", instance = "Tariff" }, attributeValue = "true" },
+  { component = { name = "TariffCostCtrlr" }, variable = { name = "Enabled", instance = "Cost" }, attributeValue = "true" },
+] }
+expect_payload = { setVariableResult = { "$size" = 2, "$every" = { attributeStatus = "Accepted" } } }
+
+[[steps]]
+name = "no existing tariffs"
+action = "call"
+station = "${station}"
+call = "GetTariffs"
+payload = { evseId = 0 }
+expect_payload = { status = "NoTariff" }
+
+[[steps]]
+name = "unique tariff ID"
+action = "set_time"
+var = "tariff_id"
+
+[[steps]]
+name = "test tariff installed"
+action = "call"
+station = "${station}"
+call = "SetDefaultTariff"
+payload = { evseId = 0, tariff = { tariffId = "${tariff_id}", currency = "EUR", energy = { prices = [{ priceKwh = 0.50 }], taxRates = [{ type = "MyTax", tax = 21 }] } } }
+expect_payload = { status = "Accepted" }
+
+[[steps]]
+name = "card authorization requested"
+action = "manual_action"
+station = "${station}"
+text = "Use a test card at EVSE ${evse_id} before connecting the EV."
+call = "Authorize"
+payload_contains = { idToken = { idToken = { "$type" = "string", "$ne" = "" }, type = "DirectPayment" } }
+capture = { psp_ref = "/idToken/idToken" }
+example = { action = "pay_by_card", evse = "${evse_id}", psp_ref = "TEST-PSP-112" }
+timeout_ms = 300000
+
+[[steps]]
+name = "timed out authorization canceled"
+action = "wait_call"
+station = "${station}"
+call = "NotifySettlement"
+after = "card authorization requested"
+payload_contains = { status = "Canceled", pspRef = "${psp_ref}", transactionId = { "$exists" = false }, settlementTime = { "$datetime" = true }, settlementAmount = { "$gte" = 0, "$lte" = 0 } }
+timeout_ms = 20000
+
+[[steps]]
+name = "no transaction before cancellation"
+action = "expect_no_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "card authorization requested"
+within_ms = "${payment_window_ms}"
+
+[[cleanup]]
+name = "test tariff cleared"
+action = "call"
+station = "${station}"
+call = "ClearTariffs"
+payload = { evseId = 0, tariffIds = ["${tariff_id}"] }
+expect_payload = { clearTariffsResult = [{ status = { "$in" = ["Accepted", "NoTariff"] } }] }
+
+[[cleanup]]
+name = "local tariff and cost calculation restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TariffCostCtrlr" }, variable = { name = "Enabled", instance = "Tariff" }, attributeValue = "${tariff_enabled}" },
+  { component = { name = "TariffCostCtrlr" }, variable = { name = "Enabled", instance = "Cost" }, attributeValue = "${cost_enabled}" },
+] }
+expect_payload = { setVariableResult = { "$size" = 2, "$every" = { attributeStatus = "Accepted" } } }
+
+[[cleanup]]
+name = "terminal settings restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "PaymentCtrlr" }, variable = { name = "Enabled" }, attributeValue = "${payment_enabled}" },
+  { component = { name = "PaymentCtrlr" }, variable = { name = "AuthorizationAmount" }, attributeValue = "${authorization_amount}" },
+  { component = { name = "PaymentCtrlr" }, variable = { name = "AuthorizeDirectPayment" }, attributeValue = "${authorize_direct}" },
+] }
+expect_payload = { setVariableResult = { "$size" = 3, "$every" = { attributeStatus = "Accepted" } } }
+
+[[cleanup]]
+name = "transaction settings restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "${tx_start_point}" },
+  { component = { name = "TxCtrlr" }, variable = { name = "EVConnectionTimeOut" }, attributeValue = "${connection_timeout}" },
+] }
+expect_payload = { setVariableResult = { "$size" = 2, "$every" = { attributeStatus = "Accepted" } } }

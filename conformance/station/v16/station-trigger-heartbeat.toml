@@ -1,0 +1,31 @@
+name = "station-trigger-heartbeat"
+ocpp_version = "1.6"
+description = "TriggerMessage requests a Heartbeat"
+tags = ["station-check", "ocpp1.6"]
+check_schemas = true
+
+# Use a station with remote trigger support and no heartbeat due during the check.
+[vars]
+station = "CP-1"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "request a heartbeat"
+action = "call"
+station = "${station}"
+call = "TriggerMessage"
+payload = { requestedMessage = "Heartbeat" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "receive the requested heartbeat"
+action = "wait_call"
+station = "${station}"
+call = "Heartbeat"
+after = "request a heartbeat"
+timeout_ms = 10000

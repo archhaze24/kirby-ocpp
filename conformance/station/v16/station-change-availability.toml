@@ -1,0 +1,50 @@
+name = "station-change-availability"
+ocpp_version = "1.6"
+description = "An idle connector reports Unavailable and returns to Available"
+tags = ["station-check", "ocpp1.6"]
+check_schemas = true
+
+# Use an idle, available connector with no reservation.
+[vars]
+station = "CP-1"
+connector = 1
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "take the connector out of service"
+action = "call"
+station = "${station}"
+call = "ChangeAvailability"
+payload = { connectorId = "${connector}", type = "Inoperative" }
+expect_status = "Accepted"
+
+[[steps]]
+name = "the connector is unavailable"
+action = "wait_call"
+station = "${station}"
+call = "StatusNotification"
+after = "take the connector out of service"
+payload_contains = { connectorId = "${connector}", status = "Unavailable", errorCode = "NoError" }
+timeout_ms = 15000
+
+[[cleanup]]
+name = "put the connector back in service"
+action = "call"
+station = "${station}"
+call = "ChangeAvailability"
+payload = { connectorId = "${connector}", type = "Operative" }
+expect_status = "Accepted"
+
+[[cleanup]]
+name = "the connector is available again"
+action = "wait_call"
+station = "${station}"
+call = "StatusNotification"
+after = "put the connector back in service"
+payload_contains = { connectorId = "${connector}", status = "Available", errorCode = "NoError" }
+timeout_ms = 15000

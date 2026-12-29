@@ -4,13 +4,11 @@ description = "Authorization through authorization cache - Expired"
 tags = ["station-check", "ocpp2.0.1", "manual"]
 check_schemas = true
 
-# Needs a station with an authorization cache and an idle EVSE evse_id. Configuration State:
-# AuthCacheCtrlr.Enabled true and AuthCtrlr.LocalPreAuthorize true (read, set and restored);
-# AuthCacheCtrlr.DisablePostAuthorize false is checked where implemented, not set. Memory
-# State IdTokenCached for the expired token: it is presented once and the central system
-# answers Expired, which ends that state. expired_id_token must be a token the central system
-# answers Expired; the default is the test token that kirby-csms answers so. Presented again,
-# the token must be sent in an Authorize, and no transaction may start (the check waits 5 s).
+# Use an idle EVSE with an authorization cache. The check enables local preauthorization
+# and restores the original settings. The station must allow post-authorization.
+# Present the token twice. The second presentation must still cause an Authorize.
+# Set expired_id_token to the test card ID. The server answers Expired on the next
+# two Authorize requests. No transaction may start during the 5 s observation window.
 [vars]
 station = "CP-1"
 evse_id = 1
@@ -59,6 +57,15 @@ payload = { setVariableData = [
   { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "true" },
 ] }
 expect_payload = { setVariableResult = { "$size" = 2, "$every" = { attributeStatus = "Accepted" } } }
+
+[[steps]]
+name = "both authorizations answered Expired"
+action = "inject_fault"
+station = "${station}"
+call = "Authorize"
+kind = "result"
+payload = { idTokenInfo = { status = "Expired" } }
+times = 2
 
 [[steps]]
 name = "expired idToken presented to be cached"

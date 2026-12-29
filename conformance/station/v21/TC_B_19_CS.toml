@@ -1,0 +1,26 @@
+name = "TC_B_19_CS"
+ocpp_version = "2.1"
+description = "Get Custom Report - for unknown component criteria"
+tags = ["station-check", "ocpp2.1", "basic", "variant"]
+check_schemas = true
+
+# Choose a valid criterion the station does not support, such as Problem. An unknown
+# enum value could fail schema validation before the station handles GetReport (B08.FR.02).
+[vars]
+station = "CP-1"
+request_id = 1901
+unsupported_criterion = "Problem"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "unsupported criterion rejected alongside Available"
+action = "call"
+station = "${station}"
+call = "GetReport"
+payload = { requestId = "${request_id}", componentCriteria = ["Available", "${unsupported_criterion}"] }
+expect_payload = { status = "NotSupported", statusInfo = { "$or" = [{ "$exists" = false }, { reasonCode = { "$in" = ["UnsupportedParam", "InvalidValue"] } }] } }

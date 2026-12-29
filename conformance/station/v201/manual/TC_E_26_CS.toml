@@ -60,8 +60,7 @@ action = "call"
 station = "${station}"
 call = "GetVariables"
 payload = { getVariableData = [{ component = { name = "OCPPCommCtrlr" }, variable = { name = "UnlockOnEVSideDisconnect" } }] }
-expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
-capture = { unlock_on_ev_side_disconnect = "/getVariableResult/0/attributeValue" }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted", attributeValue = "false" }] }
 
 [[steps]]
 name = "StopTxOnEVSideDisconnect read before the check"
@@ -81,10 +80,9 @@ payload = { setVariableData = [
   { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "PowerPathClosed" },
   { component = { name = "TxCtrlr" }, variable = { name = "TxStopPoint" }, attributeValue = "Authorized" },
   { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "false" },
-  { component = { name = "OCPPCommCtrlr" }, variable = { name = "UnlockOnEVSideDisconnect" }, attributeValue = "false" },
   { component = { name = "TxCtrlr" }, variable = { name = "StopTxOnEVSideDisconnect" }, attributeValue = "false" },
 ] }
-expect_payload = { setVariableResult = { "$size" = 5, "$every" = { attributeStatus = "Accepted" } } }
+expect_payload = { setVariableResult = { "$size" = 4, "$every" = { attributeStatus = "Accepted" } } }
 
 [[steps]]
 name = "authorization cache cleared"
@@ -225,7 +223,6 @@ payload = { setVariableData = [
   { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "${tx_start_point}" },
   { component = { name = "TxCtrlr" }, variable = { name = "TxStopPoint" }, attributeValue = "${tx_stop_point}" },
   { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "${local_pre_authorize}" },
-  { component = { name = "OCPPCommCtrlr" }, variable = { name = "UnlockOnEVSideDisconnect" }, attributeValue = "${unlock_on_ev_side_disconnect}" },
   { component = { name = "TxCtrlr" }, variable = { name = "StopTxOnEVSideDisconnect" }, attributeValue = "${stop_tx_on_ev_side_disconnect}" },
 ] }
-expect_payload = { setVariableResult = { "$size" = 5, "$every" = { attributeStatus = "Accepted" } } }
+expect_payload = { setVariableResult = { "$size" = 4, "$every" = { attributeStatus = "Accepted" } } }

@@ -1,0 +1,20 @@
+name = "TC_B_25_CSMS"
+ocpp_version = "2.1"
+description = "Reset EVSE - Without ongoing transaction"
+tags = ["csms-check", "ocpp2.1", "manual", "evse-reset", "variant"]
+
+# Start the station with --evse-reset so EVSE.AllowReset is true on EVSE 1.
+# An idle EVSE sends no separate completion message. Check the command the CSMS sends.
+[[steps]]
+name = "the CSMS acknowledges the idle connector"
+action = "expect_reply"
+call = "StatusNotification"
+request = { evseId = 1, connectorId = 1, connectorStatus = "Available" }
+
+[[steps]]
+name = "the CSMS requests OnIdle for EVSE 1"
+action = "manual_action"
+text = "At the CSMS, request a reset of EVSE 1 at station ${station_id} with type OnIdle."
+call = "Reset"
+match = { type = "OnIdle", evseId = 1 }
+example = { type = "OnIdle", evseId = 1 }

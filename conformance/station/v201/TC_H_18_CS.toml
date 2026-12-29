@@ -17,7 +17,7 @@ station = "${station}"
 booted = true
 
 [[steps]]
-name = "unknown reservation not cancelled"
+name = "unknown reservation not canceled"
 action = "call"
 station = "${station}"
 call = "CancelReservation"

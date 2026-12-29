@@ -1,0 +1,257 @@
+name = "TC_E_16_CS"
+ocpp_version = "2.0.1"
+description = "Stop transaction options - Deauthorized - Invalid idToken"
+tags = ["station-check", "ocpp2.0.1", "manual", "offline"]
+check_schemas = true
+
+# Use an idle EVSE with an authorization cache and a dedicated test token outside
+# the local list. The first session caches the token. The next session starts offline.
+# Keep other EVSEs idle so the one Invalid reply goes to the event with this token.
+# The station can retain the Invalid cache entry after the settings are restored.
+[vars]
+station = "CP-1"
+evse_id = 1
+connector_id = 1
+id_token = "E16A0001"
+id_token_type = "ISO14443"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "read the cache and offline authorization settings"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [
+  { component = { name = "AuthCacheCtrlr" }, variable = { name = "Enabled" } },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" } },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalAuthorizeOffline" } },
+  { component = { name = "AuthCtrlr" }, variable = { name = "OfflineTxForUnknownIdEnabled" } },
+] }
+expect_payload = { getVariableResult = [
+  { component = { name = "AuthCacheCtrlr" }, variable = { name = "Enabled" }, attributeStatus = "Accepted" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeStatus = "Accepted" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalAuthorizeOffline" }, attributeStatus = "Accepted" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "OfflineTxForUnknownIdEnabled" }, attributeStatus = "Accepted" },
+] }
+capture = { cache_enabled = "/getVariableResult/0/attributeValue", local_pre_authorize = "/getVariableResult/1/attributeValue", authorize_offline = "/getVariableResult/2/attributeValue", allow_unknown = "/getVariableResult/3/attributeValue" }
+
+[[steps]]
+name = "read the online authorization settings"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [
+  { component = { name = "AuthCtrlr" }, variable = { name = "Enabled" } },
+  { component = { name = "AuthCtrlr" }, variable = { name = "DisableRemoteAuthorization" } },
+] }
+expect_payload = { getVariableResult = [
+  { component = { name = "AuthCtrlr" }, variable = { name = "Enabled" }, attributeStatus = "Accepted" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "DisableRemoteAuthorization" }, attributeStatus = "Accepted" },
+] }
+capture = { auth_enabled = "/getVariableResult/0/attributeValue", disable_remote = "/getVariableResult/1/attributeValue" }
+
+[[steps]]
+name = "read the transaction settings"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" } },
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStopPoint" } },
+  { component = { name = "TxCtrlr" }, variable = { name = "StopTxOnInvalidId" } },
+] }
+expect_payload = { getVariableResult = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeStatus = "Accepted" },
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStopPoint" }, attributeStatus = "Accepted" },
+  { component = { name = "TxCtrlr" }, variable = { name = "StopTxOnInvalidId" }, attributeStatus = "Accepted" },
+] }
+capture = { tx_start_point = "/getVariableResult/0/attributeValue", tx_stop_point = "/getVariableResult/1/attributeValue", stop_on_invalid = "/getVariableResult/2/attributeValue" }
+
+[[steps]]
+name = "enable the cache and require an online authorization first"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "AuthCacheCtrlr" }, variable = { name = "Enabled" }, attributeValue = "true" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "false" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalAuthorizeOffline" }, attributeValue = "true" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "OfflineTxForUnknownIdEnabled" }, attributeValue = "true" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "Enabled" }, attributeValue = "true" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "DisableRemoteAuthorization" }, attributeValue = "false" },
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "PowerPathClosed" },
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStopPoint" }, attributeValue = "Authorized" },
+  { component = { name = "TxCtrlr" }, variable = { name = "StopTxOnInvalidId" }, attributeValue = "true" },
+] }
+expect_payload = { setVariableResult = { "$size" = 9, "$every" = { attributeStatus = "Accepted" } } }
+
+[[steps]]
+name = "EV connected for online authorization"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to EVSE ${evse_id}, connector ${connector_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Occupied" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Occupied", component = { name = "Connector", evse = { id = "${evse_id}", connectorId = "${connector_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "plug", evse = "${evse_id}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "online authorization requested"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token} (${id_token_type}) at EVSE ${evse_id}."
+call = "Authorize"
+payload_contains = { idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "online transaction started"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "online authorization requested"
+payload_contains = { eventType = "Started", triggerReason = "Authorized", evse = { id = "${evse_id}", connectorId = "${connector_id}" }, idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+capture = { transaction_id = "/transactionInfo/transactionId" }
+timeout_ms = 30000
+
+[[steps]]
+name = "online charging started"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "online transaction started"
+payload_contains = { eventType = "Updated", triggerReason = "ChargingStateChanged", transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging" } }
+timeout_ms = 30000
+
+[[steps]]
+name = "end the online session"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token} again at EVSE ${evse_id} to end the online session."
+call = "TransactionEvent"
+payload_contains = { eventType = "Ended", triggerReason = { "$in" = ["StopAuthorized", "ChargingStateChanged"] }, transactionInfo = { transactionId = "${transaction_id}" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "disconnect after the online session"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from EVSE ${evse_id}, connector ${connector_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}", connectorId = "${connector_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "unplug", evse = "${evse_id}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "station held offline"
+action = "disconnect"
+station = "${station}"
+
+[[steps]]
+name = "present the token while offline"
+action = "manual_action"
+station = "${station}"
+text = "Once the station is offline, present idToken ${id_token} at EVSE ${evse_id} before connecting the EV."
+confirm = true
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "connect the EV while offline"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to EVSE ${evse_id}, connector ${connector_id}. Wait for charging to start."
+confirm = true
+example = { action = "plug", evse = "${evse_id}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "return Invalid for the first queued transaction event"
+action = "inject_fault"
+station = "${station}"
+call = "TransactionEvent"
+kind = "result"
+payload = { idTokenInfo = { status = "Invalid" } }
+times = 1
+
+[[steps]]
+name = "allow the station to reconnect"
+action = "reconnect"
+station = "${station}"
+timeout_ms = 60000
+
+[[steps]]
+name = "the offline start carries the token"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "allow the station to reconnect"
+payload_contains = { eventType = "Started", offline = true, evse = { id = "${evse_id}", connectorId = "${connector_id}" }, idToken = { idToken = "${id_token}", type = "${id_token_type}" } }
+capture = { transaction_id = "/transactionInfo/transactionId", seq_started = "/seqNo" }
+timeout_ms = 30000
+
+[[steps]]
+name = "the Invalid reply ended the transaction"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "the offline start carries the token"
+payload_contains = { eventType = "Ended", triggerReason = "Deauthorized", offline = { "$or" = [false, { "$exists" = false }] }, seqNo = { "$gt" = "${seq_started}" }, transactionInfo = { transactionId = "${transaction_id}", stoppedReason = "DeAuthorized" } }
+timeout_ms = 30000
+
+[[cleanup]]
+name = "station available for cleanup"
+action = "wait_station"
+station = "${station}"
+timeout_ms = 60000
+
+[[cleanup]]
+name = "stop the transaction if still active"
+action = "call"
+station = "${station}"
+call = "RequestStopTransaction"
+payload = { transactionId = "${transaction_id}" }
+
+[[cleanup]]
+name = "restore the original settings"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "AuthCacheCtrlr" }, variable = { name = "Enabled" }, attributeValue = "${cache_enabled}" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalPreAuthorize" }, attributeValue = "${local_pre_authorize}" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "LocalAuthorizeOffline" }, attributeValue = "${authorize_offline}" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "OfflineTxForUnknownIdEnabled" }, attributeValue = "${allow_unknown}" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "Enabled" }, attributeValue = "${auth_enabled}" },
+  { component = { name = "AuthCtrlr" }, variable = { name = "DisableRemoteAuthorization" }, attributeValue = "${disable_remote}" },
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "${tx_start_point}" },
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStopPoint" }, attributeValue = "${tx_stop_point}" },
+  { component = { name = "TxCtrlr" }, variable = { name = "StopTxOnInvalidId" }, attributeValue = "${stop_on_invalid}" },
+] }
+expect_payload = { setVariableResult = { "$size" = 9, "$every" = { attributeStatus = "Accepted" } } }
+
+[[cleanup]]
+name = "disconnect the EV"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from EVSE ${evse_id}, connector ${connector_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}", connectorId = "${connector_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "unplug", evse = "${evse_id}" }
+timeout_ms = 300000

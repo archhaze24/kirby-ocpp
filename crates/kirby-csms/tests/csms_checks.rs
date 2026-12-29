@@ -265,7 +265,9 @@ async fn run_answered(
         }));
         assert_eq!(answer["injected"], true, "{answer}\n{}", csms.dump());
     }
-    let config = config(addr, protocol, &id);
+    let mut config = config(addr, protocol, &id);
+    config.hardware.evse_reset = scenario.tags.iter().any(|tag| tag == "evse-reset");
+    config.hardware.detachable_cable = scenario.tags.iter().any(|tag| tag == "detachable-cable");
     match protocol {
         Protocol::V16 => {
             let (handle, join) = Station::spawn(config, Arc::new(SystemClock));

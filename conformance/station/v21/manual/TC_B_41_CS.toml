@@ -1,0 +1,235 @@
+name = "TC_B_41_CS"
+ocpp_version = "2.1"
+description = "Reset Charging Station - With multiple ongoing transactions - OnIdle"
+tags = ["station-check", "ocpp2.1", "manual", "variant", "multi-evse"]
+check_schemas = true
+
+# Use two idle EVSEs with one connector each, two EVs and distinct tokens.
+# The station must report each connector in a separate message. The check
+# sets TxStartPoint to PowerPathClosed and TxStopPoint to EVConnected, then
+# restores them. Each token stops charging. Unplugging ends that transaction.
+# The station must wait for both transactions to end before it reboots.
+[vars]
+station = "CP-1"
+evse_id = 1
+evse_id2 = 2
+connector_id = 1
+connector_id2 = 1
+id_token = "B41A0001"
+id_token2 = "B41A0002"
+id_token_type = "ISO14443"
+
+[[steps]]
+name = "station connected and booted"
+action = "wait_station"
+station = "${station}"
+booted = true
+
+[[steps]]
+name = "TxStartPoint read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { tx_start_point = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "TxStopPoint read before the check"
+action = "call"
+station = "${station}"
+call = "GetVariables"
+payload = { getVariableData = [{ component = { name = "TxCtrlr" }, variable = { name = "TxStopPoint" } }] }
+expect_payload = { getVariableResult = [{ attributeStatus = "Accepted" }] }
+capture = { tx_stop_point = "/getVariableResult/0/attributeValue" }
+
+[[steps]]
+name = "configuration set"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "PowerPathClosed" },
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStopPoint" }, attributeValue = "EVConnected" },
+] }
+expect_payload = { setVariableResult = { "$size" = 2, "$every" = { attributeStatus = "Accepted" } } }
+
+[[steps]]
+name = "first EV connected"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to EVSE ${evse_id}, connector ${connector_id}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Occupied" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Occupied", component = { name = "Connector", evse = { id = "${evse_id}", connectorId = "${connector_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "plug", evse = "${evse_id}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "first transaction started"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token} (${id_token_type}) at EVSE ${evse_id}."
+call = "TransactionEvent"
+payload_contains = { eventType = "Started", triggerReason = "Authorized", evse = { id = "${evse_id}", connectorId = "${connector_id}" }, idToken = { idToken = "${id_token}", type = "${id_token_type}" }, seqNo = { "$type" = "integer" } }
+capture = { transaction_id = "/transactionInfo/transactionId", seq_started = "/seqNo" }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "first EV charging"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "first transaction started"
+payload_contains = { eventType = "Updated", triggerReason = "ChargingStateChanged", seqNo = { "$gt" = "${seq_started}" }, transactionInfo = { transactionId = "${transaction_id}", chargingState = "Charging" } }
+timeout_ms = 30000
+
+[[steps]]
+name = "second EV connected"
+action = "manual_action"
+station = "${station}"
+text = "Connect the EV to EVSE ${evse_id2}, connector ${connector_id2}."
+call = ["StatusNotification", "NotifyEvent"]
+payload_contains = { "$or" = [
+  { evseId = "${evse_id2}", connectorId = "${connector_id2}", connectorStatus = "Occupied" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Occupied", component = { name = "Connector", evse = { id = "${evse_id2}", connectorId = "${connector_id2}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+example = { action = "plug", evse = "${evse_id2}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "second transaction started"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token2} (${id_token_type}) at EVSE ${evse_id2}."
+call = "TransactionEvent"
+payload_contains = { eventType = "Started", triggerReason = "Authorized", evse = { id = "${evse_id2}", connectorId = "${connector_id2}" }, idToken = { idToken = "${id_token2}", type = "${id_token_type}" }, seqNo = { "$type" = "integer" }, transactionInfo = { transactionId = { "$ne" = "${transaction_id}" } } }
+capture = { transaction_id2 = "/transactionInfo/transactionId", seq_started2 = "/seqNo" }
+example = { action = "present_token", evse = "${evse_id2}", id_token = "${id_token2}", type = "${id_token_type}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "second EV charging"
+action = "wait_call"
+station = "${station}"
+call = "TransactionEvent"
+after = "second transaction started"
+payload_contains = { eventType = "Updated", triggerReason = "ChargingStateChanged", seqNo = { "$gt" = "${seq_started2}" }, transactionInfo = { transactionId = "${transaction_id2}", chargingState = "Charging" } }
+timeout_ms = 30000
+
+[[steps]]
+name = "station reset OnIdle"
+action = "call"
+station = "${station}"
+call = "Reset"
+payload = { type = "OnIdle" }
+expect_payload = { status = "Scheduled" }
+
+[[steps]]
+name = "first EV stopped charging"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token} (${id_token_type}) at EVSE ${evse_id} again to stop charging."
+call = "TransactionEvent"
+payload_contains = { eventType = "Updated", triggerReason = { "$in" = ["StopAuthorized", "ChargingStateChanged"] }, transactionInfo = { transactionId = "${transaction_id}", chargingState = "EVConnected" } }
+example = { action = "present_token", evse = "${evse_id}", id_token = "${id_token}", type = "${id_token_type}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "first transaction ended"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from EVSE ${evse_id}."
+call = "TransactionEvent"
+payload_contains = { eventType = "Ended", triggerReason = "EVCommunicationLost", transactionInfo = { transactionId = "${transaction_id}", chargingState = "Idle", stoppedReason = { "$or" = [{ "$exists" = false }, { "$in" = ["Local", "EVDisconnected"] }] } } }
+example = { action = "unplug", evse = "${evse_id}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "no reboot while the second EV charges"
+action = "expect_no_call"
+station = "${station}"
+call = "BootNotification"
+after = "first transaction ended"
+within_ms = 1000
+
+[[steps]]
+name = "second EV stopped charging"
+action = "manual_action"
+station = "${station}"
+text = "Present idToken ${id_token2} (${id_token_type}) at EVSE ${evse_id2} again to stop charging."
+call = "TransactionEvent"
+payload_contains = { eventType = "Updated", triggerReason = { "$in" = ["StopAuthorized", "ChargingStateChanged"] }, transactionInfo = { transactionId = "${transaction_id2}", chargingState = "EVConnected" } }
+example = { action = "present_token", evse = "${evse_id2}", id_token = "${id_token2}", type = "${id_token_type}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "second transaction ended"
+action = "manual_action"
+station = "${station}"
+text = "Disconnect the EV from EVSE ${evse_id2}."
+call = "TransactionEvent"
+payload_contains = { eventType = "Ended", triggerReason = "EVCommunicationLost", transactionInfo = { transactionId = "${transaction_id2}", chargingState = "Idle", stoppedReason = { "$or" = [{ "$exists" = false }, { "$in" = ["Local", "EVDisconnected"] }] } } }
+example = { action = "unplug", evse = "${evse_id2}" }
+timeout_ms = 300000
+
+[[steps]]
+name = "station booted after both transactions ended"
+action = "wait_call"
+station = "${station}"
+call = "BootNotification"
+after = "second transaction ended"
+payload_contains = { reason = "ScheduledReset" }
+timeout_ms = 300000
+
+[[steps]]
+name = "first connector available after reboot"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "station booted after both transactions ended"
+payload_contains = { "$or" = [
+  { evseId = "${evse_id}", connectorId = "${connector_id}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id}", connectorId = "${connector_id}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 60000
+
+[[steps]]
+name = "second connector available after reboot"
+action = "wait_call"
+station = "${station}"
+call = ["StatusNotification", "NotifyEvent"]
+after = "station booted after both transactions ended"
+payload_contains = { "$or" = [
+  { evseId = "${evse_id2}", connectorId = "${connector_id2}", connectorStatus = "Available" },
+  { eventData = { "$contains" = [{ trigger = "Delta", actualValue = "Available", component = { name = "Connector", evse = { id = "${evse_id2}", connectorId = "${connector_id2}" } }, variable = { name = "AvailabilityState" } }] } },
+] }
+timeout_ms = 60000
+
+[[cleanup]]
+name = "first transaction stopped if still running"
+action = "call"
+station = "${station}"
+call = "RequestStopTransaction"
+payload = { transactionId = "${transaction_id}" }
+
+[[cleanup]]
+name = "second transaction stopped if still running"
+action = "call"
+station = "${station}"
+call = "RequestStopTransaction"
+payload = { transactionId = "${transaction_id2}" }
+
+[[cleanup]]
+name = "configuration restored"
+action = "call"
+station = "${station}"
+call = "SetVariables"
+payload = { setVariableData = [
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStartPoint" }, attributeValue = "${tx_start_point}" },
+  { component = { name = "TxCtrlr" }, variable = { name = "TxStopPoint" }, attributeValue = "${tx_stop_point}" },
+] }
+expect_payload = { setVariableResult = { "$size" = 2, "$every" = { attributeStatus = "Accepted" } } }
