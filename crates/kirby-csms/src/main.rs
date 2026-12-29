@@ -275,7 +275,10 @@ async fn run_plan(
     out: &std::sync::Arc<Output>,
     shutdown: Option<&mut Shutdown>,
 ) -> ExitCode {
-    let options = run_options(cli, out);
+    let mut options = run_options(cli, out);
+    if options.operator.is_none() && plan.needs_confirmation() {
+        options.confirmations = Some(stdin_cmd::Confirmations::start());
+    }
     match plan {
         Plan::Single(script) => {
             run_script(cli, script, handle, events, out, &options, shutdown).await
@@ -295,6 +298,7 @@ fn run_options(cli: &Cli, out: &std::sync::Arc<Output>) -> RunOptions {
                 as std::sync::Arc<dyn script::Operator>
         }),
         output: Some(out.clone()),
+        confirmations: None,
     }
 }
 

@@ -82,6 +82,52 @@ fn read_lines(mut reader: impl BufRead, limit: usize, mut send: impl FnMut(Input
     }
 }
 
+type PendingReply = std::sync::Mutex<Option<tokio::sync::oneshot::Sender<bool>>>;
+
+/// One reader for the whole suite, with at most one outstanding prompt. An empty
+/// line between prompts cannot count towards a later action.
+#[derive(Clone)]
+pub struct Confirmations {
+    pending: std::sync::Weak<PendingReply>,
+}
+
+impl Confirmations {
+    pub fn start() -> Self {
+        let pending = Arc::new(PendingReply::default());
+        let input = Self {
+            pending: Arc::downgrade(&pending),
+        };
+        // A blocked tokio stdin read would keep the runtime alive at shutdown.
+        // On EOF the reader drops its only strong reference and any pending reply.
+        std::thread::spawn(move || {
+            read_lines(std::io::stdin().lock(), 1, |line| {
+                let reply = pending
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take();
+                if let Some(reply) = reply {
+                    let blank =
+                        matches!(line, Input::Line(bytes) if bytes.is_empty() || bytes == b"\r");
+                    let _ = reply.send(blank);
+                }
+                true
+            });
+        });
+        input
+    }
+
+    /// Register the step before printing its prompt so even an immediate reply counts.
+    pub fn ask(&self) -> tokio::sync::oneshot::Receiver<bool> {
+        let (reply, result) = tokio::sync::oneshot::channel();
+        if let Some(pending) = self.pending.upgrade() {
+            *pending
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(reply);
+        }
+        result
+    }
+}
+
 /// Starts reading stdin on a plain thread (a blocked tokio stdin read would hold up the
 /// runtime shutdown) and answers every line in its own task, so one slow command does not
 /// delay the others. End of input just ends the reader; the server keeps running.

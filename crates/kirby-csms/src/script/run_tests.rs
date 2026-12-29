@@ -1,4 +1,4 @@
-//! Scripts run in process against a live engine and real 1.6 stations: match operators,
+//! Scripts run in process against a live engine and real stations: match operators,
 //! `call` arrays, `after`, `expect_no_call`, `[[cleanup]]`, `check_schemas`, `manual_action`,
 //! wait-timeout evidence, the rules and faults a run added and the report's station.
 
@@ -98,6 +98,187 @@ fn names(report: &ScenarioReport) -> Vec<&str> {
     report.steps.iter().map(|step| step.name.as_str()).collect()
 }
 
+#[test]
+fn offline_steps_validate_station_and_timeout() {
+    for action in ["disconnect", "reconnect"] {
+        let parse = |fields: &str| {
+            Script::from_toml(&format!(
+                "name = 'offline'\n[[steps]]\naction = '{action}'\n{fields}"
+            ))
+        };
+        assert!(parse("").is_err());
+        assert!(parse("station = ''").is_err());
+        assert!(parse("station = 'CP'\ntimeout_ms = 0").is_err());
+        assert!(parse("station = 'CP'\ntimeout_ms = 86400001").is_err());
+        assert!(parse("station = 'CP'\non_reconnect = true").is_err());
+        assert!(parse("station = 'CP'").is_ok());
+    }
+}
+
+/// Run a script once the 2.0.1 station has received its boot reply.
+async fn run_reconnecting(text: &str) -> ScenarioReport {
+    use kirby_csms_core::{Protocol, SubprotocolPolicy};
+    use kirby_ocpp_core::{Snapshot2, Station2};
+
+    let script = Script::from_toml(text).unwrap();
+    let mut config = CsmsConfig::new("127.0.0.1:0".parse().unwrap());
+    config.subprotocol = SubprotocolPolicy::Require(Protocol::V201.token().to_owned());
+    let csms = CsmsServer::start(config).await.unwrap();
+    let mut config = StationConfig::new(csms.url()).with_charge_point_id("CP-1");
+    config.persist = false;
+    config.protocol = Protocol::V201;
+    config
+        .protocol
+        .token()
+        .clone_into(&mut config.ws_subprotocol);
+    config.reconnect.initial_delay_ms = 25;
+    config.reconnect.max_delay_ms = 50;
+    let (station, join) = Station2::spawn(config, Arc::new(SystemClock));
+    station.connect().await.unwrap();
+    tokio::time::timeout(WAIT, station.watch_snapshot().wait_for(Snapshot2::booted))
+        .await
+        .expect("station did not boot")
+        .unwrap();
+    let report = run(&script, &csms, csms.subscribe(), Instant::now() + WAIT).await;
+    station.shutdown().await.unwrap();
+    tokio::time::timeout(WAIT, join).await.unwrap().unwrap();
+    csms.shutdown().await;
+    report
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn offline_reconnect_and_first_call_keep_marks_captures_and_checks() {
+    let report = run_reconnecting(
+        r#"
+name = "reconnect"
+ocpp_version = "2.0.1"
+check_schemas = true
+[vars]
+cp = "CP-1"
+[[steps]]
+action = "disconnect"
+station = "${cp}"
+[[steps]]
+action = "call"
+station = "CP-1"
+call = "GetTransactionStatus"
+on_reconnect = true
+expect_payload = { messagesInQueue = false }
+capture = { queued = "/messagesInQueue" }
+[[steps]]
+action = "disconnect"
+station = "CP-1"
+[[steps]]
+name = "online"
+action = "reconnect"
+station = "${cp}"
+[[steps]]
+action = "wait_call"
+station = "${cp}"
+call = "Heartbeat"
+after = "online"
+[[steps]]
+action = "call"
+station = "${cp}"
+call = "GetTransactionStatus"
+expect_payload = { messagesInQueue = "${queued}" }
+"#,
+    )
+    .await;
+    assert!(report.passed, "{report:#?}");
+    assert_eq!(report.station.as_deref(), Some("CP-1"));
+    assert_eq!(report.steps[0].name, "disconnect CP-1");
+    assert_eq!(report.steps[1].detail.action, "call");
+    assert_eq!(report.steps[3].detail.action, "reconnect");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn offline_failure_releases_the_station_before_cleanup() {
+    let report = run_reconnecting(
+        r#"
+name = "release"
+ocpp_version = "2.0.1"
+[[steps]]
+action = "disconnect"
+station = "CP-1"
+[[steps]]
+action = "reconnect"
+station = "OTHER"
+[[cleanup]]
+action = "wait_station"
+station = "CP-1"
+[[cleanup]]
+action = "call"
+station = "CP-1"
+call = "GetTransactionStatus"
+expect_payload = { messagesInQueue = false }
+"#,
+    )
+    .await;
+    assert!(reason(&report, 1).contains("disconnect"), "{report:#?}");
+    assert_eq!(
+        report.steps[1].detail.params,
+        Some(json!({"station":"OTHER"}))
+    );
+    assert_eq!(status(&report, 2), &StepStatus::Passed, "{report:#?}");
+    assert_eq!(status(&report, 3), &StepStatus::Passed, "{report:#?}");
+}
+
+#[tokio::test]
+async fn offline_first_call_requires_a_matching_disconnect() {
+    let report = run_with_station(
+        r#"
+name = "missing disconnect"
+[[steps]]
+action = "wait_station"
+station = "CP-1"
+booted = true
+[[steps]]
+action = "call"
+station = "CP-1"
+call = "GetConfiguration"
+on_reconnect = true
+"#,
+        |station| async move { station },
+    )
+    .await;
+    assert!(reason(&report, 1).contains("disconnect"), "{report:#?}");
+    let params = report.steps[1].detail.params.as_ref().unwrap();
+    assert_eq!(params["on_reconnect"], true);
+}
+
+#[tokio::test]
+async fn offline_cancellation_allows_a_new_connection() {
+    let script = Script::from_toml(
+        r#"
+name = "cancel"
+[[steps]]
+action = "wait_station"
+station = "CP-1"
+[[steps]]
+action = "disconnect"
+station = "CP-1"
+[[steps]]
+action = "wait_call"
+call = "Heartbeat"
+"#,
+    )
+    .unwrap();
+    let (csms, mut events) = server().await;
+    let _first = Raw::connect(&csms, "CP-1").await;
+    let mut pending = Box::pin(run(&script, &csms, csms.subscribe(), Instant::now() + WAIT));
+    let disconnected =
+        async { while !matches!(events.recv().await.unwrap(), CsmsEvent::Disconnected { .. }) {} };
+    tokio::select! {
+        report = &mut pending => panic!("script ended before cancellation: {report:#?}"),
+        result = tokio::time::timeout(WAIT, disconnected) => result.unwrap(),
+    }
+    drop(pending);
+    let mut next = Raw::connect(&csms, "CP-1").await;
+    assert_eq!(next.call("one", "Heartbeat", json!({})).await[0], 3);
+    csms.shutdown().await;
+}
+
 async fn authorize(station: &StationHandle, tag: &str) {
     station.authorize(IdTag::new(tag).unwrap()).await.unwrap();
 }
@@ -139,6 +320,37 @@ async fn set_time_adds_seconds_to_the_clock_or_to_a_given_time() {
         reason(&report, 1).contains("\"x2025-12-31T23:59:00Z\""),
         "{report:#?}"
     );
+    for (offset, ok) in [
+        ("-60", true),
+        ("'-60'", true),
+        ("false", false),
+        ("315360001", false),
+    ] {
+        let from_var = script(&format!(
+            r#"
+[vars]
+delta = {offset}
+[[steps]]
+action = "set_time"
+var = "t"
+offset_s = "${{delta}}"
+base = "2026-01-01T00:00:00Z"
+[[steps]]
+action = "set_time"
+var = "shown"
+base = "x${{t}}"
+"#
+        ));
+        let report = run(&from_var, &csms, csms.subscribe(), Instant::now() + WAIT).await;
+        if ok {
+            assert!(
+                reason(&report, 1).contains("2025-12-31T23:59:00Z"),
+                "{report:#?}"
+            );
+        } else {
+            assert!(reason(&report, 0).contains("offset_s"), "{report:#?}");
+        }
+    }
     csms.shutdown().await;
 }
 
@@ -855,7 +1067,7 @@ fn channel_operator() -> (RunOptions, mpsc::UnboundedReceiver<Asked>) {
     let (prompts, rx) = mpsc::unbounded_channel();
     let options = RunOptions {
         operator: Some(Arc::new(ChannelOperator { prompts })),
-        output: None,
+        ..RunOptions::default()
     };
     (options, rx)
 }
@@ -916,6 +1128,59 @@ payload = { vendorId = "${seen}" }
     assert!(report.passed, "{report:#?}");
     assert_eq!(report.steps[1].detail.action, "manual_action");
     assert_eq!(report.station.as_deref(), Some("CP-1"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn manual_confirmation_requires_success_and_observes_traffic_during_the_action() {
+    for success in [true, false] {
+        let (options, mut prompts) = channel_operator();
+        let outcome = outcome_with_station(
+            r#"
+name = "local action"
+[[steps]]
+action = "wait_station"
+station = "CP-1"
+booted = true
+[[steps]]
+name = "card"
+action = "manual_action"
+text = "Present the card."
+confirm = true
+[[steps]]
+action = "expect_no_call"
+call = "Authorize"
+after = "card"
+within_ms = 100
+"#,
+            options,
+            WAIT,
+            |station, _| async move {
+                let (prompt, done) = tokio::time::timeout(WAIT, prompts.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(prompt.call, Vec::<String>::new());
+                assert_eq!(prompt.to_json()["call"], "");
+                assert!(prompt.line(false).contains("Press Enter"));
+                assert!(!prompt.line(true).contains("Press Enter"));
+                if success {
+                    authorize(&station, "UNEXPECTED").await;
+                    done.send(Ok(())).unwrap();
+                } else {
+                    done.send(Err("card missing".to_owned())).unwrap();
+                }
+                station
+            },
+        )
+        .await;
+        let report = &outcome.report;
+        if success {
+            assert_eq!(status(report, 1), &StepStatus::Passed);
+            assert!(reason(report, 2).contains("UNEXPECTED"), "{report:#?}");
+        } else {
+            assert!(reason(report, 1).contains("card missing"), "{report:#?}");
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1017,7 +1282,7 @@ ms = 1
     assert!(outcome.report.passed, "{:#?}", outcome.report);
     let options = RunOptions {
         operator: Some(Arc::new(Idle)),
-        output: None,
+        ..RunOptions::default()
     };
     let outcome = outcome_with_station(text, options, Duration::from_millis(500), late).await;
     assert_eq!(

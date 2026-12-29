@@ -4,6 +4,7 @@
 mod automation_sessions;
 mod engine;
 mod observe;
+mod offline;
 mod probe_close;
 mod protocols;
 mod redaction;

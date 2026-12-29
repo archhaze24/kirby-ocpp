@@ -31,6 +31,14 @@ pub enum CsmsError {
         action: String,
         timeout: Duration,
     },
+    /// The station did not disconnect or reconnect within the requested time.
+    #[error("station {station} did not {operation} within {timeout:?}")]
+    ConnectionTimeout {
+        station: String,
+        /// `disconnect` or `reconnect`.
+        operation: &'static str,
+        timeout: Duration,
+    },
     /// The connection closed (or was replaced) before the station answered.
     #[error("connection to {station} closed before a reply to {action} arrived")]
     ConnectionClosed { station: String, action: String },

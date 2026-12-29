@@ -489,7 +489,7 @@ impl Csms {
         let mut all = vec!["--listen", "127.0.0.1:0", "--json"];
         all.extend_from_slice(args);
         let mut child = command(&all)
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -645,6 +645,76 @@ text = "Send a DataTransfer."
 call = "DataTransfer"
 timeout_ms = 20000
 "#;
+
+const CONFIRM: &str = r#"
+name = "confirm"
+[[steps]]
+action = "manual_action"
+text = "Connect the EV."
+confirm = true
+timeout_ms = 10000
+"#;
+
+#[test]
+fn manual_confirmation_needs_its_own_input_and_detects_eof() {
+    use std::io::Write as _;
+    let dir = tempfile::tempdir().unwrap();
+    let script = write(dir.path(), "confirm.toml", CONFIRM);
+    for scripts in [script.as_str(), dir.path().to_str().unwrap()] {
+        let (code, out, err) = run_to_end(&["--script", scripts, "--stdin"]);
+        assert_eq!(code, 2, "{out} {err}");
+        assert!(!out.contains("listening"), "{out}");
+        assert!(err.contains("--on-manual-action"), "{err}");
+    }
+    let (code, out, err) = run_to_end(&["--script", &script]);
+    assert_eq!(code, 1, "{out} {err}");
+    assert!(
+        format!("{out}{err}").contains("stdin closed"),
+        "{out} {err}"
+    );
+    let mut csms = Csms::start(&["--script", &script]);
+    let prompt = csms.wait(|v| v["type"] == "manual_action");
+    assert_eq!(prompt["call"], "");
+    writeln!(csms.child.stdin.as_mut().unwrap()).unwrap();
+    let (code, lines, err) = csms.finish();
+    assert_eq!(code, 0, "{lines:?} {err}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stale_input_does_not_confirm_a_later_manual_action() {
+    use std::io::Write as _;
+    let dir = tempfile::tempdir().unwrap();
+    let script = write(
+        dir.path(),
+        "confirm.toml",
+        &CONFIRM.replace(
+            "[[steps]]",
+            "[[steps]]\naction = \"wait_call\"\nstation = \"CP-1\"\ncall = \"DataTransfer\"\ntimeout_ms = 30000\n[[steps]]",
+        ),
+    );
+    let mut csms = Csms::start(&["--script", &script]);
+    csms.child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"\n\n\n")
+        .unwrap();
+    let station = station(&csms.addr.clone(), "CP-1").await;
+    // The station must observe the boot answer before EOF can end the script.
+    // The DataTransfer answer can race the server's shutdown.
+    let _ = station
+        .send(StationCommand::DataTransfer {
+            vendor_id: "suite".to_owned(),
+            message_id: None,
+            data: None,
+        })
+        .await;
+    csms.wait(|v| v["type"] == "manual_action");
+    let (code, lines, err) = csms.finish();
+    station.shutdown().await.ok();
+    assert_eq!(code, 1, "{lines:?} {err}");
+    assert!(lines.join("\n").contains("stdin closed"), "{lines:?} {err}");
+}
 
 /// Waits for a BootNotification, which only an earlier script could have seen.
 const STALE_BOOT: &str = r#"

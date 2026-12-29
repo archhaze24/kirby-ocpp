@@ -40,6 +40,17 @@ pub enum Plan {
     Suite(Vec<Entry>),
 }
 
+impl Plan {
+    pub fn needs_confirmation(&self) -> bool {
+        match self {
+            Self::Single(script) => script.needs_confirmation(),
+            Self::Suite(entries) => entries
+                .iter()
+                .any(|entry| entry.script.needs_confirmation()),
+        }
+    }
+}
+
 /// One script of a suite.
 pub struct Entry {
     pub script: Script,
@@ -58,6 +69,7 @@ pub fn load(cli: &Cli) -> Result<Option<Plan>, String> {
             return Ok(None);
         };
         let mut script = Script::load(path)?;
+        check_stdin(cli, &script)?;
         set_vars(&mut script, &cli.vars)?;
         return Ok(Some(Plan::Single(Box::new(script))));
     }
@@ -102,9 +114,20 @@ pub fn load(cli: &Cli) -> Result<Option<Plan>, String> {
                 ));
             }
         }
+        check_stdin(cli, &entry.script)?;
         set_vars(&mut entry.script, &cli.vars)?;
     }
     Ok(Some(Plan::Suite(entries)))
+}
+
+/// Command input and a person confirming an action cannot share the same pipe.
+fn check_stdin(cli: &Cli, script: &Script) -> Result<(), String> {
+    if cli.stdin && cli.on_manual_action.is_none() && script.needs_confirmation() {
+        return Err(
+            "manual confirmation needs stdin. Omit --stdin or use --on-manual-action".to_owned(),
+        );
+    }
+    Ok(())
 }
 
 fn set_vars(

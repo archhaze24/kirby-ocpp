@@ -18,7 +18,7 @@ pub struct ManualPrompt {
     pub step_name: String,
     /// What to do at the station.
     pub text: String,
-    /// The CALL actions the step then waits for (any of them).
+    /// The CALL actions the step then waits for (any of them), empty for confirmation.
     pub call: Vec<String>,
     /// The `example` table: an emulator step that does the same, such as
     /// `{"action": "plug", "evse": 1}`.
@@ -30,11 +30,24 @@ pub struct ManualPrompt {
 impl ManualPrompt {
     /// The human prompt line, in the form `kirby-ocpp` prints for its own `manual_action`:
     /// `ACTION <script> [<station>]: <text> Waiting up to 300 s for Authorize.`
-    pub fn line(&self) -> String {
+    pub fn line(&self, automated: bool) -> String {
         let station = self
             .station
             .as_deref()
             .map_or_else(String::new, |station| format!(" [{station}]"));
+        if self.call.is_empty() {
+            let instruction = if automated {
+                "Waiting for the command to finish."
+            } else {
+                "Press Enter when done."
+            };
+            return format!(
+                "ACTION {}{station}: {} {instruction} Timeout: {}.",
+                self.scenario,
+                self.text,
+                duration_text(self.timeout_ms)
+            );
+        }
         format!(
             "ACTION {}{station}: {} Waiting up to {} for {}.",
             self.scenario,
@@ -46,7 +59,7 @@ impl ManualPrompt {
 
     /// The prompt as a JSON object with the keys of the `kirby-ocpp` `manual_action` line:
     /// `type`, `schema`, `scenario`, `station` (null without one), `step` (from 1), `text`,
-    /// `call` (several actions joined with `|`), `example` (null without one) and
+    /// `call` (actions joined with `|`, empty for confirmation), `example` (null without one) and
     /// `timeout_ms`.
     pub fn to_json(&self) -> Value {
         json!({
@@ -72,8 +85,8 @@ impl ManualPrompt {
 /// `--timeout` keeps running (without an operator it pauses while the step waits for a
 /// person).
 pub trait Operator: Send + Sync {
-    /// Does what `prompt` asks. `Ok` once the action is done (or handed on): the step then
-    /// waits for the CALL. `Err(reason)` fails the step at once with that reason.
+    /// With no CALL to wait for, return `Ok` only once the action is complete.
+    /// `Err(reason)` fails the step at once with that reason.
     fn act<'a>(&'a self, prompt: &'a ManualPrompt) -> BoxFuture<'a, Result<(), String>>;
 }
 
@@ -106,7 +119,7 @@ mod tests {
     #[test]
     fn the_line_has_the_emulator_form() {
         assert_eq!(
-            prompt().line(),
+            prompt().line(false),
             "ACTION TC_C_02_CS [CP-1]: Present card TAG1 at the reader. Waiting up to 300 s for Authorize."
         );
         let several = ManualPrompt {
@@ -116,7 +129,7 @@ mod tests {
             ..prompt()
         };
         assert_eq!(
-            several.line(),
+            several.line(false),
             "ACTION TC_C_02_CS: Present card TAG1 at the reader. Waiting up to 1.5 s for StatusNotification or NotifyEvent."
         );
     }

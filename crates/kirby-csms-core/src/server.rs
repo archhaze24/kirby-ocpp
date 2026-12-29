@@ -15,7 +15,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, JoinSet};
-use tokio::time::{Instant, timeout};
+use tokio::time::{Instant, timeout, timeout_at};
 use tokio_rustls::TlsAcceptor;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
@@ -40,9 +40,12 @@ use crate::schemas::{EngineSchemas, session_protocol};
 use crate::signing::{SignOptions, SignRequest};
 use crate::state::{DecodedCall, StationState};
 
+mod offline;
 #[path = "relay.rs"]
 mod relay;
 
+pub use offline::OfflineHold;
+use offline::{Admission, Outage};
 use relay::Relay;
 
 const SEC_WEBSOCKET_PROTOCOL: HeaderName = HeaderName::from_static("sec-websocket-protocol");
@@ -659,7 +662,7 @@ impl CsmsHandle {
         payload: Value,
         timeout: Duration,
     ) -> Result<Frame, CsmsError> {
-        self.call_inner(station, action, payload, timeout, None)
+        self.call_inner(station, action, payload, timeout, CallTarget::Current(None))
             .await
     }
 
@@ -672,8 +675,14 @@ impl CsmsHandle {
         payload: Value,
         timeout: Duration,
     ) -> Result<Frame, CsmsError> {
-        self.call_inner(session.station(), action, payload, timeout, Some(session))
-            .await
+        self.call_inner(
+            session.station(),
+            action,
+            payload,
+            timeout,
+            CallTarget::Current(Some(session)),
+        )
+        .await
     }
 
     /// Signs the station's last `SignCertificate` CSR again with the
@@ -729,69 +738,45 @@ impl CsmsHandle {
         action: &str,
         payload: Value,
         timeout: Duration,
-        expected: Option<&ConnectedSession>,
+        target: CallTarget<'_>,
     ) -> Result<Frame, CsmsError> {
         let timeout = timeout.min(MAX_CALL_TIMEOUT);
-        let tracked_payload = StationState::folds_result(action).then(|| payload.clone());
-        let tracked_request;
         let deadline = Instant::now()
             .checked_add(timeout)
             .unwrap_or_else(|| Instant::now() + MAX_CALL_TIMEOUT);
+        let tracked_payload = StationState::folds_result(action).then(|| payload.clone());
         let (reply, receiver) = oneshot::channel();
-        {
-            let state = self.inner.lock();
-            let rec = state
-                .stations
-                .get(station)
-                .ok_or_else(|| CsmsError::UnknownStation {
-                    station: station.to_owned(),
-                })?;
-            let not_connected = || CsmsError::NotConnected {
-                station: station.to_owned(),
-            };
-            let session = rec.session.as_ref().ok_or_else(not_connected)?;
-            // The answer is folded with the shape of the session's protocol.
-            let protocol = session_protocol(rec.info.subprotocol.as_deref());
-            tracked_request = tracked_payload.map(|request| (session.id, protocol, request));
-            if expected.is_some_and(|token| {
-                token.generation != session.id
-                    || !Weak::ptr_eq(&token.server, &Arc::downgrade(&self.inner))
-            }) {
-                return Err(not_connected());
+        let request = CallRequest {
+            action: action.to_owned(),
+            payload,
+            timeout,
+            deadline,
+            reply,
+        };
+        let (session, protocol) = match target {
+            CallTarget::Current(expected) => self.enqueue(station, request, expected)?,
+            CallTarget::Reconnect(hold) => {
+                let token = hold.resume(Some(request), deadline, timeout).await?;
+                (token.generation, session_protocol(token.protocol()))
             }
-            let Some(slot) = session.slots.reserve() else {
-                // Calls whose callers gave up may hold the slots: have the session drop them.
-                if !session.slots.prune.swap(true, Ordering::AcqRel) {
-                    let _ = session.tx.send(SessionCmd::Prune);
-                }
-                return Err(CsmsError::QueueFull {
-                    station: station.to_owned(),
-                });
-            };
-            session
-                .tx
-                .send(SessionCmd::Call(QueuedCall {
-                    action: action.to_owned(),
-                    payload,
-                    timeout,
-                    deadline,
-                    reply,
-                    _slot: slot,
-                }))
-                .map_err(|_| not_connected())?;
-        }
-        let result = match receiver.await {
-            Ok(result) => result,
-            Err(_) => Err(CsmsError::ConnectionClosed {
+        };
+        // A socket write can keep the session from polling its own deadline.
+        let result = match timeout_at(deadline, receiver).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err(CsmsError::ConnectionClosed {
                 station: station.to_owned(),
                 action: action.to_owned(),
             }),
+            Err(_) => Err(CsmsError::Timeout {
+                station: station.to_owned(),
+                action: action.to_owned(),
+                timeout,
+            }),
         };
-        if let (Some((session, protocol, request)), Ok(Frame::CallResult { payload, .. })) =
-            (&tracked_request, &result)
+        if let (Some(request), Ok(Frame::CallResult { payload, .. })) = (&tracked_payload, &result)
         {
             self.inner
-                .track_result(station, Some(*session), *protocol, action, request, payload);
+                .track_result(station, Some(session), protocol, action, request, payload);
         }
         if matches!(
             result,
@@ -800,6 +785,55 @@ impl CsmsHandle {
             self.inner.note_failed_call(station, None);
         }
         result
+    }
+
+    fn enqueue(
+        &self,
+        station: &str,
+        request: CallRequest,
+        expected: Option<&ConnectedSession>,
+    ) -> Result<(u64, Protocol), CsmsError> {
+        let state = self.inner.lock();
+        let rec = state
+            .stations
+            .get(station)
+            .ok_or_else(|| CsmsError::UnknownStation {
+                station: station.to_owned(),
+            })?;
+        let not_connected = || CsmsError::NotConnected {
+            station: station.to_owned(),
+        };
+        let session = rec
+            .session
+            .as_ref()
+            .filter(|s| !s.closing)
+            .ok_or_else(not_connected)?;
+        if expected.is_some_and(|token| {
+            token.generation != session.id
+                || !Weak::ptr_eq(&token.server, &Arc::downgrade(&self.inner))
+        }) {
+            return Err(not_connected());
+        }
+        let Some(slot) = session.slots.reserve() else {
+            // Calls whose callers gave up may hold the slots: have the session drop them.
+            if !session.slots.prune.swap(true, Ordering::AcqRel) {
+                let _ = session.tx.send(SessionCmd::Prune);
+            }
+            return Err(CsmsError::QueueFull {
+                station: station.to_owned(),
+            });
+        };
+        session
+            .tx
+            .send(SessionCmd::Call(QueuedCall {
+                request,
+                _slot: slot,
+            }))
+            .map_err(|_| not_connected())?;
+        Ok((
+            session.id,
+            session_protocol(rec.info.subprotocol.as_deref()),
+        ))
     }
 
     /// Overrides the default answer for `action` for all stations. Faults still take
@@ -962,6 +996,7 @@ impl CsmsHandle {
         // Sessions that were aborted could not report their end themselves.
         let mut state = self.inner.lock();
         for (id, rec) in &mut state.stations {
+            rec.outage = None;
             if let Some(session) = rec.session.take() {
                 self.inner.observe(|| Observation::Ended {
                     station: id.clone(),
@@ -1037,6 +1072,9 @@ struct StationRec {
     history_bytes: usize,
     state: StationState,
     session: Option<SessionLink>,
+    /// Reject handshakes started before the last controlled reconnect.
+    last_reconnect: u64,
+    outage: Option<Box<Outage>>,
 }
 
 struct HistoryItem {
@@ -1052,6 +1090,7 @@ struct SessionLink {
     id: u64,
     tx: mpsc::UnboundedSender<SessionCmd>,
     slots: Arc<CallSlots>,
+    closing: bool,
 }
 
 /// Calls of one session that [`CsmsHandle::call`] accepted and that have not left its queue
@@ -1142,20 +1181,30 @@ enum SessionCmd {
     },
 }
 
-struct QueuedCall {
+enum CallTarget<'a> {
+    Current(Option<&'a ConnectedSession>),
+    Reconnect(&'a OfflineHold),
+}
+
+struct CallRequest {
     action: String,
     payload: Value,
     timeout: Duration,
     /// When the call times out, counted from `call()` (queueing included).
     deadline: Instant,
     reply: oneshot::Sender<Result<Frame, CsmsError>>,
+}
+
+struct QueuedCall {
+    request: CallRequest,
     /// Freed when the call leaves the queue.
     _slot: CallSlot,
 }
 
+#[derive(Debug)]
 enum RegisterError {
     Shutdown,
-    TooManyStations,
+    Unavailable(&'static str),
 }
 
 #[cfg(test)]
@@ -1322,12 +1371,6 @@ impl Inner {
         });
     }
 
-    /// Whether a connection for `id` would exceed [`CsmsConfig::max_stations`].
-    fn station_limit_reached(&self, id: &str) -> bool {
-        let state = self.lock();
-        state.stations.len() >= self.config.max_stations && !state.stations.contains_key(id)
-    }
-
     fn next_message_id(&self) -> String {
         format!(
             "csms-{}",
@@ -1335,24 +1378,27 @@ impl Inner {
         )
     }
 
-    /// Registers a new connection, replacing an older one with the same id. Refused if the
-    /// server is shutting down or the station limit was reached in the meantime.
+    /// Registers a new connection, replacing an older one with the same id.
+    /// Rechecks shutdown, the station limit and temporary outages after the upgrade.
     fn register(
         self: &Arc<Self>,
         id: &str,
         peer: SocketAddr,
         subprotocol: Option<String>,
+        admission: Admission,
         tx: mpsc::UnboundedSender<SessionCmd>,
         slots: Arc<CallSlots>,
-    ) -> Result<u64, RegisterError> {
+    ) -> Result<(u64, Option<QueuedCall>), RegisterError> {
         let mut state = self.lock();
         if *self.shutdown.borrow() {
             return Err(RegisterError::Shutdown);
         }
-        // The handshake callback checked this too, but between the two the registry may have
-        // filled up (several handshakes can pass the check together).
-        if state.stations.len() >= self.config.max_stations && !state.stations.contains_key(id) {
-            return Err(RegisterError::TooManyStations);
+        // The registry can fill up or an outage can start while the upgrade is in progress.
+        let current = state
+            .admission(id, subprotocol.as_deref(), self.config.max_stations)
+            .map_err(RegisterError::Unavailable)?;
+        if current != admission {
+            return Err(RegisterError::Unavailable("temporary outage"));
         }
         state.next_session += 1;
         let session_id = state.next_session;
@@ -1375,6 +1421,8 @@ impl Inner {
                 history_bytes: 0,
                 state: StationState::default(),
                 session: None,
+                last_reconnect: 0,
+                outage: None,
             });
         let had_session = rec.info.connected_at.is_some();
         if let Some(old) = rec.session.take() {
@@ -1391,10 +1439,15 @@ impl Inner {
                 reason: DisconnectReason::Replaced,
             });
         }
+        let first = rec.outage.take().and_then(|outage| {
+            rec.last_reconnect = session_id;
+            outage.connected(self, id, subprotocol.clone(), session_id, &slots)
+        });
         rec.session = Some(SessionLink {
             id: session_id,
             tx,
             slots,
+            closing: false,
         });
         rec.info.connected = true;
         rec.info.connected_at = Some(Utc::now());
@@ -1427,7 +1480,7 @@ impl Inner {
                 station: id.to_owned(),
             });
         }
-        Ok(session_id)
+        Ok((session_id, first))
     }
 
     /// Marks a session as ended, unless it was replaced or forgotten already.
@@ -1442,6 +1495,9 @@ impl Inner {
         rec.session = None;
         rec.info.connected = false;
         rec.info.disconnected_at = Some(Utc::now());
+        if let Some(outage) = &mut rec.outage {
+            outage.disconnected();
+        }
         // Power readings describe a live station; energy and transactions stay.
         let power_dropped = rec.state.went_offline();
         self.observe(|| Observation::Ended {
@@ -1886,6 +1942,7 @@ struct StationUpgrade {
     station: String,
     subprotocol: Option<String>,
     authorization: Option<HeaderValue>,
+    admission: Admission,
 }
 
 async fn accept_station<S>(
@@ -1932,9 +1989,10 @@ where
             return Err(denied.response());
         }
         let chosen = chosen_subprotocol(inner, peer, request, &id, selection)?;
-        if inner.station_limit_reached(&id) {
-            return Err(unavailable("too many stations"));
-        }
+        let admission = inner
+            .lock()
+            .admission(&id, chosen.as_deref(), inner.config.max_stations)
+            .map_err(unavailable)?;
         if let Some(name) = &chosen {
             let value = HeaderValue::from_str(name)
                 .map_err(|_| refusal("invalid subprotocol name in configuration"))?;
@@ -1949,6 +2007,7 @@ where
             station: id,
             subprotocol: chosen,
             authorization,
+            admission,
         });
         Ok(response)
     };
@@ -1981,6 +2040,7 @@ async fn run_session<S>(
             station,
             subprotocol,
             authorization,
+            admission,
         },
     )) = accept_station(stream, peer, identity, &inner, ws_config).await
     else {
@@ -1992,21 +2052,22 @@ async fn run_session<S>(
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let slots = Arc::new(CallSlots::default());
     let protocol = session_protocol(subprotocol.as_deref());
-    let session_id = match inner.register(
+    let (session_id, first) = match inner.register(
         &station,
         peer,
         subprotocol.clone(),
+        admission,
         cmd_tx,
         Arc::clone(&slots),
     ) {
-        Ok(session_id) => session_id,
+        Ok(registered) => registered,
         Err(RegisterError::Shutdown) => return,
-        Err(RegisterError::TooManyStations) => {
+        Err(RegisterError::Unavailable(reason)) => {
             // The upgrade is done, so there is no HTTP 503 any more: say it in the close frame.
             let mut socket = socket;
             let close = Message::Close(Some(CloseFrame {
                 code: CloseCode::Again,
-                reason: "too many stations".into(),
+                reason: reason.into(),
             }));
             let _ = timeout(CLOSE_WRITE_TIMEOUT, socket.send(close)).await;
             return;
@@ -2027,7 +2088,8 @@ async fn run_session<S>(
         station,
         socket,
         slots,
-        queue: VecDeque::new(),
+        // The session pumps this queue before reading the station's first message.
+        queue: first.into_iter().collect(),
         in_flight: None,
         relay: None,
         last_seen: Instant::now(),
@@ -2220,7 +2282,8 @@ where
             Some(SessionCmd::Prune) => {
                 // Callers that gave up hold a slot until they are popped or pruned.
                 self.slots.prune.store(false, Ordering::Release);
-                self.queue.retain(|queued| !queued.reply.is_closed());
+                self.queue
+                    .retain(|queued| !queued.request.reply.is_closed());
                 None
             }
             Some(SessionCmd::Close { code, reason }) => {
@@ -2275,7 +2338,7 @@ where
             }
         }
         while self.in_flight.is_none() {
-            let call = self.queue.pop_front()?;
+            let call = self.queue.pop_front()?.request;
             if call.reply.is_closed() {
                 continue; // The caller gave up before it was sent.
             }
@@ -2321,7 +2384,7 @@ where
         self.in_flight
             .iter()
             .map(|flight| flight.deadline)
-            .chain(self.queue.iter().map(|queued| queued.deadline))
+            .chain(self.queue.iter().map(|queued| queued.request.deadline))
             .min()
     }
 
@@ -2350,8 +2413,9 @@ where
         }
         let mut index = 0;
         while let Some(queued) = self.queue.get(index) {
-            if queued.deadline <= now {
+            if queued.request.deadline <= now {
                 if let Some(queued) = self.queue.remove(index) {
+                    let queued = queued.request;
                     self.fail_timeout(queued.reply, queued.action, queued.timeout);
                 }
             } else {
@@ -2613,6 +2677,11 @@ where
     /// Hands the station's reply to the caller. OCPP 2.1: a CALLRESULT that violates the
     /// response schema is answered with a CALLRESULTERROR and fails the call.
     async fn complete_call(&mut self, flight: InFlight, frame: Frame) -> Option<DisconnectReason> {
+        // The socket and the deadline can become ready in the same select.
+        if flight.deadline <= Instant::now() {
+            self.fail_timeout(flight.reply, flight.action, flight.timeout);
+            return None;
+        }
         let rejection = match &frame {
             Frame::CallResult { payload, .. } => self.result_violation(&flight.action, payload),
             _ => None,
@@ -3038,10 +3107,149 @@ mod tests {
                 "CP",
                 "127.0.0.1:1".parse().unwrap(),
                 Some(subprotocol.to_owned()),
+                Admission::Open(0),
                 tx,
                 Arc::new(CallSlots::default()),
             )
             .unwrap_or_else(|_| panic!("registered"))
+            .0
+    }
+
+    #[tokio::test]
+    async fn reconnect_call_times_out_while_the_session_is_busy() {
+        use futures_util::FutureExt;
+
+        let csms = CsmsServer::start(CsmsConfig::new("127.0.0.1:0".parse().unwrap()))
+            .await
+            .unwrap();
+        let register = |admission| {
+            let (tx, rx) = mpsc::unbounded_channel();
+            let (id, first) = csms
+                .inner
+                .register(
+                    "CP",
+                    "127.0.0.1:1".parse().unwrap(),
+                    Some("ocpp2.0.1".to_owned()),
+                    admission,
+                    tx,
+                    Arc::new(CallSlots::default()),
+                )
+                .unwrap();
+            (id, first, rx)
+        };
+        let (old, _, _commands) = register(Admission::Open(0));
+        let guard = Duration::from_secs(5);
+        let mut closing = Box::pin(csms.hold_offline("CP", guard));
+        assert!(closing.as_mut().now_or_never().is_none());
+        csms.inner
+            .session_ended("CP", old, DisconnectReason::Closed);
+        let hold = closing.await.unwrap();
+        let wait = Duration::from_millis(100);
+        let mut call = Box::pin(hold.reconnect_call("GetTransactionStatus", json!({}), wait));
+        assert!(call.as_mut().now_or_never().is_none());
+        // Keep the first CALL alive without running the session's timers, as during a write.
+        let (_, first, _commands) = register(Admission::Reconnect(old));
+        let request = first.unwrap().request;
+        let result = timeout(guard, call).await.expect("the caller has a timer");
+        assert!(matches!(
+            result,
+            Err(CsmsError::Timeout { station, action, timeout })
+                if station == "CP" && action == "GetTransactionStatus" && timeout == wait
+        ));
+        assert!(request.reply.is_closed());
+        assert_eq!(csms.state("CP").unwrap().failed_calls, 1);
+        csms.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_reply_selected_after_its_call_deadline_is_too_late() {
+        use tokio_tungstenite::tungstenite::protocol::Role;
+
+        let csms = CsmsServer::start(CsmsConfig::new("127.0.0.1:0".parse().unwrap()))
+            .await
+            .unwrap();
+        let (socket, _peer) = tokio::io::duplex(64);
+        let (reply, mut receiver) = oneshot::channel();
+        let mut session = Session {
+            inner: Arc::clone(&csms.inner),
+            link_id: register(&csms.inner, "ocpp2.0.1"),
+            protocol: Protocol::V201,
+            subprotocol: Some("ocpp2.0.1".to_owned()),
+            station: "CP".to_owned(),
+            socket: WebSocketStream::from_raw_socket(socket, Role::Server, None).await,
+            slots: Arc::default(),
+            queue: VecDeque::new(),
+            in_flight: Some(InFlight {
+                id: "1".to_owned(),
+                action: "Reset".to_owned(),
+                timeout: Duration::from_secs(1),
+                deadline: Instant::now(),
+                abandoned: false,
+                reply,
+            }),
+            relay: None,
+            last_seen: Instant::now(),
+            ping_sent: None,
+            gate: RegistrationGate::default(),
+        };
+        // The socket branch won the select before the timer could expire this CALL.
+        let answer = Frame::call_result("1", json!({"status":"Accepted"}));
+        assert!(
+            session
+                .on_text(answer.to_json_string().into())
+                .await
+                .is_none()
+        );
+        assert!(session.in_flight.is_none());
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(Err(CsmsError::Timeout { .. }))
+        ));
+        csms.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn offline_admission_cannot_be_reused_to_replace_a_resumed_session() {
+        use futures_util::FutureExt;
+
+        let csms = CsmsServer::start(CsmsConfig::new("127.0.0.1:0".parse().unwrap()))
+            .await
+            .unwrap();
+        let inner = &csms.inner;
+        let register = |admission| {
+            let (tx, rx) = mpsc::unbounded_channel();
+            inner
+                .register(
+                    "CP",
+                    "127.0.0.1:1".parse().unwrap(),
+                    Some("ocpp2.0.1".to_owned()),
+                    admission,
+                    tx,
+                    Arc::new(CallSlots::default()),
+                )
+                .map(|(session, _)| (session, rx))
+        };
+        let original = Admission::Open(0);
+        let (old, _commands) = register(original).unwrap();
+        let mut closing = Box::pin(csms.hold_offline("CP", Duration::from_secs(5)));
+        assert!(closing.as_mut().now_or_never().is_none());
+        assert!(register(original).is_err());
+        inner.session_ended("CP", old, DisconnectReason::Closed);
+        let hold = closing.await.unwrap();
+        let mut resume = Box::pin(hold.reconnect(Duration::from_secs(5)));
+        assert!(resume.as_mut().now_or_never().is_none());
+        // An upgrade started before the close cannot satisfy this reconnect.
+        assert!(register(original).is_err());
+        let returning = Admission::Reconnect(old);
+        let (new, _commands) = register(returning).unwrap();
+        assert_eq!(resume.await.unwrap().generation, new);
+        // Both upgrades passed the handshake callback before either could register.
+        assert!(register(returning).is_err());
+        // An older handshake can also finish after the requested reconnect.
+        assert!(register(original).is_err());
+        assert_eq!(csms.connected_session("CP").unwrap().generation, new);
+        assert!(register(Admission::Open(new)).is_ok());
+        csms.shutdown().await;
     }
 
     #[tokio::test]
