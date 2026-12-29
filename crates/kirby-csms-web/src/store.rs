@@ -10,12 +10,11 @@ use serde::Deserialize;
 use web_sys::AbortController;
 
 use crate::api::{self, ActionList, ApiError, Frame, Health, History, Station, encode};
+use crate::frames::{FRAME_CAP, LogFrame, merge_frames};
 use crate::route::{Route, Tab};
 use crate::util;
 
 const TOKEN_KEY: &str = "kirby-csms-token";
-/// Frames kept in the browser; older ones are dropped (the history endpoint has more).
-pub const FRAME_CAP: usize = 3000;
 /// Stations whose last activity is read from the history when the list opens.
 const ACTIVITY_LOOKUPS: usize = 100;
 /// Inbound CALLs that change what a transaction list shows.
@@ -27,17 +26,35 @@ const TRANSACTION_ACTIONS: [&str; 4] = [
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FrameRefresh {
+    Transactions,
+    Overview,
+}
+
+fn frame_refresh(frame: &Frame, route: &Route) -> Option<FrameRefresh> {
+    if frame.direction != "in" {
+        return None;
+    }
+    // Heartbeats and report parts can arrive without a state event.
+    // Even a truncated frame keeps its action.
+    match (frame.action.as_deref()?, route) {
+        (
+            "NotifyReport" | "Heartbeat",
+            Route::Station {
+                id,
+                tab: Tab::Overview,
+            },
+        ) if id == &frame.station && frame.kind == "call" => Some(FrameRefresh::Overview),
+        (action, _) if TRANSACTION_ACTIONS.contains(&action) => Some(FrameRefresh::Transactions),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Link {
     Connecting,
     Open,
     Reconnecting,
-}
-
-/// A frame with a number that never repeats while the page lives (a stable list key).
-#[derive(Debug, Clone, PartialEq)]
-pub struct LogFrame {
-    pub seq: u64,
-    pub frame: Frame,
 }
 
 /// A command a shortcut has chosen: the Commands tab of `station` opens with `action` selected and
@@ -199,7 +216,7 @@ impl Store {
     }
 
     /// `bump`, but at most once in 150 ms however many events arrive.
-    fn bump_soon(self) {
+    pub(crate) fn bump_soon(self) {
         if self.tick_pending.get_value() {
             return;
         }
@@ -344,15 +361,20 @@ impl Store {
         Ok(())
     }
 
+    /// History can add rows before the last live frame with newer list keys.
+    pub fn next_frame_key(&self) -> u64 {
+        self.seq.get_value()
+    }
+
     fn push_frame(&self, frame: Frame) {
         self.note_activity(&frame.station, &frame.ts);
-        if frame.direction == "in"
-            && frame
-                .action
-                .as_deref()
-                .is_some_and(|action| TRANSACTION_ACTIONS.contains(&action))
+        match self
+            .route
+            .with_untracked(|route| frame_refresh(&frame, route))
         {
-            self.bump_tx_soon();
+            Some(FrameRefresh::Transactions) => self.bump_tx_soon(),
+            Some(FrameRefresh::Overview) => self.bump_soon(),
+            None => {}
         }
         let seq = self.seq.get_value();
         self.seq.set_value(seq + 1);
@@ -365,40 +387,19 @@ impl Store {
     }
 
     /// Adds frames loaded from the history that the ring does not hold yet, oldest first.
-    pub fn merge_history(&self, station: &str, mut loaded: Vec<Frame>) {
-        let known: Vec<Frame> = self.frames.with_untracked(|frames| {
-            frames
-                .iter()
-                .filter(|f| f.frame.station == station)
-                .map(|f| f.frame.clone())
-                .collect()
-        });
-        loaded.retain(|frame| !known.contains(frame));
-        if loaded.is_empty() {
-            return;
-        }
-        if let Some(newest) = loaded.iter().map(|f| f.ts.as_str()).max() {
+    pub fn merge_history(&self, station: &str, loaded: Vec<Frame>) {
+        if let Some(newest) = loaded
+            .iter()
+            .filter(|row| row.station == station)
+            .map(|f| f.ts.as_str())
+            .max()
+        {
             self.note_activity(station, newest);
         }
-        let mut all: Vec<Frame> = known;
-        all.extend(loaded);
-        all.sort_by(|a, b| a.ts.cmp(&b.ts));
-        let others: Vec<LogFrame> = self.frames.with_untracked(|frames| {
-            frames
-                .iter()
-                .filter(|f| f.frame.station != station)
-                .cloned()
-                .collect()
-        });
-        let mut merged: Vec<LogFrame> = others;
-        for frame in all {
-            let seq = self.seq.get_value();
-            self.seq.set_value(seq + 1);
-            merged.push(LogFrame { seq, frame });
-        }
-        merged.sort_by(|a, b| a.frame.ts.cmp(&b.frame.ts).then(a.seq.cmp(&b.seq)));
-        let skip = merged.len().saturating_sub(FRAME_CAP);
-        self.frames.set(merged.into_iter().skip(skip).collect());
+        let mut next = self.seq.get_value();
+        self.frames
+            .update(|frames| merge_frames(frames, station, loaded, &mut next));
+        self.seq.set_value(next);
     }
 
     /// Starts the first load and the event stream; call once.
@@ -538,7 +539,7 @@ impl<T: Send + Sync + 'static> Copy for Fetched<T> {}
 impl<T: Send + Sync + 'static> Fetched<T> {
     /// Loads again now.
     pub fn reload(&self) {
-        self.reload.update(|n| *n += 1);
+        self.reload.try_update(|n| *n += 1);
     }
 }
 
@@ -606,6 +607,51 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn report_parts_and_heartbeats_refresh_only_the_open_station_overview() {
+        let route = Route::station("CP-1", Tab::Overview);
+        let mut frame = Frame {
+            direction: "in".into(),
+            kind: "call".into(),
+            station: "CP-1".into(),
+            action: Some("NotifyReport".into()),
+            ..Frame::default()
+        };
+        for payload in [
+            serde_json::json!({"seqNo": 0, "tbc": true}),
+            serde_json::json!({"seqNo": 1}),
+            serde_json::json!({"truncated": true, "originalBytes": 90000}),
+        ] {
+            frame.payload = Some(payload);
+            assert_eq!(frame_refresh(&frame, &route), Some(FrameRefresh::Overview));
+        }
+        for other in [
+            Route::Fleet,
+            Route::station("CP-2", Tab::Overview),
+            Route::station("CP-1", Tab::Commands),
+        ] {
+            assert_eq!(frame_refresh(&frame, &other), None);
+        }
+        frame.direction = "out".into();
+        assert_eq!(frame_refresh(&frame, &route), None);
+        frame.direction = "in".into();
+        frame.kind = "send".into();
+        assert_eq!(frame_refresh(&frame, &route), None);
+        frame.kind = "call".into();
+        frame.action = Some("Heartbeat".into());
+        assert_eq!(frame_refresh(&frame, &route), Some(FrameRefresh::Overview));
+        assert_eq!(
+            frame_refresh(&frame, &Route::station("CP-2", Tab::Overview)),
+            None
+        );
+        assert_eq!(frame_refresh(&frame, &Route::Transactions), None);
+        frame.action = Some("TransactionEvent".into());
+        assert_eq!(
+            frame_refresh(&frame, &Route::Transactions),
+            Some(FrameRefresh::Transactions)
+        );
+    }
 
     fn failure(station: &str) -> UpstreamFailure {
         UpstreamFailure {

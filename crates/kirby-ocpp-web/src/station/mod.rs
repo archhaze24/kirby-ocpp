@@ -134,6 +134,8 @@ fn StationPage(id: String) -> impl IntoView {
         })
     });
     let state_text = Memo::new(move |_| detail.get().unwrap_or(Value::Null));
+    // Keep the control tab mounted while meter readings and other live facts change.
+    let powered_off = Memo::new(move |_| overview.with(|o| o.powered_off));
 
     let many = move || store.stations.with(Vec::len) > 1;
     let tab_id = id.clone();
@@ -157,12 +159,16 @@ fn StationPage(id: String) -> impl IntoView {
                         {move || {
                             let (text, tone) = registration(overview.get().registration.as_deref());
                             // Registered is the normal case: it is named in the line below.
-                            (tone != "ok").then(|| view! { <Badge text=text tone=tone/> })
+                            (tone != "ok" && !powered_off.get()).then(|| view! { <Badge text=text tone=tone/> })
                         }}
                     </div>
                     <p class="page-sub status-line">
                         <span class=move || if overview.get().link.is_connected() { "" } else { "tone-off" }>
-                            {move || overview.get().link.label()}
+                            {move || overview.with(|o| if o.powered_off {
+                                "Power off".to_owned()
+                            } else {
+                                o.link.label()
+                            })}
                         </span>
                         {move || {
                             let url = station.get().url;
@@ -212,12 +218,16 @@ fn StationPage(id: String) -> impl IntoView {
                 {move || {
                     let id = tab_id.clone();
                     match store.tab.get() {
+                        Tab::Control if powered_off.get() => view! {
+                            <p class="note" role="status">"Power is off. Select Power on to restart the station and reconnect."</p>
+                        }.into_any(),
                         Tab::Control => view! {
                             <Units overview=overview proto=proto/>
                             <StationDetails overview=overview/>
                             <StepRunner
                                 proto=proto.get_untracked()
                                 unit=Signal::derive(move || overview.with(|o| model::free_unit(&o.units)))
+                                running=Signal::derive(move || overview.with(|o| model::running_unit(&o.units)))
                             />
                         }
                         .into_any(),

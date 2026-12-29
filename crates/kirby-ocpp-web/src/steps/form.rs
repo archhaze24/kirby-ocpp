@@ -20,13 +20,17 @@ pub fn initial_values(step: &Step) -> Vec<String> {
 }
 
 /// `values` with the unit field (connector in 1.6, EVSE in 2.x) set to `unit`, when the step
-/// has one and a unit is given.
+/// has one and a unit is given. A blank selection cancels a master pass or
+/// validates a VAT number for any EVSE. Neither action targets a free EVSE.
 pub fn with_unit(
     step: &Step,
     proto: Proto,
     mut values: Vec<String>,
     unit: Option<u32>,
 ) -> Vec<String> {
+    if matches!(step.name, "select_master_pass" | "validate_vat_number") {
+        return values;
+    }
     let Some(unit) = unit else {
         return values;
     };
@@ -77,6 +81,16 @@ pub fn field_value(field: &Field, raw: &str) -> Result<Option<Value>, String> {
             Ok(number) if number >= min => Value::from(number),
             _ => return Err(format!("must be a whole number, {min} or more")),
         },
+        Kind::Decimal { positive } => match text.parse::<f64>() {
+            Ok(n) if n.is_finite() && (!positive || n > 0.0) => Value::from(n),
+            _ if positive => return Err("must be a positive number".to_owned()),
+            _ => return Err("must be a finite number".to_owned()),
+        },
+        Kind::Seconds { positive } => match text.parse::<i64>() {
+            Ok(n) if !positive || n > 0 => Value::from(n),
+            _ if positive => return Err("must be a whole number, 1 or more".to_owned()),
+            _ => return Err("must be a whole number of seconds".to_owned()),
+        },
         Kind::Choice(values) => {
             if !values.contains(&text) {
                 return Err("must be one of the listed values".to_owned());
@@ -103,6 +117,13 @@ pub fn build_step(step: &Step, values: &[String]) -> Result<Value, String> {
         if let Some(value) = field_value(field, raw).map_err(|e| format!("{} {e}", field.label))? {
             object.insert(field.name.to_owned(), value);
         }
+    }
+    if step.name == "set_transaction_limit"
+        && !["max_energy_wh", "max_time_s", "max_cost"]
+            .iter()
+            .any(|key| object.contains_key(*key))
+    {
+        return Err("Enter a maximum energy, time or cost.".to_owned());
     }
     Ok(Value::Object(object))
 }
@@ -139,9 +160,20 @@ pub fn request_timeout(step: &Value) -> Option<u64> {
 /// The label of a step run from the form, in words: its title and the unit it names
 /// (`Plug in on connector 1`, `Present token on EVSE 2`), or the title alone.
 pub fn run_label(title: &str, step: &Value, proto: Proto) -> String {
+    if step.get("action").and_then(Value::as_str) == Some("select_master_pass") {
+        return master_pass_label(step.get("evse").and_then(Value::as_u64));
+    }
     match step.get(proto.unit_key()).and_then(Value::as_u64) {
         Some(n) => format!("{title} on {} {n}", proto.unit_word()),
         None => title.to_owned(),
+    }
+}
+
+pub fn master_pass_label(evse: Option<u64>) -> String {
+    match evse {
+        None => "Cancel master pass".to_owned(),
+        Some(0) => "Stop all transactions".to_owned(),
+        Some(id) => format!("Stop transaction on EVSE {id}"),
     }
 }
 
@@ -243,6 +275,65 @@ mod tests {
         assert_eq!(
             with_unit(heartbeat, Proto::V16, initial_values(heartbeat), Some(2)),
             initial_values(heartbeat)
+        );
+    }
+
+    #[test]
+    fn a_master_pass_requires_an_explicit_stop_target() {
+        for proto in [Proto::V201, Proto::V21] {
+            let select = step(proto, "select_master_pass");
+            let defaults = with_unit(select, proto, initial_values(select), Some(2));
+            let cancel = build_step(select, &defaults).unwrap();
+            assert_eq!(cancel, json!({"action": "select_master_pass"}));
+            assert_eq!(
+                run_label(select.title, &cancel, proto),
+                "Cancel master pass"
+            );
+            let all = build_step(select, &strings(&["0"])).unwrap();
+            assert_eq!(all, json!({"action": "select_master_pass", "evse": 0}));
+            assert_eq!(
+                run_label(select.title, &all, proto),
+                "Stop all transactions"
+            );
+            let one = build_step(select, &strings(&["3"])).unwrap();
+            assert_eq!(
+                run_label(select.title, &one, proto),
+                "Stop transaction on EVSE 3"
+            );
+        }
+    }
+
+    #[test]
+    fn transaction_limits_require_finite_numbers_and_allow_an_exceeded_limit() {
+        let limit = step(Proto::V21, "set_transaction_limit");
+        assert!(build_step(limit, &initial_values(limit)).is_err());
+        for bad in ["null", "true", "1.5 kWh", "NaN", "1e999"] {
+            assert!(build_step(limit, &strings(&["2", bad, "", ""])).is_err());
+            assert!(build_step(limit, &strings(&["2", "", "", bad])).is_err());
+        }
+        assert!(build_step(limit, &strings(&["2", "", "2.5", ""])).is_err());
+        assert_eq!(
+            build_step(limit, &strings(&["2", "10.5", "-1", "0"])).unwrap(),
+            json!({"action": "set_transaction_limit", "evse": 2, "max_energy_wh": 10.5,
+                "max_time_s": -1, "max_cost": 0.0})
+        );
+    }
+
+    #[test]
+    fn payment_limits_accept_positive_fractions_and_vat_defaults_to_any_evse() {
+        let url = step(Proto::V21, "web_payment_url");
+        assert_eq!(
+            build_step(url, &strings(&["1", "10.5", "", "0.75"])).unwrap(),
+            json!({"action": "web_payment_url", "evse": 1, "max_energy_wh": 10.5, "max_cost": 0.75})
+        );
+        for bad in ["0", "-1", "false", "infinity"] {
+            assert!(build_step(url, &strings(&["1", bad, "", ""])).is_err());
+            assert!(build_step(url, &strings(&["1", "", "", bad])).is_err());
+        }
+        let vat = step(Proto::V21, "validate_vat_number");
+        assert_eq!(
+            with_unit(vat, Proto::V21, initial_values(vat), Some(2)),
+            ["", ""]
         );
     }
 

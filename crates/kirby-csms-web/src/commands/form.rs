@@ -95,10 +95,13 @@ pub fn field_value(
     }
     let value = match spec.ty.as_str() {
         "boolean" => Value::Bool(text == "true"),
-        "integer" => match text.parse::<i32>() {
-            Ok(number) if number >= 0 => Value::from(number),
-            _ => return Err("a whole number, 0 or more".to_owned()),
-        },
+        "integer" => {
+            let min = spec.min.unwrap_or(0);
+            match text.parse::<i32>() {
+                Ok(number) if number >= min => Value::from(number),
+                _ => return Err(format!("a whole number from {min} to {}", i32::MAX)),
+            }
+        }
         "json" => json_value(text)?,
         "timestamp" => {
             if !is_rfc3339(text) {
@@ -284,6 +287,34 @@ mod tests {
             payload,
             json!({"log": {"remoteLocation": "https://x"}, "retries": 3, "flag": true})
         );
+    }
+
+    #[test]
+    fn integer_fields_respect_the_advertised_minimum() {
+        let mut signal: FieldSpec = serde_json::from_value(json!({
+            "name": "signal", "type": "integer", "required": true, "min": i32::MIN
+        }))
+        .unwrap();
+        for number in [i32::MIN, -1, 0, i32::MAX] {
+            assert_eq!(
+                build_payload(&[(signal.clone(), number.to_string())], &same),
+                Ok(json!({"signal": number}))
+            );
+        }
+        for bad in ["-2147483649", "2147483648", "-1.5"] {
+            assert!(field_value(&signal, bad, &same).is_err());
+        }
+        signal = serde_json::from_value(json!({"type": "integer", "min": 1})).unwrap();
+        assert!(field_value(&signal, "0", &same).is_err());
+        assert!(field_value(&signal, "1", &same).is_ok());
+        for field in [
+            json!({"type": "integer"}),
+            json!({"type": "integer", "min": null}),
+        ] {
+            let old = serde_json::from_value(field).unwrap();
+            assert!(field_value(&old, "-1", &same).is_err());
+            assert!(field_value(&old, "0", &same).is_ok());
+        }
     }
 
     #[test]

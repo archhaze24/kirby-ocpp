@@ -67,6 +67,8 @@ pub struct Unit {
     pub faulted: bool,
     pub error_code: Option<String>,
     pub tx: Option<Tx>,
+    pub authorization: Option<String>,
+    pub connect_by: Option<String>,
     pub meter_wh: u64,
     pub soc: Option<u8>,
     /// Power the charging profiles allow (2.x), in watts.
@@ -84,12 +86,26 @@ pub struct Unit {
     pub ev_needs: Option<String>,
     /// The currency of the cost of the transaction, when known.
     pub currency: Option<String>,
+    pub total_cost: Option<f64>,
+    pub final_cost: Option<String>,
+    pub tariff_id: Option<String>,
+    /// Driver, payment or CSMS limits in force on an OCPP 2.1 transaction.
+    pub transaction_limits: Option<String>,
+    pub limit_reached: Option<String>,
     /// 2.1: the card payment of the integrated terminal on this EVSE.
     pub card: Option<CardPayment>,
     /// 2.1: the QR code URL or the web payment hold of this EVSE.
     pub web_payment: Option<WebPayment>,
     /// 2.1 battery swap: the battery in this slot.
     pub battery: Option<Battery>,
+}
+
+impl Unit {
+    pub fn payment_held(&self) -> bool {
+        self.web_payment
+            .as_ref()
+            .is_some_and(|p| p.held_until.is_some())
+    }
 }
 
 /// A card payment not settled yet.
@@ -125,6 +141,9 @@ pub struct Battery {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Overview {
     pub link: Link,
+    pub powered_off: bool,
+    pub master_pass_evses: Vec<u32>,
+    pub master_pass_enabled: bool,
     pub registration: Option<String>,
     pub heartbeat_secs: Option<u64>,
     pub last_heartbeat: Option<String>,
@@ -159,6 +178,20 @@ fn tx_id_1_6(value: &Value) -> String {
     } else {
         text(value).unwrap_or_default()
     }
+}
+
+fn transaction_limits(limit: &Value, currency: Option<&str>) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(wh) = limit["max_energy_wh"].as_f64() {
+        parts.push(format!("{wh} Wh"));
+    }
+    if let Some(seconds) = limit["max_time_s"].as_i64() {
+        parts.push(format!("{seconds} s"));
+    }
+    if let Some(cost) = limit["max_cost"].as_f64() {
+        parts.push(format!("cost {}", money(cost, currency)));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 fn unit_1_6(connector: &Value) -> Unit {
@@ -232,10 +265,25 @@ fn unit_2_x(evse: &Value) -> Unit {
         energy_wh: tx["energy_wh"].as_u64(),
         started_at: text(&tx["started_at"]),
     });
+    let currency = text(&evse["cost_currency"]).filter(|c| !c.is_empty());
+    let previous = &evse["last_transaction"];
+    let final_cost = previous["total_cost"]
+        .as_f64()
+        .filter(|_| tx.is_none())
+        .map(|amount| money(amount, previous["cost_currency"].as_str()));
     Unit {
         number: u32::try_from(evse["id"].as_u64().unwrap_or(0)).unwrap_or(0),
         status,
         ev_connected,
+        authorization: evse["pending_authorization"]["id_token"]
+            .as_str()
+            .map(
+                |token| match evse["pending_authorization"]["remote_start_id"].as_i64() {
+                    Some(id) => format!("Remote start #{id} for {token}"),
+                    None => format!("Authorized token {token}"),
+                },
+            ),
+        connect_by: text(&evse["pending_authorization"]["expires_at"]),
         ev_ready: evse["ev_ready"].as_bool(),
         socket_cable,
         faulted,
@@ -255,7 +303,12 @@ fn unit_2_x(evse: &Value) -> Unit {
             .unwrap_or(0.0),
         export_wh: evse["export_wh"].as_u64().unwrap_or(0),
         ev_needs: text(&evse["ev_needs_status"]).filter(|s| !s.is_empty()),
-        currency: text(&evse["cost_currency"]).filter(|c| !c.is_empty()),
+        transaction_limits: transaction_limits(&evse["transaction_limit"], currency.as_deref()),
+        limit_reached: text(&evse["limit_reached"]),
+        total_cost: evse["total_cost"].as_f64(),
+        final_cost,
+        tariff_id: text(&evse["tariff_id"]),
+        currency,
         ..Unit::default()
     }
 }
@@ -302,6 +355,13 @@ pub fn read(state: &Value, proto: Proto) -> Overview {
             state["pending_offline_messages"].as_u64(),
         )
     };
+    let master_pass_enabled = state["variables"].as_array().is_some_and(|vars| {
+        vars.iter().any(|row| {
+            row["component"] == "AuthCtrlr"
+                && row["variable"] == "MasterPassGroupId"
+                && row["value"].as_str().is_some_and(|group| !group.is_empty())
+        })
+    });
     let units = list.as_array().map_or_default(|list| {
         list.iter()
             .map(|unit| {
@@ -317,6 +377,14 @@ pub fn read(state: &Value, proto: Proto) -> Overview {
     });
     Overview {
         link: link(&state["connection"]),
+        powered_off: state["powered_off"].as_bool() == Some(true),
+        master_pass_enabled,
+        master_pass_evses: state["master_pass_evses"].as_array().map_or_default(|ids| {
+            ids.iter()
+                .filter_map(|id| u32::try_from(id.as_u64()?).ok())
+                .filter(|id| *id != 0)
+                .collect()
+        }),
         registration: text(&state["registration"]),
         heartbeat_secs: state["heartbeat_interval_secs"].as_u64(),
         last_heartbeat: text(&state["last_heartbeat_at"]),
@@ -413,8 +481,7 @@ pub fn meter_in_meta(unit: &Unit) -> bool {
         .is_none_or(|tx| tx.energy_wh != Some(unit.meter_wh))
 }
 
-/// The unit the step runner starts on: the first one without an EV, a transaction or a fault,
-/// else the first one.
+/// The first available unit without an EV, authorization or payment hold.
 pub fn free_unit(units: &[Unit]) -> Option<u32> {
     units
         .iter()
@@ -422,9 +489,20 @@ pub fn free_unit(units: &[Unit]) -> Option<u32> {
             !u.ev_connected
                 && u.tx.is_none()
                 && !u.faulted
-                && !matches!(u.status.as_str(), "Faulted" | "Unavailable")
+                && u.status == "Available"
+                && u.authorization.is_none()
+                && u.reservation.is_none()
+                && u.card.is_none()
+                && !u.payment_held()
         })
         .or_else(|| units.first())
+        .map(|u| u.number)
+}
+
+pub fn running_unit(units: &[Unit]) -> Option<u32> {
+    units
+        .iter()
+        .find(|u| u.tx.as_ref().is_some_and(|tx| !tx.is_stopping()))
         .map(|u| u.number)
 }
 
@@ -432,6 +510,9 @@ pub fn free_unit(units: &[Unit]) -> Option<u32> {
 /// leads only while none runs.
 pub fn present_leads(unit: &Unit) -> bool {
     unit.tx.is_none()
+        && unit.authorization.is_none()
+        && !unit.payment_held()
+        && unit.socket_cable.as_deref() != Some("lock_failed")
 }
 
 pub fn needs_meter_sample(unit: &Unit) -> bool {
@@ -446,10 +527,22 @@ pub fn idle_hint(unit: &Unit) -> &'static str {
         "Unavailable. It starts no transaction until it is available again."
     } else if unit.swap_slot {
         "Battery swap is on. This slot takes a battery."
+    } else if unit.socket_cable.as_deref() == Some("lock_failed") {
+        "The plug failed to lock. Select Remove cable, then plug in again."
+    } else if unit.socket_cable.as_deref() == Some("loose") {
+        "The plug is loose. Present a token to test the lock or select Remove cable."
+    } else if unit.payment_held() {
+        "Web payment pending. Wait for a remote start or for the hold to expire."
+    } else if unit.authorization.is_some() && !unit.ev_connected {
+        "Plug in the EV to continue."
+    } else if !unit.ev_connected && unit.socket_cable.as_deref() == Some("locked") {
+        "Present the original token to unlock the cable."
     } else if unit.ev_ready == Some(false) && !unit.ev_connected {
         "The EV will refuse power when plugged in. Select Accept power to change it."
     } else if unit.ev_ready == Some(false) {
         "The EV refuses power. Select Accept power to change it."
+    } else if unit.authorization.is_some() {
+        "Waiting for the transaction to start."
     } else if unit.reservation.is_some() {
         "Reserved. Present the reserved token to start a transaction."
     } else if unit.ev_connected {
@@ -640,7 +733,7 @@ mod tests {
         for proto in [Proto::V16, Proto::V201] {
             let view = read(&json!({}), proto);
             assert_eq!(view.link, Link::Disconnected);
-            assert!(view.units.is_empty());
+            assert_eq!(view.units, []);
             assert_eq!(read(&Value::Null, proto), view);
         }
     }
@@ -919,6 +1012,75 @@ mod tests {
     }
 
     #[test]
+    fn only_an_idle_evse_shows_its_last_total() {
+        let mut state = json!({"evses": [{"id":1,"last_transaction":{
+            "transaction_id":"prev", "total_cost":0, "cost_currency":"EUR"
+        }}]});
+        for protocol in [Proto::V201, Proto::V21] {
+            let view = read(&state, protocol);
+            assert_eq!(view.units[0].final_cost.as_deref(), Some("0.00 EUR"));
+            assert_eq!(view.units[0].total_cost, None);
+        }
+        state["evses"][0]["transaction"] = json!({"transaction_id":"next"});
+        assert_eq!(read(&state, Proto::V201).units[0].final_cost, None);
+    }
+
+    #[test]
+    fn the_limit_form_and_card_use_the_running_evse_and_its_cost() {
+        let state = json!({"evses": [
+            {"id": 1},
+            {"id": 2, "transaction": {"charging_state": "SuspendedEVSE"},
+             "transaction_limit": {"max_energy_wh": 725.5, "max_cost": 2.5, "max_time_s": 180},
+             "limit_reached": "TimeLimitReached", "total_cost": 1.25, "cost_currency": "EUR",
+             "tariff_id": "EV-2"}
+        ]});
+        let view = read(&state, Proto::V21);
+        assert_eq!(free_unit(&view.units), Some(1));
+        assert_eq!(running_unit(&view.units), Some(2));
+        assert!(view.units[0].transaction_limits.is_none());
+        let active = &view.units[1];
+        assert_eq!(
+            active.transaction_limits.as_deref(),
+            Some("725.5 Wh · 180 s · cost 2.50 EUR")
+        );
+        assert_eq!(active.tariff_id.as_deref(), Some("EV-2"));
+        assert_eq!(active.total_cost, Some(1.25));
+        assert_eq!(active.limit_reached.as_deref(), Some("TimeLimitReached"));
+    }
+
+    #[test]
+    fn a_reserved_socket_or_pending_authorization_is_not_a_free_evse() {
+        let state = json!({
+            "evses": [
+                {"id": 1, "pending_authorization": {"id_token": "ABC"}},
+                {"id": 2, "connectors": [{"id": 1, "status": "Occupied", "socket_cable": "unlocked"}]},
+                {"id": 3, "reservation": {"id_token": "RESERVED"}},
+                {"id": 4},
+                {"id": 5}
+            ],
+            "payment": {"web_payments": [{"evse": 4, "held_until": "2026-03-01T10:00:00Z"}]}
+        });
+        let view = read(&state, Proto::V21);
+        assert_eq!(free_unit(&view.units), Some(5));
+        assert!(idle_hint(&view.units[3]).contains("Web payment"));
+    }
+
+    #[test]
+    fn socket_hints_distinguish_a_loose_plug_a_failed_lock_and_a_retained_cable() {
+        let mut unit = Unit {
+            ev_connected: true,
+            socket_cable: Some("loose".to_owned()),
+            ..Unit::default()
+        };
+        assert!(idle_hint(&unit).contains("lock"));
+        unit.socket_cable = Some("lock_failed".to_owned());
+        assert!(idle_hint(&unit).contains("Remove cable"));
+        unit.ev_connected = false;
+        unit.socket_cable = Some("locked".to_owned());
+        assert!(idle_hint(&unit).contains("unlock"));
+    }
+
+    #[test]
     fn present_token_leads_only_without_a_transaction() {
         assert!(present_leads(&Unit::default()));
         assert!(!present_leads(&charging_unit("Charging", "Occupied", None)));
@@ -939,6 +1101,31 @@ mod tests {
             assert!(idle_hint(&view.units[0]).contains("will refuse power"));
             assert!(idle_hint(&view.units[1]).contains("refuses power"));
         }
+    }
+
+    #[test]
+    fn pending_authorizations_and_master_pass_choices_come_from_the_snapshot() {
+        let state = json!({
+            "variables": [{"component":"AuthCtrlr", "variable":"MasterPassGroupId","value":"GROUP"}],
+            "master_pass_evses": [1, 0, "x", 2],
+            "evses": [{"id":3, "pending_authorization":{
+                "id_token":"CARD","remote_start_id":42,"expires_at":"2026-03-01T10:00:00Z"
+            }}]
+        });
+        let view = read(&state, Proto::V21);
+        assert_eq!(view.master_pass_evses, [1, 2]);
+        assert!(view.master_pass_enabled);
+        assert_eq!(
+            view.units[0].authorization.as_deref(),
+            Some("Remote start #42 for CARD")
+        );
+        assert!(idle_hint(&view.units[0]).contains("Plug in the EV"));
+        assert!(!present_leads(&view.units[0]));
+        assert_eq!(
+            view.units[0].connect_by.as_deref(),
+            Some("2026-03-01T10:00:00Z")
+        );
+        assert!(read(&json!({"powered_off":true}), Proto::V21).powered_off);
     }
 
     #[test]

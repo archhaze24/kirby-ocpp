@@ -86,6 +86,24 @@
   gap: 6px;
 }
 
+.master-pass-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-bottom: var(--gap);
+  padding: 14px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-lg);
+  background: var(--accent-soft);
+}
+
+.master-pass-actions .header-actions {
+  max-height: 40vh;
+  overflow-y: auto;
+  padding: 3px;
+  margin: -3px;
+}
+
 /* The connection button keeps one width for Connect and Disconnect. */
 .header-actions .conn-toggle {
   min-width: 104px;
@@ -264,6 +282,12 @@
     flex: 1 1 calc(50% - 3px);
   }
 
+  .header-actions .button,
+  .unit-controls .button,
+  .unit-controls .input {
+    min-height: 40px;
+  }
+
   .toast-region {
     right: 12px;
     bottom: 12px;
@@ -299,6 +323,7 @@
 
 .unit {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 14px;
   min-width: 0;
@@ -314,6 +339,7 @@
 
 .unit-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   min-width: 0;
@@ -397,7 +423,7 @@
   line-height: 28px;
   letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .metric-value small {
@@ -672,6 +698,10 @@
 .token-type {
   flex: 0 1 128px;
   width: auto;
+}
+
+.token-body .hint {
+  flex-basis: 100%;
 }
 
 /* The energy and its button belong together and wrap as one. */

@@ -185,10 +185,12 @@ pub fn gates(proto: Proto, unit: &Unit) -> Gates {
     }
 }
 
-/// The connection button of the header: `(action, label, tooltip)`. Connect while the station
-/// is disconnected; Disconnect while it is connected, connecting or waiting to reconnect.
-pub fn connection(link: &Link) -> (&'static str, &'static str, &'static str) {
-    if *link == Link::Disconnected {
+/// The connection button of the header. After a power loss, the station must
+/// restart before it can connect.
+pub fn connection(link: &Link, powered_off: bool) -> (&'static str, &'static str, &'static str) {
+    if powered_off {
+        ("power_on", "Power on", "Restart the simulated station")
+    } else if *link == Link::Disconnected {
         ("connect", "Connect", "Open the WebSocket to the CSMS")
     } else {
         ("disconnect", "Disconnect", "Close the WebSocket")
@@ -196,7 +198,10 @@ pub fn connection(link: &Link) -> (&'static str, &'static str, &'static str) {
 }
 
 /// Why a station-level action cannot run on a link in this state.
-pub fn header_gate(action: &str, link: &Link) -> Reason {
+pub fn header_gate(action: &str, link: &Link, powered_off: bool) -> Reason {
+    if powered_off {
+        return Some("Power on the station first.");
+    }
     match action {
         "boot" | "heartbeat" if !link.is_connected() => Some("Needs a connection."),
         _ => None,
@@ -392,16 +397,27 @@ mod tests {
 
     #[test]
     fn the_connection_button_follows_the_link() {
-        assert_eq!(connection(&Link::Disconnected).0, "connect");
-        assert_eq!(connection(&Link::Connected).0, "disconnect");
-        assert_eq!(connection(&Link::Connecting).0, "disconnect");
-        assert_eq!(connection(&Link::Backoff(2)).1, "Disconnect");
+        assert_eq!(connection(&Link::Disconnected, false).0, "connect");
+        assert_eq!(connection(&Link::Connected, false).0, "disconnect");
+        assert_eq!(connection(&Link::Connecting, false).0, "disconnect");
+        assert_eq!(connection(&Link::Backoff(2), false).1, "Disconnect");
     }
 
     #[test]
     fn the_header_actions_follow_the_link() {
-        assert!(header_gate("reconnect", &Link::Disconnected).is_none());
-        assert!(header_gate("boot", &Link::Disconnected).is_some());
-        assert!(header_gate("heartbeat", &Link::Connected).is_none());
+        assert!(header_gate("reconnect", &Link::Disconnected, false).is_none());
+        assert!(header_gate("boot", &Link::Disconnected, false).is_some());
+        assert!(header_gate("heartbeat", &Link::Connected, false).is_none());
+    }
+
+    #[test]
+    fn a_power_cut_requires_a_restart_before_connection_actions() {
+        assert_eq!(connection(&Link::Disconnected, true).0, "power_on");
+        for action in ["reconnect", "boot", "heartbeat"] {
+            assert_eq!(
+                header_gate(action, &Link::Disconnected, true),
+                Some("Power on the station first.")
+            );
+        }
     }
 }

@@ -28,6 +28,18 @@
   white-space: nowrap;
 }
 
+.rules .row > .mono,
+.rules .row > .badge {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rules .row > .badge {
+  height: auto;
+  min-height: 20px;
+  white-space: normal;
+}
+
 /* The form opens under the rows; its controls share one height and one baseline. */
 .inline-form {
   display: grid;

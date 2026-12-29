@@ -10,10 +10,9 @@ use super::model::{
     status_tone,
 };
 use super::quick::{self, Reason};
+use crate::steps::form::master_pass_label;
 use crate::steps::runner::use_runner;
-use crate::steps::table::{
-    CONNECTOR_STATUSES, DEFAULT_TOKEN_TYPE, ERROR_CODES, Proto, TOKEN_TYPES,
-};
+use crate::steps::table::{CONNECTOR_STATUSES, DEFAULT_TOKEN_TYPE, ERROR_CODES, Proto};
 use crate::store::use_store;
 use crate::ui::{CopyButton, Empty, Time, short_id, unique_id};
 use crate::util::{self, clean};
@@ -49,7 +48,7 @@ fn Action(
     let why_id = unique_id("why");
     let why = Memo::new(move |_| match reason.get() {
         Some(reason) => Some(reason),
-        None if runner.busy.get() => Some("Another action is still running."),
+        None if runner.running.with(Option::is_some) => Some("Another action is still running."),
         None => None,
     });
     let described_by = why_id.clone();
@@ -72,13 +71,15 @@ pub fn HeaderActions(overview: Memo<Overview>) -> impl IntoView {
     let store = use_store();
     let runner = use_runner();
     let link = Memo::new(move |_| overview.with(|o| o.link.clone()));
-    let connection = Memo::new(move |_| quick::connection(&link.get()));
+    let off = Memo::new(move |_| overview.with(|o| o.powered_off));
+    let connection = Memo::new(move |_| quick::connection(&link.get(), off.get()));
     view! {
         <section class="header-actions" aria-label="Station actions">
             <Action
                 label=Signal::derive(move || connection.get().1.to_owned())
                 title=Signal::derive(move || connection.get().2.to_owned())
                 reason=Signal::derive(|| None)
+                primary=Signal::derive(move || off.get())
                 class="conn-toggle"
                 on_press=Callback::new(move |()| {
                     let (action, label, _) = connection.get_untracked();
@@ -88,7 +89,7 @@ pub fn HeaderActions(overview: Memo<Overview>) -> impl IntoView {
             {HEADER
                 .into_iter()
                 .map(|(action, label, title)| {
-                    let reason = Signal::derive(move || quick::header_gate(action, &link.get()));
+                    let reason = Signal::derive(move || quick::header_gate(action, &link.get(), off.get()));
                     view! {
                         <Action
                             label=label.to_owned()
@@ -105,13 +106,73 @@ pub fn HeaderActions(overview: Memo<Overview>) -> impl IntoView {
     }
 }
 
+/// The selection applies to the whole station, even if the card was read on one EVSE.
+#[component]
+fn MasterPassActions(evses: Vec<u32>) -> impl IntoView {
+    let store = use_store();
+    let runner = use_runner();
+    // The card or step that opened this selection can be several screens below it.
+    let panel = NodeRef::<leptos::html::Div>::new();
+    request_animation_frame(move || {
+        if let Some(target) = panel.get_untracked() {
+            let _ = target.focus();
+        }
+    });
+    let choose = move |evse: Option<u32>| {
+        let step = evse.map_or_else(
+            || quick::plain("select_master_pass"),
+            |evse| serde_json::json!({"action": "select_master_pass", "evse": evse}),
+        );
+        runner.run(store, master_pass_label(evse.map(u64::from)), vec![step]);
+    };
+    let all = evses.len() > 1;
+    view! {
+        <div class="master-pass-actions" role="region" aria-label="Master pass" tabindex="-1" node_ref=panel>
+            <strong role="status">"Master pass accepted. Choose a transaction to stop within 60 seconds."</strong>
+            <div class="header-actions">
+                {evses.into_iter().map(|evse| view! {
+                    <Action
+                        label=format!("Stop EVSE {evse}")
+                        title=format!("End the transaction on EVSE {evse}")
+                        reason=Signal::derive(|| None)
+                        on_press=Callback::new(move |()| choose(Some(evse)))
+                    />
+                }).collect_view()}
+                {all.then(|| view! {
+                    <Action
+                        label="Stop all".to_owned()
+                        title="End all displayed transactions".to_owned()
+                        class="danger"
+                        reason=Signal::derive(|| None)
+                        on_press=Callback::new(move |()| choose(Some(0)))
+                    />
+                })}
+                <Action
+                    label="Cancel".to_owned()
+                    title="Close the selection and keep charging".to_owned()
+                    reason=Signal::derive(|| None)
+                    on_press=Callback::new(move |()| choose(None))
+                />
+            </div>
+        </div>
+    }
+}
+
 /// The connector or EVSE cards of the station.
 #[component]
 pub fn Units(overview: Memo<Overview>, proto: Memo<Proto>) -> impl IntoView {
     let numbers = Memo::new(move |_| {
         overview.with(|o| o.units.iter().map(|u| u.number).collect::<Vec<u32>>())
     });
+    let choices = Memo::new(move |_| overview.with(|o| o.master_pass_evses.clone()));
+    let master_pass = Memo::new(move |_| {
+        overview.with(|o| o.master_pass_enabled && o.units.iter().any(|u| u.tx.is_some()))
+    });
     view! {
+        {move || {
+            let evses = choices.get();
+            (!evses.is_empty()).then(|| view! { <MasterPassActions evses=evses/> })
+        }}
         <section class="units" aria-label="Connectors">
             <Show when=move || numbers.with(Vec::is_empty)>
                 <Empty>"The station reports no connectors yet."</Empty>
@@ -129,7 +190,7 @@ pub fn Units(overview: Memo<Overview>, proto: Memo<Proto>) -> impl IntoView {
                                 .unwrap_or_default()
                         })
                     });
-                    view! { <UnitCard number=number unit=unit proto=proto/> }
+                    view! { <UnitCard number=number unit=unit proto=proto master_pass=master_pass/> }
                 }
             />
         </section>
@@ -152,7 +213,12 @@ fn on_unit(action: &str, proto: Proto, number: u32) -> String {
 }
 
 #[component]
-fn UnitCard(number: u32, unit: Memo<Unit>, proto: Memo<Proto>) -> impl IntoView {
+fn UnitCard(
+    number: u32,
+    unit: Memo<Unit>,
+    proto: Memo<Proto>,
+    master_pass: Memo<bool>,
+) -> impl IntoView {
     let store = use_store();
     let runner = use_runner();
     let tone = move || status_tone(&unit.with(|u| u.status.clone()));
@@ -298,6 +364,12 @@ fn UnitCard(number: u32, unit: Memo<Unit>, proto: Memo<Proto>) -> impl IntoView 
                     .into_any()
                 }
                 None => view! {
+                    {move || unit.with(|u| u.authorization.clone().map(|auth| (auth, u.connect_by.clone()))).map(|(auth, deadline)| view! {
+                        <p class="hero-token">
+                            {clean(&auth)}
+                            {deadline.map(|ts| view! { <span class="tone-busy">" · Connect by " <Time ts=ts/></span> })}
+                        </p>
+                    })}
                     <p class="hero-idle">{move || unit.with(idle_hint)}</p>
                 }
                 .into_any(),
@@ -347,6 +419,21 @@ fn UnitCard(number: u32, unit: Memo<Unit>, proto: Memo<Proto>) -> impl IntoView 
                         <dt>"Mode"</dt>
                         <dd>{clean(&mode)}</dd>
                     </div>
+                })}
+                {move || unit.with(|u| u.total_cost.map(|cost| money(cost, u.currency.as_deref()))).map(|cost| view! {
+                    <div><dt>"Total cost"</dt><dd>{clean(&cost)}</dd></div>
+                })}
+                {move || unit.with(|u| u.final_cost.clone()).map(|cost| view! {
+                    <div><dt>"Final cost"</dt><dd>{clean(&cost)}</dd></div>
+                })}
+                {move || unit.with(|u| u.tariff_id.clone()).map(|id| view! {
+                    <div><dt>"Tariff"</dt><dd>{clean(&id)}</dd></div>
+                })}
+                {move || unit.with(|u| u.transaction_limits.clone()).map(|limits| view! {
+                    <div><dt>"Transaction limits"</dt><dd>{clean(&limits)}</dd></div>
+                })}
+                {move || unit.with(|u| u.limit_reached.clone()).map(|reason| view! {
+                    <div><dt>"Limit reached"</dt><dd class="tone-busy">{clean(&reason)}</dd></div>
                 })}
                 {move || unit.with(|u| (u.export_wh > 0).then_some(u.export_wh)).map(|wh| view! {
                     <div title="Export register: the energy EVs gave back">
@@ -410,6 +497,7 @@ fn UnitCard(number: u32, unit: Memo<Unit>, proto: Memo<Proto>) -> impl IntoView 
                             label=Signal::derive(move || cable.get().1.to_owned())
                             title=Signal::derive(move || cable.get().2.to_owned())
                             reason=Signal::derive(move || gates.get().cable)
+                            primary=Signal::derive(move || unit.with(|u| u.authorization.is_some() && !u.ev_connected))
                             class="cable-toggle"
                             on_press=Callback::new(move |()| {
                                 let (action, label, _) = cable.get_untracked();
@@ -465,8 +553,9 @@ fn UnitCard(number: u32, unit: Memo<Unit>, proto: Memo<Proto>) -> impl IntoView 
                             on:input=move |e| token.set(event_target_value(&e))
                             on:keydown=move |e| {
                                 if e.key() == "Enter"
+                                    && !master_pass.get_untracked()
                                     && blocked(|g| g.token).get_untracked().is_none()
-                                    && !runner.busy.get_untracked()
+                                    && runner.running.with_untracked(Option::is_none)
                                 {
                                     e.prevent_default();
                                     present(());
@@ -481,7 +570,7 @@ fn UnitCard(number: u32, unit: Memo<Unit>, proto: Memo<Proto>) -> impl IntoView 
                                 prop:value=move || token_type.get()
                                 on:change=move |e| token_type.set(event_target_value(&e))
                             >
-                                {TOKEN_TYPES
+                                {proto.get_untracked().token_types()
                                     .iter()
                                     .map(|t| view! { <option value=*t selected=move || token_type.get() == *t>{*t}</option> })
                                     .collect_view()}
@@ -494,6 +583,21 @@ fn UnitCard(number: u32, unit: Memo<Unit>, proto: Memo<Proto>) -> impl IntoView 
                             reason=blocked(|g| g.token)
                             on_press=Callback::new(present)
                         />
+                        <Show when=move || master_pass.get()>
+                            <Action
+                                label="Use as master pass".to_owned()
+                                title="Choose one transaction or all of them after authorization".to_owned()
+                                reason=Signal::derive(move || token.with(|t| t.trim().is_empty())
+                                    .then_some("Enter a master pass token first."))
+                                on_press=Callback::new(move |()| {
+                                    runner.run(store, "Present master pass".to_owned(), vec![serde_json::json!({
+                                        "action":"present_master_pass", "id_token":token.get_untracked().trim(),
+                                        "type": token_type.get_untracked()
+                                    })]);
+                                })
+                            />
+                            <span class="hint">"Present token stops all transactions for a master pass. Use as master pass lets you choose."</span>
+                        </Show>
                     </div>
                 </div>
                 <div class="ctl">
@@ -504,7 +608,7 @@ fn UnitCard(number: u32, unit: Memo<Unit>, proto: Memo<Proto>) -> impl IntoView 
                             title="Stop the transaction with the reason Local".to_owned()
                             class="stop-button"
                             // The likely next step while a transaction runs.
-                            primary=Signal::derive(move || !unit.with(present_leads))
+                            primary=Signal::derive(move || unit.with(|u| u.tx.is_some()))
                             reason=blocked(|g| g.stop)
                             on_press=Callback::new(move |()| run_one("Stop transaction", quick::stop(proto.get_untracked(), number)))
                         />
@@ -522,7 +626,7 @@ fn UnitCard(number: u32, unit: Memo<Unit>, proto: Memo<Proto>) -> impl IntoView 
                                     on:keydown=move |e| {
                                         if e.key() == "Enter"
                                             && blocked(|g| g.meter).get_untracked().is_none()
-                                            && !runner.busy.get_untracked()
+                                            && runner.running.with_untracked(Option::is_none)
                                         {
                                             e.prevent_default();
                                             sample(());

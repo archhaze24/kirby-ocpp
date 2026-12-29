@@ -1,7 +1,7 @@
 //! The steps the runner offers, per protocol: name, fields, types, defaults and hints. The
 //! table follows `docs/scenarios.md` (the 1.6 actions and the OCPP 2.x steps). It leaves out the
-//! steps that only make sense inside a scenario (`expect_call`, `expect_reply`, `manual_action`,
-//! `repeat`): the API answers them with `unsupported_step`.
+//! steps that require a scenario (`expect_call`, `expect_reply`, `manual_action`,
+//! `repeat`, `set_time`, `check_subprotocol`). The API returns `unsupported_step` for these steps.
 
 /// The protocol of a station, as far as the steps differ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +45,14 @@ impl Proto {
     pub fn unit_key(self) -> &'static str {
         if self.is_v2() { "evse" } else { "connector" }
     }
+
+    pub fn token_types(self) -> &'static [&'static str] {
+        match self {
+            Proto::V16 => &[],
+            Proto::V201 => TOKEN_TYPES,
+            Proto::V21 => TOKEN_TYPES_V21,
+        }
+    }
 }
 
 /// How a field is typed and checked.
@@ -54,6 +62,10 @@ pub enum Kind {
     Text,
     /// A whole number of at least `min`.
     Integer { min: u64 },
+    /// Energy and cost limits may include a fraction.
+    Decimal { positive: bool },
+    /// A signed duration in whole seconds. A QR code requires a positive limit.
+    Seconds { positive: bool },
     /// One of the listed values.
     Choice(&'static [&'static str]),
     /// A JSON value; text that is not JSON and does not start like an object, an array or a
@@ -598,6 +610,14 @@ const V16_STEPS: [Step; 23] = [
 // ---- OCPP 2.x ---------------------------------------------------------------------------------
 
 const V2_EVSE: [Field; 1] = [EVSE];
+const V2_SELECT_MASTER_PASS: [Field; 1] = [number(
+    "evse",
+    "EVSE",
+    0,
+    "",
+    false,
+    "0 stops all displayed transactions. Leave blank to cancel.",
+)];
 const V2_EV_READY: [Field; 2] = [
     EVSE,
     Field {
@@ -807,19 +827,86 @@ const V2_EV_CHARGING_NEEDS: [Field; 3] = [
         "1 to 100 percent; leave empty to keep the target",
     ),
 ];
-const V21_ONLY_STEPS: [Step; 1] = [step(
-    "update_external_limit",
-    "Update external limit",
-    SMART_CHARGING,
-    "The external system updates a Dynamic limit, or sets a new one",
-    &V21_UPDATE_EXTERNAL_LIMIT,
-)];
+/// A driver can enter an already exceeded limit on a running transaction.
+/// The QR code accepts only positive limits.
+const fn limit_fields(qr: bool) -> [Field; 4] {
+    [
+        EVSE,
+        Field {
+            name: "max_energy_wh",
+            label: "Maximum energy (Wh)",
+            kind: Kind::Decimal { positive: qr },
+            required: false,
+            default: "",
+            hint: if qr {
+                "Positive energy in Wh for maxenergy"
+            } else {
+                "Energy delivered since the transaction started"
+            },
+        },
+        Field {
+            name: "max_time_s",
+            label: "Maximum time (s)",
+            kind: Kind::Seconds { positive: qr },
+            required: false,
+            default: "",
+            hint: if qr {
+                "Positive whole seconds for maxtime"
+            } else {
+                "Whole seconds since the transaction started"
+            },
+        },
+        Field {
+            name: "max_cost",
+            label: "Maximum cost",
+            kind: Kind::Decimal { positive: qr },
+            required: false,
+            default: "",
+            hint: if qr {
+                "Positive amount in the tariff currency for maxcost"
+            } else {
+                "Amount in the tariff currency"
+            },
+        },
+    ]
+}
+const V21_TRANSACTION_LIMIT: [Field; 4] = limit_fields(false);
+const V21_ONLY_STEPS: [Step; 4] = [
+    step(
+        "power_off",
+        "Cut station power",
+        CONNECTION,
+        "Simulate a power loss. Use Power on to restart the station.",
+        &[],
+    ),
+    step(
+        "power_on",
+        "Power on",
+        CONNECTION,
+        "Restart the simulated station and reconnect after a power loss.",
+        &[],
+    ),
+    step(
+        "set_transaction_limit",
+        "Set transaction limit",
+        UNITS,
+        "Set at least one driver limit on an active transaction. Omitted limits stay in effect.",
+        &V21_TRANSACTION_LIMIT,
+    ),
+    step(
+        "update_external_limit",
+        "Update external limit",
+        SMART_CHARGING,
+        "The external system updates a Dynamic limit, or sets a new one",
+        &V21_UPDATE_EXTERNAL_LIMIT,
+    ),
+];
 
 const fn v2_steps(
     tokens: &'static TokenFields,
     stop_fields: &'static [Field],
     external_limit_fields: &'static [Field],
-) -> [Step; 34] {
+) -> [Step; 36] {
     [
         SHARED_HEAD[0],
         SHARED_HEAD[1],
@@ -882,6 +969,20 @@ const fn v2_steps(
             UNITS,
             "Present the token on the EVSE and start a transaction",
             &tokens.start,
+        ),
+        step(
+            "present_master_pass",
+            "Present master pass",
+            UNITS,
+            "Authorize a master pass to choose which transactions to stop.",
+            &tokens.authorize,
+        ),
+        step(
+            "select_master_pass",
+            "Choose transactions to stop",
+            UNITS,
+            "Stop a transaction with the master pass. The selection expires after 60 seconds.",
+            &V2_SELECT_MASTER_PASS,
         ),
         step(
             "present_token",
@@ -1219,33 +1320,7 @@ const V21_VAT_NUMBER: [Field; 2] = [
         ..EVSE
     },
 ];
-const V21_WEB_PAYMENT_URL: [Field; 4] = [
-    EVSE,
-    number(
-        "max_energy_wh",
-        "Maximum energy (Wh)",
-        1,
-        "",
-        false,
-        "Added as maxenergy",
-    ),
-    number(
-        "max_time_s",
-        "Maximum time (s)",
-        1,
-        "",
-        false,
-        "Added as maxtime",
-    ),
-    Field {
-        name: "max_cost",
-        label: "Maximum cost",
-        kind: Kind::Value,
-        required: false,
-        default: "",
-        hint: "A number in the currency of the tariff; added as maxcost",
-    },
-];
+const V21_WEB_PAYMENT_URL: [Field; 4] = limit_fields(true);
 const V21_PAYMENT_STEPS: [Step; 3] = [
     step(
         "pay_by_card",
@@ -1265,7 +1340,7 @@ const V21_PAYMENT_STEPS: [Step; 3] = [
         "web_payment_url",
         "Web payment URL",
         PAYMENT,
-        "Build the URL of the dynamic QR code of the EVSE",
+        "Build a QR code URL for this EVSE. Each limit needs its name in WebPaymentsCtrlr.URLParameters.",
         &V21_WEB_PAYMENT_URL,
     ),
 ];
@@ -1355,15 +1430,14 @@ const V21_BATTERY_STEPS: [Step; 3] = [
 /// The 2.x steps that close the menu: `sleep`, `wait_for` and `reply`.
 const V2_TAIL: usize = 3;
 
-/// The 2.x steps with the OCPP 2.1 steps (external limit update, payment, DER alarms, event
-/// streams, battery swap) before the waiting and scripted ones.
-const fn v21_steps() -> [Step; 44] {
+/// Insert the OCPP 2.1 steps before the waiting and scripted steps.
+const fn v21_steps() -> [Step; 49] {
     let base = v2_steps(&V21_TOKENS, &V21_STOP, &V21_EXTERNAL_LIMIT);
     let streams: [Step; 6] = joined(V21_DER_STREAM_STEPS, V21_BATTERY_STEPS);
     let rest: [Step; 9] = joined(V21_PAYMENT_STEPS, streams);
-    let extras: [Step; 10] = joined(V21_ONLY_STEPS, rest);
+    let extras: [Step; 13] = joined(V21_ONLY_STEPS, rest);
     let head = base.len() - V2_TAIL;
-    let mut out = [base[0]; 44];
+    let mut out = [base[0]; 49];
     let mut index = 0;
     while index < head {
         out[index] = base[index];
@@ -1381,8 +1455,8 @@ const fn v21_steps() -> [Step; 44] {
     out
 }
 
-const V201_STEPS: [Step; 34] = v2_steps(&V201_TOKENS, &V201_STOP, &V201_EXTERNAL_LIMIT);
-const V21_STEPS: [Step; 44] = v21_steps();
+const V201_STEPS: [Step; 36] = v2_steps(&V201_TOKENS, &V201_STOP, &V201_EXTERNAL_LIMIT);
+const V21_STEPS: [Step; 49] = v21_steps();
 
 /// The steps of a protocol, in the order the picker shows them.
 pub fn table(proto: Proto) -> &'static [Step] {
@@ -1429,7 +1503,14 @@ mod tests {
     #[test]
     fn steps_that_need_a_scenario_are_not_offered() {
         for proto in PROTOS {
-            for gone in ["expect_call", "expect_reply", "manual_action", "repeat"] {
+            for gone in [
+                "expect_call",
+                "expect_reply",
+                "manual_action",
+                "repeat",
+                "set_time",
+                "check_subprotocol",
+            ] {
                 assert!(find(proto, gone).is_none(), "{gone}");
             }
         }
@@ -1461,12 +1542,7 @@ mod tests {
         }
         // Both, with a certificate type in 2.x only.
         assert!(v16.contains(&"request_certificate") && v2.contains(&"request_certificate"));
-        assert!(
-            find(Proto::V16, "request_certificate")
-                .unwrap()
-                .fields
-                .is_empty()
-        );
+        assert_eq!(find(Proto::V16, "request_certificate").unwrap().fields, []);
         assert_eq!(
             find(Proto::V21, "request_certificate").unwrap().fields[0].name,
             "certificate_type"
@@ -1534,8 +1610,11 @@ mod tests {
         let mut v21 = names(Proto::V21);
         let head = names(Proto::V201).len() - V2_TAIL;
         assert_eq!(
-            v21[head..head + 10],
+            v21[head..head + 13],
             [
+                "power_off",
+                "power_on",
+                "set_transaction_limit",
                 "update_external_limit",
                 "pay_by_card",
                 "validate_vat_number",
@@ -1548,7 +1627,7 @@ mod tests {
                 "battery_swap"
             ]
         );
-        v21.drain(head..head + 10);
+        v21.drain(head..head + 13);
         assert_eq!(v21, names(Proto::V201));
     }
 
@@ -1627,9 +1706,17 @@ mod tests {
                 other => panic!("{other:?}"),
             }
         };
-        for step in ["authorize", "start_tx", "present_token"] {
+        for step in [
+            "authorize",
+            "start_tx",
+            "present_token",
+            "present_master_pass",
+        ] {
             assert_eq!(types(Proto::V201, step), TOKEN_TYPES, "{step}");
             assert_eq!(types(Proto::V21, step), TOKEN_TYPES_V21, "{step}");
+            for proto in [Proto::V201, Proto::V21] {
+                assert_eq!(proto.token_types(), types(proto, step), "{step}");
+            }
         }
         assert_eq!(types(Proto::V21, "battery_swap"), TOKEN_TYPES_V21);
         // 2.1 adds to the 2.0.1 list.

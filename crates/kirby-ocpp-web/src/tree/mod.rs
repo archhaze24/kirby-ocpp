@@ -198,7 +198,7 @@ mod tests {
         assert!(!is_open(&opened, Fold::All(false), "", 0));
         opened.toggled.insert("/a".to_owned(), true);
         assert!(is_open(&opened, Fold::Auto, "/a", 1));
-        opened.toggled.insert("".to_owned(), false);
+        opened.toggled.insert(String::new(), false);
         assert!(!is_open(&opened, Fold::Auto, "", 0));
     }
 }

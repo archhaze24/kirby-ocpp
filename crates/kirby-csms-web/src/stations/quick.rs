@@ -108,7 +108,7 @@ mod tests {
             start_values("ocpp2.1", Some(1), Some(1)),
             [("evseId".to_owned(), "1".to_owned())]
         );
-        assert!(start_values("ocpp2.1", None, None).is_empty());
+        assert_eq!(start_values("ocpp2.1", None, None), Vec::new());
     }
 
     #[test]

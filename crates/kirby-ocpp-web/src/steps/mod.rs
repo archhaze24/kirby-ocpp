@@ -136,9 +136,14 @@ fn reveal_results() {
     }
 }
 
-/// `unit` is the connector (1.6) or EVSE (2.x) a new form starts on.
+/// Suggest a free connector or EVSE when a form opens. Transaction limits
+/// apply to a running transaction, so prefer that EVSE for this step.
 #[component]
-pub fn StepRunner(proto: Proto, #[prop(into)] unit: Signal<Option<u32>>) -> impl IntoView {
+pub fn StepRunner(
+    proto: Proto,
+    #[prop(into)] unit: Signal<Option<u32>>,
+    #[prop(into)] running: Signal<Option<u32>>,
+) -> impl IntoView {
     let selected = RwSignal::new(
         table::find(proto, FIRST_STEP)
             .or_else(|| table::table(proto).first())
@@ -288,7 +293,14 @@ pub fn StepRunner(proto: Proto, #[prop(into)] unit: Signal<Option<u32>>) -> impl
                     {move || {
                         let _ = units_known.get();
                         match selected.get().and_then(|name| table::find(proto, name)) {
-                            Some(step) => view! { <StepForm step=*step proto=proto unit=unit.get_untracked()/> }.into_any(),
+                            Some(step) => {
+                                let suggested = if step.name == "set_transaction_limit" {
+                                    running.get_untracked().or_else(|| unit.get_untracked())
+                                } else {
+                                    unit.get_untracked()
+                                };
+                                view! { <StepForm step=*step proto=proto unit=suggested/> }.into_any()
+                            }
                             None => view! { <Empty>"Pick a step to build a request."</Empty> }.into_any(),
                         }
                     }}
@@ -338,7 +350,7 @@ fn StepForm(step: Step, proto: Proto, unit: Option<u32>) -> impl IntoView {
         let fields = fields.clone();
         let form_json = form_json.clone();
         move || {
-            if runner.running.get_untracked().is_some() {
+            if runner.running.with_untracked(Option::is_some) {
                 return;
             }
             let built = if mode.get_untracked() == Mode::Raw {
@@ -440,7 +452,7 @@ fn StepForm(step: Step, proto: Proto, unit: Option<u32>) -> impl IntoView {
                 <button
                     class="button primary"
                     type="submit"
-                    disabled=move || runner.running.get().is_some()
+                    disabled=move || runner.running.with(Option::is_some)
                 >
                     "Run step"
                 </button>
@@ -523,13 +535,17 @@ fn FieldInput(state: FieldState) -> impl IntoView {
             ></textarea>
         }
         .into_any(),
-        Kind::Integer { .. } | Kind::Text => view! {
+        Kind::Integer { .. } | Kind::Decimal { .. } | Kind::Seconds { .. } | Kind::Text => view! {
             <input
                 class="input"
                 type="text"
                 autocomplete="off"
                 spellcheck="false"
-                inputmode=if matches!(field.kind, Kind::Integer { .. }) { "numeric" } else { "text" }
+                inputmode=match field.kind {
+                    Kind::Integer { .. } | Kind::Seconds { .. } => "numeric",
+                    Kind::Decimal { .. } => "decimal",
+                    _ => "text",
+                }
                 prop:value=move || value.get()
                 on:input=move |e| {
                     value.set(event_target_value(&e));
@@ -567,7 +583,7 @@ mod tests {
         assert_eq!(all.first().map(|s| s.name), Some("connect"));
         let hits = names(&matching(Proto::V16, " Fault "));
         assert!(hits.contains(&"fault") && hits.contains(&"clear_fault"));
-        assert!(matching(Proto::V16, "no such step").is_empty());
+        assert_eq!(matching(Proto::V16, "no such step"), []);
     }
 
     #[test]
@@ -575,11 +591,11 @@ mod tests {
         let list = matching(Proto::V16, "connect");
         let names = names(&list);
         let first = names[0];
-        let last = names[names.len() - 1];
+        let end = names[names.len() - 1];
         assert_eq!(neighbour(&list, None, true), Some(first));
-        assert_eq!(neighbour(&list, None, false), Some(last));
+        assert_eq!(neighbour(&list, None, false), Some(end));
         assert_eq!(neighbour(&list, Some(first), false), Some(first));
-        assert_eq!(neighbour(&list, Some(last), true), Some(last));
+        assert_eq!(neighbour(&list, Some(end), true), Some(end));
         assert_eq!(
             neighbour(&list, Some(first), true),
             names.get(1).copied().or(Some(first))

@@ -173,6 +173,7 @@
   }
 
   .station-head .title-row {
+    min-height: 32px;
     padding-right: 128px;
   }
 
@@ -245,10 +246,17 @@
 
 .facts {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-columns: fit-content(46%) minmax(0, 1fr);
   gap: 6px 20px;
   margin: 0;
+  min-width: 0;
   font-size: 13px;
+}
+
+.facts dt,
+.facts dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .facts dt {
@@ -257,14 +265,29 @@
 
 .facts dd {
   margin: 0;
-  overflow-wrap: anywhere;
 }
 
 /* The facts of the station: connection and boot data side by side, stacked on a phone. */
 .details {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  align-items: start;
   gap: 12px 32px;
+}
+
+.details > * {
+  min-width: 0;
+}
+
+@media (max-width: 480px) {
+  .details {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .facts {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 8px 12px;
+  }
 }
 
 /* The tiles share the width of the panel; a few connectors get wide tiles, many wrap. */
@@ -304,13 +327,13 @@
   font-weight: 600;
   line-height: 26px;
   letter-spacing: -0.01em;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .tile-power {
   color: var(--muted);
   font-size: 13px;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .tile-sub {
@@ -326,6 +349,7 @@
 
 .tile-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -350,6 +374,77 @@
 .tile-meter {
   font-size: 13px;
   font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+/* Device report. Keep the native disclosure marker and show the full value on expansion. */
+.device-report {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.report-meta {
+  margin-bottom: 12px;
+}
+
+.device-report .field-inline {
+  min-width: 0;
+}
+
+.report-page {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-height: 32px;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.report-row {
+  border-top: 1px solid var(--border);
+}
+
+.report-row summary {
+  padding: 8px 4px;
+  cursor: pointer;
+}
+
+.report-row summary:hover,
+.report-row[open] summary {
+  background: var(--surface-2);
+}
+
+.report-line {
+  display: inline-grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px 12px;
+  width: calc(100% - 24px);
+  vertical-align: top;
+}
+
+.report-value {
+  color: var(--accent-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.report-row .facts {
+  padding: 8px 12px;
+}
+
+.report-row .mono {
+  font-size: 12.5px;
+}
+
+.report-row dd.mono {
+  white-space: pre-wrap;
+}
+
+@media (max-width: 720px) {
+  .report-line {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* Station reports: EV needs, DER, event streams, settlements, VAT checks and battery swaps side by side. */

@@ -39,6 +39,7 @@
 .step-list {
   grid-area: list;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
 }
@@ -132,9 +133,11 @@
 
 .step-form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   min-width: 0;
   max-width: 640px;
+  overflow-wrap: anywhere;
 }
 
 .step-head {
@@ -277,5 +280,13 @@
   .runner-results {
     padding-top: 12px;
     border-top: 1px solid var(--border);
+  }
+}
+
+@media (max-width: 480px) {
+  .step-select,
+  .step-form .input,
+  .step-form .button {
+    min-height: 40px;
   }
 }

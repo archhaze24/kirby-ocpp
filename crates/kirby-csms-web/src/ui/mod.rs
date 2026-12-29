@@ -113,11 +113,27 @@ pub fn power(w: f64) -> String {
     }
 }
 
-/// Delivered energy of a transaction: the latest register reading minus the start reading.
+/// A stop reading takes precedence over the last sample once the transaction ends.
+#[allow(clippy::cast_precision_loss)]
+fn register_wh(tx: &crate::api::Transaction) -> Option<f64> {
+    if tx.status == "stopped" {
+        tx.meter_stop.map(|stop| stop as f64).or(tx.energy_wh)
+    } else {
+        tx.energy_wh
+    }
+}
+
+/// A missing start or a meter reset leaves the delivered energy unknown.
 #[allow(clippy::cast_precision_loss)]
 pub fn delivered_wh(tx: &crate::api::Transaction) -> Option<f64> {
-    let latest = tx.meter_stop.map(|stop| stop as f64).or(tx.energy_wh)?;
-    Some(latest - tx.meter_start.unwrap_or(0) as f64)
+    let delivered = register_wh(tx)? - tx.meter_start? as f64;
+    (delivered >= 0.0).then_some(delivered)
+}
+
+pub fn transaction_energy(tx: &crate::api::Transaction) -> Option<String> {
+    delivered_wh(tx)
+        .map(energy)
+        .or_else(|| register_wh(tx).map(|wh| format!("Meter {}", energy(wh))))
 }
 
 /// `1.23 EUR` style amount.
@@ -128,6 +144,26 @@ pub fn money(amount: f64, currency: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delivered_energy_needs_a_start_and_a_non_decreasing_register() {
+        let mut tx = crate::api::Transaction {
+            status: "active".into(),
+            energy_wh: Some(5_125.0),
+            ..Default::default()
+        };
+        assert_eq!(delivered_wh(&tx), None);
+        assert_eq!(transaction_energy(&tx).as_deref(), Some("Meter 5.12 kWh"));
+        tx.meter_start = Some(6_000);
+        assert_eq!(delivered_wh(&tx), None);
+        tx.meter_start = Some(5_125);
+        assert_eq!(delivered_wh(&tx), Some(0.0));
+        assert_eq!(transaction_energy(&tx).as_deref(), Some("0 Wh"));
+        tx.meter_stop = Some(5_300);
+        assert_eq!(delivered_wh(&tx), Some(0.0));
+        tx.status = "stopped".into();
+        assert_eq!(delivered_wh(&tx), Some(175.0));
+    }
 
     #[test]
     fn vendor_and_model_read_as_one_phrase() {

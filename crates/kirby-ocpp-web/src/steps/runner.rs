@@ -15,9 +15,8 @@ use crate::util::{self, clean, clean_text, now_iso, pretty};
 
 /// Results kept in the list.
 const HISTORY_CAP: usize = 20;
-/// A run shorter than this never shows as running: no button flickers for a step that answers
-/// at once.
-const BUSY_AFTER_MS: i32 = 300;
+/// Delay the progress toast for quick steps. Actions must wait as soon as a step starts.
+const PROGRESS_AFTER_MS: i32 = 300;
 /// How long the toast of a passed run stays.
 const TOAST_MS: i32 = 6000;
 
@@ -155,8 +154,8 @@ pub struct Runner {
     station: StoredValue<String>,
     /// What runs right now (a step is one at a time per station).
     pub running: RwSignal<Option<String>>,
-    /// The current run takes long enough to show: buttons wait and the toast names it.
-    pub busy: RwSignal<bool>,
+    /// Show a progress toast for a slow step.
+    show_progress: RwSignal<bool>,
     pub history: RwSignal<Vec<Outcome>>,
     /// How the latest run ended.
     pub last: RwSignal<Option<RunSummary>>,
@@ -169,7 +168,7 @@ impl Runner {
         Self {
             station: StoredValue::new(station.to_owned()),
             running: RwSignal::new(None),
-            busy: RwSignal::new(false),
+            show_progress: RwSignal::new(false),
             history: RwSignal::new(Vec::new()),
             last: RwSignal::new(None),
             seq: StoredValue::new(0),
@@ -203,7 +202,7 @@ impl Runner {
     /// Runs `steps` in order, each after the one before passed. `label` names the action in
     /// words (`Plug in on connector 1`). Nothing starts while another run is going.
     pub fn run(self, store: Store, label: String, steps: Vec<Value>) {
-        if self.running.get_untracked().is_some() {
+        if self.running.with_untracked(Option::is_some) {
             return;
         }
         let Some(run) = self.runs.try_update_value(|n| {
@@ -214,11 +213,11 @@ impl Runner {
         };
         self.running.set(Some(label.clone()));
         spawn_local(async move {
-            util::sleep(BUSY_AFTER_MS).await;
+            util::sleep(PROGRESS_AFTER_MS).await;
             if self.runs.try_get_value() == Some(run)
                 && self.running.try_get_untracked().flatten().is_some()
             {
-                self.busy.try_set(true);
+                self.show_progress.try_set(true);
             }
         });
         spawn_local(async move {
@@ -281,7 +280,7 @@ impl Runner {
                 steps: described,
             }));
             self.running.try_set(None);
-            self.busy.try_set(false);
+            self.show_progress.try_set(false);
             store.bump();
         });
     }
@@ -353,7 +352,7 @@ pub fn RunToast() -> impl IntoView {
         }
     });
     let shown = Memo::new(move |_| {
-        if runner.busy.get()
+        if runner.show_progress.get()
             && let Some(label) = runner.running.get()
         {
             return Some(Toast::Running(label));
@@ -632,6 +631,6 @@ mod tests {
         assert_eq!(names, ["Expected", "Seen"]);
         assert!(rows[0].1.contains("\"status\": \"Accepted\""));
         assert_eq!(rows[1].1, "Invalid");
-        assert!(evidence(&StepReport::default()).is_empty());
+        assert_eq!(evidence(&StepReport::default()), []);
     }
 }

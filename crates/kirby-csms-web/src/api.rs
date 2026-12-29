@@ -58,6 +58,7 @@ pub struct Transaction {
     pub meter_stop: Option<i64>,
     pub stopped_at: Option<String>,
     pub stop_reason: Option<String>,
+    pub inferred_stop: Option<String>,
     pub energy_wh: Option<f64>,
     pub power_w: Option<f64>,
     pub last_meter_at: Option<String>,
@@ -145,6 +146,8 @@ pub struct FieldSpec {
     /// `text`, `integer`, `choice`, `json`, `pem`, `timestamp`, `boolean` or `transaction`.
     #[serde(rename = "type")]
     pub ty: String,
+    /// Integer lower bound. Older action tables imply zero.
+    pub min: Option<i32>,
     pub choices: Vec<String>,
     /// The initial value in the JSON type of the payload (a number, a boolean, an object for
     /// a JSON field, else a string); read it as text with [`FieldSpec::default_text`].

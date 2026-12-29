@@ -65,9 +65,18 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    min-width: 0;
+    max-width: 100%;
     min-height: 0;
     padding: 0;
     text-align: left;
+    overflow-wrap: anywhere;
+  }
+
+  .table.stack.tx-table .c-status .chip {
+    height: auto;
+    min-height: 22px;
+    white-space: normal;
   }
 
   .table.stack.tx-table td::before {

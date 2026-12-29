@@ -2,32 +2,20 @@
 
 mod detail;
 
-use std::collections::HashMap;
-
 use leptos::ev;
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::api::{Frame, History, encode};
-use crate::store::{LogFrame, use_store};
+use crate::frames::{HISTORY_LIMIT, LogFrame, related};
+use crate::store::use_store;
 use crate::ui::{Empty, ErrorLine, PreciseTime, count_noun};
 use crate::util::clean;
 use detail::{Detail, FrameDetail, direction_title, kind_label};
 
 /// Rows drawn at most; older frames stay in memory and in the filter's reach.
 const ROW_CAP: usize = 500;
-
-/// The action a frame belongs to: its own, or for a reply the action of the CALL it answers.
-fn action_of<'a>(frame: &'a Frame, calls: &'a HashMap<String, String>) -> Option<&'a str> {
-    frame.action.as_deref().or_else(|| {
-        frame
-            .id
-            .as_ref()
-            .and_then(|id| calls.get(id))
-            .map(String::as_str)
-    })
-}
 
 /// One line of text that sums a frame up.
 fn summary(frame: &Frame) -> String {
@@ -56,7 +44,7 @@ pub fn LogTab(id: String) -> impl IntoView {
     {
         let id = id.clone();
         spawn_local(async move {
-            let path = format!("/v1/stations/{}/history?limit=300", encode(&id));
+            let path = format!("/v1/stations/{}/history?limit={HISTORY_LIMIT}", encode(&id));
             match store.get::<History>(&path).await {
                 Ok(history) => store.merge_history(&id, history.frames),
                 Err(e) => {
@@ -85,25 +73,23 @@ pub fn LogTab(id: String) -> impl IntoView {
         store.frames.with(|frames| {
             let mine: Vec<&LogFrame> = frames
                 .iter()
-                .filter(|f| f.frame.station == station_id && f.seq >= floor)
+                .filter(|f| f.frame.station == station_id)
                 .collect();
-            let calls: HashMap<String, String> = mine
-                .iter()
-                .filter_map(|f| Some((f.frame.id.clone()?, f.frame.action.clone()?)))
-                .collect();
-            mine.into_iter()
-                .filter(|f| freeze.is_none_or(|top| f.seq <= top))
-                .filter(|f| direction.is_empty() || f.frame.direction == direction)
-                .filter(|f| kind.is_empty() || f.frame.kind == kind)
-                .filter(|f| {
+            mine.iter()
+                .zip(related(mine.iter().map(|row| &row.frame)))
+                .filter(|(f, _)| f.seq >= floor && freeze.is_none_or(|next| f.seq < next))
+                .filter(|(f, _)| direction.is_empty() || f.frame.direction == direction)
+                .filter(|(f, _)| kind.is_empty() || f.frame.kind == kind)
+                .filter(|(_, link)| {
                     needle.is_empty()
-                        || action_of(&f.frame, &calls)
+                        || link
+                            .action
                             .is_some_and(|a| a.to_lowercase().contains(&needle))
                 })
-                .map(|f| LogFrame {
+                .map(|(f, link)| LogFrame {
                     seq: f.seq,
                     frame: Frame {
-                        action: action_of(&f.frame, &calls).map(str::to_owned),
+                        action: link.action.map(str::to_owned),
                         ..f.frame.clone()
                     },
                 })
@@ -145,17 +131,11 @@ pub fn LogTab(id: String) -> impl IntoView {
         if paused.get_untracked().is_some() {
             paused.set(None);
         } else {
-            let top = store
-                .frames
-                .with_untracked(|f| f.back().map_or(0, |f| f.seq));
-            paused.set(Some(top));
+            paused.set(Some(store.next_frame_key()));
         }
     };
     let clear = move |_| {
-        let next = store
-            .frames
-            .with_untracked(|f| f.back().map_or(0, |f| f.seq + 1));
-        cleared.set(next);
+        cleared.set(store.next_frame_key());
         selected.set(None);
     };
 
@@ -219,7 +199,9 @@ pub fn LogTab(id: String) -> impl IntoView {
                     <Show when=move || rows.with(Vec::is_empty)>
                         <Empty>"No frames match."</Empty>
                     </Show>
-                    <For each=move || rows.get() key=|row| row.seq children=move |row| {
+                    <For each=move || rows.get()
+                        key=|row| (row.seq, row.frame.action.clone(), row.frame.is_truncated())
+                        children=move |row| {
                         let seq = row.seq;
                         let incoming = row.frame.direction == "in";
                         let class = format!(

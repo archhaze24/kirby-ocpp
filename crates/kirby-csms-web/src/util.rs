@@ -244,19 +244,22 @@ pub fn pretty(value: &serde_json::Value) -> String {
     serde_json::to_string_pretty(value).unwrap_or_default()
 }
 
-/// Removes control and bidirectional characters from text that came from a station before it is
-/// shown. The text still goes into the page as text, never as HTML; this keeps lookalike and
-/// reordering tricks out of ids and names.
+/// Characters the API rejects in action names and station ids.
+pub fn is_unsafe_char(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{2028}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{061c}'
+                | '\u{feff}'
+        )
+}
+
+/// Replace controls and invisible formatting before showing station text.
 pub fn clean(text: &str) -> String {
     text.chars()
-        .map(|c| {
-            if c.is_control()
-                || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-            {
-                '\u{fffd}'
-            } else {
-                c
-            }
-        })
+        .map(|c| if is_unsafe_char(c) { '\u{fffd}' } else { c })
         .collect()
 }

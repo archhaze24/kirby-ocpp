@@ -2,12 +2,14 @@
 //! screens every row turns into a compact card of three lines: who and which transaction, where
 //! and with which token, then the numbers (see `transactions.css`).
 
+use std::collections::HashMap;
+
 use leptos::prelude::*;
 
 use crate::api::Transaction;
 use crate::route::{Route, Tab};
 use crate::ui::{
-    Glyph, Icon, LongId, Time, delivered_wh, energy, money, place, power, sentence_case,
+    Glyph, Icon, LongId, Time, money, place, power, sentence_case, transaction_energy,
 };
 use crate::util::clean;
 
@@ -41,10 +43,84 @@ fn cell(column: &str, has_value: bool) -> String {
     }
 }
 
-fn stop_button(tx: &Transaction, action: StopAction) -> impl IntoView + use<> {
+fn status_label(tx: &Transaction) -> String {
+    let status = clean(&sentence_case(&tx.status));
+    if tx.status == "active" {
+        return status;
+    }
+    if let Some(reason) = tx.stop_reason.as_deref() {
+        return format!("{status} ({})", clean(reason));
+    }
+    match tx.inferred_stop.as_deref() {
+        Some("available") => format!("{status} (inferred from Available)"),
+        Some("new_transaction") => format!("{status} (inferred from a new transaction)"),
+        Some(other) => format!("{status} (inferred from {})", clean(other)),
+        None => status,
+    }
+}
+
+/// The row is also its list key. A new meter reading, a price change or a late stop
+/// must replace the visible cells even when the station and transaction IDs stay the same.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Row {
+    station: String,
+    id: String,
+    location: String,
+    token: Option<String>,
+    started_at: Option<String>,
+    stopped_at: Option<String>,
+    active: bool,
+    status: String,
+    energy: Option<String>,
+    power: Option<String>,
+    cost: Option<String>,
+}
+
+fn row(tx: &Transaction) -> Row {
+    let cost = tx.cost.as_ref().and_then(|c| {
+        let currency = clean(c.currency.trim());
+        let mut amount = if let Some(total) = c.total_incl_tax {
+            money(total, &currency)
+        } else {
+            format!("{} excl. tax", money(c.total_excl_tax?, &currency))
+        };
+        if tx.status == "stopped" && tx.inferred_stop.is_some() && tx.stop_reason.is_none() {
+            amount.push_str(" (last reported)");
+        }
+        Some(amount)
+    });
+    Row {
+        station: tx.station.clone(),
+        id: tx.id.clone(),
+        location: place(tx.evse, tx.connector),
+        token: tx.id_tag.as_deref().map(clean),
+        started_at: tx.started_at.clone(),
+        stopped_at: tx.stopped_at.clone(),
+        active: tx.status == "active",
+        status: status_label(tx),
+        energy: transaction_energy(tx),
+        power: tx.power_w.map(power),
+        cost,
+    }
+}
+
+fn table_rows(list: &[Transaction]) -> Vec<(usize, Row)> {
+    // OCPP 1.6 can reuse a fixed transaction ID even at the same timestamp.
+    let mut counts = HashMap::new();
+    list.iter()
+        .map(|tx| {
+            let count = counts
+                .entry((&tx.station, &tx.id, &tx.started_at))
+                .or_insert(0);
+            *count += 1;
+            (*count, row(tx))
+        })
+        .collect()
+}
+
+fn stop_button(tx: &Row, action: StopAction) -> impl IntoView + use<> {
     let id = tx.id.clone();
-    let running = tx.status == "active";
-    running.then(|| {
+    tx.active.then(|| {
         view! {
             <button
                 class="button small quick"
@@ -80,7 +156,7 @@ pub fn TxTable(
                     </tr>
                 </thead>
                 <tbody>
-                    <For each=move || rows.get() key=|tx| format!("{}|{}|{}", tx.station, tx.id, tx.started_at.clone().unwrap_or_default()) children=move |tx| {
+                    <For each=move || rows.with(|list| table_rows(list)) key=Clone::clone children=move |(_, tx)| {
                         let station_link = columns.station.then(|| {
                             let href = Route::station(&tx.station, Tab::Overview).hash();
                             view! {
@@ -98,25 +174,22 @@ pub fn TxTable(
                             </td>
                         });
                         let status = columns.status.then(|| {
-                            let label = match tx.stop_reason.as_deref() {
-                                Some(reason) if tx.status != "active" => {
-                                    format!("{} ({})", sentence_case(&tx.status), clean(reason))
-                                }
-                                _ => sentence_case(&tx.status),
-                            };
-                            let chip = if tx.status == "active" { "chip chip-active" } else { "chip" };
+                            let label = tx.status.clone();
+                            let chip = if tx.active { "chip chip-active" } else { "chip" };
                             view! { <td data-label="Status" class="c-status"><span class=chip>{label}</span></td> }
                         });
                         let actions = stop.map(|action| view! { <td class="actions c-actions">{stop_button(&tx, action)}</td> });
-                        let delivered = delivered_wh(&tx);
-                        let cost = tx.cost.as_ref().and_then(|c| c.total_incl_tax.map(|v| money(v, &c.currency)));
+                        let token = cell("token", tx.token.is_some());
+                        let energy = cell("energy", tx.energy.is_some());
+                        let power = cell("power", tx.power.is_some());
+                        let cost = cell("cost", tx.cost.is_some());
                         view! {
                             <tr>
                                 {station_link}
                                 <td data-label="Id" class="c-id"><LongId id=tx.id.clone()/></td>
-                                <td data-label="Where" class="c-where">{place(tx.evse, tx.connector)}</td>
-                                <td data-label="Token" class=cell("token", tx.id_tag.is_some())>
-                                    <span class="mono">{clean(tx.id_tag.as_deref().unwrap_or(NONE))}</span>
+                                <td data-label="Where" class="c-where">{tx.location}</td>
+                                <td data-label="Token" class=token>
+                                    <span class="mono">{tx.token.unwrap_or_else(|| NONE.to_owned())}</span>
                                 </td>
                                 <td data-label="Started" class=cell("started", tx.started_at.is_some())>
                                     {match tx.started_at.clone() {
@@ -125,9 +198,9 @@ pub fn TxTable(
                                     }}
                                 </td>
                                 {stopped}
-                                <td data-label="Energy" class=format!("num {}", cell("energy", delivered.is_some()))>{delivered.map_or_else(|| NONE.to_owned(), energy)}</td>
-                                <td data-label="Power" class=format!("num {}", cell("power", tx.power_w.is_some()))>{tx.power_w.map_or_else(|| NONE.to_owned(), power)}</td>
-                                <td data-label="Cost" class=format!("num {}", cell("cost", cost.is_some()))>{cost.clone().unwrap_or_else(|| NONE.to_owned())}</td>
+                                <td data-label="Energy" class=format!("num {energy}")>{tx.energy.unwrap_or_else(|| NONE.to_owned())}</td>
+                                <td data-label="Power" class=format!("num {power}")>{tx.power.unwrap_or_else(|| NONE.to_owned())}</td>
+                                <td data-label="Cost" class=format!("num {cost}")>{tx.cost.unwrap_or_else(|| NONE.to_owned())}</td>
                                 {status}
                                 {actions}
                             </tr>
@@ -142,6 +215,75 @@ pub fn TxTable(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_fixed_ids_and_timestamps_still_have_distinct_keys() {
+        let tx = Transaction {
+            station: "CP-1".into(),
+            id: "123".into(),
+            status: "stopped".into(),
+            started_at: Some("2026-01-01T00:00:00Z".into()),
+            ..Default::default()
+        };
+        let rows = table_rows(&[tx.clone(), tx]);
+        assert_ne!(rows.first(), rows.last());
+    }
+
+    #[test]
+    fn a_live_row_updates_even_if_its_status_does_not_change() {
+        let mut tx = Transaction {
+            id: "123".into(),
+            status: "active".into(),
+            meter_start: Some(1_000),
+            energy_wh: Some(1_040.0),
+            ..Transaction::default()
+        };
+        let before = row(&tx);
+        tx.energy_wh = Some(1_100.0);
+        assert_ne!(before, row(&tx));
+        let before = row(&tx);
+        assert_eq!(before.energy.as_deref(), Some("100 Wh"));
+        tx.power_w = Some(7_500.0);
+        assert_ne!(before, row(&tx));
+        let before = row(&tx);
+        assert_eq!(before.power.as_deref(), Some("7.50 kW"));
+        tx.cost = Some(crate::api::Cost {
+            currency: "EUR".into(),
+            total_excl_tax: Some(1.25),
+            ..Default::default()
+        });
+        assert_ne!(before, row(&tx));
+        let before = row(&tx);
+        assert_eq!(before.cost.as_deref(), Some("1.25 EUR excl. tax"));
+        tx.connector = Some(2);
+        assert_ne!(before, row(&tx));
+    }
+
+    #[test]
+    fn a_reported_stop_replaces_the_inference() {
+        let mut tx: Transaction =
+            serde_json::from_str(r#"{"status":"stopped","inferred_stop":"new_transaction"}"#)
+                .unwrap();
+        assert_eq!(
+            status_label(&tx),
+            "Stopped (inferred from a new transaction)"
+        );
+        tx.inferred_stop = Some("available".to_owned());
+        assert_eq!(status_label(&tx), "Stopped (inferred from Available)");
+        tx.cost = Some(crate::api::Cost {
+            currency: "EUR".into(),
+            total_incl_tax: Some(1.50),
+            total_excl_tax: Some(1.25),
+        });
+        assert_eq!(row(&tx).cost.as_deref(), Some("1.50 EUR (last reported)"));
+        tx.stop_reason = Some("Local".to_owned());
+        assert_eq!(status_label(&tx), "Stopped (Local)");
+        assert_eq!(row(&tx).cost.as_deref(), Some("1.50 EUR"));
+        tx.inferred_stop = None;
+        tx.stop_reason = None;
+        assert_eq!(status_label(&tx), "Stopped");
+        assert_eq!(row(&tx).cost.as_deref(), Some("1.50 EUR"));
+    }
 
     #[test]
     fn a_cell_without_a_value_is_marked_blank() {

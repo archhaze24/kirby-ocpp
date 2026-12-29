@@ -5,6 +5,7 @@ mod api;
 mod app;
 mod commands;
 mod fleet;
+mod frames;
 mod log;
 mod route;
 mod rules;

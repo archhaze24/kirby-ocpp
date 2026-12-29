@@ -2,7 +2,7 @@
 //! the pairing of a CALL with its answer and the merge of the loaded history with the live
 //! stream are pure functions.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 use serde_json::{Value, json};
 
@@ -51,13 +51,13 @@ impl Kind {
         }
     }
 
-    /// Whether the frame opens an exchange (a CALL or a SEND).
-    pub fn opens_exchange(self) -> bool {
+    /// The Calls filter also includes one-way messages.
+    fn is_call_or_send(self) -> bool {
         matches!(self, Kind::Call | Kind::Send)
     }
 
-    /// Whether the frame answers a CALL.
-    pub fn is_answer(self) -> bool {
+    /// The Answers filter includes errors about results.
+    fn is_answer(self) -> bool {
         matches!(self, Kind::Result | Kind::Error | Kind::ResultError)
     }
 
@@ -279,31 +279,73 @@ pub fn from_event(event: &str, data: &Value, id: Option<&str>) -> Option<Entry> 
     Some(entry)
 }
 
-/// The index of the frame that goes with `entries[index]`: the answer of a CALL, or the CALL of
-/// an answer. It has the same message id and went the other way.
-pub fn partner(entries: &[&Entry], index: usize) -> Option<usize> {
-    let own = entries.get(index)?;
-    let id = own.msg_id.as_deref()?;
-    let dir = own.dir?;
-    let wanted = |other: &Entry| {
-        other.station == own.station
-            && other.msg_id.as_deref() == Some(id)
-            && other.dir.is_some_and(|d| d != dir)
-            && if own.kind.opens_exchange() {
-                other.kind.is_answer()
-            } else if own.kind.is_answer() {
-                other.kind.opens_exchange()
-            } else {
-                false
-            }
-    };
-    if own.kind.opens_exchange() {
-        // The answer follows its CALL.
-        (index + 1..entries.len()).find(|&i| wanted(entries[i]))
-    } else {
-        // The CALL came before its answer.
-        (0..index).rev().find(|&i| wanted(entries[i]))
+/// One entry per loaded row, before any presentation filters.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Related<'a> {
+    pub action: Option<&'a str>,
+    pub partner: Option<usize>,
+}
+
+/// Match each reply once, in wire order. Each sender has its own message IDs.
+/// A 2.1 CALLRESULTERROR points back to the result while the result still
+/// points to its CALL. SEND is one way.
+pub(super) fn related<'a>(rows: &[&'a Entry]) -> Vec<Related<'a>> {
+    enum Previous {
+        Call(usize),
+        Result(usize),
     }
+
+    let mut pending = HashMap::new();
+    let mut links = Vec::with_capacity(rows.len());
+    for (index, row) in rows.iter().enumerate() {
+        let frame = *row;
+        links.push(Related {
+            action: frame.action.as_deref(),
+            partner: None,
+        });
+        let Some(id) = frame.msg_id.as_deref() else {
+            continue;
+        };
+        let incoming = match frame.dir {
+            Some(Dir::In) => true,
+            Some(Dir::Out) => false,
+            None => continue,
+        };
+        let kind = frame.kind;
+        let call_incoming = if matches!(kind, Kind::Result | Kind::Error) {
+            !incoming
+        } else {
+            incoming
+        };
+        let key = (frame.station.as_str(), id, call_incoming);
+        match kind {
+            Kind::Call => {
+                pending.insert(key, Previous::Call(index));
+            }
+            Kind::Result | Kind::Error => {
+                if let Some(Previous::Call(call)) = pending.remove(&key) {
+                    links[call].partner = Some(index);
+                    links[index].partner = Some(call);
+                    links[index].action = links[call].action.or(links[index].action);
+                }
+                if kind == Kind::Result {
+                    pending.insert(key, Previous::Result(index));
+                }
+            }
+            Kind::ResultError => {
+                if let Some(Previous::Result(result)) = pending.get(&key) {
+                    links[index].partner = Some(*result);
+                    links[index].action = links[*result].action.or(links[index].action);
+                    pending.remove(&key);
+                }
+            }
+            Kind::Send => {
+                pending.remove(&key);
+            }
+            Kind::Log | Kind::Note | Kind::Other => {}
+        }
+    }
+    links
 }
 
 /// Adds the `loaded` entries that `entries` does not hold yet (an entry is known by its id in the
@@ -422,7 +464,7 @@ impl KindFilter {
     fn lets(self, kind: Kind) -> bool {
         match self {
             KindFilter::All => true,
-            KindFilter::Calls => kind.opens_exchange(),
+            KindFilter::Calls => kind.is_call_or_send(),
             KindFilter::Answers => kind.is_answer(),
             KindFilter::Failures => kind.is_failure(),
             KindFilter::Lines => !kind.is_frame(),
@@ -651,6 +693,10 @@ mod tests {
         }
     }
 
+    fn partner(entries: &[&Entry], index: usize) -> Option<usize> {
+        related(entries).get(index)?.partner
+    }
+
     #[test]
     fn a_call_finds_its_answer_and_the_answer_its_call() {
         let rows = [
@@ -680,6 +726,45 @@ mod tests {
         let refs: Vec<&Entry> = rows.iter().collect();
         assert_eq!(partner(&refs, 0), Some(3));
         assert_eq!(partner(&refs, 1), Some(2));
+    }
+
+    #[test]
+    fn send_has_no_reply_and_result_error_refers_to_the_result() {
+        let mut send = call(1, "7", "in");
+        send.kind = Kind::Send;
+        let mut error = call(6, "8", "out");
+        error.kind = Kind::ResultError;
+        let rows = [
+            send,
+            result(2, "7", "out"),
+            call(3, "8", "in"),
+            call(4, "8", "out"),
+            result(5, "8", "in"),
+            error,
+        ];
+        let refs: Vec<_> = rows.iter().collect();
+        assert_eq!(partner(&refs, 0), None);
+        assert_eq!(partner(&refs, 1), None);
+        assert_eq!(partner(&refs, 2), None);
+        assert_eq!(partner(&refs, 3), Some(4));
+        assert_eq!(partner(&refs, 4), Some(3));
+        assert_eq!(partner(&refs, 5), Some(4));
+    }
+
+    #[test]
+    fn a_reused_id_cannot_claim_a_previous_or_future_answer() {
+        let rows = [
+            result(1, "1", "in"),
+            call(2, "1", "out"),
+            call(3, "1", "out"),
+            result(4, "1", "in"),
+            result(5, "1", "in"),
+        ];
+        let refs: Vec<_> = rows.iter().collect();
+        assert_eq!(partner(&refs, 0), None);
+        assert_eq!(partner(&refs, 1), None);
+        assert_eq!(partner(&refs, 3), Some(2));
+        assert_eq!(partner(&refs, 4), None);
     }
 
     #[test]

@@ -297,6 +297,11 @@ impl Store {
             .with(|stations| stations.iter().find(|s| s.id == id).cloned())
     }
 
+    /// History can add rows before the last live frame with newer list keys.
+    pub fn next_log_key(&self) -> u64 {
+        self.seq.get_value()
+    }
+
     /// Adds a row to the ring of its station.
     fn push_entry(&self, mut entry: Entry) {
         let key = self.seq.get_value();

@@ -200,4 +200,21 @@ mod tests {
         assert_eq!(lines[1], "CP-1,123,1,,,10,,active,,,,110,,,,100,,");
         assert_eq!(lines[2], "");
     }
+
+    #[test]
+    fn csv_preserves_the_register_without_claiming_unknown_delivery() {
+        let tx = Transaction {
+            status: "stopped".into(),
+            energy_wh: Some(1400.0),
+            inferred_stop: Some("new_transaction".into()),
+            ..Default::default()
+        };
+        let cells = csv_row(&tx);
+        let fields = CSV_HEADER
+            .into_iter()
+            .zip(cells)
+            .collect::<std::collections::HashMap<_, _>>();
+        assert_eq!(fields["energy_wh"], "1400");
+        assert_eq!(fields["delivered_wh"], "");
+    }
 }

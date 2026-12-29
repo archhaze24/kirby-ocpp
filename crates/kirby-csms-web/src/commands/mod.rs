@@ -343,7 +343,7 @@ fn OutcomeItem(outcome: Outcome) -> impl IntoView {
 }
 
 /// Fires `submit` on Ctrl+Enter or Cmd+Enter inside a textarea (Enter alone adds a line).
-fn submit_on_ctrl_enter(event: &leptos::ev::KeyboardEvent, submit: impl Fn()) {
+pub(crate) fn submit_on_ctrl_enter(event: &leptos::ev::KeyboardEvent, submit: impl Fn()) {
     if event.key() == "Enter" && (event.ctrl_key() || event.meta_key()) {
         event.prevent_default();
         submit();
@@ -728,7 +728,8 @@ fn FieldInput(
                 on:input=move |e| { value.set(event_target_value(&e)); mark(); }></textarea>
         }.into_any(),
         other => {
-            let numeric = other == "integer";
+            // Some numeric keyboards have no minus sign.
+            let numeric = other == "integer" && spec.min.unwrap_or(0) >= 0;
             view! {
                 <input class="input" type="text" autocomplete="off" spellcheck="false"
                     inputmode=if numeric { "numeric" } else { "text" }

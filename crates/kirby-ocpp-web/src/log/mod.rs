@@ -3,8 +3,6 @@
 
 pub mod model;
 
-use std::collections::HashMap;
-
 use leptos::ev;
 use leptos::html;
 use leptos::prelude::*;
@@ -14,21 +12,10 @@ use serde_json::Value;
 use crate::store::use_store;
 use crate::ui::{CopyButton, Empty, ErrorLine, Glyph, Icon, PreciseTime, count_noun, short_id};
 use crate::util::{clean, clean_text, precise, pretty};
-use model::{DirFilter, Entry, Filter, Kind, KindFilter, partner};
+use model::{DirFilter, Entry, Filter, Kind, KindFilter, related};
 
 /// Rows drawn at most; older ones stay in memory and in the filter's reach.
 const ROW_CAP: usize = 500;
-
-/// The action of a row: its own, or for an answer the action of the CALL it answers.
-fn action_of<'a>(entry: &'a Entry, calls: &'a HashMap<&'a str, &'a str>) -> Option<&'a str> {
-    entry.action.as_deref().or_else(|| {
-        entry
-            .msg_id
-            .as_deref()
-            .and_then(|id| calls.get(id))
-            .copied()
-    })
-}
 
 /// One row as the list draws it.
 #[derive(Debug, Clone, PartialEq)]
@@ -39,16 +26,12 @@ struct Row {
 
 /// The rows a filter lets through, oldest first, each with the action it belongs to.
 fn visible(entries: &[&Entry], filter: &Filter, floor: u64, freeze: Option<u64>) -> Vec<Row> {
-    let calls: HashMap<&str, &str> = entries
-        .iter()
-        .filter(|e| e.kind.opens_exchange())
-        .filter_map(|e| Some((e.msg_id.as_deref()?, e.action.as_deref()?)))
-        .collect();
     entries
         .iter()
-        .filter(|e| e.key >= floor && freeze.is_none_or(|top| e.key <= top))
-        .filter_map(|e| {
-            let action = action_of(e, &calls);
+        .zip(related(entries))
+        .filter(|(e, _)| e.key >= floor && freeze.is_none_or(|next| e.key < next))
+        .filter_map(|(e, link)| {
+            let action = link.action;
             filter.lets(e, action).then(|| Row {
                 entry: (*e).clone(),
                 action: action.map(str::to_owned),
@@ -120,8 +103,14 @@ pub fn LogTab(id: String) -> impl IntoView {
             let ring = logs.get(&station_for_detail)?;
             let all: Vec<&Entry> = ring.iter().collect();
             let index = all.iter().position(|e| e.key == key)?;
-            let other = partner(&all, index).map(|i| all[i].clone());
-            Some((all[index].clone(), other))
+            let link = *related(&all).get(index)?;
+            let other = link
+                .partner
+                .and_then(|i| all.get(i))
+                .map(|row| (*row).clone());
+            let mut selected = all.get(index).copied()?.clone();
+            selected.action = link.action.map(str::to_owned);
+            Some((selected, other))
         })
     });
 
@@ -142,27 +131,15 @@ pub fn LogTab(id: String) -> impl IntoView {
         }
     });
 
-    let station_for_pause = id.clone();
     let toggle_pause = move |_| {
         if paused.get_untracked().is_some() {
             paused.set(None);
         } else {
-            let top = store.logs.with_untracked(|logs| {
-                logs.get(&station_for_pause)
-                    .and_then(|ring| ring.back())
-                    .map_or(0, |e| e.key)
-            });
-            paused.set(Some(top));
+            paused.set(Some(store.next_log_key()));
         }
     };
-    let station_for_clear = id.clone();
     let clear = move |_| {
-        let next = store.logs.with_untracked(|logs| {
-            logs.get(&station_for_clear)
-                .and_then(|ring| ring.back())
-                .map_or(0, |e| e.key + 1)
-        });
-        cleared.set(next);
+        cleared.set(store.next_log_key());
         selected.set(None);
     };
 
@@ -244,7 +221,7 @@ pub fn LogTab(id: String) -> impl IntoView {
                     </Show>
                     <For
                         each=move || rows.get()
-                        key=|row| row.entry.key
+                        key=|row| (row.entry.key, row.action.clone())
                         children=move |row| {
                             let key = row.entry.key;
                             let entry = row.entry.clone();
@@ -323,11 +300,11 @@ fn FrameDetail(
                 } else {
                     "Text"
                 };
-                let partner_title = if entry.kind.opens_exchange() { "Answer" } else { "Request" };
-                let missing = if entry.kind.opens_exchange() {
-                    "No answer recorded yet."
-                } else {
-                    "The request is not in the loaded rows."
+                let (partner_title, missing) = match entry.kind {
+                    Kind::Call => ("Answer", "No answer in this view. The reply may still be pending."),
+                    Kind::ResultError => ("Rejected result", "Rejected result not loaded. Look in the file saved with --record for the last earlier result with this message ID in the opposite direction."),
+                    Kind::Result | Kind::Error => ("Request", "Request not loaded. Look in the file saved with --record for the last earlier CALL with this message ID in the opposite direction."),
+                    _ => ("", ""),
                 };
                 let has_id = entry.msg_id.is_some();
                 let chip_class = |kind: Kind| match kind {
@@ -395,7 +372,7 @@ fn FrameDetail(
                             }
                             .into_any()
                         }
-                        None if has_id && entry.kind.is_frame() => view! { <p class="muted">{missing}</p> }.into_any(),
+                        None if has_id && !missing.is_empty() => view! { <p class="muted">{missing}</p> }.into_any(),
                         None => ().into_any(),
                     }}
                     {raw_frame.map(|text| view! {
@@ -448,13 +425,41 @@ mod tests {
     }
 
     #[test]
+    fn the_action_follows_the_original_direction_and_time_of_the_call() {
+        let rows = [
+            entry(1, Kind::Result, model::Dir::In, "a", None),
+            entry(2, Kind::Call, model::Dir::Out, "a", Some("Heartbeat")),
+            entry(3, Kind::Call, model::Dir::In, "a", Some("Reset")),
+            entry(4, Kind::Result, model::Dir::In, "a", None),
+            entry(5, Kind::Result, model::Dir::Out, "a", None),
+            entry(6, Kind::Call, model::Dir::Out, "a", Some("Authorize")),
+        ];
+        let refs: Vec<_> = rows.iter().collect();
+        let shown = visible(&refs, &Filter::default(), 0, None);
+        assert_eq!(shown[0].action, None);
+        assert_eq!(shown[3].action.as_deref(), Some("Heartbeat"));
+        assert_eq!(shown[4].action.as_deref(), Some("Reset"));
+        let filter = Filter {
+            text: "reset".to_owned(),
+            ..Filter::default()
+        };
+        assert_eq!(visible(&refs, &filter, 0, None).len(), 2);
+    }
+
+    #[test]
+    fn pausing_an_empty_log_hides_the_first_live_entry() {
+        let first = entry(0, Kind::Call, model::Dir::Out, "1", Some("Heartbeat"));
+        assert!(visible(&[&first], &Filter::default(), 0, Some(0)).is_empty());
+    }
+
+    #[test]
     fn clear_and_pause_hide_rows_by_their_numbers() {
         let rows: Vec<Entry> = (1..=5)
             .map(|n| entry(n, Kind::Call, model::Dir::Out, &n.to_string(), Some("A")))
             .collect();
         let refs: Vec<&Entry> = rows.iter().collect();
         assert_eq!(visible(&refs, &Filter::default(), 3, None).len(), 3);
-        assert_eq!(visible(&refs, &Filter::default(), 0, Some(2)).len(), 2);
-        assert_eq!(visible(&refs, &Filter::default(), 3, Some(4)).len(), 2);
+        assert_eq!(visible(&refs, &Filter::default(), 0, Some(3)).len(), 2);
+        assert_eq!(visible(&refs, &Filter::default(), 3, Some(5)).len(), 2);
     }
 }

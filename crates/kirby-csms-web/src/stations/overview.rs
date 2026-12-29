@@ -5,14 +5,15 @@ use leptos::prelude::*;
 use serde_json::Value;
 
 use super::quick::{self, QuickButton};
+use super::report::DeviceReport;
 use super::v21::{self, V21Section};
 use crate::api::{StationDetail, Transaction, TransactionList, encode};
 use crate::route::{Route, Tab};
 use crate::store::{Prefill, use_fetch, use_store, use_tx_fetch};
 use crate::transactions::{Columns, StopAction, TxTable};
 use crate::ui::{
-    Empty, ErrorLine, Glyph, Section, Time, delivered_wh, energy, place, power, short_id,
-    status_class,
+    Empty, ErrorLine, Glyph, Section, Time, energy, place, power, short_id, status_class,
+    transaction_energy,
 };
 use crate::util::{clean, when};
 
@@ -149,7 +150,7 @@ fn with_running(mut tiles: Vec<Tile>, active: &[Transaction]) -> Vec<Tile> {
         tile.running = tx_for(tile, active).map(|tx| Running {
             id: tx.id.clone(),
             token: tx.id_tag.clone(),
-            energy: delivered_wh(tx).map(energy),
+            energy: transaction_energy(tx),
             power: tx.power_w.map(power),
             started_at: tx.started_at.clone(),
         });
@@ -248,6 +249,10 @@ pub fn OverviewTab(id: String) -> impl IntoView {
         }
     };
     let open_stop = open.clone();
+    let open_report = {
+        let open = open.clone();
+        Callback::new(move |()| open("GetBaseReport".to_owned(), Vec::new()))
+    };
     let on_stop = Callback::new(move |transaction: String| {
         open_stop(
             quick::names(&protocol.get_untracked()).1.to_owned(),
@@ -411,7 +416,7 @@ pub fn OverviewTab(id: String) -> impl IntoView {
                                 let id = clean(&running.id);
                                 view! {
                                     <div class="tile-figures">
-                                        <span class="tile-energy">{running.energy.unwrap_or_else(|| "0 Wh".to_owned())}</span>
+                                        <span class="tile-energy">{running.energy.unwrap_or_else(|| "No energy reading".to_owned())}</span>
                                         {running.power.map(|p| view! { <span class="tile-power">{p}</span> })}
                                     </div>
                                     <div class="tile-sub">
@@ -471,11 +476,25 @@ pub fn OverviewTab(id: String) -> impl IntoView {
                 </Section>
             </Show>
             <V21Section reports=reports/>
+            <Show when=move || protocol.with(|p| p.starts_with("ocpp2."))>
+                <Section title="Device report" actions=move || view! {
+                    <Show when=move || has_action("GetBaseReport")>
+                        <button class="button small" type="button"
+                            title=move || blocked.get().unwrap_or("Open GetBaseReport in Commands")
+                            disabled=move || blocked.get().is_some()
+                            on:click=move |_| open_report.run(())>
+                            "Get base report"
+                        </button>
+                    </Show>
+                }>
+                    <DeviceReport detail=detail.data/>
+                </Section>
+            </Show>
             // The facts of the station come last: connection on the left, boot data on the right.
             <Section title="Station details">
                 <div class="details">
                     <dl class="facts">
-                        <For each=move || facts.get() key=|(label, _, _)| *label children=move |(label, value, time)| view! {
+                        <For each=move || facts.get() key=Clone::clone children=move |(label, value, time)| view! {
                             <dt>{label}</dt>
                             <dd>{match time {
                                 Some(Some(ts)) => view! { <Time ts=ts/> }.into_any(),
@@ -489,7 +508,7 @@ pub fn OverviewTab(id: String) -> impl IntoView {
                             <Empty>"No BootNotification received yet."</Empty>
                         </Show>
                         <dl class="facts">
-                            <For each=move || boot.get() key=|(label, _)| *label children=move |(label, value)| view! {
+                            <For each=move || boot.get() key=Clone::clone children=move |(label, value)| view! {
                                 <dt>{label}</dt><dd>{value}</dd>
                             }/>
                         </dl>
@@ -563,6 +582,45 @@ mod tests {
         assert_eq!(shown.power.as_deref(), Some("7.20 kW"));
         assert_eq!(shown.token.as_deref(), Some("TAG"));
         assert!(tiles[1].running.is_none());
+    }
+
+    #[test]
+    fn station_details_keep_serial_numbers_and_label_heartbeat_seconds() {
+        let detail = StationDetail {
+            state: Some(serde_json::json!({"boot":{
+                "charge_point_serial_number": "1234567890123456789012345678901234567890",
+                "charge_box_serial_number": null,
+                "firmware_version": "v1\u{202e}7",
+                "interval": 300
+            }})),
+            ..Default::default()
+        };
+        assert_eq!(
+            boot_rows(&detail),
+            [
+                ("Firmware", "v1\u{fffd}7".to_owned()),
+                (
+                    "Charge point serial",
+                    "1234567890123456789012345678901234567890".to_owned()
+                ),
+                ("Heartbeat interval", "300 s".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn an_idle_evse_shows_meter_units_without_converting_the_register_to_delivery() {
+        let detail = StationDetail {
+            state: Some(serde_json::json!({"v2":{
+                "evses":{"4":{"connectors":{"2":{"status":"Available"}}}},
+                "meters":{"4":{"energy_wh": 12800.0,"power_w": 320.0}}
+            }})),
+            ..Default::default()
+        };
+        let tiles = tiles(&detail);
+        let tile = tiles.first().unwrap();
+        assert_eq!(tile.label, "EVSE 4 / connector 2");
+        assert_eq!(tile.meter.as_deref(), Some("12.80 kWh · 320 W"));
     }
 
     #[test]

@@ -8,7 +8,7 @@ use leptos::prelude::*;
 use serde_json::{Value, json};
 
 use crate::api::Frame;
-use crate::store::LogFrame;
+use crate::frames::{LogFrame, related};
 use crate::ui::{CopyButton, Glyph, Icon, LongId, sentence_case};
 use crate::util::{clean, precise};
 
@@ -31,11 +31,6 @@ pub fn kind_label(kind: &str) -> String {
         "result_error" => "Result error".to_owned(),
         other => sentence_case(&clean(&other.replace('_', " "))),
     }
-}
-
-/// Whether the frame starts an exchange (a CALL or a SEND), as opposed to answering one.
-fn opens_exchange(kind: &str) -> bool {
-    matches!(kind, "call" | "send")
 }
 
 /// What the payload block shows: the payload of a CALL or a result, the code, description and
@@ -67,22 +62,18 @@ impl Detail {
     /// Looks up the frame `seq` of `station` and its partner; the action of an answer is taken
     /// from the CALL it answers.
     pub fn find(frames: &VecDeque<LogFrame>, station: &str, seq: u64) -> Option<Detail> {
-        let own = frames.iter().find(|f| f.seq == seq)?;
-        let paired = own.frame.id.as_ref().and_then(|id| {
-            frames
-                .iter()
-                .find(|f| {
-                    f.seq != seq
-                        && f.frame.station == station
-                        && f.frame.id.as_ref() == Some(id)
-                        && f.frame.direction != own.frame.direction
-                })
-                .map(|f| (f.seq, f.frame.clone()))
-        });
-        let mut frame = own.frame.clone();
-        if frame.action.is_none() {
-            frame.action = paired.as_ref().and_then(|(_, p)| p.action.clone());
-        }
+        let rows: Vec<_> = frames
+            .iter()
+            .filter(|row| row.frame.station == station)
+            .collect();
+        let index = rows.iter().position(|row| row.seq == seq)?;
+        let link = *related(rows.iter().map(|row| &row.frame)).get(index)?;
+        let mut frame = rows.get(index)?.frame.clone();
+        frame.action = link.action.map(str::to_owned);
+        let paired = link
+            .partner
+            .and_then(|i| rows.get(i))
+            .map(|row| (row.seq, row.frame.clone()));
         Some(Detail { frame, paired })
     }
 }
@@ -131,11 +122,11 @@ pub fn FrameDetail(detail: Memo<Option<Detail>>, selected: RwSignal<Option<u64>>
                     None => "Frame".to_owned(),
                 };
                 let payload_title = if frame.kind == "error" || frame.kind == "result_error" { "Error" } else { "Payload" };
-                let paired_title = if opens_exchange(&frame.kind) { "Answer" } else { "Request" };
-                let missing = if opens_exchange(&frame.kind) {
-                    "No answer recorded yet."
-                } else {
-                    "The request is not in the loaded frames."
+                let (paired_title, missing) = match frame.kind.as_str() {
+                    "call" => ("Answer", "No answer in this view. The reply may still be pending."),
+                    "result_error" => ("Rejected result", "Rejected result not loaded. Run kirby-csms ctl history ID with your station ID. Look for the last result in the other direction with this message ID before the error. Stop at a new CALL with that ID."),
+                    "result" | "error" => ("Request", "Request not loaded. Run kirby-csms ctl history ID with your station ID. Find the last preceding CALL with this message ID in the opposite direction."),
+                    _ => ("", ""),
                 };
                 let has_id = frame.id.is_some();
                 let paired = d.paired;
@@ -172,7 +163,7 @@ pub fn FrameDetail(detail: Memo<Option<Detail>>, selected: RwSignal<Option<u64>>
                                 <Payload title="Payload" frame=other/>
                             </section>
                         }.into_any(),
-                        None if has_id => view! { <p class="muted">{missing}</p> }.into_any(),
+                        None if has_id && !missing.is_empty() => view! { <p class="muted">{missing}</p> }.into_any(),
                         None => ().into_any(),
                     }}
                 }
@@ -231,6 +222,39 @@ mod tests {
         assert_eq!(answer.paired.as_ref().map(|p| p.0), Some(0));
         let lonely = Detail::find(&frames, "CP-1", 2).expect("call");
         assert_eq!(lonely.paired, None);
+    }
+
+    #[test]
+    fn repeated_ids_in_both_directions_keep_their_own_actions() {
+        let frames = ring(vec![
+            frame("out", "result", "7", None),
+            frame("in", "call", "7", Some("Heartbeat")),
+            frame("out", "call", "7", Some("Reset")),
+            frame("in", "error", "7", None),
+            frame("out", "result", "7", None),
+            frame("in", "result_error", "7", None),
+            frame("in", "call", "7", Some("Authorize")),
+        ]);
+        let detail = |seq| Detail::find(&frames, "CP-1", seq).unwrap();
+        assert_eq!(detail(0).paired, None);
+        assert_eq!(detail(1).paired.unwrap().0, 4);
+        assert_eq!(detail(2).paired.unwrap().0, 3);
+        assert_eq!(detail(3).frame.action.as_deref(), Some("Reset"));
+        assert_eq!(detail(4).frame.action.as_deref(), Some("Heartbeat"));
+        assert_eq!(detail(5).frame.action.as_deref(), Some("Heartbeat"));
+        assert_eq!(detail(5).paired.unwrap().0, 4);
+        assert_eq!(detail(6).paired, None);
+    }
+
+    #[test]
+    fn a_send_is_never_paired_and_the_selected_station_must_match() {
+        let frames = ring(vec![
+            frame("in", "send", "7", Some("NotifyPeriodicEventStream")),
+            frame("out", "result", "7", None),
+        ]);
+        assert_eq!(Detail::find(&frames, "CP-1", 0).unwrap().paired, None);
+        assert_eq!(Detail::find(&frames, "CP-1", 1).unwrap().frame.action, None);
+        assert_eq!(Detail::find(&frames, "CP-2", 0), None);
     }
 
     #[test]
